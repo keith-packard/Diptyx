@@ -59,9 +59,9 @@ public:
     int currentPageElementIndex = 0;
     int currentPageChapterIndex = 0;
     bool badParse = false;
-    // a fingerprint of what the parse depended on: the firmware
-    // build, file size and mod time. If any of these change,
-    // re-try parsing the book.
+    // A fingerprint of what the parse depended on: the firmware build, and the file's size
+    // and modification time. It is set when parsing fails or leaves the title or author
+    // missing. If any of these change, the book is parsed again.
     std::string parseFingerprint;
     bool favorite = false;
     int wordCount = 0;
