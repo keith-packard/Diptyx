@@ -663,6 +663,38 @@ static std::string parseFingerprint(const std::string &path)
     return std::string(firmware) + ":" + std::to_string((long long)st.st_size) + ":" + std::to_string((long long)st.st_mtime);
 }
 
+// Whether the parser fell back to the file path for a missing title, or to "unknown
+// author". The metadata may be in a form a newer parser understands.
+static bool incompleteMetadata(const Book *book)
+{
+    return book->title == book->path || book->author == "unknown author";
+}
+
+// Read a cached book's title and author again, keeping its reading position and
+// bookmarks, and fingerprint the result if it is still incomplete.
+static void refreshMetadata(Book *book, const std::string &path)
+{
+    if (rtc_isCurrentlyParsing(path))
+    {
+        // The previous refresh of this book crashed, so leave it until different firmware
+        // or a new file changes its fingerprint.
+        rtc_clearCurrentlyParsing();
+    }
+    else
+    {
+        rtc_setCurrentlyParsing(path);
+        std::unique_ptr<FileParser> fileParser = createFileParser(path);
+        Book fresh(path, book->fileName, "", "", 0, 0, std::vector<int>{}, book->renderSettings);
+        if (fileParser && fileParser->load(&fresh))
+        {
+            book->title = fresh.title;
+            book->author = fresh.author;
+        }
+        rtc_clearCurrentlyParsing();
+    }
+    book->parseFingerprint = incompleteMetadata(book) ? parseFingerprint(path) : "";
+}
+
 void BookHandler::listBooks(void)
 {
     //if(authorList.empty()) authorList.emplace_back("Favorite books");
@@ -786,6 +818,12 @@ void BookHandler::listBooks(void)
             {
                 // Cached book exists
                 book = it->second;
+                if (incompleteMetadata(book) && book->parseFingerprint != parseFingerprint(fullPath))
+                {
+                    ESP_LOGI(TAG, "Refreshing incomplete metadata: %s", fullPath.c_str());
+                    refreshMetadata(book, fullPath);
+                    saveBook(book);
+                }
                 this->bookList.push_back(book);
             }
             else
@@ -862,6 +900,9 @@ void BookHandler::listBooks(void)
 
                         // Force re-indexing when the book is opened
                         book->renderSettings.fontSize = -1;
+
+                        if (incompleteMetadata(book))
+                            book->parseFingerprint = parseFingerprint(fullPath);
 
                         this->bookList.push_back(book);
                         indexedBooks[fullPath] = book;
