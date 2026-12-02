@@ -3,6 +3,7 @@
 #include <unistd.h>
 #include <esp_log.h>
 #include <map>
+#include <strings.h>
 #include "tinyxml2.h"
 #include "ZipFile.h"
 #include "Epub.h"
@@ -19,6 +20,30 @@ static std::string decodePercent20(const char* s) {
         pos += 1; // continue after the inserted space
     }
     return out;
+}
+
+// Find the Dublin Core elements with the given local name, ignoring the namespace prefix
+// and case. OEB 1.0 packages nest them in <dc-metadata> and capitalize them, as in
+// <dc:Title>, and some converted books carry a second <metadata> element beside the original.
+static std::vector<tinyxml2::XMLElement *> dublinCore(tinyxml2::XMLElement *package, const char *name)
+{
+  std::vector<tinyxml2::XMLElement *> found;
+  for (auto metadata = package->FirstChildElementIgnoreNamespace("metadata"); metadata;
+       metadata = metadata->NextSiblingElementIgnoreNamespace("metadata"))
+  {
+    for (auto parent : {metadata, metadata->FirstChildElementIgnoreNamespace("dc-metadata")})
+    {
+      if (!parent) continue;
+      for (auto element = parent->FirstChildElement(); element; element = element->NextSiblingElement())
+      {
+        // (not "local", which zlib's zutil.h defines as a macro)
+        const char *localName = strchr(element->Name(), ':');
+        localName = localName ? localName + 1 : element->Name();
+        if (strcasecmp(localName, name) == 0) found.push_back(element);
+      }
+    }
+  }
+  return found;
 }
 
 bool EpubParser::find_content_opf_file(std::string &content_opf_file)
@@ -144,28 +169,30 @@ bool EpubParser::parse_content_opf(std::string &content_opf_file)
     ESP_LOGE(TAG, "Missing metadata");
     return false;
   }
-  auto title = metadata->FirstChildElement("dc:title");
-  if (!title)
+  auto titles = dublinCore(package, "title");
+  const char *titleText = titles.empty() ? nullptr : titles[0]->GetText();
+  if (!titleText)
   {
     ESP_LOGE(TAG, "Missing title");
     m_title = std::string(m_path);
   }
-  else m_title = title->GetText();
+  else m_title = titleText;
   
-  auto author = metadata->FirstChildElement("dc:creator");
+  auto creators = dublinCore(package, "creator");
 
-  if (!author)
+  if (creators.empty())
   {
       ESP_LOGE(TAG, "Missing author");
       m_author = std::string("unknown author");
   }
   else
   {
-      auto creator = author;
+      auto creator = creators[0];
       bool authorFound = false;
 
-      for (auto current = author; current && !authorFound; current = current->NextSiblingElement("dc:creator"))
+      for (auto current : creators)
       {
+          if (authorFound) break;
           const char* id = current->Attribute("id");
           if (!id) continue;
 
