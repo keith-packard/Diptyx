@@ -278,6 +278,7 @@ float Device::getBatteryVoltage()
 int Device::getBatteryPercentage()
 {
     float vbat = this->getInstance().getBatteryVoltage();
+    if (vbat >= batt_table[0].voltage) return batt_table[0].percent; // interpolating above the table would exceed 100%
     for (int i = 0; i < sizeof(batt_table)/sizeof(batt_table[0]) - 1; i++) {
         if (vbat >= batt_table[i+1].voltage) {
             float v1 = batt_table[i].voltage;
