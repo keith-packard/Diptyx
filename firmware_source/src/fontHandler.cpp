@@ -1,5 +1,7 @@
 #include <cmath>
 #include "fontHandler.h"
+#include "device.h"
+#include "notificationHandler.h"
 #include "esp_log.h"
 #include <stdio.h>
 #include <string>
@@ -406,7 +408,11 @@ void FontHandler::indexFonts() {
 void FontHandler::indexOutlineFonts(const std::vector<std::string> &fileNames) {
     struct Face { std::string path, family, style; bool bold, italic, setsText; std::vector<int> strikes; };
     std::vector<Face> faces;
+    int done = 0;
     for (const auto &fileName : fileNames) {
+        // Fonts are the first tenth of the boot splash's progress.
+        if (Device::getInstance().notificationHandler)
+            Device::getInstance().notificationHandler->drawSplashProgress(10 * done++ / std::max<size_t>(1, fileNames.size()));
         Face face;
         face.path = "/sdcard/fonts/" + fileName;
         if (!OutlineFont::describe(face.path, face.family, face.style, face.bold, face.italic, face.setsText, face.strikes)) {

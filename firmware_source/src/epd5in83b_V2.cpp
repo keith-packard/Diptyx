@@ -409,6 +409,7 @@ void Epd::recordShown(bool isLeft, const unsigned char *image)
         for (size_t i = 0; i < EPD_WIDTH * EPD_HEIGHT / 8; i++) changedSinceCleanup += __builtin_popcount(copy[i] ^ image[i]);
         memcpy(copy, image, EPD_WIDTH * EPD_HEIGHT / 8);
     }
+    updates++;
 }
 
 void Epd::DisplayPicture(bool isLeft, const UBYTE *blackimage) {

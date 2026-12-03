@@ -31,6 +31,8 @@ public:
     void decodeJPEGAndScale(int targetW, int targetH);
     void scaleImage(int newWidth, int newHeight);
     void floydSteinbergDither();
+    void fillPage(int width, int height);
+    void decodeToPage(int width, int height);
     std::vector<uint8_t> imageData;
     int imageWidth = 0;
     int imageHeight = 0;

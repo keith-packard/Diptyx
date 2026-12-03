@@ -1,3 +1,4 @@
+#include "esp_app_desc.h"
 #include <climits>
 #include <strings.h>
 #include "menuHandler.h"
@@ -14,6 +15,14 @@
 
 PageShowcase pageShowcase;
 
+// An action that leads somewhere, such as to the manual, marked ❭.
+static std::shared_ptr<ActionElement> leading(std::shared_ptr<ActionElement> item)
+{
+    item->leadsTo = true;
+    return item;
+}
+
+
 MenuHandler::MenuHandler(Renderer *renderer)
 {
     this->renderer = renderer;
@@ -25,6 +34,10 @@ MenuHandler::MenuHandler(Renderer *renderer)
     deviceSettingsMenu = std::make_shared<MenuElement>(renderer, std::string("Device settings"),std::string("Edit device behaviour"));
     readSettingsMenu = std::make_shared<MenuElement>(renderer, std::string("Book settings"),std::string("Edit the reading experience"));
     einkSettingsMenu = std::make_shared<MenuElement>(renderer, std::string("E-ink settings"),std::string("Edit E-ink display behaviour"));
+    // A menu short enough for the left page shows an inset on the right: the readers beside
+    // the main menu, the compositor beside the library, and the pressman beside the settings.
+    libraryMenu->inset = ENGRAVING_LIBRARY_INSET;
+    for (auto menu : {settingsMenu, deviceSettingsMenu, einkSettingsMenu}) menu->inset = ENGRAVING_SETTINGS_INSET;
 
 
     auto horizontalMarginBox = std::make_shared<ValueElement>(renderer, std::string("Horizontal margin"),std::string("Distance between text & display edge"),
@@ -112,7 +125,7 @@ MenuHandler::MenuHandler(Renderer *renderer)
     std::vector<int> {1}, std::vector<std::string> {"placeholder"},&(Device::getInstance().renderSettings.fontPoints));
     fontSizeBox->picker = true;
 
-    auto manualButton = std::make_shared<ActionElement>(
+    auto manualButton = leading(std::make_shared<ActionElement>(
     renderer,
     "Device Manual",
     "Review the Diptyx manual",
@@ -122,21 +135,16 @@ MenuHandler::MenuHandler(Renderer *renderer)
         Device::getInstance().simpleReader->init("userManual.epub",Device::getInstance().renderer);
         Device::getInstance().saveAppState();
     }
-);
+));
 
+    // The version is shown in the item itself, which does nothing when chosen, with where
+    // to find its source.
     auto versionButton = std::make_shared<ActionElement>(
     renderer,
     "Firmware version",
-    "Review current firmware version",
-    []() {
-    //    Device::getInstance().state = Device::State::simpleReader;
-    //     Device::getInstance().activeBookPath = "firmwareVersion.epub";
-    //     Device::getInstance().simpleReader->init("firmwareVersion.epub",Device::getInstance().renderer);
-    //     Device::getInstance().saveAppState();
-    Device::getInstance().notificationHandler->drawNotification("Firmware version: 1.2.0");
-    vTaskDelay(pdMS_TO_TICKS(1000));
-    Device::getInstance().menuHandler->drawMenu();
-    }
+    esp_app_get_description()->version,
+    nullptr,
+    "github.com/keith-packard/Diptyx"
 );
 
     auto restoreBookSettingsButton = std::make_shared<ActionElement>(
@@ -165,48 +173,17 @@ MenuHandler::MenuHandler(Renderer *renderer)
     }
 );
 
-auto fileTransferButton = std::make_shared<ActionElement>(
+auto fileTransferButton = leading(std::make_shared<ActionElement>(
     renderer,
     "Transfer files",
     "Enter USB mass storage mode",
     []() {
-        //stop usb cdc and unmount sd card
-        tinyusb_console_deinit(TINYUSB_CDC_ACM_0);
-        tinyusb_cdcacm_deinit(TINYUSB_CDC_ACM_0);
-        tinyusb_driver_uninstall();
-        delete(Device::getInstance().sd);
-        vTaskDelay(10);
-        
-
-        if (usb_msc_sdmmc_start(GPIO_NUM_41, GPIO_NUM_40, GPIO_NUM_39, 1) == ESP_OK) {
-            Device::getInstance().notificationHandler->drawManualFileTransfer(false);
-            int timeOutTimer = 0;
-            // Wait until USB cable disconnected (GPIO low)
-            while(gpio_get_level(PAGE_RIGHT_BUTTON)) {
-
-                if(!gpio_get_level(GPIO_NUM_16))
-                {
-                    timeOutTimer += 100;
-                }
-                if(timeOutTimer > 1000 * 60 * 10) //if the device is in filetransfer for longer than 10 minutes without a USB connection, we restart
-                {
-                    break;
-                }
-                vTaskDelay(pdMS_TO_TICKS(100));
-                
-            }
-            Device::getInstance().notificationHandler->drawManualFileTransfer(true);
-            usb_msc_stop();  // stop MSC
-
-            
-        } else {
-            Device::getInstance().notificationHandler->drawNotification("Error opening mass storage");
-        }
-
-        vTaskDelay(10);
-        esp_restart(); //restart the device to init everything properly
+        // Enter the main loop's file transfer mode, as the USB question does. It waits for a
+        // cable.
+        Device::getInstance().usb_state = Device::usbState::FileTransfer;
+        Device::getInstance().state = Device::State::USB_FileTransfer;
     }
-);
+));
 
 
     
@@ -876,19 +853,34 @@ void MenuHandler::updateFont()
     Device::getInstance().renderSettings.fontPoints = renderer->fontHandler.currentFont.pixels;
 }
 
+// Menus spread their items across both pages, except Book settings, which shows a book
+// page on the right.
+bool MenuHandler::spread() const
+{
+    return currentElement != readSettingsMenu;
+}
+
+// Draw the current menu into the page buffers. When the menu is spread across both pages,
+// the battery is drawn on the right page.
+void MenuHandler::renderMenu()
+{
+    renderer->framebuffer = this->leftPageFrameBuffer;
+    std::static_pointer_cast<MenuElement>(currentElement)->renderElement(spread() ? rightPageFrameBuffer : nullptr);
+    if (spread()) renderer->drawBattery(rightPageFrameBuffer, Device::getInstance().getBatteryPercentage(), false);
+    renderer->framebuffer = this->leftPageFrameBuffer;
+}
+
 void MenuHandler::drawMenu()
 {   ESP_LOGI("MenuHandler", "Draw menu called");
     Device::getInstance().clearButtonLatches();
     Device::getInstance().setLatchTimeOut(100000);
     //this->displayIdleCallbackReturn = nullptr;
-    renderer->framebuffer = this->leftPageFrameBuffer;
-    std::static_pointer_cast<MenuElement>(currentElement)->renderElement();
+    renderMenu();
     // An open picker is redrawn partially, however often. Closing it refreshes fully.
     renderer->epd.deferFullRefresh = openPicker(std::static_pointer_cast<MenuElement>(currentElement)) != nullptr;
 
     //renderer->epd.DisplayPicture(true, renderer->framebuffer);
 
-    renderer->clearScreenBuffer(rightPageFrameBuffer);
     // Book settings shows a book page on the right. Opened from a book, it is the book's right
     // page. While the settings still match the book's, the page is copied as it was; after a
     // change, it is laid out again from its first word with the new settings. Otherwise it
@@ -896,6 +888,7 @@ void MenuHandler::drawMenu()
     bool bookPage = false;
     if(currentElement==readSettingsMenu)
     {
+        renderer->clearScreenBuffer(rightPageFrameBuffer);
         Reader *reader = Device::getInstance().reader;
         bool shown = false;
         if(bookToReturnTo && reader)
@@ -920,7 +913,7 @@ void MenuHandler::drawMenu()
             delete parser;
         }
     }
-    if(!bookPage) this->renderer->drawBattery(rightPageFrameBuffer,Device::getInstance().getBatteryPercentage(),currentElement==readSettingsMenu);
+    if(!spread() && !bookPage) this->renderer->drawBattery(rightPageFrameBuffer,Device::getInstance().getBatteryPercentage(),true);
     renderer->epd.DisplayPictureBoth(leftPageFrameBuffer,rightPageFrameBuffer);
 
     if(Device::getInstance().buttonLatchedStates[MIDDLE_BUTTON]) {middleButtonAction(); return;}
@@ -930,21 +923,22 @@ void MenuHandler::drawMenu()
     if(Device::getInstance().buttonLatchedStates[ARROW_UP_BUTTON]) {upButtonAction(); return;}
 }
 
-// Moving the selection changes only the left page: redraw it alone, partially, which
-// lets repeats use the fast waveform. A new page of items is drawn with the cleanup table
-// at normal speed, even while repeating, leaving a clean screen for the next page.
+// Moving the selection changes only the menu's pages, so redraw them partially, which lets
+// repeats use the fast waveform. A spread's two pages update together. A new page of
+// items is drawn with the cleanup table at normal speed, even while repeating, leaving a
+// clean screen for the next page.
 void MenuHandler::drawMenuSelection()
 {
     Device::getInstance().clearButtonLatches();
     Device::getInstance().setLatchTimeOut(100000);
-    renderer->framebuffer = this->leftPageFrameBuffer;
     auto menu = std::static_pointer_cast<MenuElement>(currentElement);
     int pageBefore = menu->pageStart;
-    menu->renderElement();
+    renderMenu();
     bool newPage = menu->pageStart != pageBefore;
     renderer->epd.deferFullRefresh = !renderer->epd.forcedFullRefresh;
     renderer->epd.cleanupPartial = newPage;
-    renderer->epd.DisplayPicturePartial(true, leftPageFrameBuffer, 0, 0, EPD_HEIGHT, EPD_WIDTH);
+    if (spread()) renderer->epd.DisplayPictureBoth(leftPageFrameBuffer, rightPageFrameBuffer);
+    else renderer->epd.DisplayPicturePartial(true, leftPageFrameBuffer, 0, 0, EPD_HEIGHT, EPD_WIDTH);
     renderer->epd.cleanupPartial = false;
     renderer->epd.deferFullRefresh = false;
     if (newPage) Device::getInstance().restartRepeatTiming();
@@ -971,17 +965,19 @@ void MenuHandler::drawValuePartial()
     Device::getInstance().clearButtonLatches();
     Device::getInstance().setLatchTimeOut(200000);
   
-    renderer->framebuffer = this->leftPageFrameBuffer;
-    // an open picker is redrawn alone, over the menu already drawn, and partially, however
-    // often; closing it refreshes fully
-    auto picker = openPicker(std::static_pointer_cast<MenuElement>(currentElement));
-    if (picker && picker->pickerWidth > 0) picker->renderPicker();
-    else std::static_pointer_cast<MenuElement>(currentElement)->renderElement();
-    renderer->epd.deferFullRefresh = picker != nullptr;
     // An open picker is redrawn alone, over the menu already drawn, and partially, however
     // often. Closing it refreshes fully.
     auto menu = std::static_pointer_cast<MenuElement>(currentElement);
     auto activeValueElement = std::static_pointer_cast<ValueElement>(menu->children[menu->selectedChildIndex]);
+    unsigned char *page = activeValueElement->onRight ? rightPageFrameBuffer : leftPageFrameBuffer;
+    auto picker = openPicker(menu);
+    if (picker && picker->pickerWidth > 0) {
+        renderer->framebuffer = page;
+        picker->renderPicker();
+        renderer->framebuffer = leftPageFrameBuffer;
+    }
+    else renderMenu();
+    renderer->epd.deferFullRefresh = picker != nullptr;
 
     int x = activeValueElement->drawValueXPos;
     int y = activeValueElement->drawValueYPos;
@@ -996,7 +992,7 @@ void MenuHandler::drawValuePartial()
     }
 
 
-    renderer->epd.DisplayPicturePartial(true, leftPageFrameBuffer,
+    renderer->epd.DisplayPicturePartial(!activeValueElement->onRight, page,
                                 x,y,x+width,y+height);
 
 

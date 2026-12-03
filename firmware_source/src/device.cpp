@@ -4,6 +4,8 @@
 #include "cJSON.h"
 #include "esp_log.h"
 #include "device.h"
+#include "engravings.h"
+#include <sys/stat.h>
 #include "driver/adc.h"
 #include "esp_adc_cal.h"
 #include "esp_timer.h"
@@ -484,29 +486,32 @@ void Device::displayOffScreen(std::string message)
 {
     //when entering deep sleep, there are 3 possible idle screens. 
 
-    //Idle screen 1: 2 images on both pages
-    FILE *f_left = fopen("/sdcard/idle_screen_left.jpg", "r");
-    FILE *f_right = fopen("/sdcard/idle_screen_right.jpg", "r");
-    if (Device::getInstance().deviceSettings.standbyScreen==2 && f_left && f_right) {
-        fclose(f_left);
-        fclose(f_right);
-        renderer->framebuffer = menuHandler->leftPageFrameBuffer;
-        Image left_image = Image("/sdcard/idle_screen_left.jpg","");
-        left_image.prepare();
-        left_image.decodeAndScale(EPD_HEIGHT,EPD_WIDTH);
-        left_image.floydSteinbergDither();
-        renderer->drawImage(left_image,0,0);
-        
-        int width, height;
-        renderer->drawCornerMessage(message, width, height);
+    // Idle screen 1 is a picture across both pages: idle_screen_left.jpg and
+    // idle_screen_right.jpg from the card if both are there, or else the built-in printing
+    // shop engraving.
+    if (Device::getInstance().deviceSettings.standbyScreen==2) {
+        struct stat st;
+        bool custom = stat("/sdcard/idle_screen_left.jpg", &st) == 0 && stat("/sdcard/idle_screen_right.jpg", &st) == 0;
+        const char *paths[] = {"/sdcard/idle_screen_left.jpg", "/sdcard/idle_screen_right.jpg"};
+        const uint8_t *engraving[] = {ENGRAVING_STANDBY_LEFT, ENGRAVING_STANDBY_RIGHT};
+        unsigned char *pages[] = {menuHandler->leftPageFrameBuffer, menuHandler->rightPageFrameBuffer};
+        for (int side = 0; side < 2; side++) {
+            renderer->framebuffer = pages[side];
+            if (custom) {
+                Image image = Image(paths[side], "");
+                image.decodeToPage(EPD_HEIGHT, EPD_WIDTH);
+                image.floydSteinbergDither();
+                renderer->drawImage(image, 0, 0);
+            } else {
+                renderer->clearScreenBuffer();
+                renderer->drawBitmap(engraving[side]);
+            }
+        }
 
-        renderer->framebuffer = menuHandler->rightPageFrameBuffer;
-        Image right_image = Image("/sdcard/idle_screen_right.jpg","");
-        right_image.prepare();
-        right_image.decodeAndScale(EPD_HEIGHT,EPD_WIDTH);
-        right_image.floydSteinbergDither();
-        renderer->drawImage(right_image,0,0);
-        
+        renderer->framebuffer = menuHandler->leftPageFrameBuffer;
+        int width, height;
+        renderer->drawStandbyBand(message, width, height);
+
         renderer->epd.forceRefresh();
         renderer->epd.DisplayPictureBoth(menuHandler->leftPageFrameBuffer,menuHandler->rightPageFrameBuffer);
     } 
@@ -516,13 +521,12 @@ void Device::displayOffScreen(std::string message)
         //ESP_LOGI(TAG, "data: %s",reader->epub->get_path().c_str());
         renderer->framebuffer = reader->leftPageFrameBuffer; //set the renderer framebuffer to the current left page, just in case the cover can't be loaded
         Image cover_image = Image(reader->fileParser->getCoverImagePath(),reader->fileParser->getPath());
-        cover_image.prepare();
-        cover_image.decodeAndScale(EPD_HEIGHT,EPD_WIDTH);
+        cover_image.decodeToPage(EPD_HEIGHT,EPD_WIDTH);
         cover_image.floydSteinbergDither();
         renderer->drawImage(cover_image,0,0);
         
         int width, height;
-        renderer->drawCornerMessage(message, width, height);
+        renderer->drawStandbyBand(message, width, height);
         renderer->epd.forceRefresh();
         renderer->epd.DisplayPicture(true,renderer->framebuffer);
     }
@@ -532,20 +536,18 @@ void Device::displayOffScreen(std::string message)
         //ESP_LOGI(TAG, "data: %s",simpleReader->epub->get_path().c_str());
         renderer->framebuffer = reader->leftPageFrameBuffer; //set the renderer framebuffer to the current left page, just in case the cover can't be loaded
         Image cover_image = Image(simpleReader->fileParser->getCoverImagePath(),simpleReader->fileParser->getPath());
-        //still need to pass the zip archive here
-        cover_image.prepare();
-        cover_image.decodeAndScale(EPD_HEIGHT,EPD_WIDTH);
+        cover_image.decodeToPage(EPD_HEIGHT,EPD_WIDTH);
         cover_image.floydSteinbergDither();
         renderer->drawImage(cover_image,0,0);
         
         int width, height;
-        renderer->drawCornerMessage(message, width, height);
+        renderer->drawStandbyBand(message, width, height);
         renderer->epd.forceRefresh();
         renderer->epd.DisplayPicture(true,renderer->framebuffer);
     }
-    else { //Idle screen 3: a small standby indicator on the bottom left
+    else { // Idle screen 3: a standby band at the bottom of the left page
         int width, height;
-        renderer->drawCornerMessage(message, width, height);
+        renderer->drawStandbyBand(message, width, height);
         renderer->drawScreenPartial(true,0,0,width,height);
     }
 }

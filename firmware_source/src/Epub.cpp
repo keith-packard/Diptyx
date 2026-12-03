@@ -877,6 +877,7 @@ bool EpubParser::indexChapters()
             activeBook->chapterPageCounts.push_back(0);
         }
     }
+    Device::getInstance().notificationHandler->endIndexing();
     return true;
 }
 

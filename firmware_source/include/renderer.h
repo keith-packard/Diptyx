@@ -34,7 +34,15 @@ public:
     void drawRectangle(int startx, int starty, int lengthx, int lengthy, bool ink);
     void drawPaddedBox(int startx, int starty, int lengthx, int lengthy, int padding, bool value);
     void drawPixel(int x, int y, bool ink);
-    // a page-sized 1-bit image: rows from the top, leftmost pixel in the high bit, 1 for black
+    // Draw a page-sized 1-bit image, given as rows from the top with the leftmost pixel in
+    // the high bit and 1 for black.
+    void drawBitmap(const uint8_t *bits);
+    // Draw a smaller bitmap, packed as the pages are, width by height pixels with its top
+    // left corner at x, top (y grows up the page).
+    void drawBitmap(const uint8_t *bits, int x, int top, int width, int height);
+    // Draw an inset engraving (INSET_WIDTH by INSET_HEIGHT, from engravings.h) centered on
+    // the page.
+    void drawInset(const uint8_t *bits);
     // Returns the width in pixels of interface text drawn with drawString.
     int textWidth(const std::string &utf8String, bool bold = false, int size = 1);
     // Measure and draw interface text at a pixel size, placed by its baseline (y grows up
@@ -60,8 +68,9 @@ public:
     // Returns the height in pixels of the status line at the bottom of book pages (page
     // number, battery). It is set in the book font's size, like everything over the book.
     int statusHeight();
-    // a message in a black box at the bottom left; returns the box's width and height
-    void drawCornerMessage(const std::string &message, int &width, int &height);
+    // Draw a message centered in a white band across the bottom of the page; returns the
+    // band's width and height.
+    void drawStandbyBand(const std::string &message, int &width, int &height);
     int drawCharacter(int x, int y, int UTF8Index, bool bold=false,bool italics=false,int size=1,bool color = true, bool uniFont = true);
     void drawText(int x, int y, int* text, int text_length, int size, bool* boldMask=nullptr,bool* italicsMask=nullptr);
     void drawText(int x, int y, int* text, int text_length, int size, bool* boldMask=nullptr,bool* italicsMask=nullptr,bool color=true);
@@ -76,6 +85,9 @@ public:
     void drawImage(Image& image, int x, int y);
     void drawBookMark(unsigned char* framebuffer,bool value);
     void drawProgressBar(int y, int percent); // across the page, sized for the menu text
+    // Returns the progress bar's left edge and width. Its partial updates are limited to
+    // them, so they send nothing else in its rows.
+    void progressBarSpan(int &x, int &width);
     void clearScreenBuffer(void);
     void clearScreenBuffer(unsigned char* framebuffer);
     void drawScreenPartial(bool screenID,int partialMinX,int partialMinY,int partialMaxX,int partialMaxY);

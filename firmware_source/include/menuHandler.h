@@ -36,6 +36,8 @@ class MenuHandler
         void updateFontSelect();
         void updateFont();
         
+        bool spread() const;
+        void renderMenu();
         void drawMenu();
         void drawValuePartial();
         void redrawAfterRepeat();

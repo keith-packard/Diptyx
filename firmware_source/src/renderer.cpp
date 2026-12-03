@@ -1,5 +1,6 @@
 #include <cmath>
 #include "renderer.h"
+#include "engravings.h"
 #include "esp_log.h"
 #include <string>
 #include <vector>
@@ -793,15 +794,17 @@ int Renderer::statusHeight()
     return StatusText(this, true).height();
 }
 
-void Renderer::drawCornerMessage(const std::string &message, int &width, int &height)
+// Draw a message centered in a white band across the bottom of the page, like the notices
+// over the engravings. width and height return the band's size.
+void Renderer::drawStandbyBand(const std::string &message, int &width, int &height)
 {
     int pixels = uiPixels(), ascender, descender, lineHeight;
     fontHandler.uiLineMetrics(pixels, ascender, descender, lineHeight);
-    int pad = std::max(2, pixels / 2);
-    width = uiTextWidth(message, true, pixels) + 2 * pad;
-    height = ascender - descender + 2 * pad;
-    drawRectangle(0, 0, width, height, true);
-    drawUiText(pad, pad - descender, message, pixels, true, false);
+    int pad = std::max(4, pixels / 2);
+    width = EPD_HEIGHT;
+    height = lineHeight + 2 * pad;
+    drawRectangle(0, 0, width, height, false);
+    drawUiText((width - uiTextWidth(message, true, pixels)) / 2, height - pad - ascender, message, pixels, true);
 }
 
 void Renderer::drawString(int x, int y,std::string textString, int size, bool bold,bool italics,bool color)
@@ -857,6 +860,25 @@ void Renderer::drawPaddedBox(int startx, int starty, int lengthx, int lengthy, i
         // Right
         drawRectangle(startx + lengthx - padding, starty + padding, padding, lengthy - 2 * padding, true);
     }
+}
+
+void Renderer::drawBitmap(const uint8_t *bits)
+{
+    for (int row = 0; row < EPD_WIDTH; row++)
+        for (int x = 0; x < EPD_HEIGHT; x++)
+            drawPixel(x, EPD_WIDTH - 1 - row, bits[row * (EPD_HEIGHT / 8) + x / 8] & (0x80 >> (x % 8)));
+}
+
+void Renderer::drawBitmap(const uint8_t *bits, int x, int top, int width, int height)
+{
+    for (int row = 0; row < height; row++)
+        for (int column = 0; column < width; column++)
+            drawPixel(x + column, top - row, bits[row * (width / 8) + column / 8] & (0x80 >> (column % 8)));
+}
+
+void Renderer::drawInset(const uint8_t *bits)
+{
+    drawBitmap(bits, (EPD_HEIGHT - INSET_WIDTH) / 2, (EPD_WIDTH + INSET_HEIGHT) / 2, INSET_WIDTH, INSET_HEIGHT);
 }
 
 void Renderer::drawPixel(int x, int y, bool ink)
@@ -1004,12 +1026,18 @@ void Renderer::drawScreenPartial(bool screenID,int partialMinX,int partialMinY,i
     epd.DisplayPicturePartial(screenID, this->framebuffer, partialMinX, partialMinY, partialMaxX, partialMaxY);
 }
 
+void Renderer::progressBarSpan(int &x, int &width)
+{
+    width = EPD_HEIGHT - 4*GLYPH_WIDTH;
+    x = (EPD_HEIGHT - width)/2;
+}
+
 void Renderer::drawProgressBar(int y,int percent)
 {
     // A bar filled to percent, as wide as a notice and two thirds as tall as the menu text.
-    int width = EPD_HEIGHT - 4*GLYPH_WIDTH;
+    int startX, width;
+    progressBarSpan(startX, width);
     int height = std::max(8, uiPixels() * 2 / 3);
-    int startX = (EPD_HEIGHT - width)/2;
     drawRectangle(startX, y, width, height, true);
     drawRectangle(startX + 1, y + 1, width - 2, height - 2, false);
     drawRectangle(startX + 2, y + 2, (width - 4) * std::min(std::max(percent, 0), 100) / 100, height - 4, true);

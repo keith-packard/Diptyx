@@ -12,6 +12,7 @@
 #include <memory>
 #include <functional>
 #include "bookHandler.h"
+#include "engravings.h"
 
 // Menu layout at the menu text size, in pixels.
 struct MenuMetrics {
@@ -53,16 +54,21 @@ public:
     virtual UIElementType getType() const = 0;
     virtual int getElementHeight() const;
     virtual int textLines() const; // the name, then each description
+    virtual bool isEntry() const { return true; } // part of the list's content, for its guide words
+    // Choosing it leads somewhere (a menu, a book, the keyboard), marked ❭; an item that
+    // acts at once, or shows a value, is not.
+    virtual bool leads() const { return false; }
     void renderElement();
     virtual void renderIcon(int y,bool Highlight);
 
     std::string elementName;
     std::string elementDescription;
     std::string elementExtraDescription;
+    bool onRight = false; // last drawn on the right page, in a menu spread across both
 
 protected:
     void drawLines(int y, bool highlight, const std::vector<std::string> &lines, int reserve);
-    void drawOpenMark(int y);
+    void drawOpenMark(int y, bool highlight);
     std::weak_ptr<UIElement> parent; // weak to avoid cyclic ownership
 };
 
@@ -101,10 +107,11 @@ class MenuElement : public UIElement {
         children.push_back(child);
     }
 
-    void renderElement();
+    void renderElement(unsigned char *rightPage = nullptr);
     void renderIcon(int y,bool Highlight) override;
     int textLines() const override;
     UIElementType getType() const override { return UIElementType::Menu; }
+    bool leads() const override { return true; }
 
     std::vector<std::shared_ptr<UIElement>> children;
     int selectedChildIndex = 0;
@@ -114,7 +121,8 @@ class MenuElement : public UIElement {
     void prevPage();
     int pageStart = -1; // the first item on the page last drawn
     int pageEnd = -1;   // and the one after its last
-    std::vector<int> pageStarts; // the first item of each page up to the one last drawn
+    std::vector<int> pageStarts; // the first item of each page or spread, up to the one last drawn
+    const uint8_t *inset = ENGRAVING_MENU_INSET; // the engraving on an otherwise empty right page
     private:
 
 };
@@ -132,6 +140,7 @@ class HorizontalMenuElement : public UIElement {
     void renderIcon(int y, bool Highlight) override;
     UIElementType getType() const override { return UIElementType::HorizontalMenu; }
     int getElementHeight() const override;
+    bool isEntry() const override { return false; } // a control, such as the library's sorting
 
     std::vector<std::shared_ptr<UIHorizontalElement>> children;
     int selectedChildIndex = 0;
@@ -186,6 +195,7 @@ public:
 
     Book* book;
     UIElementType getType() const override { return UIElementType::Book; }
+    bool leads() const override { return book != nullptr; }
     void renderIcon(int y, bool Highlight) override;
     int textLines() const override { return 2; } // the title, then the progress
 };
@@ -211,7 +221,9 @@ public:
                   folder ? folder->name : "Favorites",
                   folder ? "Books: " + std::to_string(folder->bookList.size()) : "Books: 0"),
       folder(folder)
-    {}
+    {
+        inset = ENGRAVING_LIBRARY_INSET;
+    }
 
     void initChildren() {
         children.clear();
@@ -233,6 +245,7 @@ public:
     {}
 
     void initChildren();
+    bool isEntry() const override { return false; } // kept first, whatever the order
 };
 
 
@@ -256,6 +269,8 @@ public:
     UIElementType getType() const override {
         return UIElementType::Action;
     }
+    bool leads() const override { return leadsTo && action; }
+    bool leadsTo = false; // choosing it leads somewhere (MenuHandler's leading)
 
 
     void trigger() {

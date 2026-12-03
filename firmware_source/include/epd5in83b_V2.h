@@ -67,6 +67,7 @@ public:
     // Pixels changed by partial updates since every pixel was last driven, by a full refresh
     // or a cleanup update; what ghosting partial updates leave grows with it.
     long changedSinceCleanup = 0;
+    unsigned updates = 0; // display updates sent, so a caller can tell whether its screen is still shown
     // While this is set, updates stay partial rather than refreshing fully when the count
     // above runs out. forceRefresh still refreshes fully.
     bool deferFullRefresh = false;

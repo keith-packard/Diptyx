@@ -1,6 +1,9 @@
 #include "notificationHandler.h"
+#include "engravings.h"
 #include "menuHandler.h"
 #include "device.h"
+#include "esp_app_desc.h"
+#include "esp_timer.h"
 
 
 NotificationHandler::NotificationHandler(Renderer *renderer)
@@ -64,122 +67,310 @@ static void drawNoticeChoices(Renderer *renderer, int noticeBottom, const std::v
     }
 }
 
-void NotificationHandler::drawUSBQuery()
-{
-    renderer->framebuffer = Device::getInstance().menuHandler->leftPageFrameBuffer;
-    renderer->clearScreenBuffer();
-
-    Device::usbState selectionState = Device::getInstance().usb_state;
-    int bottom = drawNotice(renderer, {{"Charge device or transfer files?", true}});
-    bool chargingSelected = selectionState==Device::usbState::Charging;
-    bool transferSelected = selectionState==Device::usbState::FileTransfer;
-    drawNoticeChoices(renderer, bottom, {"Charge", "Transfer"}, chargingSelected ? 0 : transferSelected ? 1 : -1);
-
-    if(!transferSelected && !chargingSelected) renderer->epd.forceRefresh();
-    renderer->epd.DisplayPicture(true,renderer->framebuffer);
-    if(transferSelected || chargingSelected) renderer->epd.forceRefresh();
-}
-
-void NotificationHandler::drawManualFileTransfer(bool disconnect)
-{
-    renderer->framebuffer = Device::getInstance().menuHandler->leftPageFrameBuffer;
-    renderer->clearScreenBuffer();
-
-    int bottom = drawNotice(renderer, {{"You may now connect a USB type-C cable", true}});
-    bool transferSelected = !disconnect;
-    drawNoticeChoices(renderer, bottom, {"Exit"}, transferSelected ? -1 : 0);
-
-    if(transferSelected) renderer->epd.forceRefresh();
-    renderer->epd.DisplayPicture(true,renderer->framebuffer);
-}
-
-// Show a notice drawn on the left page (with the menu's right page, if both). A notice
-// over the interface, such as "Connecting to Wi-Fi", is part of using it, so it never
-// flashes; if the interface owes a full refresh (Epd::chooseFullRefresh), the notice is
-// drawn as a cleanup update, clearing what partial updates left behind.
-static void showNotice(Renderer *renderer, bool both)
+// Show a notice drawn on the left page, with the given right page. A notice over the
+// interface, such as "Connecting to Wi-Fi", is part of using it, so it never flashes; if
+// the interface owes a full refresh (Epd::chooseFullRefresh), the notice is drawn as a
+// cleanup update, clearing what partial updates left behind.
+static void showNotice(Renderer *renderer, unsigned char *right)
 {
     Epd &epd = renderer->epd;
     bool owed = epd.idleRefreshPending && epd.uiActive();
     if (owed) epd.cleanupPartial = true;
-    if (both) epd.DisplayPictureBoth(renderer->framebuffer, Device::getInstance().menuHandler->rightPageFrameBuffer);
-    else epd.DisplayPicture(true, renderer->framebuffer);
+    epd.DisplayPictureBoth(renderer->framebuffer, right);
     if (owed) {
         epd.cleanupPartial = false;
         epd.idleRefreshPending = false;
     }
 }
 
+// Books are loaded, indexed, and opened over the engraver's workshop.
 void NotificationHandler::drawIndexingNotification(std::string bookTitle)
 {
-    renderer->framebuffer = Device::getInstance().menuHandler->leftPageFrameBuffer;
-    renderer->clearScreenBuffer();
-    drawNotice(renderer, {{"Loading book:", true}, {bookTitle, true}});
-    showNotice(renderer, true);
+    drawSplashNotice(ENGRAVING_BOOK_LEFT, ENGRAVING_BOOK_RIGHT, {{"Loading book:", true}, {bookTitle, true}}, 0);
+    showSplashNotice();
 }
 
-// The notice is drawn at 0 percent; later calls for the same book redraw only the bar,
-// refreshing it partially and without waiting for the panel
+// The notice is drawn at 0 percent, with the bar below the title. Later calls for the
+// same book redraw only the bar, refreshing it partially and without waiting for the panel.
 void NotificationHandler::drawIndexingNotification(std::string bookTitle, int percent)
 {
-    renderer->framebuffer = Device::getInstance().menuHandler->leftPageFrameBuffer;
     int barHeight = std::max(8, renderer->uiPixels() * 2 / 3);
     if(percent > 0 && bookTitle == indexingTitle && indexingBarY >= 0)
     {
+        renderer->framebuffer = noticeLeft;
         renderer->drawProgressBar(indexingBarY, percent);
         renderer->epd.deferFullRefresh = true;
-        renderer->epd.DisplayPicturePartial(true, renderer->framebuffer, 0, indexingBarY, EPD_HEIGHT, indexingBarY + barHeight);
+        int barX, barWidth;
+        renderer->progressBarSpan(barX, barWidth);
+        renderer->epd.DisplayPicturePartial(true, renderer->framebuffer, barX, indexingBarY, barX + barWidth, indexingBarY + barHeight);
         renderer->epd.deferFullRefresh = false;
+        shownUpdates = renderer->epd.updates; // the engraving is still shown
         return;
     }
-    renderer->clearScreenBuffer();
-    int bottom = drawNotice(renderer, {{"Indexing book:", true}, {bookTitle, true}});
+    int top = drawSplashNotice(ENGRAVING_BOOK_LEFT, ENGRAVING_BOOK_RIGHT, {{"Indexing book:", true}, {bookTitle, true}}, barHeight);
     indexingTitle = bookTitle;
-    indexingBarY = bottom - renderer->uiPixels() * 2;
+    indexingBarY = top - barHeight;
     renderer->drawProgressBar(indexingBarY, percent);
-    showNotice(renderer, false);
+    showSplashNotice();
 }
 
 void NotificationHandler::drawBookOpeningNotification(std::string bookTitle)
 {
-    renderer->framebuffer = Device::getInstance().menuHandler->leftPageFrameBuffer;
-    renderer->clearScreenBuffer();
-    drawNotice(renderer, {{"Opening book:", true}, {bookTitle, true}});
-    showNotice(renderer, false);
+    drawSplashNotice(ENGRAVING_BOOK_LEFT, ENGRAVING_BOOK_RIGHT, {{"Opening book:", true}, {bookTitle, true}}, 0);
+    showSplashNotice();
 }
 
 
+// Errors are shown over the papermaker and the printer, across the middle of the left page.
 void NotificationHandler::drawErrorNotification(std::string bookTitle, const std::string &reason)
 {
-    renderer->framebuffer = Device::getInstance().menuHandler->leftPageFrameBuffer;
-    renderer->clearScreenBuffer();
+    ESP_LOGW("Notification", "Cannot open book: %s: %s", bookTitle.c_str(), reason.empty() ? "error" : reason.c_str());
     if (!reason.empty())
-        drawNotice(renderer, {{"Cannot open book:", true}, {bookTitle, true}, {reason, false}});
+        drawSplashNotice(ENGRAVING_ERROR_LEFT, ENGRAVING_ERROR_RIGHT,
+                         {{"Cannot open book:", true}, {bookTitle, true}, {reason, false}}, 0, false, true);
     else
-        drawNotice(renderer, {{"Error rendering book:", true}, {bookTitle, true}, {"Please inform the Diptyx development team", false}});
-    showNotice(renderer, false);
+        drawSplashNotice(ENGRAVING_ERROR_LEFT, ENGRAVING_ERROR_RIGHT,
+                         {{"Error rendering book:", true}, {bookTitle, true}, {"Please inform the Diptyx development team", false}}, 0, false, true);
+    showSplashNotice();
 }
 
+// A notice on the left page shows the apprentice on the right, in place of what the menu
+// left there. These notices come from the menu, or at boot before it exists, and never
+// over a book.
 void NotificationHandler::drawNotification(std::string notificationText)
 {
-    renderer->framebuffer = Device::getInstance().reader->leftPageFrameBuffer;
+    MenuHandler *menu = Device::getInstance().menuHandler;
+    Reader *reader = Device::getInstance().reader;
+    unsigned char *right = menu ? menu->rightPageFrameBuffer : reader->rightPageFrameBuffer;
+    renderer->framebuffer = right;
+    renderer->clearScreenBuffer();
+    renderer->drawInset(ENGRAVING_NOTICE_INSET);
+    renderer->framebuffer = reader->leftPageFrameBuffer;
     renderer->clearScreenBuffer();
     drawNotice(renderer, {{notificationText, true}});
-    showNotice(renderer, false);
+    showNotice(renderer, right);
 }
 
 void NotificationHandler::drawSDcardErrorNotification()
 {
-    renderer->framebuffer = Device::getInstance().reader->leftPageFrameBuffer;
-    renderer->clearScreenBuffer();
-    drawNotice(renderer, {{"Error mounting SD card, shutting down :(", true}, {"Please refer to the Diptyx documentation", false}});
-    showNotice(renderer, false);
+    drawSplashNotice(ENGRAVING_ERROR_LEFT, ENGRAVING_ERROR_RIGHT,
+                     {{"Error mounting SD card, shutting down :(", true}, {"Please refer to the Diptyx documentation", false}}, 0, false, true);
+    showSplashNotice(true);
 }
 
+// USB drive mode, entered by buttons held at power on, looks like file transfer, with the
+// text on the right page above the USB connector.
 void NotificationHandler::drawStorageAccessNotication()
 {
-    renderer->framebuffer = Device::getInstance().reader->leftPageFrameBuffer;
+    drawSplashNotice(ENGRAVING_TRANSFER_LEFT, ENGRAVING_TRANSFER_RIGHT,
+                     {{"Debug storage access", true}, {"Unplug USB cable to restart device", false}}, 0, true);
+    showSplashNotice(true);
+}
+
+// This notice is shown as the Diptyx turns off, over the engraver and the bookbinder. It
+// sits at the bottom of the right page, with a button labeled Power at its left edge below
+// the text, above the power button.
+void NotificationHandler::drawPowerOffNotification()
+{
+    int pixels = renderer->uiPixels(), ascender, descender, lineHeight;
+    renderer->fontHandler.uiLineMetrics(pixels, ascender, descender, lineHeight);
+    int pad = std::max(4, pixels / 2);
+    int width = renderer->uiTextWidth("Power", true, pixels) + 4 * pad, height = lineHeight + 2 * pad;
+    int top = drawSplashNotice(ENGRAVING_POWER_OFF_LEFT, ENGRAVING_POWER_OFF_RIGHT, {{"Powered off", true}}, height, true);
+    int x = NOTICE_SIDE, y = top - height;
+    renderer->drawPaddedBox(x, y, width, height, 1, true);
+    renderer->drawUiText(x + 2 * pad, y + pad - descender, "Power", pixels, true);
+    showSplashNotice(true);
+}
+
+
+// The splash is shown at boot while the fonts and library load. It is the printing shop's
+// engraving across both pages (from make_splash.py), with a white band at the bottom of the
+// left page holding what is happening, a progress bar, and the firmware version. It is
+// drawn with a full refresh over whatever the panels held, which the loading then overlaps.
+void NotificationHandler::drawSplash()
+{
+    Reader *reader = Device::getInstance().reader;
+    renderer->framebuffer = reader->rightPageFrameBuffer;
     renderer->clearScreenBuffer();
-    drawNotice(renderer, {{"Debug storage access", true}, {"Unplug USB cable to restart device", false}});
-    showNotice(renderer, false);
+    renderer->drawBitmap(ENGRAVING_LIBRARY_RIGHT);
+    renderer->framebuffer = reader->leftPageFrameBuffer;
+    renderer->clearScreenBuffer();
+    renderer->drawBitmap(ENGRAVING_LIBRARY_LEFT);
+
+    int pixels = renderer->uiPixels(), small = pixels * 3 / 4;
+    int ascender, descender, lineHeight;
+    renderer->fontHandler.uiLineMetrics(pixels, ascender, descender, lineHeight);
+    int pad = std::max(4, pixels / 2);
+    int barHeight = std::max(8, pixels * 2 / 3);
+    int band = pad + lineHeight + pad + barHeight + pad + small + pad;
+    renderer->drawRectangle(0, 0, EPD_HEIGHT, band, false);
+
+    auto centered = [&](const std::string &text, int baseline, int size) {
+        renderer->drawUiText((EPD_HEIGHT - renderer->uiTextWidth(text, false, size)) / 2, baseline, text, size, false);
+    };
+    int y = band - pad;
+    centered("Loading library…", y - ascender, pixels);
+    y -= lineHeight + pad;
+    splashBarY = y - barHeight;
+    renderer->drawProgressBar(splashBarY, 0);
+    centered(esp_app_get_description()->version, pad, small);
+
+    Epd &epd = renderer->epd;
+    epd.forceRefresh();
+    epd.idleFullRefresh = true;
+    epd.DisplayPictureBoth(reader->leftPageFrameBuffer, reader->rightPageFrameBuffer);
+    epd.idleFullRefresh = false;
+    splashShown = true;
+    splashBarAt = esp_timer_get_time();
+}
+
+// Draw a notice over an engraving's pages (from make_splash.py). The notice's lines are
+// centered in a white band at the bottom of the left page, at the bottom of the right page
+// with bandRight, or across the middle of the page if centered, above room for `below`
+// pixels of choices. Returns the y of that room's top, with the renderer drawing on the
+// band's page. The notice is drawn into the menu's page buffers, which the menu or the book
+// redraws afterward, or into the reader's before the menu exists, early in startup.
+int NotificationHandler::drawSplashNotice(const uint8_t *left, const uint8_t *right,
+                                          const std::vector<std::pair<std::string, bool>> &lines, int below,
+                                          bool bandRight, bool centered)
+{
+    MenuHandler *menu = Device::getInstance().menuHandler;
+    Reader *reader = Device::getInstance().reader;
+    noticeLeft = menu ? menu->leftPageFrameBuffer : reader->leftPageFrameBuffer;
+    noticeRight = menu ? menu->rightPageFrameBuffer : reader->rightPageFrameBuffer;
+    indexingBarY = -1; // a new notice replaces any progress bar
+    renderer->framebuffer = noticeRight;
+    renderer->clearScreenBuffer();
+    renderer->drawBitmap(right);
+    renderer->framebuffer = noticeLeft;
+    renderer->clearScreenBuffer();
+    renderer->drawBitmap(left);
+    if (bandRight) renderer->framebuffer = noticeRight;
+
+    int pixels = renderer->uiPixels(), ascender, descender, lineHeight;
+    renderer->fontHandler.uiLineMetrics(pixels, ascender, descender, lineHeight);
+    int pad = std::max(4, pixels / 2);
+    std::vector<std::pair<std::string, bool>> wrapped;
+    for (const auto &line : lines)
+        for (const auto &part : renderer->wrapUiText(line.first, line.second, pixels, EPD_HEIGHT - 2 * NOTICE_SIDE))
+            wrapped.push_back({part, line.second});
+    int room = below ? below + pad : 0;
+    int band = 2 * pad + wrapped.size() * lineHeight + room;
+    int bottom = centered ? (EPD_WIDTH - band) / 2 : 0;
+    // Over the engraving still shown, with its band at the bottom of the left page as
+    // before, only the band changes. The redrawn area is as tall as this band or the last,
+    // whichever is taller.
+    bool sameArt = shownArt == left && renderer->epd.updates == shownUpdates;
+    bandOnly = sameArt && !bandRight && !centered;
+    redrawTop = sameArt ? std::max(shownBandTop, bottom + band) : bottom + band;
+    shownBandTop = bottom + band;
+    shownArt = (bandRight || centered) ? nullptr : left;
+    renderer->drawRectangle(0, bottom, EPD_HEIGHT, band, false);
+    int baseline = bottom + band - pad - ascender;
+    for (const auto &line : wrapped) {
+        renderer->drawUiText((EPD_HEIGHT - renderer->uiTextWidth(line.first, line.second, pixels)) / 2, baseline, line.first, pixels, line.second);
+        baseline -= lineHeight;
+    }
+    return bottom + pad + below;
+}
+
+// Show the last engraving notice on both pages. With full, the panels refresh fully, as a
+// screen the device stays on (file transfer, power off) should. Otherwise the notice takes
+// a full refresh the interface owes, as showNotice does.
+void NotificationHandler::showSplashNotice(bool full)
+{
+    Epd &epd = renderer->epd;
+    if (!full && bandOnly) {
+        // Update only the band, partially, so the engraving stays as it is, without a flash.
+        epd.deferFullRefresh = true;
+        epd.DisplayPicturePartial(true, noticeLeft, 0, 0, EPD_HEIGHT, redrawTop);
+        epd.deferFullRefresh = false;
+        shownUpdates = epd.updates;
+        return;
+    }
+    bool owed = epd.idleRefreshPending;
+    if (full || owed) {
+        epd.forceRefresh();
+        epd.idleFullRefresh = true;
+    }
+    epd.DisplayPictureBoth(noticeLeft, noticeRight);
+    epd.idleFullRefresh = false;
+    if (owed) epd.idleRefreshPending = false;
+    shownUpdates = epd.updates;
+}
+
+// The question asked when USB power arrives, drawn over the engraving with the choice
+// below it. The first drawing refreshes both pages fully, and a change of choice updates
+// the band.
+void NotificationHandler::drawUSBQuery()
+{
+    Device::usbState selectionState = Device::getInstance().usb_state;
+    bool chargingSelected = selectionState==Device::usbState::Charging;
+    bool transferSelected = selectionState==Device::usbState::FileTransfer;
+    int pixels = renderer->uiPixels(), ascender, descender, lineHeight;
+    renderer->fontHandler.uiLineMetrics(pixels, ascender, descender, lineHeight);
+    int choices = lineHeight + 2 * std::max(4, pixels / 2);
+    int top = drawSplashNotice(ENGRAVING_QUESTION_LEFT, ENGRAVING_QUESTION_RIGHT, {{"USB connected", true}, {"Charge only, or connect to your computer as the drive DIPTYX to add or remove books?", false}}, choices);
+    // Each choice sits at the edge above the page button that picks it, left for Charge and
+    // right for Connect. It is outlined, and inverted once picked.
+    int pad = std::max(4, pixels / 2);
+    auto choice = [&](const std::string &label, bool atLeft, bool picked) {
+        int width = renderer->uiTextWidth(label, true, pixels) + 4 * pad;
+        int x = atLeft ? NOTICE_SIDE : EPD_HEIGHT - NOTICE_SIDE - width;
+        int y = top - choices;
+        if (picked) renderer->drawRectangle(x, y, width, choices, true);
+        else renderer->drawPaddedBox(x, y, width, choices, 1, true);
+        renderer->drawUiText(x + 2 * pad, y + pad - descender, label, pixels, true, !picked);
+    };
+    choice("Charge", true, chargingSelected);
+    choice("Connect", false, transferSelected);
+
+    Epd &epd = renderer->epd;
+    if (!transferSelected && !chargingSelected) showSplashNotice(true);
+    else {
+        epd.DisplayPicturePartial(true, noticeLeft, 0, 0, EPD_HEIGHT, top + lineHeight);
+        epd.forceRefresh();
+    }
+}
+
+// File transfer gives the card to the computer, as the drive DIPTYX, until it is ejected
+// or the cable is unplugged; the device then restarts. The text is on the right page,
+// above the USB connector. Entered from the menu before a cable is connected, it asks for
+// one on the left page, with Exit above the Page Right button, which leaves.
+void NotificationHandler::drawFileTransferNotification(bool cabled)
+{
+    if (cabled) {
+        drawSplashNotice(ENGRAVING_TRANSFER_LEFT, ENGRAVING_TRANSFER_RIGHT, {{"Connected to computer", true},
+                          {"Your Diptyx appears as the drive DIPTYX. Add or remove books there, then eject it to return to reading.", false}}, 0, true);
+        showSplashNotice(true);
+        return;
+    }
+    // Without a cable, the notice is on the left page, with Exit below it at the right
+    // edge, above the Page Right button.
+    int pixels = renderer->uiPixels(), ascender, descender, lineHeight;
+    renderer->fontHandler.uiLineMetrics(pixels, ascender, descender, lineHeight);
+    int pad = std::max(4, pixels / 2);
+    int width = renderer->uiTextWidth("Exit", true, pixels) + 4 * pad, height = lineHeight + 2 * pad;
+    int top = drawSplashNotice(ENGRAVING_TRANSFER_LEFT, ENGRAVING_TRANSFER_RIGHT, {{"Connect to your computer", true},
+                      {"Plug the USB cable into your computer, and your Diptyx will be the drive DIPTYX there.", false}}, height);
+    int x = EPD_HEIGHT - NOTICE_SIDE - width, y = top - height;
+    renderer->drawPaddedBox(x, y, width, height, 1, true);
+    renderer->drawUiText(x + 2 * pad, y + pad - descender, "Exit", pixels, true);
+    showSplashNotice(true);
+}
+
+
+void NotificationHandler::drawSplashProgress(int percent)
+{
+    if (!splashShown || esp_timer_get_time() - splashBarAt < 1000000) return;
+    splashBarAt = esp_timer_get_time();
+    renderer->framebuffer = Device::getInstance().reader->leftPageFrameBuffer;
+    renderer->drawProgressBar(splashBarY, std::min(100, std::max(0, percent)));
+    int barHeight = std::max(8, renderer->uiPixels() * 2 / 3);
+    renderer->epd.deferFullRefresh = true;
+    int barX, barWidth;
+    renderer->progressBarSpan(barX, barWidth);
+    renderer->epd.DisplayPicturePartial(true, renderer->framebuffer, barX, splashBarY, barX + barWidth, splashBarY + barHeight);
+    renderer->epd.deferFullRefresh = false;
 }
