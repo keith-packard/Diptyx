@@ -1,4 +1,14 @@
 dependencies:
+  espressif/freetype:
+    component_hash: f31808b6826df6aa58713e7fc7bcdafaa9c28fab47d2b9e9684dac6d89e3aea3
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.1'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 2.15.0
   espressif/tinyusb:
     component_hash: aa65639878f27a44d349044afd9c3fc134a92bd560874fdac1d836019b5c07ca
     dependencies:
@@ -18,8 +28,9 @@ dependencies:
       type: idf
     version: 5.5.5
 direct_dependencies:
+- espressif/freetype
 - espressif/tinyusb
 - idf
-manifest_hash: 0017354839c6c85e6127f185afa5ad5f3d651ab7c1be648486cdc9aaaf72b63e
+manifest_hash: e53bdb739b516939346fdf6d6617ac74809d45046a3e2959dfc6b9fcdb1ca362
 target: esp32s3
 version: 2.0.0

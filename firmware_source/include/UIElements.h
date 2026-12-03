@@ -143,10 +143,7 @@ class ValueElement : public UIElement {
     std::vector<std::string> valueDescriptions;
     int *valueAdress;
     bool infinitescrolling = false;
-    int maxStringWidth = std::max_element(valueDescriptions.begin(), valueDescriptions.end(),
-                     [](const std::string& a, const std::string& b) {
-                         return a.size() < b.size();
-                     })->size() + 4; //width of the longest string +4
+    int valueWidth() const; // pixels: the widest value, as drawn while selected
     int drawValueXPos = 0;
     int drawValueYPos = 0; //these are determined dynamically, but we need these for drawing the values with partial updates..
 
@@ -263,13 +260,11 @@ class DropdownElement : public UIHorizontalElement {
     std::vector<int> values;
     std::vector<std::string> valueDescriptions;
     int *valueAdress;
-    int maxStringWidth = std::max_element(valueDescriptions.begin(), valueDescriptions.end(),
-                     [](const std::string& a, const std::string& b) {
-                         return a.size() < b.size();
-                     })->size(); //width of the longest string +4
     int drawValueXPos = 0;
     int drawValueYPos = 0; //these are determined dynamically, but we need these for drawing the values with partial updates..
-    int getElementWidth() const override { return (elementName.length() + 3 + maxStringWidth + 2)*GLYPH_WIDTH/2; }
+    int getElementWidth() const override;
+    int labelWidth() const;
+    int columnWidth() const;
     ActionCallback action;
     private:
     

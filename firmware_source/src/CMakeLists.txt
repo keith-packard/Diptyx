@@ -9,6 +9,10 @@ idf_component_register(
 )
 
 # Embed unifont.hex binary data
-target_add_binary_data(${COMPONENT_TARGET} "fonts/unifont.hex" BIN)
-target_add_binary_data(${COMPONENT_TARGET} "fonts/charWidths.hex" BIN)
+target_add_binary_data(${COMPONENT_TARGET} "fonts/Vera.ttf" BIN)
+target_add_binary_data(${COMPONENT_TARGET} "fonts/VeraBd.ttf" BIN)
+target_add_binary_data(${COMPONENT_TARGET} "fonts/VeraIt.ttf" BIN)
+target_add_binary_data(${COMPONENT_TARGET} "fonts/VeraBI.ttf" BIN)
+target_add_binary_data(${COMPONENT_TARGET} "fonts/ui-icons.ttf" BIN)
+target_add_binary_data(${COMPONENT_TARGET} "fonts/unifont-ui.otb" BIN)
 target_add_binary_data(${COMPONENT_TARGET} "fonts/pageShowcase.html" BIN)

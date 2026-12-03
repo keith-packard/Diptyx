@@ -108,8 +108,8 @@ void SimpleReader::openPage()
     {
         std::string manualExitGuide = "To exit, finish the manual by proceeding to the last page";
         this->renderer->framebuffer = leftPageFrameBuffer;
-        this->renderer->drawRectangle(EPD_HEIGHT/2 - manualExitGuide.length()*GLYPH_WIDTH/4,2, manualExitGuide.length()*GLYPH_WIDTH/2,GLYPH_HEIGHT,false);
-        this->renderer->drawString(EPD_HEIGHT/2 - manualExitGuide.length()*GLYPH_WIDTH/4,2,manualExitGuide,1,false,false);
+        this->renderer->drawRectangle(EPD_HEIGHT/2 - renderer->textWidth(manualExitGuide)/2,2, renderer->textWidth(manualExitGuide),GLYPH_HEIGHT,false);
+        this->renderer->drawString(EPD_HEIGHT/2 - renderer->textWidth(manualExitGuide)/2,2,manualExitGuide,1,false,false);
     }
     this->renderer->epd.DisplayPictureBoth(
         leftPageFrameBuffer,
@@ -162,8 +162,8 @@ void SimpleReader::nextPage()
     {
         std::string manualExitGuide = "To exit, finish the manual by proceeding to the last page";
         this->renderer->framebuffer = leftPageFrameBufferNext;
-        this->renderer->drawRectangle(EPD_HEIGHT/2 - manualExitGuide.length()*GLYPH_WIDTH/4,2, manualExitGuide.length()*GLYPH_WIDTH/2,GLYPH_HEIGHT,false);
-        this->renderer->drawString(EPD_HEIGHT/2 - manualExitGuide.length()*GLYPH_WIDTH/4,2,manualExitGuide,1,false,false);
+        this->renderer->drawRectangle(EPD_HEIGHT/2 - renderer->textWidth(manualExitGuide)/2,2, renderer->textWidth(manualExitGuide),GLYPH_HEIGHT,false);
+        this->renderer->drawString(EPD_HEIGHT/2 - renderer->textWidth(manualExitGuide)/2,2,manualExitGuide,1,false,false);
     }
     ESP_LOGI(TAG, "image present array: %d %d %d",
          static_cast<int>(fileParser->pageImagePresent[0]),
@@ -219,8 +219,8 @@ void SimpleReader::prevPage()
         {
         std::string manualExitGuide = "To exit, finish the manual by proceeding to the last page";
         this->renderer->framebuffer = leftPageFrameBufferPrevious;
-        this->renderer->drawRectangle(EPD_HEIGHT/2 - manualExitGuide.length()*GLYPH_WIDTH/4,2, manualExitGuide.length()*GLYPH_WIDTH/2,GLYPH_HEIGHT,false);
-        this->renderer->drawString(EPD_HEIGHT/2 - manualExitGuide.length()*GLYPH_WIDTH/4,2,manualExitGuide,1,false,false);
+        this->renderer->drawRectangle(EPD_HEIGHT/2 - renderer->textWidth(manualExitGuide)/2,2, renderer->textWidth(manualExitGuide),GLYPH_HEIGHT,false);
+        this->renderer->drawString(EPD_HEIGHT/2 - renderer->textWidth(manualExitGuide)/2,2,manualExitGuide,1,false,false);
         }   
         ESP_LOGI(TAG, "image present array: %d %d %d",
          static_cast<int>(fileParser->pageImagePresent[0]),

@@ -2,6 +2,9 @@
 #include <stdlib.h>
 #include <string>
 #include <vector>
+#include <memory>
+#include <map>
+#include "outlineFont.h"
 
 extern "C" {
 
@@ -14,69 +17,90 @@ extern "C" {
 class FontHandler {
 public:
 
+    // The book font in use is a family's faces at one size.
     struct font {
-        std::string fileName = "";
-        std::string name = "";
         std::string family = "";
-        int boundingBoxX = 0;
-        int boundingBoxY = 0;
         int lineHeight = 0;
-        int pointSize = 0;
-        int shiftUpAll = 0;
+        int pixels = 0;             // the size in pixels per em
+        int decipoints = 0;         // the size in tenths of a point, at PANEL_DPI
+        std::string stylePaths[4];  // the family's faces, indexed by bold + 2 * italic
     };
 
+    // The panels are 5.83 inches across their 648 by 480 pixel diagonal.
+    static constexpr double PANEL_DPI = 138.3;
+    // This names a size in tenths of a point as the menu shows it, such as "9 pt" or "6.5 pt".
+    static std::string sizeName(int decipoints);
+
+    // A family is a set of TrueType, OpenType, Type 1, or bitmap-only OpenType fonts in
+    // /sdcard/fonts, the built-in Vera Sans, or the built-in Unifont.
     struct fontFamily {
-    std::string name;
-    std::vector<font> fonts;
+        std::string name;
+        std::string stylePaths[4];  // its faces, indexed by bold + 2 * italic; none for Unifont
+        std::vector<int> strikes;   // a bitmap family's sizes in pixels, ascending; empty if scalable
+        // This returns the sizes the family offers, as pixels per em and tenths of a point.
+        std::vector<std::pair<int, int>> sizes() const;
+        // This returns the offered size nearest pixels, in pixels.
+        int nearestPixels(int pixels) const;
     };
 
-    const char* getChar(int index);
-    int getCharWidth(int index);
-    int getFontCharWidth(int index);
-    int getFontCharBitmapWidth(int index);
-    int getFontCharHeight(int index);
+    // Unifont supplies characters the current font lacks, and serves the user interface. It
+    // has full coverage from /sdcard/fonts when present, else the subsets built into the
+    // firmware.
+    const OutlineFont::Glyph &fallbackGlyph(int index);
+    int fallbackWidth(int index);
+    // This returns the current outline family's face for a style: the exact face when the
+    // family has it, else the nearest one. realBold and realItalic say what the face provides;
+    // the rest is synthesized by overstriking and slanting.
+    OutlineFont &outlineFace(bool bold, bool italic, bool &realBold, bool &realItalic);
+    // This returns that face at a size factor (headings are 2). It is an outline face at the
+    // real pixel size, or a bitmap font's strike near it; otherwise it is the base face, to be
+    // drawn scaled by drawScale.
+    OutlineFont &bookFace(bool bold, bool italic, int size, bool &realBold, bool &realItalic, int &drawScale);
+    // The interface's fonts: Vera Sans and Vera Sans Bold for text, ui-icons.ttf for its
+    // icons. Each can be overridden by a font file of the same name in /sdcard/fonts.
+    static const int UI_PIXELS = 14; // the interface's text size, scaled by its size factor
+    // This returns the interface's glyph for a character at a pixel size, or nullptr when
+    // neither its text nor its icon font has one. realBold says whether bold came from a bold
+    // face rather than overstriking.
+    const OutlineFont::Glyph *uiGlyph(int index, bool bold, int pixels, bool &realBold);
+
+    // This returns the advance of a character in a style at a size factor, in pixels,
+    // including the pixel a synthesized bold adds.
+    int getFontCharWidth(int index, bool bold = false, bool italic = false, int size = 1);
     int getLineHeight();
-    bool checkCharExist(int index);
-    int getLeftBearing(int index);
-    int getShiftUp(int index);
-    bool getFontChar(int index,int pixel);
-    void testPrint(void);
+    bool checkCharExist(int index, bool bold = false, bool italic = false);
     void indexFonts();
-    void indexFont(const std::string &fontName);
-    //void loadFont(const std::string &fontName);
-    void loadFont(const std::string &yaffPath);
-    int parseCodepoint(const std::string &tok);
-    void processGlyph(int codepoint,
-                               const std::vector<std::string> &bitmapLines,
-                               size_t &pixelIndex,
-                               int leftBearingVal,
-                               int rightBearingVal,
-                                int boundingBoxY,
-                            int shift);
+    // Set books in a family at its offered size nearest a pixel size. An unknown family, or
+    // Unifont, selects the built-in Unifont.
+    void loadFont(int family, int pixels);
+    // This returns the index of the named family, or of Vera Sans when there is none.
+    int familyIndex(const std::string &name);
+    // The family built in, Vera Sans, which the settings start with.
+    static constexpr const char *BUILTIN_FAMILY = "Bitstream Vera Sans";
 
     font currentFont;
 
-    std::vector<uint8_t> width;
-    std::vector<uint8_t> rightBearing;
-    std::vector<uint8_t> leftBearing;
-    std::vector<int8_t> shiftup;
-    std::vector<uint16_t> bitmapMap;
-    std::vector<char> bitmap;
-
-    std::vector <font> fonts;
     std::vector<fontFamily> families;
-    static const uint8_t* startCharWidths();
-    static const uint8_t* start();
-    static const uint8_t* end();
-    static size_t size();
-    bool uniFontEnabled = false;
-
-
-    char characterBuffer[32];
+    bool uniFontEnabled = false; // the book font is the built-in Unifont, as in safe boot
+    OutlineFont outline; // the current font's regular face, which also sets the line metrics
 
 private:
-    template <typename T>
-    bool readFileToBuffer(const std::string &path, std::vector<T> &buffer);
+    void openEmbeddedFallbacks();
+    void indexOutlineFonts(const std::vector<std::string> &fileNames);
+    void addBuiltinFamily();
+    struct UiFont {
+        const char *fileName;
+        const uint8_t *start;
+        const uint8_t *end;
+        std::string overridePath;                           // the same file name in /sdcard/fonts
+        std::map<int, std::unique_ptr<OutlineFont>> sizes;  // opened at each pixel size used
+    };
+    static UiFont uiFonts[3];  // text, bold text, icons
+    OutlineFont *uiFont(UiFont &font, int pixels);
+    std::unique_ptr<OutlineFont> outlineStyles[4]; // bold, italic, and bold italic faces, opened when first used
+    std::map<std::pair<int, int>, std::unique_ptr<OutlineFont>> scaledFaces; // by style and size factor
+    std::vector<std::unique_ptr<OutlineFont>> fallbacks; // tried in order
+    size_t embeddedFallbacks = 0; // the built-in subsets, last in the chain
 };
 
 

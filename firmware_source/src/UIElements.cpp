@@ -1,6 +1,7 @@
 #include "UIElements.h"
 #include <algorithm>
 #include "device.h"
+#include <algorithm>
 
 void MenuElement::renderElement()
 {
@@ -8,12 +9,12 @@ void MenuElement::renderElement()
 
     // Draw return arrow (back button) if not main menu
     if (elementName != "Diptyx E-reader") {
-        renderer->drawCharacter(45, 0, 8617, false, false, 3, true); 
+        renderer->drawCharacter(45, 0, 0x21A9, false, false, 3, true); // ↩
     }
 
     // Draw title centered
     renderer->drawString(
-        (EPD_HEIGHT - elementName.length() * GLYPH_WIDTH) / 2,
+        (EPD_HEIGHT - renderer->textWidth(elementName, true, 2)) / 2,
         EPD_WIDTH - GLYPH_HEIGHT * 3,
         elementName,
         2, true, false, true
@@ -66,12 +67,12 @@ void MenuElement::renderElement()
     }
 
     if (displayElementStartindex > 0) {
-        renderer->drawUpArrow(EPD_HEIGHT/2,EPD_WIDTH-3*GLYPH_HEIGHT,0,12,2,true);
+        renderer->drawCharacter(EPD_HEIGHT/2 - renderer->textWidth("⌃", false, 2)/2, EPD_WIDTH-3*GLYPH_HEIGHT-24, 0x2303, false, false, 2, true);
         currentDisplayY += 12;
     }
 
     if (displayElementEndIndex < children.size()) {
-        renderer->drawDownArrow(EPD_HEIGHT/2,EPD_WIDTH - (5*GLYPH_HEIGHT + currentDisplayY),0,12,2,true);
+        renderer->drawCharacter(EPD_HEIGHT/2 - renderer->textWidth("⌄", false, 2)/2, EPD_WIDTH - (5*GLYPH_HEIGHT + currentDisplayY) - 6, 0x2304, false, false, 2, true);
     }
 
 
@@ -170,7 +171,7 @@ void UIElement::renderIcon(int y, bool highlight)
         y,elementName,true,elementDescription,false,elementExtraDescription,false,highlight);
     if (highlight) {
         //renderer->drawCharacter(EPD_HEIGHT - 60, y + 0.5 * GLYPH_HEIGHT,8594,true, false, 3, false);
-        renderer->drawRightArrow(EPD_HEIGHT - 30, y + 2*GLYPH_HEIGHT, 0, 12, 2, false);
+        renderer->drawCharacter(EPD_HEIGHT - 30 - renderer->textWidth("❭", false, 2), y + 2*GLYPH_HEIGHT - 16, 0x276D, false, false, 2, false);
     }
 }
 
@@ -180,7 +181,7 @@ void MenuElement::renderIcon(int y, bool highlight)
         y,elementName,true,elementDescription,false,std::string(""),false,highlight);
     if (highlight) {
         //renderer->drawCharacter(EPD_HEIGHT - 60, y + 0.5 * GLYPH_HEIGHT,8594,true, false, 3, false);
-        renderer->drawRightArrow(EPD_HEIGHT - 30, y + 2*GLYPH_HEIGHT, 0, 12, 2, false);
+        renderer->drawCharacter(EPD_HEIGHT - 30 - renderer->textWidth("❭", false, 2), y + 2*GLYPH_HEIGHT - 16, 0x276D, false, false, 2, false);
     }
 }
 
@@ -196,7 +197,7 @@ void BookElement::renderIcon(int y, bool highlight)
         y,elementName.substr(0, 52),true,elementDescription,false,elementExtraDescription,false,highlight);
     if (highlight) {
         //renderer->drawCharacter(EPD_HEIGHT - 60, y + 0.5 * GLYPH_HEIGHT,8594,true, false, 3, false);
-        renderer->drawRightArrow(EPD_HEIGHT - 30, y + 2*GLYPH_HEIGHT, 0, 12, 2, false);
+        renderer->drawCharacter(EPD_HEIGHT - 30 - renderer->textWidth("❭", false, 2), y + 2*GLYPH_HEIGHT - 16, 0x276D, false, false, 2, false);
     }
 }
 
@@ -222,10 +223,18 @@ void RecentBookElement::renderIcon(int y, bool highlight)
         y,elementName,true,elementDescription,false,elementExtraDescription,false,highlight);
     if (highlight && book!=nullptr) {
         //renderer->drawCharacter(EPD_HEIGHT - 60, y + 0.5 * GLYPH_HEIGHT,8594,true, false, 3, false);
-        renderer->drawRightArrow(EPD_HEIGHT - 30, y + 2*GLYPH_HEIGHT, 0, 12, 2, false);
+        renderer->drawCharacter(EPD_HEIGHT - 30 - renderer->textWidth("❭", false, 2), y + 2*GLYPH_HEIGHT - 16, 0x276D, false, false, 2, false);
     }
 }
 
+
+// Returns the width of the widest value as drawn while selected, with its < > marks.
+int ValueElement::valueWidth() const
+{
+    int widest = 0;
+    for(const auto &value : valueDescriptions) widest = std::max(widest, renderer->textWidth("< " + value + " >", true));
+    return widest + GLYPH_WIDTH/2;
+}
 
 void ValueElement::renderIcon(int y, bool highlight)
 {
@@ -237,7 +246,7 @@ void ValueElement::renderIcon(int y, bool highlight)
         if(selectedValueIndex > 0 || infinitescrolling==true) valueString = "< " + valueString;
         if(selectedValueIndex<values.size()-1  || infinitescrolling==true) valueString = valueString + " >";
     }
-    int stringWidth = (valueString.length()+1) * GLYPH_WIDTH/2;
+    int stringWidth = renderer->textWidth(valueString, true) + GLYPH_WIDTH/2;
     int textStartX = EPD_HEIGHT - 24 - stringWidth;
     if(!selected) renderer->drawString(textStartX, y + 1.5 * GLYPH_HEIGHT,valueString, 1,true, false, !highlight);
     else
@@ -246,7 +255,7 @@ void ValueElement::renderIcon(int y, bool highlight)
         renderer->drawString(textStartX, y + 1.5 * GLYPH_HEIGHT,valueString, 1,true, false, true);
     }
     drawValueYPos = y + 1.5 * GLYPH_HEIGHT;
-    drawValueXPos = EPD_HEIGHT - 24 - (maxStringWidth+1)*GLYPH_WIDTH/2;
+    drawValueXPos = EPD_HEIGHT - 24 - valueWidth();
 }
 
 void ValueElement::writeValue()
@@ -265,6 +274,25 @@ void ValueElement::ReadValue()
 
 
 
+// The label, then the value centered in a column as wide as the widest value, then ▼;
+// selected, the values open as a list in that column
+int DropdownElement::labelWidth() const
+{
+    return renderer->textWidth(elementName + ":", true);
+}
+
+int DropdownElement::columnWidth() const
+{
+    int widest = 0;
+    for(const auto &value : valueDescriptions) widest = std::max(widest, renderer->textWidth(value, true));
+    return widest;
+}
+
+int DropdownElement::getElementWidth() const
+{
+    return labelWidth() + GLYPH_WIDTH + columnWidth() + renderer->textWidth(" ▼", true) + GLYPH_WIDTH;
+}
+
 void DropdownElement::renderIcon(int y, int centerX ,bool highlight)
 {
     //renderer->drawTextBox(y, elementName, true, elementDescription, false, std::string(""), false, highlight);
@@ -272,20 +300,13 @@ void DropdownElement::renderIcon(int y, int centerX ,bool highlight)
 
     std::string valueString = valueDescriptions[selectedValueIndex];
 
-    renderer->drawRectangle(startX - GLYPH_WIDTH/2, y,  (elementName.length() + 1 + 5 + valueString.length() + 3) * GLYPH_WIDTH/2,GLYPH_HEIGHT,!(!highlight || selected));
+    renderer->drawRectangle(startX - GLYPH_WIDTH/2, y, getElementWidth(), GLYPH_HEIGHT, !(!highlight || selected));
     renderer->drawString(startX, y, elementName + ":", 1, true, false, !highlight || selected);
 
-    
-    int maxLength = 0;
-    for(auto value : valueDescriptions)
-    {
-        if(value.length() > maxLength) maxLength = value.length();
-    }
-
-    int textStartX = startX + GLYPH_WIDTH/2 * (elementName.length() + maxLength/2+3);
+    int textStartX = startX + labelWidth() + GLYPH_WIDTH + columnWidth()/2; // the column's center
     if (!selected)
     {
-        int centeringOffset = valueString.length() * GLYPH_WIDTH/4;
+        int centeringOffset = renderer->textWidth(valueString, true)/2;
         renderer->drawString(textStartX-centeringOffset, y, valueString + " ▼", 1, true, false, !highlight);
     }
 
@@ -293,13 +314,13 @@ void DropdownElement::renderIcon(int y, int centerX ,bool highlight)
     else
     {
         int boxHeight = GLYPH_HEIGHT * (values.size());
-        int boxWidth = (maxLength+2)* GLYPH_WIDTH/2;
+        int boxWidth = columnWidth() + GLYPH_WIDTH;
 
         renderer->drawRectangle(textStartX - 0.5*boxWidth, y + GLYPH_HEIGHT - boxHeight-2,boxWidth+4,boxHeight+4,false);
         renderer->drawPaddedBox(textStartX - 0.5*boxWidth, y + GLYPH_HEIGHT - boxHeight-2,boxWidth+4,boxHeight+4,2,true);
         for(int i=0;i<valueDescriptions.size();i++)
         {
-            int centeringOffset = valueDescriptions[i].length() * GLYPH_WIDTH/4;
+            int centeringOffset = renderer->textWidth(valueDescriptions[i], true)/2;
             if(i!=selectedValueIndex) renderer->drawString(textStartX-centeringOffset, y - GLYPH_HEIGHT*i, valueDescriptions[i], 1, true, false, true);
             else {
                 renderer->drawRectangle(textStartX - 0.5*boxWidth+2, y - GLYPH_HEIGHT*i, boxWidth, GLYPH_HEIGHT, true);
@@ -372,6 +393,6 @@ void UIHorizontalElement::renderIcon(int y, int centerX ,bool highlight)
 {
     int startX = centerX;
 
-    renderer->drawRectangle(startX - GLYPH_WIDTH/2, y,  (elementName.length() + 2) * GLYPH_WIDTH/2,GLYPH_HEIGHT,highlight);
+    renderer->drawRectangle(startX - GLYPH_WIDTH/2, y,  renderer->textWidth(elementName, true) + GLYPH_WIDTH,GLYPH_HEIGHT,highlight);
     renderer->drawString(startX, y, elementName, 1, true, false, !highlight);
 }

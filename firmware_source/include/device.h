@@ -4,6 +4,7 @@
 #include "reader.h"
 #include "simpleReader.h"
 #include "bookHandler.h"
+#include "spacing.h"
 #include "notificationHandler.h"
 #include "menuHandler.h"
 #include "SDCard.h"
@@ -25,13 +26,15 @@ class Device {
 public:
     // Nested struct for global settings
     struct RenderSettings {
-        int marginsHorizontal = 1;
-        int marginsVertical = 0;
+        int marginsHorizontal = 4 * SPACING_ONE; // points at each side
+        int marginsVertical = 4 * SPACING_ONE; // points above and below
         int fontSize = 1;
         int fontBold = 0;
         int fontFamily = 0;
-        int fontPoints = 0;
-        int lineSpacing = 0;
+        int fontPoints = 0; // the font's size in pixels per em
+        int lineSpacing = 0; // lines added between lines
+        int paragraphSpacing = 0; // lines added after each paragraph
+        int paragraphIndent = -1; // first-line indent of each paragraph in em, or negative to follow the book
     };
 
     struct DeviceSettings {

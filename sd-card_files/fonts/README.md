@@ -1,3 +1,8 @@
+These fonts are bitmap-only OpenType files (.otb), one per face with a strike for each
+size, converted with firmware_source/convert_yaff_fonts.py from the YAFF files of the
+hoard-of-bitfonts collection below; every glyph was checked against its source. Mobile,
+a picture font with no character assignments, was left out.
+
 Source: https://github.com/robhagemans/hoard-of-bitfonts
 Original readme:
 'Bitmap fonts for humans

@@ -24,7 +24,7 @@ void NotificationHandler::drawUSBQuery()
     renderer->drawRectangle(originX+padding,originY+padding,rectWidth-2*padding,rectHeight-2*padding,false);
 
     std::string displayString = std::string("Charge device or transfer files?");
-    renderer->drawString(EPD_HEIGHT/2 - displayString.length()*GLYPH_WIDTH/4, originY + 1.5*GLYPH_HEIGHT,displayString,1,true,false,true);
+    renderer->drawString(EPD_HEIGHT/2 - renderer->textWidth(displayString,true)/2, originY + 1.5*GLYPH_HEIGHT,displayString,1,true,false,true);
     
     rectHeight = 2 * GLYPH_HEIGHT;
     rectWidth = EPD_HEIGHT/4;
@@ -34,7 +34,7 @@ void NotificationHandler::drawUSBQuery()
     renderer->drawRectangle(originX,originY,rectWidth,rectHeight,chargingSelected);
     renderer->drawRectangle(originX+padding,originY+padding,rectWidth-2*padding,rectHeight-2*padding,!chargingSelected);
     displayString = std::string("Charge");
-    renderer->drawString(originX + rectWidth/2 - displayString.length()*GLYPH_WIDTH/4, originY + 0.5*GLYPH_HEIGHT,displayString,1,true,false,chargingSelected);
+    renderer->drawString(originX + rectWidth/2 - renderer->textWidth(displayString,true)/2, originY + 0.5*GLYPH_HEIGHT,displayString,1,true,false,chargingSelected);
 
 
     originX = EPD_HEIGHT - 2*GLYPH_WIDTH - rectWidth;
@@ -42,7 +42,7 @@ void NotificationHandler::drawUSBQuery()
     renderer->drawRectangle(originX,originY,rectWidth,rectHeight,transferSelected);
     renderer->drawRectangle(originX+padding,originY+padding,rectWidth-2*padding,rectHeight-2*padding,!transferSelected);
     displayString = std::string("Transfer");
-    renderer->drawString(originX + rectWidth/2 - displayString.length()*GLYPH_WIDTH/4, originY + 0.5*GLYPH_HEIGHT,displayString,1,true,false,transferSelected);
+    renderer->drawString(originX + rectWidth/2 - renderer->textWidth(displayString,true)/2, originY + 0.5*GLYPH_HEIGHT,displayString,1,true,false,transferSelected);
     
     if(transferSelected && chargingSelected) renderer->epd.forceRefresh();
     renderer->epd.DisplayPicture(true,renderer->framebuffer);
@@ -64,7 +64,7 @@ void NotificationHandler::drawManualFileTransfer(bool disconnect)
     renderer->drawRectangle(originX+padding,originY+padding,rectWidth-2*padding,rectHeight-2*padding,false);
 
     std::string displayString = std::string("You may now connect a USB type-C cable");
-    renderer->drawString(EPD_HEIGHT/2 - displayString.length()*GLYPH_WIDTH/4, originY + 1.5*GLYPH_HEIGHT,displayString,1,true,false,true);
+    renderer->drawString(EPD_HEIGHT/2 - renderer->textWidth(displayString,true)/2, originY + 1.5*GLYPH_HEIGHT,displayString,1,true,false,true);
     
     rectHeight = 2 * GLYPH_HEIGHT;
     rectWidth = EPD_HEIGHT/4;
@@ -76,7 +76,7 @@ void NotificationHandler::drawManualFileTransfer(bool disconnect)
     renderer->drawRectangle(originX,originY,rectWidth,rectHeight,transferSelected);
     renderer->drawRectangle(originX+padding,originY+padding,rectWidth-2*padding,rectHeight-2*padding,!transferSelected);
     displayString = std::string("Exit");
-    renderer->drawString(originX + rectWidth/2 - displayString.length()*GLYPH_WIDTH/4, originY + 0.5*GLYPH_HEIGHT,displayString,1,true,false,transferSelected);
+    renderer->drawString(originX + rectWidth/2 - renderer->textWidth(displayString,true)/2, originY + 0.5*GLYPH_HEIGHT,displayString,1,true,false,transferSelected);
     
     if(transferSelected) renderer->epd.forceRefresh();
     renderer->epd.DisplayPicture(true,renderer->framebuffer);
@@ -99,7 +99,7 @@ void NotificationHandler::drawIndexingNotification(std::string bookTitle)
     if (displayString.length() > 50) {
         displayString = displayString.substr(0, 50);
     }
-    renderer->drawString(EPD_HEIGHT/2 - displayString.length()*GLYPH_WIDTH/4, originY + 1.5*GLYPH_HEIGHT,displayString,1,true,false,true);
+    renderer->drawString(EPD_HEIGHT/2 - renderer->textWidth(displayString,true)/2, originY + 1.5*GLYPH_HEIGHT,displayString,1,true,false,true);
     renderer->epd.DisplayPictureBoth(renderer->framebuffer,Device::getInstance().menuHandler->rightPageFrameBuffer);
 }
 
@@ -119,7 +119,7 @@ void NotificationHandler::drawIndexingNotification(std::string bookTitle, int pe
     if (displayString.length() > 50) {
         displayString = displayString.substr(0, 50);
     }
-    renderer->drawString(EPD_HEIGHT/2 - displayString.length()*GLYPH_WIDTH/4, originY + 1.5*GLYPH_HEIGHT,displayString,1,true,false,true);
+    renderer->drawString(EPD_HEIGHT/2 - renderer->textWidth(displayString,true)/2, originY + 1.5*GLYPH_HEIGHT,displayString,1,true,false,true);
     renderer->drawProgressBar(originY-GLYPH_HEIGHT-4,51,percent);
     renderer->epd.DisplayPicture(true,renderer->framebuffer);
 }
@@ -140,7 +140,7 @@ void NotificationHandler::drawBookOpeningNotification(std::string bookTitle)
     if (displayString.length() > 50) {
         displayString = displayString.substr(0, 50);
     }
-    renderer->drawString(EPD_HEIGHT/2 - displayString.length()*GLYPH_WIDTH/4, originY + 1.5*GLYPH_HEIGHT,displayString,1,true,false,true);
+    renderer->drawString(EPD_HEIGHT/2 - renderer->textWidth(displayString,true)/2, originY + 1.5*GLYPH_HEIGHT,displayString,1,true,false,true);
     renderer->epd.DisplayPicture(true,renderer->framebuffer);
 }
 
@@ -161,9 +161,9 @@ void NotificationHandler::drawErrorNotification(std::string bookTitle, const std
     if (displayString.length() > 50) {
         displayString = displayString.substr(0, 50);
     }
-    renderer->drawString(EPD_HEIGHT/2 - displayString.length()*GLYPH_WIDTH/4, originY + 2.5*GLYPH_HEIGHT,displayString,1,true,false,true);
+    renderer->drawString(EPD_HEIGHT/2 - renderer->textWidth(displayString,true)/2, originY + 2.5*GLYPH_HEIGHT,displayString,1,true,false,true);
     displayString = reason.empty() ? std::string("Please inform the Diptyx development team") : reason;
-    renderer->drawString(EPD_HEIGHT/2 - displayString.length()*GLYPH_WIDTH/4, originY + 1.5*GLYPH_HEIGHT,displayString,1,false,false,true);
+    renderer->drawString(EPD_HEIGHT/2 - renderer->textWidth(displayString,false)/2, originY + 1.5*GLYPH_HEIGHT,displayString,1,false,false,true);
     renderer->epd.DisplayPicture(true,renderer->framebuffer);
 }
 
@@ -183,7 +183,7 @@ void NotificationHandler::drawNotification(std::string notificationText)
     if (displayString.length() > 50) {
         displayString = displayString.substr(0, 50);
     }
-    renderer->drawString(EPD_HEIGHT/2 - displayString.length()*GLYPH_WIDTH/4, originY + 2.5*GLYPH_HEIGHT,displayString,1,true,false,true);
+    renderer->drawString(EPD_HEIGHT/2 - renderer->textWidth(displayString,true)/2, originY + 2.5*GLYPH_HEIGHT,displayString,1,true,false,true);
     renderer->epd.DisplayPicture(true,renderer->framebuffer);
 }
 
@@ -200,9 +200,9 @@ void NotificationHandler::drawSDcardErrorNotification()
     renderer->drawRectangle(originX+padding,originY+padding,rectWidth-2*padding,rectHeight-2*padding,false);
 
     std::string displayString = "Error mounting SD card, shutting down :( ";
-    renderer->drawString(EPD_HEIGHT/2 - displayString.length()*GLYPH_WIDTH/4, originY + 2.5*GLYPH_HEIGHT,displayString,1,true,false,true);
+    renderer->drawString(EPD_HEIGHT/2 - renderer->textWidth(displayString,true)/2, originY + 2.5*GLYPH_HEIGHT,displayString,1,true,false,true);
     displayString = std::string("Please refer to the Diptyx documentation");
-    renderer->drawString(EPD_HEIGHT/2 - displayString.length()*GLYPH_WIDTH/4, originY + 1.5*GLYPH_HEIGHT,displayString,1,false,false,true);
+    renderer->drawString(EPD_HEIGHT/2 - renderer->textWidth(displayString,false)/2, originY + 1.5*GLYPH_HEIGHT,displayString,1,false,false,true);
     renderer->epd.DisplayPicture(true,renderer->framebuffer);
 }
 
@@ -219,8 +219,8 @@ void NotificationHandler::drawStorageAccessNotication()
     renderer->drawRectangle(originX+padding,originY+padding,rectWidth-2*padding,rectHeight-2*padding,false);
 
     std::string displayString = "Debug storage access";
-    renderer->drawString(EPD_HEIGHT/2 - displayString.length()*GLYPH_WIDTH/4, originY + 2.5*GLYPH_HEIGHT,displayString,1,true,false,true);
+    renderer->drawString(EPD_HEIGHT/2 - renderer->textWidth(displayString,true)/2, originY + 2.5*GLYPH_HEIGHT,displayString,1,true,false,true);
     displayString = std::string("Unplug USB cable to restart device");
-    renderer->drawString(EPD_HEIGHT/2 - displayString.length()*GLYPH_WIDTH/4, originY + 1.5*GLYPH_HEIGHT,displayString,1,false,false,true);
+    renderer->drawString(EPD_HEIGHT/2 - renderer->textWidth(displayString,false)/2, originY + 1.5*GLYPH_HEIGHT,displayString,1,false,false,true);
     renderer->epd.DisplayPicture(true,renderer->framebuffer);
 }

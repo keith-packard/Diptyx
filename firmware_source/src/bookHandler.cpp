@@ -220,10 +220,13 @@ std::string Book::toJSON() const {
     cJSON *r = cJSON_CreateObject();
     cJSON_AddNumberToObject(r, "fontSize", renderSettings.fontSize);
     cJSON_AddNumberToObject(r, "fontBold", renderSettings.fontBold);
-    cJSON_AddNumberToObject(r, "marginsHorizontal", renderSettings.marginsHorizontal);
-    cJSON_AddNumberToObject(r, "marginsVertical", renderSettings.marginsVertical);
+    cJSON_AddNumberToObject(r, "spacingUnits", SPACING_UNITS);
+    cJSON_AddNumberToObject(r, "marginsHorizontal", spacingToJSON(renderSettings.marginsHorizontal));
+    cJSON_AddNumberToObject(r, "marginsVertical", spacingToJSON(renderSettings.marginsVertical));
     cJSON_AddNumberToObject(r, "fontPoints", renderSettings.fontPoints);
-    cJSON_AddNumberToObject(r, "lineSpacing", renderSettings.lineSpacing);
+    cJSON_AddNumberToObject(r, "lineSpacing", spacingToJSON(renderSettings.lineSpacing));
+    cJSON_AddNumberToObject(r, "paragraphSpacing", spacingToJSON(renderSettings.paragraphSpacing));
+    cJSON_AddNumberToObject(r, "paragraphIndent", spacingToJSON(renderSettings.paragraphIndent));
     cJSON_AddStringToObject(r, "fontName", renderSettings.fontFamily.c_str());
     cJSON_AddItemToObject(root, "renderSettings", r);
 
@@ -348,16 +351,22 @@ Book *Book::fromJSON(const std::string &json) {
     if (jrender && cJSON_IsObject(jrender)) {
         cJSON *jf = cJSON_GetObjectItem(jrender, "fontSize");
         cJSON *jb = cJSON_GetObjectItem(jrender, "fontBold");
+        cJSON *su = cJSON_GetObjectItem(jrender, "spacingUnits");
+        bool spacing = cJSON_IsNumber(su) && su->valueint == SPACING_UNITS; // else older units: repaginate
         cJSON *mh = cJSON_GetObjectItem(jrender, "marginsHorizontal");
         cJSON *mv = cJSON_GetObjectItem(jrender, "marginsVertical");
         cJSON *ls = cJSON_GetObjectItem(jrender, "lineSpacing");
+        cJSON *ps = cJSON_GetObjectItem(jrender, "paragraphSpacing");
+        cJSON *pi = cJSON_GetObjectItem(jrender, "paragraphIndent");
         cJSON *fp = cJSON_GetObjectItem(jrender, "fontPoints");
         cJSON *fn = cJSON_GetObjectItem(jrender, "fontName");
         if (cJSON_IsNumber(jf)) book->renderSettings.fontSize = jf->valueint;
         if (cJSON_IsNumber(jb)) book->renderSettings.fontBold = jb->valueint;
-        if (cJSON_IsNumber(mh)) book->renderSettings.marginsHorizontal = mh->valueint;
-        if (cJSON_IsNumber(mv)) book->renderSettings.marginsVertical = mv->valueint;
-        if (cJSON_IsNumber(ls)) book->renderSettings.lineSpacing = ls->valueint;
+        if (spacing && cJSON_IsNumber(mh)) book->renderSettings.marginsHorizontal = spacingFromJSON(mh->valuedouble);
+        if (spacing && cJSON_IsNumber(mv)) book->renderSettings.marginsVertical = spacingFromJSON(mv->valuedouble);
+        if (spacing && cJSON_IsNumber(ls)) book->renderSettings.lineSpacing = spacingFromJSON(ls->valuedouble);
+        if (spacing && cJSON_IsNumber(ps)) book->renderSettings.paragraphSpacing = spacingFromJSON(ps->valuedouble);
+        if (spacing && cJSON_IsNumber(pi)) book->renderSettings.paragraphIndent = spacingFromJSON(pi->valuedouble);
         if (cJSON_IsNumber(fp)) book->renderSettings.fontPoints = fp->valueint;
         if (cJSON_IsString(fn)) book->renderSettings.fontFamily = fn->valuestring;
     }
@@ -374,6 +383,8 @@ bool Book::matchesRenderSettings(const RenderSettings &current) const {
            renderSettings.marginsHorizontal == current.marginsHorizontal &&
            renderSettings.marginsVertical == current.marginsVertical &&
            renderSettings.lineSpacing == current.lineSpacing &&
+           renderSettings.paragraphSpacing == current.paragraphSpacing &&
+           renderSettings.paragraphIndent == current.paragraphIndent &&
            renderSettings.fontPoints == current.fontPoints &&
            renderSettings.fontFamily == current.fontFamily;
 }
@@ -388,6 +399,8 @@ Book::RenderSettings Book::getCurrentRenderSettings() {
             dev.renderer->fontHandler.families[dev.renderSettings.fontFamily].name,
             dev.renderSettings.fontPoints,
             dev.renderSettings.lineSpacing,
+            dev.renderSettings.paragraphSpacing,
+            dev.renderSettings.paragraphIndent,
         };
     return currentRS;
 }

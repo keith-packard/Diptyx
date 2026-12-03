@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <unordered_map>
 #include <cctype>
+#include <algorithm>
 #include "device.h"
 
 
@@ -465,57 +466,85 @@ void Renderer::renderChecker(void)
 
 int Renderer::drawCharacter(int x, int y, int UTF8Index, bool bold,bool italics, int size,bool color, bool uniFont)
 {
-    if(uniFont || !fontHandler.checkCharExist(UTF8Index)) //draw the character as unifont
+    if(uniFont) // interface text: from Vera Sans or the icon font, at the size's real pixel size
     {
-        const char* glyphData = fontHandler.getChar(UTF8Index);
-        bool wideGlyph = fontHandler.getCharWidth(UTF8Index) -1;
-        for(int i=0;i<16;i++)
+        bool realBold;
+        const OutlineFont::Glyph *glyph = fontHandler.uiGlyph(UTF8Index, bold, FontHandler::UI_PIXELS*size, realBold);
+        if(glyph)
         {
-            for(int j=0;j<16;j++)
+            // The glyph goes where Unifont's would: its origin one unit right of x, its
+            // baseline three units above y.
+            int originX = x + size;
+            int baseline = y + 3*size;
+            bool overstrike = bold && !realBold;
+            for(int r=0;r<glyph->rows;r++)
             {
-                int coordx = x + (16-i)*size;
+                int k = glyph->top - 1 - r; // row above the baseline
+                int slant = italics ? k/4 : 0;
+                for(int c=0;c<glyph->width;c++)
+                {
+                    if(!glyph->pixel(r,c)) continue;
+                    for(int pass=0;pass<=overstrike;pass++) drawPixel(originX + glyph->left + c + slant + pass, baseline + k, color);
+                }
+            }
+            return glyph->advance + overstrike;
+        }
+    }
+    if(uniFont || fontHandler.uniFontEnabled || !fontHandler.checkCharExist(UTF8Index, bold, italics)) // draw the character from the Unifont fallback
+    {
+        // Unifont's 16-pixel cell has its top row at y+16 and its left column at x+1, with
+        // the baseline 2 rows above the cell's bottom.
+        const OutlineFont::Glyph &glyph = fontHandler.fallbackGlyph(UTF8Index);
+        for(int r=0;r<glyph.rows;r++)
+        {
+            int j = 13 - (glyph.top - 1 - r); // row in the cell, from the top
+            for(int c=0;c<glyph.width;c++)
+            {
+                if(!glyph.pixel(r,c)) continue;
+                int coordx = x + (glyph.left + c + 1)*size;
                 int coordy = y + (16-j)*size;
 
                 if(italics && j<4) coordx+= size;
                 if(italics && j>=8) coordx-= size;
                 if(italics && j>=12) coordx-= size;
 
-                if(!wideGlyph)
-                {
-                int byteIndex = j + int(i<8)*16;
-                int bitIndex = i%8;
-                if((glyphData[byteIndex] >> bitIndex) & 1) this->drawRectangle(coordx,coordy,size,size,color);
-                }
-                else
-                {
-                int byteIndex = (j*2) + int(i<8);
-                int bitIndex = i%8;
-                if((glyphData[byteIndex] >> bitIndex) & 1) this->drawRectangle(coordx,coordy,size,size,color);
-                }
+                this->drawRectangle(coordx,coordy,size,size,color);
             }
         }
-        if(bold) this->drawCharacter(x+size,y,UTF8Index, false,italics,size,color);
-        return (8 + 8*wideGlyph)*size;
+        if(bold) this->drawCharacter(x+size,y,UTF8Index, false,italics,size,color,true);
+        return glyph.advance*size;
     }
-    else //draw the character from the loaded .yaff font
+    else // draw the character from the book font
     {
-        if(UTF8Index>9999 && fontHandler.uniFontEnabled==false) return 0;
-        int width = fontHandler.getFontCharBitmapWidth(UTF8Index);
-        int height = fontHandler.getFontCharHeight(UTF8Index);
-        int italicsOffset = 0;
-        for(int i=0;i<width;i++)
+        // As in a bitmap font, the glyph's rows count up from the font's descent at y. A
+        // style the family has no face for is synthesized. Headings get a face at their
+        // real size where there is one, and are drawn scaled up otherwise.
+        bool realBold, realItalic;
+        int scale;
+        OutlineFont &face = fontHandler.bookFace(bold, italics, size, realBold, realItalic, scale);
+        const OutlineFont::Glyph &glyph = face.glyph(UTF8Index);
+        int descent = -face.descender;
+        int height = face.ascender + descent;
+        for(int r=0;r<glyph.rows;r++)
         {
-            for(int j=0;j<height;j++)
+            int j = descent + glyph.top - 1 - r;
+            int italicsOffset = (italics && !realItalic) ? (j-height/2)/2 : 0;
+            for(int c=0;c<glyph.width;c++)
             {
-                if(italics) italicsOffset = (j-height/2)/2;
-                int pixelIndex = i+(height-j-1)*width;
-                if(fontHandler.getFontChar(UTF8Index,pixelIndex)) drawRectangle(x+(i+fontHandler.getLeftBearing(UTF8Index)+italicsOffset)*size,y+(j+fontHandler.getShiftUp(UTF8Index))*size,size,size,color);
-                
+                if(glyph.pixel(r,c)) drawRectangle(x+(glyph.left+c+italicsOffset)*scale,y+j*scale,scale,scale,color);
             }
-            
         }
-        if(bold) this->drawCharacter(x+size,y,UTF8Index, false,italics,size,color,false);
-        return (fontHandler.getFontCharWidth(UTF8Index) + bold)*size;
+        if(bold && !realBold)
+        {
+            for(int r=0;r<glyph.rows;r++)
+            {
+                int j = descent + glyph.top - 1 - r;
+                int italicsOffset = (italics && !realItalic) ? (j-height/2)/2 : 0;
+                for(int c=0;c<glyph.width;c++)
+                    if(glyph.pixel(r,c)) drawRectangle(x+(glyph.left+c+italicsOffset+1)*scale,y+j*scale,scale,scale,color);
+            }
+        }
+        return (glyph.advance + (bold && !realBold))*scale;
     }
 }
 
@@ -552,6 +581,18 @@ void Renderer::drawText(int x, int y, int* text, int text_length, int size, bool
     {   
         currentCharacterX += this->drawCharacter(currentCharacterX,y,text[i],bold,italics,size);
     }
+}
+
+int Renderer::textWidth(const std::string &utf8String, bool bold, int size)
+{
+    int width = 0;
+    for(int codepoint : utf8ToCodePoints(utf8String))
+    {
+        bool realBold;
+        const OutlineFont::Glyph *glyph = fontHandler.uiGlyph(codepoint, bold, FontHandler::UI_PIXELS*size, realBold);
+        width += glyph ? glyph->advance + (bold && !realBold) : fontHandler.fallbackWidth(codepoint)*size;
+    }
+    return width;
 }
 
 void Renderer::drawString(int x, int y,std::string textString, int size, bool bold,bool italics,bool color)
@@ -711,42 +752,37 @@ void Renderer::drawBattery(unsigned char* framebuffer,int level)
     this->framebuffer = framebuffer;
     drawRectangle(EPD_HEIGHT-6*GLYPH_WIDTH,0,EPD_HEIGHT,GLYPH_HEIGHT,false);
     drawRectangle(0,0,6*GLYPH_WIDTH,GLYPH_HEIGHT,false);
-    std::string voltageString = std::to_string(level)+ "%";
-    int voltageStringLength = voltageString.length();
-    int coordx = EPD_HEIGHT - GLYPH_WIDTH/2 -  (GLYPH_WIDTH*(voltageStringLength/2+1));
     int coordy = 0;
     if (Device::getInstance().deviceSettings.displayBattery) {
-        if(Device::getInstance().usb_state==Device::usbState::Charging || Device::getInstance().usb_state==Device::usbState::Query) 
+        // the percentage at the right, a battery filled to the level before it, and when
+        // USB is connected, a bolt while charging or a plug once full, each outlined in
+        // white to stand out over an image
+        std::string levelString = std::to_string(level) + "%";
+        int x = EPD_HEIGHT - GLYPH_WIDTH/2 - textWidth(levelString);
+        drawString(x-1, coordy, levelString, 1, false, false, false);
+        drawString(x+1, coordy, levelString, 1, false, false, false);
+        drawString(x, coordy-1, levelString, 1, false, false, false);
+        drawString(x, coordy+1, levelString, 1, false, false, false);
+        drawString(x, coordy, levelString, 1, false, false);
+        const int width = 22, height = 11, nub = 2;
+        x -= width + nub + 4;
+        int y = coordy + 3;
+        drawRectangle(x - 1, y - 1, width + nub + 2, height + 2, false);
+        drawRectangle(x, y, width, height, true);
+        drawRectangle(x + 1, y + 1, width - 2, height - 2, false);
+        drawRectangle(x + 2, y + 2, (width - 4) * std::min(std::max(level, 0), 100) / 100, height - 4, true);
+        drawRectangle(x + width, y + 3, nub, height - 6, true);
+        Device::usbState usb = Device::getInstance().usb_state;
+        if(usb==Device::usbState::Charging || usb==Device::usbState::Query)
         {
-            this->drawCharacter(coordx-GLYPH_WIDTH-1,coordy,128268,false,false,1,false);
-            this->drawCharacter(coordx-GLYPH_WIDTH+1,coordy,128268,false,false,1,false);
-            this->drawCharacter(coordx-GLYPH_WIDTH,coordy-1,128268,false,false,1,false);
-            this->drawCharacter(coordx-GLYPH_WIDTH,coordy+1,128268,false,false,1,false);
-            this->drawCharacter(coordx-GLYPH_WIDTH,coordy,128268);
+            int mark = level < 100 ? 0x26A1 : 0x1F50C; // ⚡ or 🔌
+            int markX = x - textWidth(std::string(level < 100 ? "⚡" : "🔌")) - 2;
+            drawCharacter(markX-1, coordy, mark, false, false, 1, false);
+            drawCharacter(markX+1, coordy, mark, false, false, 1, false);
+            drawCharacter(markX, coordy-1, mark, false, false, 1, false);
+            drawCharacter(markX, coordy+1, mark, false, false, 1, false);
+            drawCharacter(markX, coordy, mark);
         }
-        else if(level>20) 
-        {
-            this->drawCharacter(coordx-GLYPH_WIDTH-1,coordy,128267,false,false,1,false);
-            this->drawCharacter(coordx-GLYPH_WIDTH+1,coordy,128267,false,false,1,false);
-            this->drawCharacter(coordx-GLYPH_WIDTH,coordy-1,128267,false,false,1,false);
-            this->drawCharacter(coordx-GLYPH_WIDTH,coordy+1,128267,false,false,1,false);
-            this->drawCharacter(coordx-GLYPH_WIDTH,coordy,128267);
-
-        }
-        else 
-        {
-            this->drawCharacter(coordx-GLYPH_WIDTH-1,coordy,129707,false,false,1,false);
-            this->drawCharacter(coordx-GLYPH_WIDTH+1,coordy,129707,false,false,1,false);
-            this->drawCharacter(coordx-GLYPH_WIDTH,coordy-1,129707,false,false,1,false);
-            this->drawCharacter(coordx-GLYPH_WIDTH,coordy+1,129707,false,false,1,false);
-            this->drawCharacter(coordx-GLYPH_WIDTH,coordy,129707);
-
-        }
-        this->drawString(coordx-1,coordy,voltageString,1,false,false,false);
-        this->drawString(coordx+1,coordy,voltageString,1,false,false,false);
-        this->drawString(coordx,coordy-1,voltageString,1,false,false,false);
-        this->drawString(coordx,coordy+1,voltageString,1,false,false,false);
-        this->drawString(coordx,coordy,voltageString,1,false,false);
     }
     if(Device::getInstance().deviceSettings.sunlightMode) {
         this->drawCharacter(GLYPH_WIDTH-1,coordy,9788,false,false,1,false);
@@ -819,56 +855,11 @@ void Renderer::drawScreenPartial(bool screenID,int partialMinX,int partialMinY,i
 
 void Renderer::drawProgressBar(int y,int length,int percent)
 {
-    int solidSquares = (length * percent)/100;
-    int greySquares = length - solidSquares;
-    int startX = (EPD_HEIGHT/2)-length*GLYPH_WIDTH/4;
-    int currentX = startX;
-    for(int i=0;i<length;i++)
-    {   
-        if(i<solidSquares) currentX += this->drawCharacter(currentX,y,9608,false,false,1);
-        else currentX += this->drawCharacter(currentX,y,9617,false,false,1);
-    }
-
+    // a bar as wide as length half-width cells, filled to percent
+    int width = length*GLYPH_WIDTH/2;
+    int startX = (EPD_HEIGHT - width)/2;
+    drawRectangle(startX, y + 2, width, GLYPH_HEIGHT - 4, true);
+    drawRectangle(startX + 1, y + 3, width - 2, GLYPH_HEIGHT - 6, false);
+    drawRectangle(startX + 2, y + 4, (width - 4) * std::min(std::max(percent, 0), 100) / 100, GLYPH_HEIGHT - 8, true);
 }
 
-void Renderer::drawRightArrow(int xTip, int yTip, int armLength, int height, int thickness, bool ink)
-{
-    if(armLength>1) drawRectangle(xTip-armLength,yTip-thickness+1,armLength-2,2*thickness,ink);
-    int diagonalThickness = 3 * thickness;
-    for(int i=0;i<height;i++)
-    {
-        int yTop = yTip + i;
-        int yBottom = yTip - i;
-        int x = xTip - i;
-        drawRectangle(x-diagonalThickness,yTop,diagonalThickness,1,ink);
-        drawRectangle(x-diagonalThickness,yBottom,diagonalThickness,1,ink);
-    }
-}
-
-void Renderer::drawUpArrow(int xTip, int yTip, int armLength, int height, int thickness, bool ink)
-{
-    if(armLength>1) drawRectangle(xTip-thickness+1,yTip-armLength,2*thickness,armLength-2,ink);
-    int diagonalThickness = 3 * thickness;
-    for(int i=0;i<height;i++)
-    {
-        int xTop = xTip + i;
-        int xBottom = xTip - i;
-        int y = yTip - i;
-        drawRectangle(xBottom,y-diagonalThickness,1,diagonalThickness,ink);
-        drawRectangle(xTop,y-diagonalThickness,1,diagonalThickness,ink);
-    }
-}
-
-void Renderer::drawDownArrow(int xTip, int yTip, int armLength, int height, int thickness, bool ink)
-{
-    if(armLength>1) drawRectangle(xTip-thickness+1,yTip+2,2*thickness,armLength,ink);
-    int diagonalThickness = 3 * thickness;
-    for(int i=0;i<height;i++)
-    {
-        int xTop = xTip + i;
-        int xBottom = xTip - i;
-        int y = yTip + i;
-        drawRectangle(xBottom,y,1,diagonalThickness,ink);
-        drawRectangle(xTop,y,1,diagonalThickness,ink);
-    }
-}

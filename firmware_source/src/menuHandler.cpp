@@ -26,16 +26,22 @@ MenuHandler::MenuHandler(Renderer *renderer)
 
 
     auto horizontalMarginBox = std::make_shared<ValueElement>(renderer, std::string("Horizontal margin"),std::string("Distance between text & display edge"),
-    std::vector<int> {0,1,2,3,4,5}, std::vector<std::string> {std::string("0em"),std::string("1em"),std::string("2em"),std::string("3em"),std::string("4em"),std::string("5em")},&(Device::getInstance().renderSettings.marginsHorizontal) );
+    std::vector<int> {0,4*SPACING_ONE,8*SPACING_ONE,12*SPACING_ONE,16*SPACING_ONE}, std::vector<std::string> {std::string("None"),std::string("4 pt"),std::string("8 pt"),std::string("12 pt"),std::string("16 pt")},&(Device::getInstance().renderSettings.marginsHorizontal) );
 
     auto verticalMarginBox = std::make_shared<ValueElement>(renderer, std::string("Vertical margin"),std::string("Distance between text & display edge"),
-    std::vector<int> {0,1,2,3,4,5}, std::vector<std::string> {std::string("0em"),std::string("1em"),std::string("2em"),std::string("3em"),std::string("4em"),std::string("5em")},&(Device::getInstance().renderSettings.marginsVertical));
+    std::vector<int> {0,4*SPACING_ONE,8*SPACING_ONE,12*SPACING_ONE,16*SPACING_ONE}, std::vector<std::string> {std::string("None"),std::string("4 pt"),std::string("8 pt"),std::string("12 pt"),std::string("16 pt")},&(Device::getInstance().renderSettings.marginsVertical));
 
     auto batteryVoltageBox = std::make_shared<ValueElement>(renderer, std::string("Battery indicator"),std::string("Show or hide battery indicator"),
     std::vector<int> {0,1}, std::vector<std::string> {std::string("Hidden"),std::string("Shown")},&(Device::getInstance().deviceSettings.displayBattery));
 
     auto lineSpaceBox = std::make_shared<ValueElement>(renderer, std::string("Line spacing"),std::string("additional spacing between lines"),
-    std::vector<int> {0,1,2,3,4}, std::vector<std::string> {std::string("0Px"),std::string("1Px"),std::string("2Px"),std::string("3Px"),std::string("4Px")},&(Device::getInstance().renderSettings.lineSpacing));
+    std::vector<int> {0,SPACING_ONE/16,SPACING_ONE/8,SPACING_ONE/4,SPACING_ONE/2,SPACING_ONE}, std::vector<std::string> {std::string("None"),std::string("1/16 line"),std::string("1/8 line"),std::string("1/4 line"),std::string("1/2 line"),std::string("1 line")},&(Device::getInstance().renderSettings.lineSpacing));
+
+    auto paragraphSpacingBox = std::make_shared<ValueElement>(renderer, std::string("Paragraph spacing"),std::string("additional spacing between paragraphs"),
+    std::vector<int> {0,SPACING_ONE/4,SPACING_ONE/2,3*SPACING_ONE/4,SPACING_ONE}, std::vector<std::string> {std::string("None"),std::string("1/4 line"),std::string("1/2 line"),std::string("3/4 line"),std::string("1 line")},&(Device::getInstance().renderSettings.paragraphSpacing));
+
+    auto paragraphIndentBox = std::make_shared<ValueElement>(renderer, std::string("Paragraph indent"),std::string("indent of each paragraph's first line"),
+    std::vector<int> {-1,0,SPACING_ONE,2*SPACING_ONE,3*SPACING_ONE}, std::vector<std::string> {std::string("As book"),std::string("None"),std::string("1em"),std::string("2em"),std::string("3em")},&(Device::getInstance().renderSettings.paragraphIndent));
 
     auto textBoldBox = std::make_shared<ValueElement>(renderer, std::string("Default font weight"),std::string("Default boldness of text in books"),
     std::vector<int> {0,1}, std::vector<std::string> {std::string("Auto"),std::string("Bold")},&(Device::getInstance().renderSettings.fontBold));
@@ -137,16 +143,12 @@ MenuHandler::MenuHandler(Renderer *renderer)
     []() {
         Device::getInstance().renderSettings.fontBold = false;
         Device::getInstance().renderSettings.lineSpacing = 0;
-        Device::getInstance().renderSettings.marginsVertical = 0;
-        Device::getInstance().renderSettings.marginsHorizontal = 1;
+        Device::getInstance().renderSettings.paragraphSpacing = 0;
+        Device::getInstance().renderSettings.paragraphIndent = -1;
+        Device::getInstance().renderSettings.marginsVertical = 4 * SPACING_ONE;
+        Device::getInstance().renderSettings.marginsHorizontal = 4 * SPACING_ONE;
         Device::getInstance().renderSettings.fontPoints = 16;
-        std::string fontName = "Espy Sans";
-        Device::getInstance().renderSettings.fontFamily  = 0;
-        for(int i=0;i<Device::getInstance().renderer->fontHandler.families.size();i++)
-        {
-            if(fontName==Device::getInstance().renderer->fontHandler.families[i].name) Device::getInstance().renderSettings.fontFamily = i;
-
-        }
+        Device::getInstance().renderSettings.fontFamily = Device::getInstance().renderer->fontHandler.familyIndex(FontHandler::BUILTIN_FAMILY);
         Device::getInstance().saveSettings();
         
         for(int i=0;i<Device::getInstance().menuHandler->readSettingsMenu->children.size();i++) //and update the values in the settings
@@ -234,6 +236,8 @@ auto fileTransferButton = std::make_shared<ActionElement>(
     updateFontSize();
     readSettingsMenu->addChild(fontSizeBox);
     readSettingsMenu->addChild(lineSpaceBox);
+    readSettingsMenu->addChild(paragraphSpacingBox);
+    readSettingsMenu->addChild(paragraphIndentBox);
     readSettingsMenu->addChild(horizontalMarginBox);
     readSettingsMenu->addChild(verticalMarginBox);
     deviceSettingsMenu->addChild(batteryVoltageBox);
@@ -742,14 +746,16 @@ void MenuHandler::updateFontSize()
     int currentFontSize = Device::getInstance().renderSettings.fontPoints;
     fontSizeBox->selectedValueIndex = 0;
     std::vector<int> availableFontSizes;
+    std::vector<std::string> sizeNames;
     for(int i=0;i<renderer->fontHandler.families.size();i++)
     {
         if(renderer->fontHandler.families[i].name==currentFontName)
         {
-            for(int j=0;j<renderer->fontHandler.families[i].fonts.size();j++)
+            for(auto [pixels, decipoints] : renderer->fontHandler.families[i].sizes())
             {
-                availableFontSizes.push_back(renderer->fontHandler.families[i].fonts[j].pointSize);
-                if(renderer->fontHandler.families[i].fonts[j].pointSize==currentFontSize) fontSizeBox->selectedValueIndex = j;
+                if(pixels==currentFontSize) fontSizeBox->selectedValueIndex = availableFontSizes.size();
+                availableFontSizes.push_back(pixels);
+                sizeNames.push_back(FontHandler::sizeName(decipoints));
             }
         }
     }
@@ -760,7 +766,7 @@ void MenuHandler::updateFontSize()
     for(int i=0;i<availableFontSizes.size();i++)
     {
         fontSizeBox->values.push_back(availableFontSizes[i]);
-        fontSizeBox->valueDescriptions.push_back(std::to_string(availableFontSizes[i]) + "Px");
+        fontSizeBox->valueDescriptions.push_back(sizeNames[i]);
     }
 
 }
@@ -769,23 +775,8 @@ void MenuHandler::updateFont()
 {
     std::string fontName = fontSelectBox->valueDescriptions[fontSelectBox->selectedValueIndex];
     int fontSize = fontSizeBox->values[fontSizeBox->selectedValueIndex];
-    std::string fontFileName = "";
-
-    for(int i=0;i<renderer->fontHandler.families.size();i++)
-    {
-        if(renderer->fontHandler.families[i].name==fontName)
-        {
-            for(int j=0;j<renderer->fontHandler.families[i].fonts.size();j++)
-            {
-                if(renderer->fontHandler.families[i].fonts[j].pointSize==fontSize) fontFileName = renderer->fontHandler.families[i].fonts[j].fileName;
-            }
-        }
-    }
-    if(fontFileName.length()>0) 
-    {
-        renderer->fontHandler.loadFont(fontFileName);
-        Device::getInstance().renderSettings.fontPoints = fontSize;
-    }
+    renderer->fontHandler.loadFont(renderer->fontHandler.familyIndex(fontName), fontSize);
+    Device::getInstance().renderSettings.fontPoints = renderer->fontHandler.currentFont.pixels;
 }
 
 void MenuHandler::drawMenu()
@@ -849,7 +840,7 @@ void MenuHandler::drawValuePartial()
 
     int x = activeValueElement->drawValueXPos;
     int y = activeValueElement->drawValueYPos;
-    int width = (activeValueElement->maxStringWidth+1) * GLYPH_WIDTH/2;
+    int width = activeValueElement->valueWidth();
     int height = GLYPH_HEIGHT;
 
 

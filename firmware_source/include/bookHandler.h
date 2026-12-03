@@ -33,6 +33,8 @@ public:
         std::string fontFamily = "";
         int fontPoints = 0;
         int lineSpacing = 0;
+        int paragraphSpacing = 0;
+        int paragraphIndent = -1;
     };
 
     struct BookMark {

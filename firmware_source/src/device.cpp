@@ -48,12 +48,15 @@ void Device::saveSettings() {
 
     // Render settings
     cJSON *render = cJSON_CreateObject();
-    cJSON_AddNumberToObject(render, "marginsHorizontal", renderSettings.marginsHorizontal);
-    cJSON_AddNumberToObject(render, "marginsVertical", renderSettings.marginsVertical);
+    cJSON_AddNumberToObject(render, "spacingUnits", SPACING_UNITS);
+    cJSON_AddNumberToObject(render, "marginsHorizontal", spacingToJSON(renderSettings.marginsHorizontal));
+    cJSON_AddNumberToObject(render, "marginsVertical", spacingToJSON(renderSettings.marginsVertical));
     cJSON_AddNumberToObject(render, "fontSize", renderSettings.fontSize);
     cJSON_AddNumberToObject(render, "fontBold", renderSettings.fontBold);
     cJSON_AddNumberToObject(render, "fontPoints", renderSettings.fontPoints);
-    cJSON_AddNumberToObject(render, "lineSpacing", renderSettings.lineSpacing);
+    cJSON_AddNumberToObject(render, "lineSpacing", spacingToJSON(renderSettings.lineSpacing));
+    cJSON_AddNumberToObject(render, "paragraphSpacing", spacingToJSON(renderSettings.paragraphSpacing));
+    cJSON_AddNumberToObject(render, "paragraphIndent", spacingToJSON(renderSettings.paragraphIndent));
     cJSON_AddStringToObject(render, "fontName", renderer->fontHandler.families[renderSettings.fontFamily].name.c_str());
     cJSON_AddItemToObject(root, "renderSettings", render);
 
@@ -97,15 +100,9 @@ void Device::loadSettings() {
     esp_err_t err = nvs_open("device", NVS_READONLY, &nvs);
     if (err != ESP_OK) {
         ESP_LOGW("Device", "No settings found in NVS, using defaults");
-        //load espy sans as a default font
+        // Start with the built-in font, which every device has.
         renderSettings.fontPoints = 16;
-        std::string fontName = "Espy Sans";
-        renderSettings.fontFamily  = 0;
-        for(int i=0;i<renderer->fontHandler.families.size();i++)
-        {
-            if(fontName==renderer->fontHandler.families[i].name) renderSettings.fontFamily = i;
-
-        }
+        renderSettings.fontFamily = renderer->fontHandler.familyIndex(FontHandler::BUILTIN_FAMILY);
         return;
     }
 
@@ -126,27 +123,27 @@ void Device::loadSettings() {
             // Render settings
             cJSON *render = cJSON_GetObjectItem(root, "renderSettings");
             if (render && cJSON_IsObject(render)) {
-                if ((j = cJSON_GetObjectItem(render, "marginsHorizontal")) && cJSON_IsNumber(j))
-                    renderSettings.marginsHorizontal = j->valueint;
-                if ((j = cJSON_GetObjectItem(render, "marginsVertical")) && cJSON_IsNumber(j))
-                    renderSettings.marginsVertical = j->valueint;
+                bool spacing = (j = cJSON_GetObjectItem(render, "spacingUnits")) && cJSON_IsNumber(j) && j->valueint == SPACING_UNITS;
+                if (spacing && (j = cJSON_GetObjectItem(render, "marginsHorizontal")) && cJSON_IsNumber(j))
+                    renderSettings.marginsHorizontal = spacingFromJSON(j->valuedouble);
+                if (spacing && (j = cJSON_GetObjectItem(render, "marginsVertical")) && cJSON_IsNumber(j))
+                    renderSettings.marginsVertical = spacingFromJSON(j->valuedouble);
                 if ((j = cJSON_GetObjectItem(render, "fontSize")) && cJSON_IsNumber(j))
                     renderSettings.fontSize = j->valueint;
                 if ((j = cJSON_GetObjectItem(render, "fontBold")) && cJSON_IsNumber(j))
                     renderSettings.fontBold = j->valueint;
                 if ((j = cJSON_GetObjectItem(render, "fontPoints")) && cJSON_IsNumber(j))
                     renderSettings.fontPoints = j->valueint;
-                if ((j = cJSON_GetObjectItem(render, "lineSpacing")) && cJSON_IsNumber(j))
-                    renderSettings.lineSpacing = j->valueint;
+                if (spacing && (j = cJSON_GetObjectItem(render, "lineSpacing")) && cJSON_IsNumber(j))
+                    renderSettings.lineSpacing = spacingFromJSON(j->valuedouble);
+                if (spacing && (j = cJSON_GetObjectItem(render, "paragraphSpacing")) && cJSON_IsNumber(j))
+                    renderSettings.paragraphSpacing = spacingFromJSON(j->valuedouble);
+                if (spacing && (j = cJSON_GetObjectItem(render, "paragraphIndent")) && cJSON_IsNumber(j))
+                    renderSettings.paragraphIndent = spacingFromJSON(j->valuedouble);
                 if ((j = cJSON_GetObjectItem(render, "fontName")) && cJSON_IsString(j))
                 {
                     std::string fontName = j->valuestring;
-                    renderSettings.fontFamily  = 0;
-                    for(int i=0;i<renderer->fontHandler.families.size();i++)
-                    {
-                        if(fontName==renderer->fontHandler.families[i].name) renderSettings.fontFamily = i;
-
-                    }
+                    renderSettings.fontFamily = renderer->fontHandler.familyIndex(fontName);
                     
                 }
 
@@ -202,18 +199,12 @@ void Device::loadSettings() {
 
 void Device::loadFont()
 {
-    for(int i=0;i<renderer->fontHandler.families[renderSettings.fontFamily].fonts.size();i++)
-    {
-        if(renderer->fontHandler.families[renderSettings.fontFamily].fonts[i].pointSize==renderSettings.fontPoints)
-        {
-            renderer->fontHandler.loadFont(renderer->fontHandler.families[renderSettings.fontFamily].fonts[i].fileName);
-            return;
-        }
-
-
-    }
-    renderer->fontHandler.loadFont(renderer->fontHandler.families[0].fonts[0].fileName); //default to unifont
-    return;
+    // Load the saved size, or the family's nearest one. Sizes are pixels per em, and bitmap
+    // fonts converted from YAFF do not match the point sizes that older firmware saved.
+    auto &families = renderer->fontHandler.families;
+    if(renderSettings.fontFamily < 0 || renderSettings.fontFamily >= (int)families.size()) renderSettings.fontFamily = renderer->fontHandler.familyIndex("");
+    renderer->fontHandler.loadFont(renderSettings.fontFamily, renderSettings.fontPoints);
+    renderSettings.fontPoints = renderer->fontHandler.currentFont.pixels;
 }
 
 void Device::initADC()
@@ -399,7 +390,7 @@ void Device::displayOffScreen(std::string message)
         left_image.floydSteinbergDither();
         renderer->drawImage(left_image,0,0);
         
-        renderer->drawRectangle(0,0,(message.length()+2)*GLYPH_HEIGHT/2,2*GLYPH_WIDTH,true);
+        renderer->drawRectangle(0,0,(renderer->textWidth(message,true)+GLYPH_HEIGHT),2*GLYPH_WIDTH,true);
         renderer->drawString(GLYPH_HEIGHT/2,GLYPH_WIDTH/2,message,1,true,false,false);
 
         renderer->framebuffer = menuHandler->rightPageFrameBuffer;
@@ -423,7 +414,7 @@ void Device::displayOffScreen(std::string message)
         cover_image.floydSteinbergDither();
         renderer->drawImage(cover_image,0,0);
         
-        renderer->drawRectangle(0,0,(message.length()+2)*GLYPH_HEIGHT/2,2*GLYPH_WIDTH,true);
+        renderer->drawRectangle(0,0,(renderer->textWidth(message,true)+GLYPH_HEIGHT),2*GLYPH_WIDTH,true);
         renderer->drawString(GLYPH_HEIGHT/2,GLYPH_WIDTH/2,message,1,true,false,false);
         renderer->epd.forceRefresh();
         renderer->epd.DisplayPicture(true,renderer->framebuffer);
@@ -440,15 +431,15 @@ void Device::displayOffScreen(std::string message)
         cover_image.floydSteinbergDither();
         renderer->drawImage(cover_image,0,0);
         
-        renderer->drawRectangle(0,0,(message.length()+2)*GLYPH_HEIGHT/2,2*GLYPH_WIDTH,true);
+        renderer->drawRectangle(0,0,(renderer->textWidth(message,true)+GLYPH_HEIGHT),2*GLYPH_WIDTH,true);
         renderer->drawString(GLYPH_HEIGHT/2,GLYPH_WIDTH/2,message,1,true,false,false);
         renderer->epd.forceRefresh();
         renderer->epd.DisplayPicture(true,renderer->framebuffer);
     }
     else { //Idle screen 3: a small standby indicator on the bottom left
-        renderer->drawRectangle(0,0,(message.length()+2)*GLYPH_HEIGHT/2,2*GLYPH_WIDTH,true);
+        renderer->drawRectangle(0,0,(renderer->textWidth(message,true)+GLYPH_HEIGHT),2*GLYPH_WIDTH,true);
         renderer->drawString(GLYPH_HEIGHT/2,GLYPH_WIDTH/2,message,1,true,false,false);
-        renderer->drawScreenPartial(true,0,0,(message.length()+2)*GLYPH_HEIGHT/2,2*GLYPH_WIDTH);
+        renderer->drawScreenPartial(true,0,0,(renderer->textWidth(message,true)+GLYPH_HEIGHT),2*GLYPH_WIDTH);
     }
 }
 
