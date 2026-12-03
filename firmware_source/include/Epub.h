@@ -23,6 +23,8 @@ class EpubParser: public FileParser
 private:
   // the title read from the EPUB meta data
   std::string m_title;
+  std::string m_sortTitle; // empty when the book gives none
+  std::string m_sortAuthor; // likewise
   // the author
   std::string m_author;
   // the cover image
@@ -57,6 +59,7 @@ public:
   int getCurrentChapter(int currentPage) override;
   bool load(Book *activeBook) override;
   bool renderPageToBuffers(int pageNumber, unsigned char *leftScreenBuffer, unsigned char *rightScreenBuffer, int pageCacheIndex=1) override;
+  bool renderPreview(int chapter, int element, int offset, unsigned char *buffer) override;
   bool indexChapters() override;
   int getTOCLength() override; 
   int getChapterIndexFromTOCindex(int TOCitemIndex) override;

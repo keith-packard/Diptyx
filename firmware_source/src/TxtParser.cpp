@@ -63,6 +63,8 @@ bool TxtParser::load(Book *activeBook)
     this->activeBook = activeBook;
     activeBook->author = "Text Files";
     activeBook->title = activeBook->fileName;
+    activeBook->sortTitleRead = true;
+    activeBook->metadataVersion = Book::METADATA_VERSION;
     activeBook->path = filePath;
     return true;
 }

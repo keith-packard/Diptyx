@@ -53,6 +53,10 @@ bool CbzParser::load(Book *activeBook)
     activeBook->path = filePath;
     activeBook->author = "CBZ files";
     activeBook->title = activeBook->fileName;
+    // A comic has no sort names to read; without these, the library would read it again
+    // at every boot.
+    activeBook->sortTitleRead = true;
+    activeBook->metadataVersion = Book::METADATA_VERSION;
 
     activeBook->chapterPageCounts.clear();
     activeBook->cachedImages.clear();

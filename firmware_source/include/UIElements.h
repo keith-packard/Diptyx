@@ -200,6 +200,10 @@ public:
     int textLines() const override { return 3; } // "Recently opened", the title, the progress
 };
 
+// Returns the books in title order, ignoring case. Each sorts by the title the book gives
+// for sorting, or else by its title without a leading "The", "A", or "An".
+std::vector<Book*> sortedByTitle(std::vector<Book*> books);
+
 class FolderElement : public MenuElement {
 public:
     FolderElement(Renderer* renderer, Folder* folder)
@@ -211,7 +215,7 @@ public:
 
     void initChildren() {
         children.clear();
-        for (Book* book : folder->bookList) {
+        for (Book* book : sortedByTitle(folder->bookList)) {
             auto bookElement = std::make_shared<BookElement>(renderer, book);
             addChild(bookElement);
         }

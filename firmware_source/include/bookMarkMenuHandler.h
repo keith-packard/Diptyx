@@ -22,6 +22,7 @@ class BookMarkMenuHandler
 
         enum class MenuElementID {
             Return,
+            BookSettings,
             NextChapt,
             PrevChapt,
             AddMark,
@@ -40,6 +41,7 @@ class BookMarkMenuHandler
 
         std::vector<MenuElement> menuElements = {
             MenuElement(MenuElementID::Return,"Return to book"),
+            MenuElement(MenuElementID::BookSettings,"Book settings"),
             MenuElement(MenuElementID::NextChapt,"Next chapter"),
             MenuElement(MenuElementID::GotoChapter,"Go to chapter"),
             MenuElement(MenuElementID::PrevChapt,"Previous chapter"),

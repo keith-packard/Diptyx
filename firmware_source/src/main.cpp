@@ -34,6 +34,7 @@
 #include "debugDump.h"
 
 int64_t last_interaction_time = 0;
+#define POSITION_IDLE_US 3000000 // the reading position is saved after this long without a page turn
 int displayTimeOut = 10; //time in seconds before shutting down screens (in menus)
 
 // A 4800 bps line coding change enters file transfer mode, which ends when the host ejects
@@ -365,8 +366,31 @@ void main_task(void *param) {
                 readyOwed = false;
             }
         }
-        // the reading position, saved once the reader has been idle a few seconds after a
-        // page turn, waking from light sleep for it
+        // Save the reading position once the reader has been idle a few seconds after a
+        // page turn, waking from light sleep for it.
+        if(device.state==Device::State::Reading && reader->book)
+        {
+            static const Book *positionBook = nullptr;
+            static int seenPage = -1, savedPage = -1;
+            static int64_t turnedAt = 0;
+            int64_t t = esp_timer_get_time();
+            if(reader->book != positionBook) {
+                positionBook = reader->book;
+                seenPage = savedPage = reader->book->currentPage;
+            }
+            if(reader->book->currentPage != seenPage) {
+                seenPage = reader->book->currentPage;
+                turnedAt = t;
+            }
+            if(seenPage != savedPage)
+            {
+                if(!anyButtonDown && t - turnedAt >= POSITION_IDLE_US) {
+                    bookHandler->savePosition(reader->book);
+                    savedPage = seenPage;
+                }
+                else esp_sleep_enable_timer_wakeup(POSITION_IDLE_US);
+            }
+        }
         if(!gpio_get_level(GPIO_NUM_16) && !device.repeatUnfinished()) // if USB is not connected we go into light sleep, unless a repeat's end is yet to be seen
         {
             esp_light_sleep_start();
@@ -610,6 +634,7 @@ void main_task(void *param) {
         {
             device.bookHandler->saveBook(device.reader->book);
         }
+        device.bookHandler->invalidateIndex(); // the computer may change the book data
 
         //stop usb cdc and unmount sd card
         esp_timer_start_once(transferDeadline, TRANSFER_DEADLINE_US);

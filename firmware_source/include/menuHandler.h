@@ -40,6 +40,8 @@ class MenuHandler
         void drawValuePartial();
         void redrawAfterRepeat();
         void drawMenuSelection();
+        void openBook(Book *book);
+        void openBookSettings(Book *book);
         bool buzzDisabled = false;
         std::function<void()> displayIdleCallbackReturn;
 
@@ -63,5 +65,6 @@ class MenuHandler
         unsigned char* leftPageFrameBuffer;
         unsigned char* rightPageFrameBuffer;
     private:
-
+        Book *bookToReturnTo = nullptr; // set while Book settings were opened from the reader
+        std::shared_ptr<UIElement> elementBeforeBookSettings;
 };

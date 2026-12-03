@@ -1,4 +1,5 @@
 #include <climits>
+#include <strings.h>
 #include "menuHandler.h"
 #include "htmlParser.h"
 #include "pageShowcase.h"
@@ -227,10 +228,10 @@ auto fileTransferButton = std::make_shared<ActionElement>(
     //librarySubMenuElement->addChild(librarySettingsBox);
 
     mainMenu->addChild(libraryMenu);
-    mainMenu->addChild(manualButton);
-    mainMenu->addChild(versionButton);
     mainMenu->addChild(settingsMenu);
     mainMenu->addChild(fileTransferButton);
+    mainMenu->addChild(manualButton);
+    mainMenu->addChild(versionButton);
     settingsMenu->addChild(readSettingsMenu);
     settingsMenu->addChild(deviceSettingsMenu);
     settingsMenu->addChild(einkSettingsMenu);
@@ -560,39 +561,7 @@ void MenuHandler::rightButtonAction()
             Book *book = bookElement->book;
             if(!book) return; //this only happens when there is no recent book, which only happens on a fresh boot
 
-            if(book->badParse)
-            {
-                Device::getInstance().notificationHandler->drawErrorNotification(book->title, book->parseError);
-                vTaskDelay(500);
-                drawMenu();
-                return;
-            }
-            // A book with no page counts was paginated while its chapters could not be read;
-            // paginate it again in case they can be read now.
-            if(!book->matchesRenderSettings(book->getCurrentRenderSettings()) || book->chapterPageCounts.empty())
-            {
-                Device::getInstance().notificationHandler->drawIndexingNotification(book->title,0);
-                Device::getInstance().bookHandler->reindexBook(book);
-                //book->currentPage = 0;
-            }
-            Reader *reader = Device::getInstance().reader;
-            if(book->badParse || !reader->init(book,renderer))
-            {
-                Device::getInstance().notificationHandler->drawErrorNotification(book->title, book->parseError);
-                vTaskDelay(500);
-                drawMenu();
-                return;
-            }
-            Device::getInstance().notificationHandler->drawBookOpeningNotification(book->title);
-
-            
-            renderer->epd.forceRefresh();
-            Device::getInstance().state=Device::State::Reading;
-            Device::getInstance().activeBookPath = book->path;
-            Device::getInstance().recentBookPath = book->path;
-            //Device::getInstance().activeAuthorName = menu->elementName;
-            Device::getInstance().saveAppState();
-            reader->openPage();
+            openBook(book);
             //if(!this->buzzDisabled) Device::buzz();
     }
     else if(menu->children[menu->selectedChildIndex]->getType()==UIElementType::HorizontalMenu)
@@ -603,6 +572,52 @@ void MenuHandler::rightButtonAction()
             drawMenu();
     }
     else middleButtonAction();
+}
+
+// Open a book in the reader, reindexing it first if the render settings changed.
+void MenuHandler::openBook(Book *book)
+{
+    if(book->badParse)
+    {
+        Device::getInstance().notificationHandler->drawErrorNotification(book->title, book->parseError);
+        vTaskDelay(500);
+        drawMenu();
+        return;
+    }
+    // A book with no page counts was paginated while its chapters could not be read;
+    // paginate it again in case they can be read now.
+    if(!book->matchesRenderSettings(book->getCurrentRenderSettings()) || book->chapterPageCounts.empty())
+    {
+        Device::getInstance().notificationHandler->drawIndexingNotification(book->title,0);
+        Device::getInstance().bookHandler->reindexBook(book);
+    }
+    Reader *reader = Device::getInstance().reader;
+    if(book->badParse || !reader->init(book,renderer))
+    {
+        Device::getInstance().notificationHandler->drawErrorNotification(book->title, book->parseError);
+        vTaskDelay(500);
+        drawMenu();
+        return;
+    }
+    Device::getInstance().notificationHandler->drawBookOpeningNotification(book->title);
+
+    renderer->epd.forceRefresh();
+    Device::getInstance().state=Device::State::Reading;
+    Device::getInstance().activeBookPath = book->path;
+    Device::getInstance().recentBookPath = book->path;
+    Device::getInstance().saveAppState();
+    reader->openPage();
+}
+
+// Open Book settings from the reader. Leaving them returns to the book, and the menu that
+// was open stays where it was.
+void MenuHandler::openBookSettings(Book *book)
+{
+    bookToReturnTo = book;
+    elementBeforeBookSettings = currentElement;
+    currentElement = readSettingsMenu;
+    renderer->epd.forceRefresh();
+    drawMenu();
 }
 
 void MenuHandler::rightPageAction()
@@ -659,6 +674,12 @@ void MenuHandler::leftButtonAction()
             if(element->selectedChildIndex > 0) element->selectedChildIndex--;
             drawMenu();
         }
+        else if (bookToReturnTo && currentElement==readSettingsMenu) {
+            Book *book = bookToReturnTo;
+            bookToReturnTo = nullptr;
+            currentElement = elementBeforeBookSettings;
+            openBook(book);
+        }
         else if (auto parent = menu->getParent()) {
             // parent is always a MenuElement
             auto parentMenu = std::static_pointer_cast<MenuElement>(parent);
@@ -711,12 +732,15 @@ void MenuHandler::layoutLibraryMenu()
             return;
     }
 
-    // Create an alphabetically sorted copy
+    // Create an alphabetically sorted copy. Authors sort as their books give them, surname
+    // first.
     std::vector<Folder> sortedFolders = *selectedFolders;
 
     std::sort(sortedFolders.begin(), sortedFolders.end(),
         [](const Folder& a, const Folder& b) {
-            return a.name < b.name;
+            const std::string &an = a.sortName.empty() ? a.name : a.sortName;
+            const std::string &bn = b.sortName.empty() ? b.name : b.sortName;
+            return strcasecmp(an.c_str(), bn.c_str()) < 0;
         });
 
     // Populate the menu
@@ -865,16 +889,38 @@ void MenuHandler::drawMenu()
     //renderer->epd.DisplayPicture(true, renderer->framebuffer);
 
     renderer->clearScreenBuffer(rightPageFrameBuffer);
+    // Book settings shows a book page on the right. Opened from a book, it is the book's right
+    // page. While the settings still match the book's, the page is copied as it was; after a
+    // change, it is laid out again from its first word with the new settings. Otherwise it
+    // is a sample page.
+    bool bookPage = false;
     if(currentElement==readSettingsMenu)
     {
-        const char *html = pageShowcase.getPage();
-        HtmlParser *parser = nullptr;
-        parser = new HtmlParser(html, pageShowcase.size(), "",0,nullptr,rightPageFrameBuffer,Device::getInstance().reader->leftPageFrameBuffer); //dump the right page into the readers framebuffer
-        parser->parse();
-        delete parser;
+        Reader *reader = Device::getInstance().reader;
+        bool shown = false;
+        if(bookToReturnTo && reader)
+        {
+            if(bookToReturnTo->matchesRenderSettings(bookToReturnTo->getCurrentRenderSettings()))
+            {
+                memcpy(rightPageFrameBuffer, reader->rightPageFrameBuffer, EPD_WIDTH * EPD_HEIGHT / 8);
+                shown = bookPage = true;
+            }
+            else
+            {
+                shown = reader->previewRightPage(rightPageFrameBuffer);
+                if(!shown) renderer->clearScreenBuffer(rightPageFrameBuffer);
+            }
+        }
+        if(!shown)
+        {
+            const char *html = pageShowcase.getPage();
+            HtmlParser *parser = nullptr;
+            parser = new HtmlParser(html, pageShowcase.size(), "",0,nullptr,rightPageFrameBuffer,Device::getInstance().reader->leftPageFrameBuffer); //dump the right page into the readers framebuffer
+            parser->parse();
+            delete parser;
+        }
     }
-    // Book settings shows a sample book page on the right
-    this->renderer->drawBattery(rightPageFrameBuffer,Device::getInstance().getBatteryPercentage(),currentElement==readSettingsMenu);
+    if(!bookPage) this->renderer->drawBattery(rightPageFrameBuffer,Device::getInstance().getBatteryPercentage(),currentElement==readSettingsMenu);
     renderer->epd.DisplayPictureBoth(leftPageFrameBuffer,rightPageFrameBuffer);
 
     if(Device::getInstance().buttonLatchedStates[MIDDLE_BUTTON]) {middleButtonAction(); return;}
