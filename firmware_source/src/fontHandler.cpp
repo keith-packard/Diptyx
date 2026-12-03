@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <dirent.h>
 #include <strings.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -27,6 +28,14 @@ extern const uint8_t verait_ttf_start[] asm("_binary_VeraIt_ttf_start");
 extern const uint8_t verait_ttf_end[] asm("_binary_VeraIt_ttf_end");
 extern const uint8_t verabi_ttf_start[] asm("_binary_VeraBI_ttf_start");
 extern const uint8_t verabi_ttf_end[] asm("_binary_VeraBI_ttf_end");
+extern const uint8_t veramono_ttf_start[] asm("_binary_VeraMono_ttf_start");
+extern const uint8_t veramono_ttf_end[] asm("_binary_VeraMono_ttf_end");
+extern const uint8_t veramobd_ttf_start[] asm("_binary_VeraMoBd_ttf_start");
+extern const uint8_t veramobd_ttf_end[] asm("_binary_VeraMoBd_ttf_end");
+extern const uint8_t veramoit_ttf_start[] asm("_binary_VeraMoIt_ttf_start");
+extern const uint8_t veramoit_ttf_end[] asm("_binary_VeraMoIt_ttf_end");
+extern const uint8_t veramobi_ttf_start[] asm("_binary_VeraMoBI_ttf_start");
+extern const uint8_t veramobi_ttf_end[] asm("_binary_VeraMoBI_ttf_end");
 extern const uint8_t ui_icons_ttf_start[] asm("_binary_ui_icons_ttf_start");
 extern const uint8_t ui_icons_ttf_end[] asm("_binary_ui_icons_ttf_end");
 extern const uint8_t unifont_ui_otb_start[] asm("_binary_unifont_ui_otb_start");
@@ -124,6 +133,10 @@ static const struct { const char *fileName; const uint8_t *start, *end; } builti
     {"VeraBd.ttf", verabd_ttf_start, verabd_ttf_end},
     {"VeraIt.ttf", verait_ttf_start, verait_ttf_end},
     {"VeraBI.ttf", verabi_ttf_start, verabi_ttf_end},
+    {"VeraMono.ttf", veramono_ttf_start, veramono_ttf_end}, // Vera Sans Mono, for monospace text
+    {"VeraMoBd.ttf", veramobd_ttf_start, veramobd_ttf_end},
+    {"VeraMoIt.ttf", veramoit_ttf_start, veramoit_ttf_end},
+    {"VeraMoBI.ttf", veramobi_ttf_start, veramobi_ttf_end},
     {"unifont-ui.otb", unifont_ui_otb_start, unifont_ui_otb_end}, // UniFont as an interface font
 };
 
@@ -292,27 +305,160 @@ OutlineFont &FontHandler::outlineFace(bool bold, bool italic, bool &realBold, bo
 
 OutlineFont &FontHandler::bookFace(bool bold, bool italic, int size, bool &realBold, bool &realItalic, int &drawScale)
 {
-    OutlineFont &base = outlineFace(bold, italic, realBold, realItalic);
-    drawScale = 1;
-    if (size <= 1) return base;
-    std::unique_ptr<OutlineFont> &scaled = scaledFaces[{realBold + 2 * realItalic, size}];
-    if (!scaled)
+    TextStyle style;
+    style.pixels = currentFont.pixels * std::max(1, size);
+    style.bold = bold;
+    style.italic = italic;
+    return textFace(style, realBold, realItalic, drawScale);
+}
+
+OutlineFont *FontHandler::sizedFace(OutlineFont &base, std::map<std::pair<int, int>, std::unique_ptr<OutlineFont>> &sized, int style, int pixels)
+{
+    std::unique_ptr<OutlineFont> &face = sized[{style, pixels}];
+    if (!face)
     {
-        scaled = std::make_unique<OutlineFont>();
-        int pixels = currentFont.pixels * size;
+        face = std::make_unique<OutlineFont>();
         if (!base.isScalable())
         {
-            // the strike nearest the scaled size, if it is near enough
+            // Use the strike nearest the size, if it is near enough (within a fifth).
             int nearest = 0;
             for (int strike : base.strikeSizes())
                 if (abs(strike - pixels) < abs(nearest - pixels)) nearest = strike;
             pixels = abs(nearest - pixels) * 5 <= pixels ? nearest : 0;
         }
-        if (!pixels || !scaled->openShared(base) || !scaled->setPixelSize(pixels)) scaled->close();
+        if (!pixels || !face->openShared(base) || !face->setPixelSize(pixels)) face->close();
     }
-    if (scaled->isOpen()) return *scaled;
-    drawScale = size;
-    return base;
+    return face->isOpen() ? face.get() : nullptr;
+}
+
+OutlineFont *FontHandler::monoFace(bool bold, bool italic, bool &realBold, bool &realItalic)
+{
+    int wanted = bold + 2 * italic;
+    // Try the exact style, then the italic face, then the bold one, then the regular one.
+    for (int style : {wanted, wanted & 2, wanted & 1, 0})
+    {
+        if (monoPaths[style].empty()) continue;
+        if (!monoStyles[style])
+        {
+            monoStyles[style] = std::make_unique<OutlineFont>();
+            OutlineFont &face = *monoStyles[style];
+            int pixels = currentFont.pixels;
+            if (openFontPath(face, monoPaths[style]) && !face.isScalable())
+            {
+                int nearest = 0; // a bitmap font at its strike nearest the book's size
+                for (int strike : face.strikeSizes())
+                    if (!nearest || abs(strike - pixels) < abs(nearest - pixels)) nearest = strike;
+                pixels = nearest;
+            }
+            if (!face.isOpen() || !face.setPixelSize(pixels))
+            {
+                ESP_LOGE(TAG, "Could not load %s", monoPaths[style].c_str());
+                monoPaths[style].clear();
+                monoStyles[style].reset();
+                continue;
+            }
+        }
+        realBold = style & 1;
+        realItalic = style & 2;
+        return monoStyles[style].get();
+    }
+    return nullptr;
+}
+
+OutlineFont &FontHandler::textFace(const TextStyle &text, bool &realBold, bool &realItalic, int &drawScale)
+{
+    if (lastFace.face && lastFace.style == text) {
+        realBold = lastFace.realBold;
+        realItalic = lastFace.realItalic;
+        drawScale = lastFace.drawScale;
+        return *lastFace.face;
+    }
+    OutlineFont &face = chooseTextFace(text, realBold, realItalic, drawScale);
+    lastFace = {&face, text, realBold, realItalic, drawScale};
+    return face;
+}
+
+OutlineFont &FontHandler::chooseTextFace(const TextStyle &text, bool &realBold, bool &realItalic, int &drawScale)
+{
+    OutlineFont *base = text.mono ? monoFace(text.bold, text.italic, realBold, realItalic) : nullptr;
+    bool mono = base != nullptr;
+    if (!base) base = &outlineFace(text.bold, text.italic, realBold, realItalic);
+    drawScale = 1;
+    int pixels = text.pixels > 0 ? text.pixels : currentFont.pixels;
+    if (pixels == currentFont.pixels) return *base;
+    OutlineFont *sized = sizedFace(*base, mono ? monoScaled : scaledFaces, realBold + 2 * realItalic, pixels);
+    if (sized) return *sized;
+    // A bitmap font without a strike near the size draws larger text scaled up.
+    drawScale = std::max(1, (pixels + currentFont.pixels / 2) / currentFont.pixels);
+    return *base;
+}
+
+bool FontHandler::hasTextGlyph(int index, const TextStyle &style)
+{
+    if (uniFontEnabled) return false;
+    bool realBold, realItalic;
+    int drawScale;
+    return textFace(style, realBold, realItalic, drawScale).hasGlyph(index);
+}
+
+int FontHandler::fallbackScale(int pixels) const
+{
+    if (pixels <= 0 || pixels <= currentFont.pixels) return 1;
+    return std::max(1, (pixels + currentFont.pixels / 2) / currentFont.pixels);
+}
+
+int FontHandler::textWidth(int index, const TextStyle &style)
+{
+    if (uniFontEnabled) return (fallbackWidth(index) + style.bold) * fallbackScale(style.pixels);
+    bool realBold, realItalic;
+    int drawScale;
+    OutlineFont &face = textFace(style, realBold, realItalic, drawScale);
+    if (!face.hasGlyph(index)) return (fallbackWidth(index) + style.bold) * fallbackScale(style.pixels);
+    return (face.advance(index) + (style.bold && !realBold)) * drawScale;
+}
+
+void FontHandler::textMetrics(const TextStyle &style, int &ascender, int &descender, int &lineHeight)
+{
+    if (uniFontEnabled)
+    {
+        int scale = fallbackScale(style.pixels);
+        ascender = 14 * scale;
+        descender = -2 * scale;
+        lineHeight = UNIFONT_PIXELS * scale;
+        return;
+    }
+    bool realBold, realItalic;
+    int drawScale;
+    OutlineFont &face = textFace(style, realBold, realItalic, drawScale);
+    ascender = face.ascender * drawScale;
+    descender = face.descender * drawScale;
+    lineHeight = face.lineHeight * drawScale;
+}
+
+// Monospace text is set in the card's monospace.ttf or monospace.otf, with its
+// monospace-bold, monospace-italic, and monospace-bolditalic faces where present (other
+// styles are synthesized). Without them it is set in the built-in Vera Sans Mono.
+void FontHandler::findMonoFonts(const std::vector<std::string> &fileNames)
+{
+    static const char *const suffixes[4] = {"", "-bold", "-italic", "-bolditalic"};
+    for (auto &path : monoPaths) path.clear();
+    for (int style = 0; style < 4; style++)
+        for (const char *ext : {".ttf", ".otf"})
+        {
+            std::string name = std::string("monospace") + suffixes[style] + ext;
+            for (const auto &fileName : fileNames)
+                if (strcasecmp(fileName.c_str(), name.c_str()) == 0) monoPaths[style] = "/sdcard/fonts/" + fileName;
+        }
+    if (!monoPaths[0].empty())
+    {
+        ESP_LOGI(TAG, "Monospace font from %s", monoPaths[0].c_str());
+        return;
+    }
+    for (auto &path : monoPaths) path.clear();
+    monoPaths[0] = std::string(BUILTIN) + "VeraMono.ttf";
+    monoPaths[1] = std::string(BUILTIN) + "VeraMoBd.ttf";
+    monoPaths[2] = std::string(BUILTIN) + "VeraMoIt.ttf";
+    monoPaths[3] = std::string(BUILTIN) + "VeraMoBI.ttf";
 }
 
 int FontHandler::getFontCharWidth(int index, bool bold, bool italic, int size)
@@ -340,6 +486,7 @@ bool FontHandler::checkCharExist(int index, bool bold, bool italic)
 
 
 void FontHandler::indexFonts() {
+    forgetTextFace();
     families.clear();
 
     fontFamily uniFont;
@@ -377,6 +524,7 @@ void FontHandler::indexFonts() {
     std::sort(outlineFiles.begin(), outlineFiles.end());
     indexOutlineFonts(outlineFiles);
     addBuiltinFamily();
+    findMonoFonts(outlineFiles);
 
     // A file named like an interface font replaces it.
     for (auto &uiFontEntry : uiFonts) {
@@ -462,9 +610,12 @@ void FontHandler::indexOutlineFonts(const std::vector<std::string> &fileNames) {
 }
 
 void FontHandler::loadFont(int family, int pixels) {
+    forgetTextFace();
     scaledFaces.clear();
+    monoScaled.clear();
     outline.close();
     for (auto &style : outlineStyles) style.reset();
+    for (auto &style : monoStyles) style.reset();
     uniFontEnabled = true;
     currentFont = font();
     currentFont.family = "UniFont";

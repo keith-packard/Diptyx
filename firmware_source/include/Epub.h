@@ -5,6 +5,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include "fileParser.h"
+#include "miniCSS.h"
 
 class ZipFile;
 
@@ -50,8 +51,14 @@ private:
   bool parse_toc_ncx_file();
   bool parse_nav_file();
   ZipFile zip;
+  std::unordered_map<std::string, StyleSheet> m_styleSheets; // styleSheetAfter's, by sequence
 
 public:
+  // Chapters usually link the same style sheets. After a chapter has read a sequence of them
+  // (their paths, one per line), the sheet as it stands is kept, so the next chapter linking
+  // the same ones copies it rather than reading and parsing them again. A few are kept.
+  const StyleSheet *styleSheetAfter(const std::string &sequence) const;
+  void keepStyleSheet(const std::string &sequence, const StyleSheet &sheet);
   EpubParser(const std::string& m_path);
   ~EpubParser() {}
   std::string &get_base_path() { return m_base_path; }

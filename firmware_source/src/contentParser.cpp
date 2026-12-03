@@ -2,11 +2,8 @@
 #include "esp_log.h"
 #include <stdio.h>
 #include <math.h>
-#include <algorithm>   
+#include <algorithm>
 #include <device.h>
-
-#define SpaceLookAheadMax 20
-
 
 static const char *TAG = "contentParser";
 
@@ -21,10 +18,12 @@ ContentParser::~ContentParser()
 {
 }
 
-// Lines used on this page, counting paragraph spacing as the whole lines it reaches into
+// Return the lines used on this page, counting block spacing and the extra height of the
+// line being set as the whole lines they reach into.
 int ContentParser::linesUsed() const
 {
-    return currentLine + (pageSpacing + fontHeight - 1) / fontHeight;
+    int extra = line.empty() ? 0 : std::max(0, lineHeight - fontHeight);
+    return currentLine + (pageSpacing + extra + fontHeight - 1) / fontHeight;
 }
 
 // The space at each side of the text and above and below it. The margins are set in
@@ -39,32 +38,234 @@ static int verticalMargin()
     return lround(Device::getInstance().renderSettings.marginsVertical * FontHandler::PANEL_DPI / (72 * SPACING_ONE));
 }
 
-void ContentParser::finishLine(bool draw, int align)
+void ContentParser::updateMetrics()
 {
-    if(draw) 
-    {
-        int yPos = EPD_WIDTH-(this->currentLine+1)*fontHeight-pageSpacing;
-        if(align==LEFT_ALIGN) this->renderer->drawString(horizontalMargin()+lineIndent,yPos,this->lineBuffer,fontSize,boldMask,italicsMask,true,false);
-        if(align==RIGHT_ALIGN) this->renderer->drawString(EPD_HEIGHT-horizontalMargin()-lineBufferWidth,yPos,this->lineBuffer,fontSize,boldMask,italicsMask,true,false);
-        if(align==CENTERED) this->renderer->drawString((EPD_HEIGHT-lineBufferWidth)/2,yPos,this->lineBuffer,fontSize,boldMask,italicsMask,true,false);
-    }
-    this->currentLine++;
-    lineBuffer.clear();
-    boldMask.clear();
-    italicsMask.clear();
-    lineBuffer.reserve(100);
-    boldMask.reserve(100);
-    italicsMask.reserve(100);
-    lineBufferWidth=0;
-    lineIndent=0;
-    this->fontSize = 1;
+    fontHeight = renderer->fontHandler.currentFont.lineHeight;
+    fontHeight += spacingOf(Device::getInstance().renderSettings.lineSpacing, fontHeight);
+    // The top margin is counted in pageSpacing. The bottom one is above the status line
+    // (page number and battery).
+    maxLines = (EPD_WIDTH - verticalMargin() - renderer->statusHeight())/fontHeight;
+    if(this->currentLine==0 && pageSpacing==0) pageSpacing = verticalMargin(); // a new page
 }
 
-// Leave the reader's paragraph spacing after a paragraph, except at the top of a page
+void ContentParser::addSpace(int pixels)
+{
+    pendingSpace = std::max(pendingSpace, pixels);
+}
+
+// Add the space before a line or image, dropping it at the top of a page.
+void ContentParser::applySpace()
+{
+    if (currentLine > 0 || pageSpacing > verticalMargin()) pageSpacing += pendingSpace;
+    pendingSpace = 0;
+}
+
+void ContentParser::startLine(const Style &style, bool firstLine)
+{
+    if (lineStarted) return;
+    lineStarted = true;
+    applySpace();
+    lineLeft = style.left;
+    lineRight = style.right;
+    lineIndent = 0;
+    int paragraphIndent = Device::getInstance().renderSettings.paragraphIndent;
+    // The first block after a heading starts flush, as is customary.
+    bool firstAfterHeading = afterHeading && firstLine;
+    if (firstLine) afterHeading = false;
+    if (!firstLine) return;
+    if (paragraphIndent >= 0 && style.paragraph)
+    {
+        // The reader's indent replaces the book's on the first line of a left-aligned or
+        // justified paragraph.
+        FontHandler::TextStyle em;
+        em.pixels = style.pixels;
+        if ((style.align == LEFT_ALIGN || style.align == JUSTIFIED) && !firstAfterHeading)
+            lineIndent = spacingOf(paragraphIndent, renderer->fontHandler.textWidth('M', em));
+    }
+    else lineIndent = style.indent;
+    lineBufferWidth = lineIndent;
+}
+
+
+// Case mapping for the scripts books mostly use: Latin, Greek, and Cyrillic.
+static bool isLower(int c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 0xDF && c <= 0xFF && c != 0xF7) ||
+           (c >= 0x100 && c <= 0x17F && c != 0x138 && ((c < 0x139 || c > 0x148) && (c < 0x179) ? (c & 1) : !(c & 1))) ||
+           (c >= 0x3B1 && c <= 0x3C9) || (c >= 0x430 && c <= 0x45F);
+}
+
+static int toUpper(int c)
+{
+    if ((c >= 'a' && c <= 'z') || (c >= 0xE0 && c <= 0xFE && c != 0xF7) || (c >= 0x3B1 && c <= 0x3C9 && c != 0x3C2) || (c >= 0x430 && c <= 0x44F)) return c - 0x20;
+    if (c == 0x3C2) return 0x3A3;           // final sigma
+    if (c == 0xFF) return 0x178;
+    if (c >= 0x450 && c <= 0x45F) return c - 0x50;
+    if (c >= 0x100 && c <= 0x137 && (c & 1)) return c - 1;
+    if (c >= 0x139 && c <= 0x148 && !(c & 1)) return c - 1;
+    if (c >= 0x14A && c <= 0x177 && (c & 1)) return c - 1;
+    if (c >= 0x179 && c <= 0x17E && !(c & 1)) return c - 1;
+    return c;
+}
+
+static int toLower(int c)
+{
+    if ((c >= 'A' && c <= 'Z') || (c >= 0xC0 && c <= 0xDE && c != 0xD7) || (c >= 0x391 && c <= 0x3A9) || (c >= 0x410 && c <= 0x42F)) return c + 0x20;
+    if (c == 0x178) return 0xFF;
+    if (c >= 0x400 && c <= 0x40F) return c + 0x50;
+    if (c >= 0x100 && c <= 0x137 && !(c & 1)) return c + 1;
+    if (c >= 0x139 && c <= 0x148 && (c & 1)) return c + 1;
+    if (c >= 0x14A && c <= 0x177 && !(c & 1)) return c + 1;
+    if (c >= 0x179 && c <= 0x17E && (c & 1)) return c + 1;
+    return c;
+}
+
+// Return a character as its style sets it: transformed, with small caps set as smaller
+// capitals.
+ContentParser::Character ContentParser::character(int index, const Style &style, bool &wordStart) const
+{
+    Character c;
+    c.style.pixels = style.pixels;
+    c.style.bold = style.bold;
+    c.style.italic = style.italic;
+    c.style.mono = style.mono;
+    c.rise = style.rise;
+    bool space = index == ' ' || index == 0x00A0;
+    if (style.transform == TRANSFORM_UPPERCASE) index = toUpper(index);
+    else if (style.transform == TRANSFORM_LOWERCASE) index = toLower(index);
+    else if (style.transform == TRANSFORM_CAPITALIZE && wordStart) index = toUpper(index);
+    if (style.smallCaps && isLower(index)) {
+        index = toUpper(index);
+        c.style.pixels = std::max(1, style.pixels * 4 / 5);
+    }
+    wordStart = space;
+    c.index = index;
+    c.width = measure(c);
+    return c;
+}
+
+int ContentParser::characterWidth(const Character &c) const
+{
+    if (c.advance >= 0) return c.advance;
+    return c.width >= 0 ? c.width : measure(c);
+}
+
+int ContentParser::measure(const Character &c) const
+{
+    if (c.index == 0x2003) return c.style.pixels; // an em space
+    return renderer->fontHandler.textWidth(c.index == 0x00A0 ? ' ' : c.index, c.style);
+}
+
+void ContentParser::addCharacter(const Character &c)
+{
+    int ascender, descender, height;
+    renderer->fontHandler.textMetrics(c.style, ascender, descender, height);
+    height += spacingOf(Device::getInstance().renderSettings.lineSpacing, height);
+    // Raised and lowered text (superscripts, subscripts) may reach into the line spacing,
+    // so the lines of a paragraph with footnote marks stay evenly spaced.
+    lineHeight = std::max(lineHeight, height);
+    lineDescent = std::max(lineDescent, -descender);
+    line.push_back(c);
+    lineBufferWidth += characterWidth(c);
+    if (c.index != ' ') lineHasText = true;
+    lineOnlyMarker = false;
+}
+
+void ContentParser::finishLine(bool draw, int align, bool wrapped)
+{
+    // A line's trailing spaces are not set.
+    int width = lineBufferWidth;
+    size_t end = line.size();
+    while (end > 0 && line[end - 1].index == ' ') width -= characterWidth(line[--end]);
+    // Text taller than the book's makes the line taller.
+    if (!line.empty()) pageSpacing += lineHeight - fontHeight;
+    if(draw && end > 0)
+    {
+        int left = horizontalMargin() + lineLeft;
+        int room = EPD_HEIGHT - left - horizontalMargin() - lineRight;
+        int yPos = EPD_WIDTH-(this->currentLine+1)*fontHeight-pageSpacing;
+        int baseline = yPos + lineDescent;
+        int x = std::max(horizontalMargin(), left + lineIndent);
+        if(align==RIGHT_ALIGN) x = left + room - width;
+        if(align==CENTERED) x = left + (room - width) / 2;
+        // A justified line's spaces share the room left, the first ones a pixel more.
+        int spaces = 0, extra = 0;
+        if(align==JUSTIFIED && wrapped)
+        {
+            for(size_t i = 0; i < end; i++) spaces += line[i].index == ' ';
+            extra = std::max(0, room - width);
+            if(extra > room / 3) spaces = 0; // too loose: leave it ragged
+        }
+        int spacesSeen = 0;
+        for(size_t i = 0; i < end; i++)
+        {
+            const Character &c = line[i];
+            if(c.advance >= 0) x += c.advance;
+            else x += renderer->drawTextCharacter(x, baseline + c.rise, c.index, c.style);
+            if(c.index == ' ' && spaces)
+            {
+                x += extra / spaces + (spacesSeen < extra % spaces);
+                spacesSeen++;
+            }
+        }
+    }
+    this->currentLine++;
+    line.clear();
+    line.reserve(100);
+    lineBufferWidth=0;
+    lineIndent=0;
+    lineHeight = 0;
+    lineDescent = 0;
+    lineHasText = false;
+    lineOnlyMarker = false;
+    lineStarted = false;
+}
+
+void ContentParser::finishBlock(bool draw, int align)
+{
+    if(lineOnlyMarker) return; // a list item's marker begins the line of the block in it
+    if(!line.empty()) finishLine(draw, align);
+    lineStarted = false;
+}
+
+int ContentParser::lineRoom(const Style &style) const
+{
+    return EPD_HEIGHT - 2 * horizontalMargin() - style.left - style.right;
+}
+
+void ContentParser::tabTo(int x, const Style &style)
+{
+    if(line.empty() || lineBufferWidth >= x) return;
+    bool wordStart = false;
+    Character tab = character('\t', style, wordStart);
+    tab.advance = x - lineBufferWidth;
+    addCharacter(tab);
+}
+
+void ContentParser::parseMarker(const std::vector<int> &marker, const Style &style)
+{
+    updateMetrics();
+    finishBlock(true, style.align);
+    startLine(style, false);
+    bool wordStart = true;
+    std::vector<Character> characters;
+    int width = 0;
+    for(int index : marker)
+    {
+        characters.push_back(character(index, style, wordStart));
+        width += characterWidth(characters.back());
+    }
+    lineIndent = -width;
+    lineBufferWidth = lineIndent;
+    for(const Character &c : characters) addCharacter(c);
+    lineOnlyMarker = true;
+}
+
+// Leave the reader's paragraph spacing after a paragraph, except at the top of a page. It
+// collapses with a following block's margin, as margins do.
 void ContentParser::finishParagraph()
 {
-    int spacing = spacingOf(Device::getInstance().renderSettings.paragraphSpacing, fontHeight);
-    if(currentLine > 0) pageSpacing += spacing;
+    addSpace(spacingOf(Device::getInstance().renderSettings.paragraphSpacing, fontHeight));
 }
 
 void ContentParser::finishPage(bool draw)
@@ -74,25 +275,43 @@ void ContentParser::finishPage(bool draw)
     textOverflowBuffer.clear(); //should be cleared already, but why not
 }
 
+bool ContentParser::parseRule(const Style &style, bool draw)
+{
+    updateMetrics();
+    finishBlock(draw, style.align);
+    applySpace();
+    if(linesUsed() + 1 > maxLines && currentLine > 0) return false;
+    if(draw)
+    {
+        int left = horizontalMargin() + style.left;
+        int room = EPD_HEIGHT - left - horizontalMargin() - style.right;
+        int width = style.widthSet ? std::min(style.width, room) : room;
+        int y = EPD_WIDTH-(this->currentLine+1)*fontHeight-pageSpacing + fontHeight/2;
+        renderer->drawRectangle(left + (room - width) / 2, y, width, 1, true);
+    }
+    currentLine++;
+    return true;
+}
+
 void ContentParser::parseImage(Image& image, Style& style,bool draw)
 {
-    fontHeight = Device::getInstance().renderer->fontHandler.currentFont.lineHeight;
-    fontHeight += spacingOf(Device::getInstance().renderSettings.lineSpacing, fontHeight);
+    updateMetrics();
+    applySpace();
     if(!image.cached) image.prepare();
     ESP_LOGI(TAG, "Image height: %d",image.imageHeight);
     ESP_LOGI(TAG, "Image width: %d",image.imageWidth);
-    if(style.widthSet && style.heightSet) 
+    if(style.widthSet && style.heightSet)
     {
         style.width = std::min(style.width,EPD_HEIGHT);
         style.height = std::min(style.height,EPD_WIDTH);
     }
-    else if(style.widthSet && !style.heightSet) 
+    else if(style.widthSet && !style.heightSet)
     {
         style.width = std::min(style.width,EPD_HEIGHT);
         int newHeight = static_cast<int>((static_cast<float>(image.imageHeight)/static_cast<float>(image.imageWidth)) * static_cast<float>(style.width));
         style.height = std::min(newHeight,EPD_WIDTH);
     }
-    else if(!style.widthSet && style.heightSet) 
+    else if(!style.widthSet && style.heightSet)
     {
         style.height = std::min(style.height,EPD_WIDTH);
         int newWidth = static_cast<int>((static_cast<float>(image.imageWidth)/static_cast<float>(image.imageHeight)) * static_cast<float>(style.height));
@@ -110,12 +329,12 @@ void ContentParser::parseImage(Image& image, Style& style,bool draw)
         style.height = std::min(style.height,EPD_WIDTH);
         //image.scaleImage(newWidth,newHeight);
     }
-    if(draw) 
+    if(draw)
     {
         image.decodeAndScale(style.width,style.height);
         image.floydSteinbergDither();
     }
-    else 
+    else
     {
         image.imageWidth = style.width;
         image.imageHeight = style.height;
@@ -130,7 +349,7 @@ void ContentParser::parseImage(Image& image, Style& style,bool draw)
 
     ESP_LOGI(TAG, "Final image height: %d",image.imageHeight);
     ESP_LOGI(TAG, "Final image width: %d",image.imageWidth);
-    
+
     int y= (currentLine*fontHeight)+pageSpacing;
     currentLine += h/fontHeight+1;
     if(linesUsed()>maxLines+2 && y!=0 )
@@ -139,7 +358,7 @@ void ContentParser::parseImage(Image& image, Style& style,bool draw)
         ESP_LOGI(TAG, "Image flows over, dumping it to the next page..",image.imageWidth);
         return;
     }
-    if(draw) 
+    if(draw)
     {
         renderer->drawImage(image,x,y);
     }
@@ -157,7 +376,7 @@ void ContentParser::parseOverflowedImage(Style style,bool draw)
 
     int y= (currentLine*fontHeight)+pageSpacing;
     currentLine += h/fontHeight+1;
-    if(draw) 
+    if(draw)
     {
         image.prepare();
         image.decodeAndScale(style.width,style.height);
@@ -167,117 +386,105 @@ void ContentParser::parseOverflowedImage(Style style,bool draw)
     this->imageOverflowBuffer= nullptr;
 }
 
-void ContentParser::parseTextBlock(const std::vector<int> textBlock, bool newLine, Style style, bool draw)
+// Set a text node's characters in lines, breaking them at spaces (or within a word too
+// long for a line), and at line breaks in preformatted text. When the page fills, the
+// rest goes to textOverflowBuffer for the next page.
+void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLine, const Style &style, bool draw)
 {
-    fontHeight = Device::getInstance().renderer->fontHandler.currentFont.lineHeight;
-    fontHeight += spacingOf(Device::getInstance().renderSettings.lineSpacing, fontHeight);
-    // the top margin is counted in pageSpacing; the bottom one is above the status line
-    // (page number and battery)
-    maxLines = (EPD_WIDTH - verticalMargin() - Device::getInstance().renderer->statusHeight())/fontHeight;
-    bool spaceFound = false; 
-    bool bold = style.bold; 
-    bool italics = style.italic; 
-    int align = style.align; 
-    if(this->currentLine==0 && pageSpacing==0) pageSpacing = verticalMargin(); // text starting a page
-    //if(newLine) this->currentLine+=this->fontSize-1;
-    if(this->currentLine<0) this->currentLine=0; 
-    int textBlockIndex = 0;
-    int nextSpaceDistance = 0;
-    int nextSpaceIndex = 0;
+    updateMetrics();
+    if(this->currentLine<0) this->currentLine=0;
     int textBlockSize = textBlock.size();
-    int paragraphIndent = Device::getInstance().renderSettings.paragraphIndent;
-    // the first block after a heading starts flush, as is customary
-    bool firstAfterHeading = afterHeading && newLine && this->lineBuffer.size()==0;
-    if(newLine && this->lineBuffer.size()==0) afterHeading = false;
-    if(this->lineBuffer.size()==0 && paragraphIndent>=0 && style.paragraph)
-    {
-        // the reader's indent replaces the book's, on the first line of a left-aligned paragraph
-        if(newLine && align==LEFT_ALIGN && !firstAfterHeading)
-        {
-            lineIndent = spacingOf(paragraphIndent, Device::getInstance().renderer->fontHandler.getFontCharWidth('M', false, false, style.fontSize));
-            lineBufferWidth = lineIndent;
-        }
-    }
-    else if(this->lineBuffer.size()==0) 
-    {
-        for(int i=0;i<2*style.indent;i++) 
-        {
-            lineBuffer.push_back(32);
-            boldMask.push_back(0);
-            italicsMask.push_back(0);  
-            lineBufferWidth+= Device::getInstance().renderer->fontHandler.getFontCharWidth(32, bold, italics, style.fontSize);
-        }
-    }
-    
+    bool pre = style.whiteSpace != WHITE_SPACE_NORMAL;
+    if(textBlockSize && line.empty()) startLine(style, newLine);
     if(linesUsed()>=maxLines)
     {
         if(textBlockSize!=0) //only create a new page if there is actually content on the current line
         {
             this->finishPage();
-            flushToOVerflowBuffer(textBlock,textBlockIndex);
+            flushToOVerflowBuffer(textBlock,0);
         }
         else textOverflowBuffer.clear();
         return;
     }
 
-
-    while(true)
+    int lineWidth = EPD_HEIGHT - 2 * horizontalMargin() - lineLeft - lineRight;
+    bool wordStart = line.empty() || line.back().index == ' ';
+    int textBlockIndex = 0;
+    // Each word's characters are made and measured once, when its width is found, then added.
+    std::vector<Character> &word = this->word; // kept between blocks, so it is rarely allocated
+    word.clear();
+    int wordFrom = 0; // the text block index of word's first character
+    while(textBlockIndex < textBlockSize)
     {
-        this->currentLine += style.fontSize-this->fontSize;
-        this->fontSize = style.fontSize; 
-        if(!spaceFound)
+        int index = textBlock[textBlockIndex];
+        if(index == '\n') // a preformatted line break
         {
-            nextSpaceDistance=0;
-            nextSpaceIndex=0;
-            while(nextSpaceIndex<SpaceLookAheadMax)
+            finishLine(draw, style.align);
+            textBlockIndex++;
+            // A full page ends here only with text left to carry to the next one, since
+            // only that tells the HTML parser the page ended. Otherwise what follows
+            // finds the page full.
+            if(linesUsed()>=maxLines && textBlockIndex < textBlockSize)
             {
-                if(textBlockIndex+nextSpaceIndex>=textBlockSize || textBlock[textBlockIndex+nextSpaceIndex]==32) {
-                    spaceFound=true;
-                    wordCount++;
-                    break;
-                }
-                nextSpaceDistance+=Device::getInstance().renderer->fontHandler.getFontCharWidth(textBlock[textBlockIndex+nextSpaceIndex], bold, italics, this->fontSize); //find the distance to the next space
-                nextSpaceIndex++;
+                this->finishPage();
+                flushToOVerflowBuffer(textBlock,textBlockIndex);
+                return;
+            }
+            startLine(style, false);
+            wordStart = true;
+            continue;
+        }
+        if(index == ' ' && line.empty() && !pre) // a line begins with its first word
+        {
+            textBlockIndex++;
+            wordStart = true;
+            continue;
+        }
+        if(!lineStarted) startLine(style, false);
+
+        bool startsWord = index != ' ' && (wordStart || line.empty());
+        bool capitalize = wordStart;
+        Character c;
+        if(!startsWord && textBlockIndex >= wordFrom && textBlockIndex < wordFrom + (int)word.size())
+        {
+            // Made when the word's width was found. As character() does, a no-break space,
+            // which a word may hold, starts a word after it.
+            c = word[textBlockIndex - wordFrom];
+            capitalize = index == ' ' || index == 0x00A0;
+        }
+        else c = character(index, style, capitalize);
+        int width = characterWidth(c);
+        // A word that does not fit on this line starts the next one. A word too long for
+        // any line is broken where it reaches the margin.
+        int wordWidth = width;
+        if(startsWord)
+        {
+            bool nextWordStart = capitalize;
+            word.clear();
+            wordFrom = textBlockIndex + 1;
+            for(int i = textBlockIndex + 1; i < textBlockSize && textBlock[i] != ' ' && textBlock[i] != '\n'; i++)
+            {
+                word.push_back(character(textBlock[i], style, nextWordStart));
+                wordWidth += characterWidth(word.back());
             }
         }
-
-        int lineWidth = EPD_HEIGHT - 2 * horizontalMargin();
-        if((spaceFound && lineBufferWidth+nextSpaceDistance>lineWidth) || lineBufferWidth>lineWidth)
+        if(index != ' ' && lineHasText && lineBufferWidth + (startsWord ? wordWidth : width) > lineWidth)
         {
-            finishLine(draw,align);
-            this->currentLine+=this->fontSize-1;
+            finishLine(draw, style.align, true);
             if(linesUsed()>=maxLines)
             {
                 this->finishPage();
                 flushToOVerflowBuffer(textBlock,textBlockIndex);
                 return;
             }
+            startLine(style, false);
+            lineWidth = EPD_HEIGHT - 2 * horizontalMargin() - lineLeft - lineRight;
         }
-
-        if(textBlockIndex==textBlockSize)
-        {
-            return;
-        }
-
-        lineBuffer.push_back(textBlock[textBlockIndex]);
-        boldMask.push_back(bold);
-        italicsMask.push_back(italics);
-        //lineBufferWidth+=renderer->fontHandler.getCharWidth(textBlock[textBlockIndex]);
-        lineBufferWidth+=Device::getInstance().renderer->fontHandler.getFontCharWidth(textBlock[textBlockIndex], bold, italics, this->fontSize);
-        nextSpaceDistance-=Device::getInstance().renderer->fontHandler.getFontCharWidth(textBlock[textBlockIndex], bold, italics, this->fontSize);
-        if (--nextSpaceIndex <= 0) {
-        spaceFound = false;
-        }
+        if(startsWord) wordCount++;
+        addCharacter(c);
+        wordStart = capitalize;
         textBlockIndex++;
-
-
-        if(textBlockIndex==textBlockSize)
-        {
-            return;
-        }
-
     }
-
 }
 
 void ContentParser::flushToOVerflowBuffer(std::vector<int> textBlock,int textBlockIndex)

@@ -14,44 +14,74 @@ extern "C" {
 #define EPD_HEIGHT      480
 }
 
-#define LEFT_ALIGN 0
-#define CENTERED 1
-#define RIGHT_ALIGN 2
-
 class ContentParser {
 public:
+    // A character of a line and how it is set.
+    struct Character {
+        int index;
+        FontHandler::TextStyle style;
+        int rise; // its baseline's height above the line's
+        int advance = -1; // for a tab, the space it leaves; otherwise -1, for the glyph's
+        int width = -1;   // the glyph's advance, measured when the character is made
+    };
+
     ContentParser(Renderer* renderer);
     ~ContentParser();
-    void parseTextBlock(const std::vector<int> textBlock, bool newLine, Style style, bool draw);
+    void parseTextBlock(const std::vector<int> &textBlock, bool newLine, const Style &style, bool draw);
     void parseImage(Image& image, Style& style,bool draw);
     void parseOverflowedImage(Style style,bool draw);
-    void finishLine(bool draw, int align=LEFT_ALIGN);
+    // End the line, aligned. A justified line is spread to the margins only when wrapped,
+    // since a block's last line or one ended by a line break is not.
+    void finishLine(bool draw, int align=LEFT_ALIGN, bool wrapped=false);
+    // End a block's last line, if it has anything on it.
+    void finishBlock(bool draw, int align=LEFT_ALIGN);
     void finishPage(bool draw=false);
     void flushToOVerflowBuffer(std::vector<int> textBlock,int textBlockIndex);
     void finishParagraph();
-    //int lineBuffer[60];
-    //bool boldMask[60];
-    //bool italicsMask[60];
+    // Leave pixels of space before what follows, unless it begins a page. Adjacent spaces
+    // collapse into the largest, as CSS margins do.
+    void addSpace(int pixels);
+    // Return the width of the lines of a block in a style.
+    int lineRoom(const Style &style) const;
+    // Continue the line at x pixels from its start, as a tab stop does for a table's column.
+    void tabTo(int x, const Style &style);
+    // Set a list item's marker, hanging before its first line in the list's indent.
+    void parseMarker(const std::vector<int> &marker, const Style &style);
+    // Set a horizontal rule as a line of its own. Returns false, drawing nothing, when this
+    // page already has lines and no room for it.
+    bool parseRule(const Style &style, bool draw);
     std::vector <int> textOverflowBuffer;
     Image *imageOverflowBuffer = nullptr;
-    std::vector <int> lineBuffer;
-    std::vector <int> boldMask;
-    std::vector <int> italicsMask;
+    std::vector<Character> line;
     int lineBufferWidth=0;
     int maxLines = 0;
     int fontHeight = 0;
 
-    //int *textOverflow = nullptr;
     int currentLine;
-    int pageSpacing = 0; // pixels of top margin and paragraph spacing above currentLine on this page
-    int lineIndent = 0;  // pixels of paragraph indent before the line in lineBuffer
+    int pageSpacing = 0; // pixels of top margin and block spacing above currentLine on this page
+    int lineIndent = 0;  // pixels of first-line indent before the line, which may be negative
     bool afterHeading = false; // the next block follows a heading, so its paragraph is not indented
-    //int currentPos;
     int currentTextBlockIndex;
     Renderer *renderer = nullptr;
-    int fontSize = 1;
     int textAlign = 0;
     int wordCount = 0;
 private:
     int linesUsed() const;
+    void updateMetrics();
+    // Begin a line of text in a style, with its block's margins, its indent if it begins
+    // the block, and the space before it.
+    void startLine(const Style &style, bool firstLine);
+    void applySpace();
+    Character character(int index, const Style &style, bool &wordStart) const;
+    int measure(const Character &c) const;
+    std::vector<Character> word; // parseTextBlock's characters of the word being laid out, after its first
+    void addCharacter(const Character &c);
+    int characterWidth(const Character &c) const;
+    int pendingSpace = 0;   // space to leave before the next line
+    bool lineStarted = false;
+    int lineLeft = 0, lineRight = 0; // the line's block margins
+    bool lineHasText = false; // the line has more than spaces
+    bool lineOnlyMarker = false; // the line holds just a list item's marker
+    int lineHeight = 0;     // the height the line's tallest text needs, with line spacing
+    int lineDescent = 0;    // its deepest descent below the baseline, positive
 };

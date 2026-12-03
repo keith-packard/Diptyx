@@ -236,6 +236,7 @@ std::string Book::toJSON() const {
     cJSON_AddNumberToObject(r, "paragraphSpacing", spacingToJSON(renderSettings.paragraphSpacing));
     cJSON_AddNumberToObject(r, "paragraphIndent", spacingToJSON(renderSettings.paragraphIndent));
     cJSON_AddNumberToObject(r, "statusHeight", renderSettings.statusHeight);
+    cJSON_AddNumberToObject(r, "layout", renderSettings.layout);
     cJSON_AddStringToObject(r, "fontName", renderSettings.fontFamily.c_str());
     cJSON_AddItemToObject(root, "renderSettings", r);
 
@@ -377,6 +378,7 @@ Book *Book::fromJSON(const std::string &json) {
         cJSON *ps = cJSON_GetObjectItem(jrender, "paragraphSpacing");
         cJSON *pi = cJSON_GetObjectItem(jrender, "paragraphIndent");
         cJSON *sh = cJSON_GetObjectItem(jrender, "statusHeight");
+        cJSON *jl = cJSON_GetObjectItem(jrender, "layout");
         cJSON *fp = cJSON_GetObjectItem(jrender, "fontPoints");
         cJSON *fn = cJSON_GetObjectItem(jrender, "fontName");
         if (cJSON_IsNumber(jf)) book->renderSettings.fontSize = jf->valueint;
@@ -387,6 +389,7 @@ Book *Book::fromJSON(const std::string &json) {
         if (spacing && cJSON_IsNumber(ps)) book->renderSettings.paragraphSpacing = spacingFromJSON(ps->valuedouble);
         if (spacing && cJSON_IsNumber(pi)) book->renderSettings.paragraphIndent = spacingFromJSON(pi->valuedouble);
         if (cJSON_IsNumber(sh)) book->renderSettings.statusHeight = sh->valueint;
+        if (cJSON_IsNumber(jl)) book->renderSettings.layout = jl->valueint;
         if (cJSON_IsNumber(fp)) book->renderSettings.fontPoints = fp->valueint;
         if (cJSON_IsString(fn)) book->renderSettings.fontFamily = fn->valuestring;
     }
@@ -406,6 +409,7 @@ bool Book::matchesRenderSettings(const RenderSettings &current) const {
            renderSettings.paragraphSpacing == current.paragraphSpacing &&
            renderSettings.paragraphIndent == current.paragraphIndent &&
            renderSettings.statusHeight == current.statusHeight &&
+           renderSettings.layout == current.layout &&
            renderSettings.fontPoints == current.fontPoints &&
            renderSettings.fontFamily == current.fontFamily;
 }
@@ -423,6 +427,7 @@ Book::RenderSettings Book::getCurrentRenderSettings() {
             dev.renderSettings.paragraphSpacing,
             dev.renderSettings.paragraphIndent,
             dev.renderer->statusHeight(),
+            LAYOUT_VERSION,
         };
     return currentRS;
 }

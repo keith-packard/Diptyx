@@ -1,6 +1,8 @@
 #include "miniCSS.h"
+#include <tinyxml2.h>
 #include <sstream>
 #include <algorithm>
+#include <strings.h>
 
 std::string trim(const std::string& str) {
     const auto begin = str.find_first_not_of(" \t\r\n");
@@ -9,51 +11,370 @@ std::string trim(const std::string& str) {
     return str.substr(begin, end - begin + 1);
 }
 
-CSSCache parse_css_string(const std::string& css) {
-    CSSCache cache;
-
-    size_t pos = 0;
-    while ((pos = css.find('.', pos)) != std::string::npos) {
-        size_t classStart = pos + 1;
-        size_t classEnd = css.find_first_of(" {", classStart);
-        if (classEnd == std::string::npos) break;
-
-        std::string className = trim(css.substr(classStart, classEnd - classStart));
-        size_t braceOpen = css.find('{', classEnd);
-        size_t braceClose = css.find('}', braceOpen);
-        if (braceOpen == std::string::npos || braceClose == std::string::npos) break;
-
-        std::string block = css.substr(braceOpen + 1, braceClose - braceOpen - 1);
-        std::istringstream rules(block);
-        std::string line;
-        StyleMap styles;
-
-        while (std::getline(rules, line, ';')) {
-            size_t colon = line.find(':');
-            if (colon == std::string::npos) continue;
-
-            std::string key = trim(line.substr(0, colon));
-            std::string value = trim(line.substr(colon + 1));
-            if (!key.empty() && !value.empty()) {
-                styles[key] = value;
-            }
-        }
-
-        if (!className.empty() && !styles.empty()) {
-            cache[className] = styles;
-        }
-
-        pos = braceClose + 1;
-    }
-
-    return cache;
+static std::string lower(std::string s)
+{
+    for (char &c : s) c = tolower((unsigned char)c);
+    return s;
 }
 
-void merge_css(CSSCache& base, const CSSCache& other) {
-    for (const auto& [className, styles] : other) {
-        auto& target = base[className];
-        for (const auto& [key, value] : styles) {
-            target[key] = value;  // overwrite if already exists
+// The reader's defaults for HTML elements, as browsers have them, with list and quote
+// indents suited to the narrow page. Paragraphs take their spacing and indent from the
+// reader's settings.
+static const char USER_AGENT_CSS[] = R"(
+h1 { font-size: 2em; font-weight: bold; margin-top: 0.67em; margin-bottom: 0.67em }
+h2 { font-size: 1.5em; font-weight: bold; margin-top: 0.83em; margin-bottom: 0.83em }
+h3 { font-size: 1.17em; font-weight: bold; margin-top: 1em; margin-bottom: 1em }
+h4 { font-weight: bold; margin-top: 1.33em; margin-bottom: 1.33em }
+h5 { font-size: 0.83em; font-weight: bold; margin-top: 1.67em; margin-bottom: 1.67em }
+h6 { font-size: 0.67em; font-weight: bold; margin-top: 2.33em; margin-bottom: 2.33em }
+b, strong, th { font-weight: bold }
+i, em, cite, var, dfn, address { font-style: italic }
+code, kbd, samp, tt { font-family: monospace }
+pre { font-family: monospace; white-space: pre; margin-top: 1em; margin-bottom: 1em }
+center, caption, th { text-align: center }
+small { font-size: smaller }
+big { font-size: larger }
+sub { vertical-align: sub; font-size: smaller }
+sup { vertical-align: super; font-size: smaller }
+blockquote, figure { margin-top: 1em; margin-bottom: 1em; margin-left: 1.5em; margin-right: 1.5em }
+ul, ol, dl { margin-top: 1em; margin-bottom: 1em }
+ul, ol { padding-left: 1.5em }
+ol { list-style-type: decimal }
+li ul, li ol, li dl, ul ul, ol ol, ul ol, ol ul { margin-top: 0; margin-bottom: 0 }
+dd { margin-left: 1.5em }
+)";
+
+enum { ORIGIN_READER, ORIGIN_BOOK, ORIGIN_ATTRIBUTE };
+
+static std::string withoutComments(const std::string &css)
+{
+    std::string out;
+    out.reserve(css.size());
+    for (size_t i = 0; i < css.size(); i++) {
+        if (css[i] == '/' && i + 1 < css.size() && css[i + 1] == '*') {
+            size_t end = css.find("*/", i + 2);
+            if (end == std::string::npos) break;
+            i = end + 1;
+            continue;
+        }
+        out += css[i];
+    }
+    return out;
+}
+
+// This returns the end of the block opening at open, a '{'.
+static size_t blockEnd(const std::string &css, size_t open)
+{
+    int depth = 0;
+    for (size_t i = open; i < css.size(); i++) {
+        if (css[i] == '{') depth++;
+        else if (css[i] == '}' && --depth == 0) return i;
+    }
+    return std::string::npos;
+}
+
+static bool isFontSize(const std::string &token)
+{
+    static const char *const keywords[] = {"xx-small", "x-small", "small", "medium", "large", "x-large", "xx-large", "smaller", "larger"};
+    for (const char *keyword : keywords)
+        if (token == keyword) return true;
+    return isdigit((unsigned char)token[0]) || (token[0] == '.' && token.size() > 1);
+}
+
+// Set property in styles, expanding the shorthands the reader uses into their properties.
+static void declare(StyleMap &styles, const std::string &property, const std::string &value)
+{
+    if (property == "margin" || property == "padding") {
+        std::istringstream in(value);
+        std::string part[4];
+        int n = 0;
+        while (n < 4 && in >> part[n]) n++;
+        if (n == 0) return;
+        std::string top = part[0], right = n > 1 ? part[1] : part[0], bottom = n > 2 ? part[2] : part[0], left = n > 3 ? part[3] : right;
+        styles[property + "-top"] = top;
+        styles[property + "-right"] = right;
+        styles[property + "-bottom"] = bottom;
+        styles[property + "-left"] = left;
+    } else if (property == "font") {
+        // [style] [variant] [weight] size[/line-height] family
+        std::istringstream in(lower(value));
+        std::string token;
+        std::string family;
+        bool sized = false;
+        while (in >> token) {
+            if (sized) family += (family.empty() ? "" : " ") + token;
+            else if (token == "italic" || token == "oblique") styles["font-style"] = token;
+            else if (token == "small-caps") styles["font-variant"] = token;
+            else if (token == "bold" || token == "bolder" || token == "lighter" || (token.size() == 3 && isdigit((unsigned char)token[0]) && token[1] == '0'))
+                styles["font-weight"] = token;
+            else if (token == "normal") continue;
+            else if (isFontSize(token)) {
+                styles["font-size"] = token.substr(0, token.find('/'));
+                sized = true;
+            }
+        }
+        if (!family.empty()) styles["font-family"] = family;
+    } else if (property == "list-style") {
+        styles["list-style-type"] = value;
+    } else {
+        styles[property] = value;
+    }
+}
+
+StyleMap parse_declarations(const std::string &block)
+{
+    StyleMap styles;
+    std::istringstream rules(block);
+    std::string line;
+    while (std::getline(rules, line, ';')) {
+        size_t colon = line.find(':');
+        if (colon == std::string::npos) continue;
+        std::string key = lower(trim(line.substr(0, colon)));
+        std::string value = trim(line.substr(colon + 1));
+        if (!key.empty() && !value.empty()) declare(styles, key, value);
+    }
+    return styles;
+}
+
+StyleSheet::Data &StyleSheet::writable()
+{
+    if (!data) data = std::make_shared<Data>();
+    else if (data.use_count() > 1) data = std::make_shared<Data>(*data);
+    Data &sheet = const_cast<Data &>(*data);
+    sheet.memo.clear();
+    return sheet;
+}
+
+StyleSheet::StyleSheet(Defaults)
+{
+    parse(USER_AGENT_CSS, ORIGIN_READER);
+}
+
+// A sheet starts as the reader's defaults, which every chapter of every book shares, so they
+// are parsed once and copied.
+StyleSheet::StyleSheet()
+{
+    static const StyleSheet defaults{Defaults()};
+    *this = defaults;
+}
+
+void StyleSheet::parse(const std::string &css)
+{
+    parse(css, ORIGIN_BOOK);
+}
+
+void StyleSheet::parse(const std::string &rawCss, int origin)
+{
+    std::string css = withoutComments(rawCss);
+    size_t pos = 0;
+    while (pos < css.size()) {
+        size_t open = css.find('{', pos);
+        size_t semicolon = css.find(';', pos);
+        if (open == std::string::npos) break;
+        std::string prelude = trim(css.substr(pos, open - pos));
+        if (!prelude.empty() && prelude[0] == '@' && semicolon < open) {
+            pos = semicolon + 1; // @import, @charset, @namespace
+            continue;
+        }
+        size_t close = blockEnd(css, open);
+        if (close == std::string::npos) break;
+        std::string body = css.substr(open + 1, close - open - 1);
+        if (!prelude.empty() && prelude[0] == '@') {
+            // A screen's @media rules apply. Kindle, print, and other at-rules do not.
+            std::string query = lower(prelude);
+            if (query.compare(0, 6, "@media") == 0 && query.find("amzn") == std::string::npos &&
+                query.find("print") == std::string::npos && query.find("kindle") == std::string::npos)
+                parse(body, origin);
+        } else {
+            addRule(prelude, parse_declarations(body), origin);
+        }
+        pos = close + 1;
+    }
+}
+
+void StyleSheet::addRule(const std::string &selectors, const StyleMap &declarations, int origin)
+{
+    if (declarations.empty()) return;
+    // !important declarations make a rule of their own, which outranks the others.
+    StyleMap normal, important;
+    for (const auto &[property, value] : declarations) {
+        size_t bang = value.find("!important");
+        if (bang == std::string::npos) normal[property] = value;
+        else important[property] = trim(value.substr(0, bang));
+    }
+
+    std::istringstream list(selectors);
+    std::string text;
+    while (std::getline(list, text, ',')) {
+        text = trim(text);
+        if (text.empty() || text.find_first_of(":[") != std::string::npos) continue;
+        std::vector<Compound> selector;
+        char combinator = ' ';
+        size_t i = 0;
+        bool valid = true;
+        while (i < text.size() && valid) {
+            if (isspace((unsigned char)text[i])) { i++; continue; }
+            if (text[i] == '>' || text[i] == '+' || text[i] == '~') { combinator = text[i]; i++; continue; }
+            Compound compound;
+            compound.combinator = combinator;
+            combinator = ' ';
+            size_t end = text.find_first_of(" \t\r\n>+~", i);
+            if (end == std::string::npos) end = text.size();
+            std::string part = text.substr(i, end - i);
+            i = end;
+            // A compound is a tag, then .class and #id parts.
+            size_t mark = part.find_first_of(".#");
+            std::string tag = lower(part.substr(0, mark));
+            compound.tag = tag == "*" ? "" : tag;
+            while (mark != std::string::npos) {
+                size_t next = part.find_first_of(".#", mark + 1);
+                std::string name = part.substr(mark + 1, next == std::string::npos ? std::string::npos : next - mark - 1);
+                if (name.empty()) valid = false;
+                else if (part[mark] == '.') compound.classes.push_back(name);
+                else compound.id = name;
+                mark = next;
+            }
+            selector.push_back(compound);
+        }
+        if (!valid || selector.empty()) continue;
+
+        int specificity = 0;
+        for (const auto &compound : selector)
+            specificity += (compound.id.empty() ? 0 : 10000) + 100 * compound.classes.size() + !compound.tag.empty();
+        const Compound &last = selector.back();
+        std::string key = !last.id.empty() ? "#" + last.id : !last.classes.empty() ? "." + last.classes[0] : last.tag.empty() ? "*" : last.tag;
+        for (int pass = 0; pass < 2; pass++) {
+            const StyleMap &styles = pass ? important : normal;
+            if (styles.empty()) continue;
+            Rule rule;
+            rule.selector = selector;
+            rule.declarations = styles;
+            rule.priority = (pass ? 3 * 1000000 : origin * 1000000) + specificity;
+            Data &sheet = writable();
+            rule.order = sheet.rules.size();
+            sheet.index[key].push_back(sheet.rules.size());
+            sheet.rules.push_back(std::move(rule));
         }
     }
+}
+
+static bool hasClass(const tinyxml2::XMLElement &element, const std::string &name)
+{
+    const char *classes = element.Attribute("class");
+    if (!classes) return false;
+    std::istringstream in(classes);
+    std::string one;
+    while (in >> one)
+        if (one == name) return true;
+    return false;
+}
+
+static bool compoundMatches(const std::vector<std::string> &classes, const std::string &tag, const std::string &id,
+                            const tinyxml2::XMLElement &element)
+{
+    if (!tag.empty() && strcasecmp(tag.c_str(), element.Name()) != 0) return false;
+    if (!id.empty()) {
+        const char *elementId = element.Attribute("id");
+        if (!elementId || id != elementId) return false;
+    }
+    for (const auto &name : classes)
+        if (!hasClass(element, name)) return false;
+    return true;
+}
+
+bool StyleSheet::matches(const std::vector<Compound> &selector, int last, const tinyxml2::XMLElement *element)
+{
+    const Compound &compound = selector[last];
+    if (!element || !compoundMatches(compound.classes, compound.tag, compound.id, *element)) return false;
+    if (last == 0) return true;
+    // A sibling combinator matches the element just before this one (+), or any before it (~).
+    if (compound.combinator == '+') return matches(selector, last - 1, element->PreviousSiblingElement());
+    if (compound.combinator == '~') {
+        for (const tinyxml2::XMLElement *sibling = element->PreviousSiblingElement(); sibling; sibling = sibling->PreviousSiblingElement())
+            if (matches(selector, last - 1, sibling)) return true;
+        return false;
+    }
+    const tinyxml2::XMLNode *parent = element->Parent();
+    const tinyxml2::XMLElement *ancestor = parent ? parent->ToElement() : nullptr;
+    if (compound.combinator == '>') return matches(selector, last - 1, ancestor);
+    for (; ancestor; ancestor = ancestor->Parent() ? ancestor->Parent()->ToElement() : nullptr)
+        if (matches(selector, last - 1, ancestor)) return true;
+    return false;
+}
+
+const StyleMap &StyleSheet::computed(const tinyxml2::XMLElement &element) const
+{
+    const char *id = element.Attribute("id");
+    const char *classes = element.Attribute("class");
+    const char *attribute = element.Attribute("style");
+    std::string &memoKey = work.memoKey;
+    memoKey = element.Name();
+    for (const char *part : {id, classes, attribute}) {
+        memoKey += '\0';
+        if (part) memoKey += part;
+    }
+    auto memoized = data->memo.find(memoKey);
+    if (memoized != data->memo.end() && memoized->second.contextFree) return memoized->second.styles;
+
+    // Find the rules whose last compound could match: by id, by each class, by tag, and any.
+    std::vector<int> &candidates = work.candidates;
+    candidates.clear();
+    auto lookup = [&](char prefix, const char *name, size_t length) {
+        std::string &key = work.key;
+        key.clear();
+        if (prefix) key += prefix;
+        key.append(name, length);
+        auto found = data->index.find(key);
+        if (found != data->index.end()) candidates.insert(candidates.end(), found->second.begin(), found->second.end());
+    };
+    lookup(0, "*", 1);
+    {
+        std::string &tag = work.key;
+        tag = element.Name();
+        for (char &c : tag) c = tolower((unsigned char)c);
+        auto found = data->index.find(tag);
+        if (found != data->index.end()) candidates.insert(candidates.end(), found->second.begin(), found->second.end());
+    }
+    if (id) lookup('#', id, strlen(id));
+    if (classes) {
+        for (const char *p = classes; *p;) {
+            while (*p && isspace((unsigned char)*p)) p++;
+            const char *start = p;
+            while (*p && !isspace((unsigned char)*p)) p++;
+            if (p > start) lookup('.', start, p - start);
+        }
+    }
+    std::sort(candidates.begin(), candidates.end());
+    candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
+
+    std::vector<const Rule *> &matching = work.matching;
+    matching.clear();
+    for (int candidate : candidates)
+        if (matches(data->rules[candidate].selector, data->rules[candidate].selector.size() - 1, &element))
+            matching.push_back(&data->rules[candidate]);
+    // Rules' orders differ, so this orders them fully, as a stable sort would.
+    std::sort(matching.begin(), matching.end(), [](const Rule *a, const Rule *b) {
+        return a->priority != b->priority ? a->priority < b->priority : a->order < b->order;
+    });
+
+    bool contextFree = true;
+    for (int candidate : candidates)
+        if (data->rules[candidate].selector.size() > 1) contextFree = false;
+    if (memoized == data->memo.end()) {
+        if (data->memo.size() >= 512) data->memo.clear();
+        data->memo[memoKey].contextFree = contextFree;
+    }
+    StyleMap &styles = contextFree ? data->memo[memoKey].styles : work.styles;
+    styles.clear();
+    for (const Rule *rule : matching)
+        for (const auto &[property, value] : rule->declarations) styles[property] = value;
+    // The style attribute outranks the rules, other than !important ones.
+    if (attribute) {
+        for (const auto &[property, value] : parse_declarations(attribute))
+            if (value.find("!important") == std::string::npos) styles[property] = value;
+        for (const Rule *rule : matching)
+            if (rule->priority >= 3 * 1000000)
+                for (const auto &[property, value] : rule->declarations) styles[property] = value;
+    }
+    return styles;
 }

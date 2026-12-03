@@ -988,3 +988,15 @@ int EpubParser::get_toc_index_for_spine_index(int spine_index)
 }
 
 
+
+const StyleSheet *EpubParser::styleSheetAfter(const std::string &sequence) const
+{
+  auto found = m_styleSheets.find(sequence);
+  return found == m_styleSheets.end() ? nullptr : &found->second;
+}
+
+void EpubParser::keepStyleSheet(const std::string &sequence, const StyleSheet &sheet)
+{
+  if (m_styleSheets.size() >= 4) m_styleSheets.clear();
+  m_styleSheets[sequence] = sheet;
+}
