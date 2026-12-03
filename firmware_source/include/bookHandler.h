@@ -63,6 +63,9 @@ public:
     // and modification time. It is set when parsing fails or leaves the title or author
     // missing. If any of these change, the book is parsed again.
     std::string parseFingerprint;
+    // The file's size and modification time when its metadata was last read. A changed file
+    // has its title and author read again.
+    std::string fileFingerprint;
     bool favorite = false;
     int wordCount = 0;
     std::vector<int> chapterPageCounts;

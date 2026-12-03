@@ -126,6 +126,7 @@ Book::Book(const Book& other)
     this->renderSettings = other.renderSettings;
     this->wordCount = other.wordCount;
     this->parseFingerprint = other.parseFingerprint;
+    this->fileFingerprint = other.fileFingerprint;
 }
 
 Book::~Book()
@@ -192,6 +193,7 @@ std::string Book::toJSON() const {
     cJSON_AddNumberToObject(root, "currentPage", currentPage);
     cJSON_AddNumberToObject(root, "badParse", badParse);
     cJSON_AddStringToObject(root, "parseFingerprint", parseFingerprint.c_str());
+    cJSON_AddStringToObject(root, "fileFingerprint", fileFingerprint.c_str());
     cJSON_AddNumberToObject(root, "favorite", favorite);
     cJSON_AddNumberToObject(root, "wordCount", wordCount);
 
@@ -272,6 +274,7 @@ Book *Book::fromJSON(const std::string &json) {
     cJSON *jrender = cJSON_GetObjectItem(root, "renderSettings");
     cJSON *jbadParse = cJSON_GetObjectItem(root, "badParse");
     cJSON *jparseFingerprint = cJSON_GetObjectItem(root, "parseFingerprint");
+    cJSON *jfileFingerprint = cJSON_GetObjectItem(root, "fileFingerprint");
     cJSON *jfavorite = cJSON_GetObjectItem(root, "favorite");
     cJSON *jbookMarks = cJSON_GetObjectItem(root, "bookMarks");
     cJSON *jcachedImages = cJSON_GetObjectItem(root, "cachedImages");
@@ -283,6 +286,7 @@ Book *Book::fromJSON(const std::string &json) {
     book->currentPage = cJSON_IsNumber(jread) ? jread->valueint : 0;
     book->badParse = cJSON_IsNumber(jbadParse) ? jbadParse->valueint : false;
     book->parseFingerprint = cJSON_IsString(jparseFingerprint) ? jparseFingerprint->valuestring : "";
+    book->fileFingerprint = cJSON_IsString(jfileFingerprint) ? jfileFingerprint->valuestring : "";
     book->favorite = cJSON_IsNumber(jfavorite) ? jfavorite->valueint : false;
     book->wordCount = cJSON_IsNumber(jwordCount) ? jwordCount->valueint : false;
 
@@ -652,15 +656,22 @@ void BookHandler::transferDataToFlash()
 }
 
 
+// A fingerprint of a book file: its size and modification time.
+static std::string fileFingerprint(const std::string &path)
+{
+    struct stat st;
+    if (stat(path.c_str(), &st) != 0) return "";
+    return std::to_string((long long)st.st_size) + ":" + std::to_string((long long)st.st_mtime);
+}
+
 // A fingerprint of what parsing a book depended on: the firmware build, and the file's size
 // and modification time.
 static std::string parseFingerprint(const std::string &path)
 {
     char firmware[9];
     esp_app_get_elf_sha256(firmware, sizeof(firmware));
-    struct stat st;
-    if (stat(path.c_str(), &st) != 0) return firmware;
-    return std::string(firmware) + ":" + std::to_string((long long)st.st_size) + ":" + std::to_string((long long)st.st_mtime);
+    std::string file = fileFingerprint(path);
+    return file.empty() ? std::string(firmware) : std::string(firmware) + ":" + file;
 }
 
 // Whether the parser fell back to the file path for a missing title, or to "unknown
@@ -693,6 +704,7 @@ static void refreshMetadata(Book *book, const std::string &path)
         rtc_clearCurrentlyParsing();
     }
     book->parseFingerprint = incompleteMetadata(book) ? parseFingerprint(path) : "";
+    book->fileFingerprint = fileFingerprint(path);
 }
 
 void BookHandler::listBooks(void)
@@ -818,7 +830,17 @@ void BookHandler::listBooks(void)
             {
                 // Cached book exists
                 book = it->second;
-                if (incompleteMetadata(book) && book->parseFingerprint != parseFingerprint(fullPath))
+                // A replaced file is read again, and paginated again when opened. Metadata
+                // cached before files were fingerprinted is read again, once.
+                std::string file = fileFingerprint(fullPath);
+                if (book->fileFingerprint != file && !book->badParse)
+                {
+                    ESP_LOGI(TAG, "Refreshing metadata of a changed file: %s", fullPath.c_str());
+                    if (!book->fileFingerprint.empty()) book->renderSettings.fontSize = -1;
+                    refreshMetadata(book, fullPath);
+                    saveBook(book);
+                }
+                else if (incompleteMetadata(book) && book->parseFingerprint != parseFingerprint(fullPath))
                 {
                     ESP_LOGI(TAG, "Refreshing incomplete metadata: %s", fullPath.c_str());
                     refreshMetadata(book, fullPath);
@@ -903,6 +925,7 @@ void BookHandler::listBooks(void)
 
                         if (incompleteMetadata(book))
                             book->parseFingerprint = parseFingerprint(fullPath);
+                        book->fileFingerprint = fileFingerprint(fullPath);
 
                         this->bookList.push_back(book);
                         indexedBooks[fullPath] = book;
