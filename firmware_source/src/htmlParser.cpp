@@ -306,6 +306,7 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
     this->isNewLine = true;
 
     this->styleHierarchy.emplace_back(this->styleHierarchy.back());
+    this->styleHierarchy.back().paragraph = strcmp(tag_name, "p") == 0;
 
     const char *styleClass = element.Attribute("class");
     if(styleClass)
@@ -515,12 +516,14 @@ bool HtmlParser::VisitExit(const tinyxml2::XMLElement &element)
   {
     bool drawPage = (this->currentPage==this->targetPage || this->currentPage==this->targetPage+1);
     this->contentParser->finishLine(drawPage,styleHierarchy.back().align);
+    this->contentParser->afterHeading = true;
     styleHierarchy.pop_back();
   }
   else if (matches(tag_name, BLOCK_TAGS))
   {
     bool drawPage = (this->currentPage==this->targetPage || this->currentPage==this->targetPage+1);
     this->contentParser->finishLine(drawPage,styleHierarchy.back().align);
+    if(styleHierarchy.back().paragraph) this->contentParser->finishParagraph();
     styleHierarchy.pop_back();
   }
     else if (matches(tag_name, INLINE_TAGS))

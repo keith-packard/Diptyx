@@ -17,6 +17,7 @@ public:
     bool widthSet = false;
     bool heightSet = false;
     int align = LEFT_ALIGN;
+    bool paragraph = false; // inside a <p>, where the paragraph settings apply
     
 
     // Constructor: optionally inherit from parent

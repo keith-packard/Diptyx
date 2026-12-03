@@ -1,0 +1,69 @@
+#pragma once
+#include <stdint.h>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+struct FT_FaceRec_;
+
+// A TrueType, OpenType, or Type 1 font rendered by FreeType as monochrome glyphs at one
+// pixel size. Glyphs are hinted by the font's own instructions when it has them, and by
+// FreeType's auto-hinter when it does not. A bitmap-only OpenType font (.otb) offers only
+// its strikes' sizes. Rendered glyphs are cached until the size changes.
+class OutlineFont {
+public:
+    struct Glyph {
+        int16_t advance = 0;      // pixels, rounded from the unhinted advance
+        int16_t left = 0;         // pixels from the origin to the bitmap's left column
+        int16_t top = 0;          // pixels from the baseline up to the bitmap's top row
+        uint16_t width = 0;
+        uint16_t rows = 0;
+        uint16_t pitch = 0;
+        uint8_t *bits = nullptr;  // rows of pitch bytes, leftmost pixel in the high bit
+        bool pixel(int row, int col) const { return bits[row * pitch + (col >> 3)] & (0x80 >> (col & 7)); }
+    };
+
+    OutlineFont() = default;
+    ~OutlineFont();
+    OutlineFont(const OutlineFont &) = delete;
+    OutlineFont &operator=(const OutlineFont &) = delete;
+
+    // Open a font file, either copied into PSRAM (fast) or read from the file as needed.
+    bool openFile(const std::string &path, bool intoMemory);
+    // Open a font that stays at the given address, such as one embedded in flash.
+    bool openMemory(const uint8_t *data, size_t size);
+    // Open another face on the font data that source holds. The source must stay open
+    // meanwhile.
+    bool openShared(const OutlineFont &source);
+    bool isScalable() const;
+    // This returns a bitmap-only font's strike sizes, in pixels per em.
+    std::vector<int> strikeSizes() const;
+    void close();
+    bool isOpen() const { return face != nullptr; }
+    bool setPixelSize(int pixels);
+
+    bool hasGlyph(int codepoint);
+    // This returns the glyph for a code point, or the font's .notdef glyph when it has none.
+    const Glyph &glyph(int codepoint);
+
+    // These are pixel metrics at the current size.
+    int ascender = 0;
+    int descender = 0;   // negative, below the baseline
+    int lineHeight = 0;
+
+    // Read a font file's family and style without opening it for rendering; setsText says
+    // whether its Unicode character map has characters beyond the symbol and icon blocks,
+    // as text fonts do and icon fonts do not, and strikes lists the pixel sizes of a
+    // bitmap-only font (empty for a scalable one)
+    static bool describe(const std::string &path, std::string &family, std::string &style,
+                         bool &bold, bool &italic, bool &setsText, std::vector<int> &strikes);
+
+private:
+    void clearCache();
+    FT_FaceRec_ *face = nullptr;
+    uint8_t *memory = nullptr;   // the file's contents, when copied into PSRAM
+    const uint8_t *data = nullptr; // the font data the face reads, wherever it is
+    size_t dataSize = 0;
+    int pixels = 0;
+    std::unordered_map<int, Glyph> cache;
+};

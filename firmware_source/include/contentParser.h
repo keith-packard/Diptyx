@@ -28,6 +28,7 @@ public:
     void finishLine(bool draw, int align=LEFT_ALIGN);
     void finishPage(bool draw=false);
     void flushToOVerflowBuffer(std::vector<int> textBlock,int textBlockIndex);
+    void finishParagraph();
     //int lineBuffer[60];
     //bool boldMask[60];
     //bool italicsMask[60];
@@ -42,6 +43,9 @@ public:
 
     //int *textOverflow = nullptr;
     int currentLine;
+    int pageSpacing = 0; // pixels of top margin and paragraph spacing above currentLine on this page
+    int lineIndent = 0;  // pixels of paragraph indent before the line in lineBuffer
+    bool afterHeading = false; // the next block follows a heading, so its paragraph is not indented
     //int currentPos;
     int currentTextBlockIndex;
     Renderer *renderer = nullptr;
@@ -49,4 +53,5 @@ public:
     int textAlign = 0;
     int wordCount = 0;
 private:
+    int linesUsed() const;
 };

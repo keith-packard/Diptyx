@@ -246,7 +246,7 @@ void main_task(void *param) {
     device.initADC();
     device.loadSettings();
     device.saveSettings();
-    if(device.safeBoot) renderer->fontHandler.loadFont(renderer->fontHandler.families[0].fonts[0].fileName); //in safeboot we use unifont only
+    if(device.safeBoot) renderer->fontHandler.loadFont(-1, 0); //in safeboot we use unifont only
     else device.loadFont();
     bookHandler->listBooks();
     menuHandler->updateSettingsValues();

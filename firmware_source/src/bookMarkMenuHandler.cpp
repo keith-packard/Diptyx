@@ -95,7 +95,7 @@ void BookMarkMenuHandler::drawMenu()
              renderer->drawCharacter(
                 EPD_HEIGHT / 2- GLYPH_WIDTH/4,
                 menuElementHeight + (MAX_VISIBLE_ITEMS-1) * GLYPH_HEIGHT + 6,
-                8593,
+                0x2303,
                 false,
                 false,
                 1,
@@ -118,15 +118,15 @@ void BookMarkMenuHandler::drawMenu()
             int y = menuElementHeight + (i) * GLYPH_HEIGHT + 6;
             if (selected)
                 renderer->drawRectangle(
-                    EPD_HEIGHT / 2 - itemString.length() * GLYPH_WIDTH / 4,
+                    EPD_HEIGHT / 2 - renderer->textWidth(itemString) / 2,
                     y,
-                    itemString.length() * GLYPH_WIDTH / 2 + 1,
+                    renderer->textWidth(itemString) + 1,
                     GLYPH_HEIGHT,
                     selected
                 );
 
             renderer->drawString(
-                EPD_HEIGHT / 2 - itemString.length() * GLYPH_WIDTH / 4,
+                EPD_HEIGHT / 2 - renderer->textWidth(itemString) / 2,
                 y,
                 itemString,
                 1,
@@ -141,7 +141,7 @@ void BookMarkMenuHandler::drawMenu()
             renderer->drawCharacter(
                 EPD_HEIGHT / 2- GLYPH_WIDTH/4,
                 menuElementHeight + 6,
-                8595,
+                0x2304,
                 false,
                 false,
                 1,

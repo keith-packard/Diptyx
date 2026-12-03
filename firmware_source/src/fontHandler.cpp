@@ -1,11 +1,10 @@
+#include <cmath>
 #include "fontHandler.h"
 #include "esp_log.h"
 #include <stdio.h>
 #include <string>
 #include <vector>
-#include <fstream>
-#include <sstream>
-#include "cJSON.h"
+#include <algorithm>
 #include <dirent.h>
 #include <sys/stat.h>
 #include "freertos/FreeRTOS.h"
@@ -14,464 +13,403 @@
 
 static const char *TAG = "fontHandler";
 
+// These are the fonts built into the firmware: Vera Sans and Vera Sans Mono, the icon font
+// built by make_ui_fonts.py, and the subset of Unifont it builds for other scripts.
 extern "C" {
-extern const uint8_t binary_unifont_hex_start[] asm("_binary_unifont_hex_start");
-extern const uint8_t binary_unifont_hex_end[] asm("_binary_unifont_hex_end");
-
-extern const uint8_t binary_charWidths_hex_start[] asm("_binary_charWidths_hex_start");
-extern const uint8_t binary_charWidths_hex_end[] asm("_binary_charWidths_hex_end");
+extern const uint8_t vera_ttf_start[] asm("_binary_Vera_ttf_start");
+extern const uint8_t vera_ttf_end[] asm("_binary_Vera_ttf_end");
+extern const uint8_t verabd_ttf_start[] asm("_binary_VeraBd_ttf_start");
+extern const uint8_t verabd_ttf_end[] asm("_binary_VeraBd_ttf_end");
+extern const uint8_t verait_ttf_start[] asm("_binary_VeraIt_ttf_start");
+extern const uint8_t verait_ttf_end[] asm("_binary_VeraIt_ttf_end");
+extern const uint8_t verabi_ttf_start[] asm("_binary_VeraBI_ttf_start");
+extern const uint8_t verabi_ttf_end[] asm("_binary_VeraBI_ttf_end");
+extern const uint8_t ui_icons_ttf_start[] asm("_binary_ui_icons_ttf_start");
+extern const uint8_t ui_icons_ttf_end[] asm("_binary_ui_icons_ttf_end");
+extern const uint8_t unifont_ui_otb_start[] asm("_binary_unifont_ui_otb_start");
+extern const uint8_t unifont_ui_otb_end[] asm("_binary_unifont_ui_otb_end");
 }
 
-const uint8_t* FontHandler::start() {
-    return binary_unifont_hex_start;
-}
+FontHandler::UiFont FontHandler::uiFonts[3] = {
+    {"Vera.ttf", vera_ttf_start, vera_ttf_end, "", {}},
+    {"VeraBd.ttf", verabd_ttf_start, verabd_ttf_end, "", {}},
+    {"ui-icons.ttf", ui_icons_ttf_start, ui_icons_ttf_end, "", {}},
+};
 
-const uint8_t* FontHandler::startCharWidths() {
-    return binary_charWidths_hex_start;
-}
+// Outline fonts offer whole point sizes from MIN_POINTS to MAX_POINTS, stepping by two above
+// STEP_POINTS. Bitmap fonts offer their strikes' sizes. At MAX_POINTS an em is 138 px, and a
+// line of the 480 px page holds about three words.
+static const int MIN_POINTS = 6, STEP_POINTS = 24, MAX_POINTS = 72;
 
-const uint8_t* FontHandler::end() {
-    return binary_unifont_hex_end;
-}
-
-
-size_t FontHandler::size() {
-    return end() - start();
-}
-
-int FontHandler::getCharWidth(int index)
+std::string FontHandler::sizeName(int decipoints)
 {
-    const uint8_t* data = this->startCharWidths();
-    int byteIndex = index/8;
-    int bitIndex = index%8;
-    return ((data[byteIndex] >> bitIndex) & (uint8_t)1)+1;
+    std::string name = std::to_string(decipoints / 10);
+    if (decipoints % 10) name += "." + std::to_string(decipoints % 10);
+    return name + " pt";
 }
 
-const char* FontHandler::getChar(int index)
+// This returns whole point sizes naming a bitmap font's strikes (ascending pixel sizes).
+// Adjacent strikes can be about half a point apart, so each gets the whole size nearest its
+// own that keeps the names distinct and increasing, as near as possible overall.
+static std::vector<int> strikePoints(const std::vector<int> &strikes)
 {
-    const uint8_t* data = this->start();
-    return reinterpret_cast<const char*>(&data[32 * index]);
+    // This holds the least total distance naming the strikes so far, by the last one's name.
+    std::map<int, std::pair<double, std::vector<int>>> best = {{0, {0.0, {}}}};
+    for (int pixels : strikes) {
+        double points = pixels * 72 / FontHandler::PANEL_DPI;
+        std::map<int, std::pair<double, std::vector<int>>> next;
+        for (int name = std::max(1, (int)floor(points) - 3); name <= (int)ceil(points) + 3; name++)
+            for (const auto &[last, named] : best) {
+                if (name <= last) continue;
+                double distance = named.first + fabs(name - points);
+                auto it = next.find(name);
+                if (it == next.end() || distance < it->second.first) {
+                    next[name] = {distance, named.second};
+                    next[name].second.push_back(name);
+                }
+            }
+        best = std::move(next);
+    }
+    auto nearest = std::min_element(best.begin(), best.end(), [](const auto &a, const auto &b) { return a.second.first < b.second.first; });
+    return nearest == best.end() ? std::vector<int>() : nearest->second.second;
 }
 
-int FontHandler::getFontCharWidth(int index)
+// This returns a font's sizes: each offered point size for an outline font, or its strikes
+// for a bitmap font.
+static std::vector<std::pair<int, int>> pixelsAndDecipoints(const std::vector<int> &strikes)
 {
-    if(uniFontEnabled) return getCharWidth(index)*8;
-    if(!checkCharExist(index)) return getCharWidth(index)*8;
-    if(index>9999) return 0;
-    return static_cast<int> (width[index]);
+    std::vector<std::pair<int, int>> sizes;
+    if (strikes.empty())
+        for (int points = MIN_POINTS; points <= MAX_POINTS; points += points < STEP_POINTS ? 1 : 2) sizes.push_back({(int)lround(points * FontHandler::PANEL_DPI / 72), points * 10});
+    std::vector<int> points = strikePoints(strikes);
+    for (size_t i = 0; i < strikes.size() && i < points.size(); i++) sizes.push_back({strikes[i], points[i] * 10});
+    return sizes;
 }
 
-int FontHandler::getFontCharBitmapWidth(int index)
+std::vector<std::pair<int, int>> FontHandler::fontFamily::sizes() const
 {
-    if(uniFontEnabled) return getCharWidth(index)*8;
-    if(index>9999) return 0;
-    return static_cast<int> (width[index] - leftBearing[index] - rightBearing[index]);
+    return pixelsAndDecipoints(strikes);
 }
 
-int FontHandler::getFontCharHeight(int index)
+int FontHandler::fontFamily::nearestPixels(int pixels) const
 {
-    if(uniFontEnabled) return 16;
-    return currentFont.boundingBoxY;
+    int nearest = 0;
+    for (auto [offered, decipoints] : sizes())
+        if (!nearest || abs(offered - pixels) < abs(nearest - pixels)) nearest = offered;
+    return nearest;
+}
+
+// Vera Sans is built in as a book family so there is always a scalable font to read in.
+// Book fonts name it with a path of BUILTIN plus the file name.
+static const char BUILTIN[] = "builtin:";
+static const struct { const char *fileName; const uint8_t *start, *end; } builtinFonts[] = {
+    {"Vera.ttf", vera_ttf_start, vera_ttf_end},
+    {"VeraBd.ttf", verabd_ttf_start, verabd_ttf_end},
+    {"VeraIt.ttf", verait_ttf_start, verait_ttf_end},
+    {"VeraBI.ttf", verabi_ttf_start, verabi_ttf_end},
+};
+
+// Open a book font: a file on the card, read into memory, or a built-in font in place
+static bool openFontPath(OutlineFont &font, const std::string &path)
+{
+    if (path.rfind(BUILTIN, 0) != 0) return font.openFile(path, true);
+    for (const auto &builtin : builtinFonts)
+        if (path == std::string(BUILTIN) + builtin.fileName) return font.openMemory(builtin.start, builtin.end - builtin.start);
+    return false;
+}
+
+int FontHandler::familyIndex(const std::string &name)
+{
+    int builtin = 0;
+    for (int i = 0; i < (int)families.size(); i++) {
+        if (families[i].name == name) return i;
+        if (families[i].name == BUILTIN_FAMILY) builtin = i;
+    }
+    return builtin;
+}
+
+void FontHandler::addBuiltinFamily()
+{
+    bool onCard = std::any_of(families.begin(), families.end(), [](const fontFamily &f) { return f.name == BUILTIN_FAMILY; });
+    if (onCard) return; // the card's copy takes precedence
+    fontFamily fam;
+    fam.name = BUILTIN_FAMILY;
+    fam.stylePaths[0] = std::string(BUILTIN) + "Vera.ttf";
+    fam.stylePaths[1] = std::string(BUILTIN) + "VeraBd.ttf";
+    fam.stylePaths[2] = std::string(BUILTIN) + "VeraIt.ttf";
+    fam.stylePaths[3] = std::string(BUILTIN) + "VeraBI.ttf";
+    families.push_back(fam);
+}
+
+OutlineFont *FontHandler::uiFont(UiFont &font, int pixels)
+{
+    std::unique_ptr<OutlineFont> &face = font.sizes[pixels];
+    if (!face)
+    {
+        face = std::make_unique<OutlineFont>();
+        bool opened = !font.overridePath.empty() && face->openFile(font.overridePath, true) && face->setPixelSize(pixels);
+        if (!opened && !(face->openMemory(font.start, font.end - font.start) && face->setPixelSize(pixels)))
+            ESP_LOGE(TAG, "Could not open the interface font %s", font.fileName);
+    }
+    return face.get();
+}
+
+const OutlineFont::Glyph *FontHandler::uiGlyph(int index, bool bold, int pixels, bool &realBold)
+{
+    OutlineFont *text = uiFont(uiFonts[bold ? 1 : 0], pixels);
+    if (text->hasGlyph(index))
+    {
+        realBold = bold;
+        return &text->glyph(index);
+    }
+    OutlineFont *icons = uiFont(uiFonts[2], pixels);
+    realBold = false;
+    if (icons->hasGlyph(index)) return &icons->glyph(index);
+    return nullptr;
+}
+
+// Unifont's glyphs are 16 pixels tall, and 8 or 16 pixels wide.
+static const int UNIFONT_PIXELS = 16;
+
+void FontHandler::openEmbeddedFallbacks()
+{
+    for (auto font : {std::make_pair(unifont_ui_otb_start, unifont_ui_otb_end)})
+    {
+        auto fallback = std::make_unique<OutlineFont>();
+        if (fallback->openMemory(font.first, font.second - font.first) && fallback->setPixelSize(UNIFONT_PIXELS))
+        {
+            fallbacks.push_back(std::move(fallback));
+            embeddedFallbacks++;
+        }
+    }
+}
+
+const OutlineFont::Glyph &FontHandler::fallbackGlyph(int index)
+{
+    if (fallbacks.empty()) openEmbeddedFallbacks();
+    for (auto &fallback : fallbacks)
+        if (fallback->hasGlyph(index)) return fallback->glyph(index);
+    // When no font has the character, this returns the last fallback's .notdef box.
+    static OutlineFont::Glyph none;
+    return fallbacks.empty() ? none : fallbacks.back()->glyph(index);
+}
+
+int FontHandler::fallbackWidth(int index)
+{
+    return fallbackGlyph(index).advance;
+}
+
+OutlineFont &FontHandler::outlineFace(bool bold, bool italic, bool &realBold, bool &realItalic)
+{
+    int wanted = bold + 2 * italic;
+    // Try the exact style, then the italic face (italics change letterforms), then the bold one.
+    for (int style : {wanted, wanted & 2, wanted & 1})
+    {
+        if (style == 0 || currentFont.stylePaths[style].empty()) continue;
+        if (!outlineStyles[style])
+        {
+            outlineStyles[style] = std::make_unique<OutlineFont>();
+            if (!openFontPath(*outlineStyles[style], currentFont.stylePaths[style]) ||
+                !outlineStyles[style]->setPixelSize(currentFont.pixels))
+            {
+                currentFont.stylePaths[style].clear(); // unusable: synthesize the style instead
+                outlineStyles[style].reset();
+                continue;
+            }
+        }
+        realBold = style & 1;
+        realItalic = style & 2;
+        return *outlineStyles[style];
+    }
+    realBold = realItalic = false;
+    return outline;
+}
+
+OutlineFont &FontHandler::bookFace(bool bold, bool italic, int size, bool &realBold, bool &realItalic, int &drawScale)
+{
+    OutlineFont &base = outlineFace(bold, italic, realBold, realItalic);
+    drawScale = 1;
+    if (size <= 1) return base;
+    std::unique_ptr<OutlineFont> &scaled = scaledFaces[{realBold + 2 * realItalic, size}];
+    if (!scaled)
+    {
+        scaled = std::make_unique<OutlineFont>();
+        int pixels = currentFont.pixels * size;
+        if (!base.isScalable())
+        {
+            // the strike nearest the scaled size, if it is near enough
+            int nearest = 0;
+            for (int strike : base.strikeSizes())
+                if (abs(strike - pixels) < abs(nearest - pixels)) nearest = strike;
+            pixels = abs(nearest - pixels) * 5 <= pixels ? nearest : 0;
+        }
+        if (!pixels || !scaled->openShared(base) || !scaled->setPixelSize(pixels)) scaled->close();
+    }
+    if (scaled->isOpen()) return *scaled;
+    drawScale = size;
+    return base;
+}
+
+int FontHandler::getFontCharWidth(int index, bool bold, bool italic, int size)
+{
+    if(uniFontEnabled) return (fallbackWidth(index) + bold) * size;
+    bool realBold, realItalic;
+    int drawScale;
+    OutlineFont &face = bookFace(bold, italic, size, realBold, realItalic, drawScale);
+    if(!face.hasGlyph(index)) return (fallbackWidth(index) + bold) * size;
+    return (face.glyph(index).advance + (bold && !realBold)) * drawScale;
 }
 
 int FontHandler::getLineHeight()
 {
-    if(uniFontEnabled) return 16;
+    if(uniFontEnabled) return UNIFONT_PIXELS;
     return currentFont.lineHeight;
 }
 
-int FontHandler::getLeftBearing(int index)
-{
-    if(uniFontEnabled) return 0;
-    return leftBearing[index];
-}
-
-int FontHandler::getShiftUp(int index)
-{
-    if(uniFontEnabled) return 0;
-    return shiftup[index];
-    //return 0;
-}
-
-bool FontHandler::getFontChar(int index,int pixel)
-{
-    if(uniFontEnabled) 
-    {
-        const char* glyphAddress = getChar(index);
-        int byteIndex = pixel/8;
-        int bitIndex = 7-pixel%8;
-        return (glyphAddress[byteIndex] >> bitIndex) & 1;
-    }
-    if(index>9999) return 0;
-    int address = bitmapMap[index] + pixel;
-    int byteIndex = address/8;
-    int bitIndex = 7-address%8;
-    return (bitmap[byteIndex] >> bitIndex) & 1;
-}
-
-bool FontHandler::checkCharExist(int index)
+bool FontHandler::checkCharExist(int index, bool bold, bool italic)
 {
     if(uniFontEnabled) return true;
-    if(index<=9999 && bitmapMap[index]) return true;
-    return false;
-}
-
-
-void FontHandler::testPrint() {
-    const uint8_t* data = this->start();
-    size_t len = this->size();
-
-    for (size_t i = 0; i < 32; i++) {
-        printf("%02X ", data[32*65 + i]);
-    }
+    bool realBold, realItalic;
+    return outlineFace(bold, italic, realBold, realItalic).hasGlyph(index);
 }
 
 
 void FontHandler::indexFonts() {
-    fonts.clear();
     families.clear();
 
-    font uniFont = font("UniFont","UniFont","UniFont",16,16,16,11,0);
-    fonts.push_back(uniFont);
+    fontFamily uniFont;
+    uniFont.name = "UniFont";
+    uniFont.strikes = {UNIFONT_PIXELS};
+    families.push_back(uniFont);
 
 
     const char *fontsDir = "/sdcard/fonts";
     DIR *dir = opendir(fontsDir);
-    if (!dir) {
-    if (errno == ENOENT) {
-        ESP_LOGW(TAG, "Fonts directory does not exist, creating: %s", fontsDir);
-
-        if (mkdir(fontsDir, 0755) != 0) {
-            ESP_LOGE(TAG, "Failed to create directory %s (errno=%d)", fontsDir, errno);
-            return;
-        }
-
-        dir = opendir(fontsDir);
-        if (!dir) {
-            ESP_LOGE(TAG, "Created directory but could not open %s (errno=%d)",
-                     fontsDir, errno);
-            return;
-        }
-
+    if (!dir && errno == ENOENT && mkdir(fontsDir, 0755) == 0) {
         ESP_LOGI(TAG, "Created fonts directory: %s", fontsDir);
-        } else {
-            ESP_LOGE(TAG, "Could not open fonts directory %s (errno=%d)",
-                    fontsDir, errno);
-            return;
-        }
+        dir = opendir(fontsDir);
     }
+    if (!dir) ESP_LOGE(TAG, "Could not open fonts directory %s (errno=%d)", fontsDir, errno);
 
+    std::vector<std::string> outlineFiles;
     struct dirent *entry;
-    while ((entry = readdir(dir)) != nullptr) {
+    while (dir && (entry = readdir(dir)) != nullptr) {
         std::string fname(entry->d_name);
 
         // skip . and ..
         if (fname == "." || fname == "..") continue;
 
-        // only process .yaff files
-        if (fname.size() > 5 && fname.substr(fname.size() - 5) == ".yaff") {
-            std::string fontName = fname.substr(0, fname.size() - 5); // strip extension
-            indexFont(fontName);
-        }
+        std::string ext = fname.size() > 4 ? fname.substr(fname.size() - 4) : "";
+        for (char &c : ext) c = tolower(c);
+        if (ext == ".ttf" || ext == ".otf" || ext == ".otb" || ext == ".pfb" || ext == ".pfa") outlineFiles.push_back(fname);
+        else if (fname.size() > 5 && fname.substr(fname.size() - 5) == ".yaff")
+            ESP_LOGW(TAG, "%s: YAFF fonts are no longer read; convert them with convert_yaff_fonts.py", fname.c_str());
     }
 
-    closedir(dir);
+    if (dir) closedir(dir);
 
-    // Build family list
-    for (const auto &f : fonts) {
-        auto it = std::find_if(families.begin(), families.end(),
-                               [&](const fontFamily &fam) { return fam.name == f.family; });
-        if (it != families.end()) {
-            it->fonts.push_back(f);
-        } else {
-            fontFamily fam;
-            fam.name = f.family;
-            fam.fonts.push_back(f);
-            families.push_back(fam);
-        }
+    // Sort by name, so unifont comes before unifont_upper in the fallback chain.
+    std::sort(outlineFiles.begin(), outlineFiles.end());
+    indexOutlineFonts(outlineFiles);
+    addBuiltinFamily();
+
+    // A file named like an interface font replaces it.
+    for (auto &uiFontEntry : uiFonts) {
+        if (std::find(outlineFiles.begin(), outlineFiles.end(), uiFontEntry.fileName) == outlineFiles.end()) continue;
+        uiFontEntry.overridePath = std::string(fontsDir) + "/" + uiFontEntry.fileName;
+        uiFontEntry.sizes.clear();
+        ESP_LOGI(TAG, "Interface font from %s", uiFontEntry.overridePath.c_str());
     }
 
-    // Sort fonts inside each family by point size
-    for (auto &fam : families) {
-        std::sort(fam.fonts.begin(), fam.fonts.end(),
-                  [](const font &a, const font &b) {
-                      return a.pointSize < b.pointSize;
-                  });
-    }
+    // the menu lists families by name, then UniFont, the fallback
+    std::sort(families.begin() + 1, families.end(),
+              [](const fontFamily &a, const fontFamily &b) { return a.name < b.name; });
+    std::rotate(families.begin(), families.begin() + 1, families.end());
 
-    printf("Indexed %zu fonts into %zu families from %s\n",
-           fonts.size(), families.size(), fontsDir);
+    printf("Indexed %zu families from %s\n", families.size(), fontsDir);
 }
 
 
-void FontHandler::indexFont(const std::string &fontName) {
-    std::string yaffPath = "/sdcard/fonts/" + fontName + ".yaff";
-    std::ifstream file(yaffPath);
-    if (!file.is_open()) {
-        printf("Could not open YAFF file: %s\n", yaffPath.c_str());
-        return;
-    }
-
-    font f;
-    f.fileName = fontName;
-
-    std::string line;
-    while (std::getline(file, line)) {
-        // Skip comments and empty lines
-        if (line.empty() || line[0] == '#') continue;
-
-        // Only top-level unindented properties
-        if (line[0] != ' ' && line[0] != '\t') {
-            auto pos = line.find(':');
-            if (pos == std::string::npos) continue;
-
-            std::string key = line.substr(0, pos);
-            std::string value = line.substr(pos + 1);
-
-            // trim
-            key.erase(0, key.find_first_not_of(" \t"));
-            key.erase(key.find_last_not_of(" \t") + 1);
-            value.erase(0, value.find_first_not_of(" \t"));
-            value.erase(value.find_last_not_of(" \t") + 1);
-
-            // map relevant fields
-            if (key == "name") f.name = value;
-            else if (key == "family") f.family = value;
-            else if (key == "point-size") f.pointSize = std::stoi(value);
-            else if (key == "line-height") f.lineHeight = std::stoi(value);
-            else if (key == "shift-up") f.shiftUpAll = std::stoi(value);
-            else if (key == "bounding-box") {
-                int x = 0, y = 0;
-                int n = sscanf(value.c_str(), "%d %d", &x, &y);
-                if (n != 2) {
-                    // try "20x20" style
-                    n = sscanf(value.c_str(), "%dx%d", &x, &y);
-                }
-                f.boundingBoxX = x;
-                f.boundingBoxY = y;
+// Fonts are grouped into families by the family name in the font. The family is listed as
+// its regular face (neither bold nor italic, by the font's style), offered at each of the
+// point sizes above, or at its strikes' sizes if it is a bitmap font. Its other faces serve
+// bold and italic text. A face whose family has no regular one is
+// listed on its own, with its style in the name. Unifont instead joins the fallback
+// chain, ahead of the built-in subsets.
+void FontHandler::indexOutlineFonts(const std::vector<std::string> &fileNames) {
+    struct Face { std::string path, family, style; bool bold, italic, setsText; std::vector<int> strikes; };
+    std::vector<Face> faces;
+    for (const auto &fileName : fileNames) {
+        Face face;
+        face.path = "/sdcard/fonts/" + fileName;
+        if (!OutlineFont::describe(face.path, face.family, face.style, face.bold, face.italic, face.setsText, face.strikes)) {
+            ESP_LOGW(TAG, "Not a usable font: %s", face.path.c_str());
+            continue;
+        }
+        if (face.family.rfind("Unifont", 0) == 0) {
+            if (fallbacks.empty()) openEmbeddedFallbacks();
+            auto fallback = std::make_unique<OutlineFont>();
+            // Unifont is read from the card as needed; the files are too large to keep in memory.
+            if (fallback->openFile(face.path, false) && fallback->setPixelSize(UNIFONT_PIXELS)) {
+                fallbacks.insert(fallbacks.end() - embeddedFallbacks, std::move(fallback));
+                ESP_LOGI(TAG, "Fallback font: %s", face.path.c_str());
             }
-            else if (key == "cell-size") {
-                int x = 0, y = 0;
-                int n = sscanf(value.c_str(), "%d %d", &x, &y);
-                if (n != 2) {
-                    // try "20x20" style
-                    n = sscanf(value.c_str(), "%dx%d", &x, &y);
-                }
-                f.boundingBoxX = x;
-                f.boundingBoxY = y;
-            }
-        } else {
-            // indented lines are glyphs, stop reading metadata
-            break;
+            continue;
         }
-    }
-
-    file.close();
-
-    fonts.push_back(f);
-    printf("Indexed font from YAFF: %s (fileName: %s, pointSize: %d)\n",
-           f.name.c_str(), f.fileName.c_str(), f.pointSize);
-}
-
-
-template <typename T>
-bool FontHandler::readFileToBuffer(const std::string &path, std::vector<T> &buffer) {
-    std::ifstream file(path, std::ios::binary | std::ios::ate);
-    if (!file.is_open()) {
-        printf("Could not open file: %s\n", path.c_str());
-        return false;
-    }
-
-    std::streamsize size = file.tellg();
-    if (size % sizeof(T) != 0) {
-        printf("File size mismatch for %s (expected multiple of %zu, got %lld)\n",
-               path.c_str(), sizeof(T), (long long)size);
-        return false;
-    }
-
-    file.seekg(0, std::ios::beg);
-    buffer.resize(size / sizeof(T));
-
-    if (!file.read(reinterpret_cast<char*>(buffer.data()), size)) {
-        printf("Failed to read file: %s\n", path.c_str());
-        return false;
-    }
-    return true;
-}
-
-int FontHandler::parseCodepoint(const std::string &tok) {
-    std::string t = tok;
-    for (auto &c : t) c = std::tolower(c);
-
-    if (t.rfind("u+", 0) == 0) return std::stoi(t.substr(2), nullptr, 16);
-    //if (t.rfind("0x", 0) == 0) return std::stoi(t.substr(2), nullptr, 16);
-    //if (std::all_of(t.begin(), t.end(), ::isdigit)) return std::stoi(t);
-    return -1;
-}
-
-void FontHandler::processGlyph(int codepoint,
-                               const std::vector<std::string> &bitmapLines,
-                               size_t &pixelIndex,
-                               int leftBearingVal,
-                               int rightBearingVal,
-                                int boundingBoxY,
-                            int shiftupVal) {
-    if (codepoint < 0 || codepoint >= 10000) return;
-    // Convert to binary grid
-    int height = bitmapLines.size();
-    int widthPx = 0;
-    std::vector<std::vector<int>> grid;
-    for (auto &ln : bitmapLines) {
-        std::vector<int> row;
-        for (char ch : ln) {
-            if (ch == '@') row.push_back(1);
-            else if (ch == '.') row.push_back(0);
+        if (!face.setsText) {
+            ESP_LOGI(TAG, "Not listing %s, which cannot set Latin text", face.path.c_str());
+            continue;
         }
-        if (!row.empty()) {
-            widthPx = std::max(widthPx, (int)row.size());
-            grid.push_back(row);
-        }
+        faces.push_back(face);
     }
-
-    // Set provided values
-    int left = leftBearingVal >= 0 ? leftBearingVal : 0;
-    int right = rightBearingVal >= 0 ? rightBearingVal : 0;
-
-    int charWidth = widthPx;  // real pixel width
-    width[codepoint] = charWidth+left+right;
-    leftBearing[codepoint] = left;
-    rightBearing[codepoint] = right;
-    shiftup[codepoint] = shiftupVal;
-
-    // Record start index
-    bitmapMap[codepoint] = pixelIndex;
-
-    // printf("codepoint %d \n",codepoint);
-    // printf("charWidth %d \n",widthPx);
-    // printf("leftBearing %d \n",left);
-    // vtask(10);
-
-    //pad the bitmap to fit to the bounding box
-    if (!grid.empty() && grid.size() < static_cast<size_t>(boundingBoxY))
-    {
-        size_t rowsToAdd = boundingBoxY - grid.size();
-
-        grid.insert(grid.begin(), rowsToAdd,
-                std::vector<int>(grid[0].size(), 0));
-    }
-
-    // Pack bits into bitmap vector
-    for (auto &row : grid) {
-        for (int bit : row) {
-            size_t byteIndex = pixelIndex / 8;
-            int bitIndex = 7 - (pixelIndex % 8);
-
-            if (byteIndex >= bitmap.size()) {
-                bitmap.push_back(0);
-            }
-            bitmap[byteIndex] |= (bit & 1) << bitIndex;
-
-            pixelIndex++;
+    for (const auto &face : faces) {
+        int style = face.bold + 2 * face.italic;
+        bool hasRegular = std::any_of(faces.begin(), faces.end(), [&](const Face &other) {
+            return other.family == face.family && !other.bold && !other.italic;
+        });
+        if (style != 0 && hasRegular) continue; // served through the family's regular face
+        fontFamily fam;
+        fam.name = style == 0 ? face.family : face.family + " " + face.style;
+        if (std::any_of(families.begin(), families.end(), [&](const fontFamily &other) { return other.name == fam.name; })) {
+            ESP_LOGW(TAG, "Not listing %s: %s is already listed", face.path.c_str(), fam.name.c_str());
+            continue;
         }
+        fam.stylePaths[0] = face.path;
+        if (style == 0) {
+            for (const auto &other : faces)
+                if (other.family == face.family) fam.stylePaths[other.bold + 2 * other.italic] = other.path;
+        }
+        fam.strikes = face.strikes;
+        std::sort(fam.strikes.begin(), fam.strikes.end());
+        families.push_back(fam);
+        printf("Indexed font: %s (%s)\n", fam.name.c_str(), face.path.c_str());
     }
 }
 
-void FontHandler::loadFont(const std::string &yaffPath) {
-    if(yaffPath=="UniFont")
-    {
-        uniFontEnabled = true;
-        currentFont = fonts[0];
+void FontHandler::loadFont(int family, int pixels) {
+    scaledFaces.clear();
+    outline.close();
+    for (auto &style : outlineStyles) style.reset();
+    uniFontEnabled = true;
+    currentFont = font();
+    currentFont.family = "UniFont";
+    currentFont.lineHeight = currentFont.pixels = UNIFONT_PIXELS;
+    currentFont.decipoints = lround(UNIFONT_PIXELS * 720 / PANEL_DPI);
+    if (family < 0 || family >= (int)families.size() || families[family].stylePaths[0].empty()) return;
+    const fontFamily &fam = families[family];
+    pixels = fam.nearestPixels(pixels);
+    if (!openFontPath(outline, fam.stylePaths[0]) || !outline.setPixelSize(pixels)) {
+        ESP_LOGE(TAG, "Could not load %s; using Unifont", fam.stylePaths[0].c_str());
+        outline.close();
         return;
     }
     uniFontEnabled = false;
-    auto it = std::find_if(fonts.begin(), fonts.end(),
-                           [&](const font &f) { return f.fileName == yaffPath; });
-
-    if (it == fonts.end()) {
-        printf("Font %s not found in indexed list\n", yaffPath.c_str());
-        return;
-    }
-    
-    // set currentFont metadata
-    currentFont = *it;
-
-    // Reset buffers
-    width.assign(10000, 0);
-    leftBearing.assign(10000, 0);
-    rightBearing.assign(10000, 0);
-    shiftup.assign(10000, 0);
-    bitmapMap.assign(10000, 0);
-    bitmap.clear();
-
-    // Read file
-    std::ifstream file("/sdcard/fonts/" + yaffPath + ".yaff");
-    if (!file.is_open()) {
-        printf("Could not open YAFF file: %s\n", yaffPath.c_str());
-        return;
-    }
-
-    std::string line;
-    std::string currentLabel;
-    std::vector<std::string> bitmapLines;
-    int codepoint = -1;
-    size_t pixelIndex = 1;
-    int leftVal = -1, rightVal = -1;
-    int shiftupVal = 0;
-
-    while (std::getline(file, line)) {
-        // trim leading/trailing spaces
-        auto start = line.find_first_not_of(" \t");
-        if (start == std::string::npos) line.clear();
-        else line = line.substr(start);
-
-        if (line.empty() || line[0] == '#') continue;
-
-        // Glyph label like "u+0041:"
-        if (line.back() == ':') {
-            // If previous glyph exists, flush it
-            if (line.rfind("u+", 0) == 0)
-            {
-                if (codepoint >= 0 && (!bitmapLines.empty() || leftVal>-1 || rightVal>-1)) {
-                    processGlyph(codepoint, bitmapLines, pixelIndex, leftVal, rightVal,currentFont.boundingBoxY,shiftupVal);
-                    bitmapLines.clear();
-                    leftVal = rightVal = -1;
-                    shiftupVal = 0;
-                    codepoint=-1;
-                }
-            }
-
-            currentLabel = line.substr(0, line.size() - 1);
-            if(codepoint==-1) codepoint = parseCodepoint(currentLabel);
-            continue;
-        }
-
-        // Bearing values
-        if (line.rfind("left-bearing:", 0) == 0) {
-            leftVal = std::stoi(line.substr(13));
-            continue;
-        }
-        if (line.rfind("right-bearing:", 0) == 0) {
-            rightVal = std::stoi(line.substr(14));
-            continue;
-        }
-        if (line.rfind("shift-up:", 0) == 0) {
-            shiftupVal = std::stoi(line.substr(9));
-            continue;
-        }
-
-        // Bitmap line
-        if (!line.empty() && (line.find_first_of(".@") ==0) && codepoint!=-1) {
-            bitmapLines.push_back(line);
-        }
-    }
-
-    // Flush last glyph
-    if (codepoint >= 0 && !bitmapLines.empty()) {
-        processGlyph(codepoint, bitmapLines, pixelIndex, leftVal, rightVal,currentFont.boundingBoxY,shiftupVal);
-    }
-
-    file.close();
-
-    printf("Loaded YAFF font: %s\n", yaffPath.c_str());
-    printf("  bitmap: %zu bytes\n", bitmap.size());
+    currentFont.family = fam.name;
+    for (int style = 0; style < 4; style++) currentFont.stylePaths[style] = fam.stylePaths[style];
+    currentFont.pixels = pixels;
+    currentFont.decipoints = lround(pixels * 720 / PANEL_DPI);
+    for (auto [offered, decipoints] : fam.sizes())
+        if (offered == pixels) currentFont.decipoints = decipoints;
+    currentFont.lineHeight = outline.lineHeight;
+    printf("Loaded font: %s at %d px\n", fam.stylePaths[0].c_str(), pixels);
 }

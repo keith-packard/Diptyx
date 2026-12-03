@@ -37,9 +37,9 @@ public:
     void drawTextBox(int y, std::string line1, bool line1Bold,std::string line2, bool line2Bold,bool inverted=false);
     void drawTextBox(int y, std::string line1, bool line1Bold,std::string line2, bool line2Bold,std::string line3, bool line3Bold,bool inverted=false);
     void drawPixel(int x, int y, bool ink);
-    void drawRightArrow(int xCenter, int yCenter, int armLength, int height, int thickness, bool ink);
-    void drawDownArrow(int xCenter, int yCenter, int armLength, int height, int thickness, bool ink);
-    void drawUpArrow(int xCenter, int yCenter, int armLength, int height, int thickness, bool ink);
+    // a page-sized 1-bit image: rows from the top, leftmost pixel in the high bit, 1 for black
+    // Returns the width in pixels of interface text drawn with drawString.
+    int textWidth(const std::string &utf8String, bool bold = false, int size = 1);
     int drawCharacter(int x, int y, int UTF8Index, bool bold=false,bool italics=false,int size=1,bool color = true, bool uniFont = true);
     void drawText(int x, int y, int* text, int text_length, int size, bool* boldMask=nullptr,bool* italicsMask=nullptr);
     void drawText(int x, int y, int* text, int text_length, int size, bool* boldMask=nullptr,bool* italicsMask=nullptr,bool color=true);
