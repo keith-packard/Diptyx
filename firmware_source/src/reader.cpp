@@ -151,6 +151,13 @@ void Reader::nextChapter()
     openPage();
 }
 
+void Reader::openChapter(int chapter)
+{
+    if(chapter < 0 || chapter >= (int)book->chapterPageCounts.size()) return;
+    book->currentPage = fileParser->getCurrentPageAbsolute(chapter,0);
+    openPage();
+}
+
 void Reader::prevChapter()
 {
     currentChapter = fileParser->getCurrentChapter(book->currentPage);

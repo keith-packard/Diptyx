@@ -3,6 +3,7 @@
 
 spi_device_handle_t EpdIf::spi_handle;
 bool EpdIf::SPIactive = false;
+bool EpdIf::panelsOff = false;
 
 EpdIf::EpdIf() {}
 
@@ -13,6 +14,7 @@ void EpdIf::DigitalWrite(gpio_num_t pin, int value) {
 }
 
 int EpdIf::DigitalRead(gpio_num_t pin) {
+    if (panelsOff) return 1; // the busy pins read as idle
     return gpio_get_level(pin);
 }
 
@@ -21,6 +23,7 @@ void EpdIf::DelayMs(unsigned int delaytime) {
 }
 
 void EpdIf::SpiTransfer(uint8_t data,gpio_num_t cs_pin) {
+    if (panelsOff) return;
     spi_transaction_t t = {};
     t.length = 8;
     t.tx_buffer = &data;
@@ -30,6 +33,7 @@ void EpdIf::SpiTransfer(uint8_t data,gpio_num_t cs_pin) {
 }
 
 void EpdIf::SpiTransfer(const unsigned char *data,gpio_num_t cs_pin,int length) {
+    if (panelsOff) return;
     spi_transaction_t t = {};
     t.length = length;
     t.tx_buffer = data;

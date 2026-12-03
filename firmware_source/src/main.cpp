@@ -26,9 +26,62 @@
 #include "driver/rtc_io.h"
 #include "menuHandler.h"
 #include "device.h"
+#include "soc/rtc_cntl_reg.h"
+#include "esp_rom_sys.h"
+#include "esp_private/periph_ctrl.h"
+#include "hal/usb_serial_jtag_ll.h"
+#include "sdDiagnostics.h"
+#include "debugDump.h"
 
 int64_t last_interaction_time = 0;
 int displayTimeOut = 10; //time in seconds before shutting down screens (in menus)
+
+// A 4800 bps line coding change enters file transfer mode, which ends when the host ejects
+// the card. A 600 bps line coding change enters standby with a timer wakeup, to exercise the
+// wake path over USB. The magic value tells the next boot that the timer wakeup is not the
+// standby shutdown timer.
+#define DEBUG_STANDBY_MAGIC 0x5d5eb007
+static RTC_NOINIT_ATTR uint32_t debugStandbyMagic;
+static volatile bool debugStandbyRequested = false;
+// A 38400 bps line coding change dumps the displayed screens from the main loop.
+static volatile bool debugDumpRequested = false;
+// A notice the host asked to see ("show NAME"), which the main loop draws.
+static char showRequest[24];
+static volatile bool showRequested = false;
+// A chapter the host asked to open in the book being read ("chapter N", by its place in
+// the book's spine), or -1.
+static volatile int chapterRequested = -1;
+// Presses the host queued with "press NAME" lines on the console port, counted by GPIO.
+// The main loop latches each as a press in turn.
+static volatile int injectedPresses[NUM_BUTTONS] = {0};
+// Take one injected press of pin, if there is one.
+static bool takeInjectedPress(gpio_num_t pin)
+{
+    if (pin >= NUM_BUTTONS || injectedPresses[pin] <= 0) return false;
+    injectedPresses[pin]--;
+    return true;
+}
+// The number of boots in a row that followed a panic or watchdog reset. app_main holds the
+// power latch through resets, so a crash early in startup would otherwise loop until the
+// battery runs down.
+static RTC_NOINIT_ATTR uint32_t crashBoots;
+#define CRASH_BOOTS_MAX 3
+// Entering or leaving file transfer mode hands USB between the console and the card. A
+// step there that takes longer than TRANSFER_DEADLINE_US aborts, for a core dump and a
+// reboot. The next boot logs the step, which is kept through the reset with a magic prefix.
+#define TRANSFER_STEP_MAGIC 0x7a000000
+#define TRANSFER_DEADLINE_US 15000000
+static RTC_NOINIT_ATTR uint32_t transferStep;
+static esp_timer_handle_t transferDeadline;
+static void transferStuck(void *)
+{
+    ESP_LOGE("EPD_MAIN", "File transfer mode stuck at step %u", (unsigned)(transferStep & 0xff));
+    abort();
+}
+static void setTransferStep(uint32_t step)
+{
+    transferStep = TRANSFER_STEP_MAGIC | step;
+}
 
 static const char *TAG = "EPD_MAIN";
 static SDCard *sd = nullptr;
@@ -76,6 +129,8 @@ void configure_buttons_deep_sleep()
 
 void main_task(void *param) {
     esp_sleep_wakeup_cause_t wakeupReason = esp_sleep_get_wakeup_cause();
+    bool debugStandbyWake = wakeupReason==ESP_SLEEP_WAKEUP_TIMER && debugStandbyMagic==DEBUG_STANDBY_MAGIC;
+    debugStandbyMagic = 0;
     gpio_set_direction(GPIO_NUM_16, GPIO_MODE_INPUT); //configure the usb detect pin power button pin
     gpio_pulldown_en(GPIO_NUM_16); 
     gpio_hold_en(GPIO_NUM_16);
@@ -97,6 +152,7 @@ void main_task(void *param) {
     renderer->init();
 
     sd = new SDCard("/sdcard", GPIO_NUM_41, GPIO_NUM_40, GPIO_NUM_39); //mount the sd card
+    sdDiagRecordMount(wakeupReason, sd->attempts, sd->firstError, sd->lastError);
 
     if(sd->mountedSuccesfully) renderer->fontHandler.indexFonts(); //load the fonts
 
@@ -246,12 +302,13 @@ void main_task(void *param) {
     {
         device.usb_state=Device::usbState::Query;
         device.notificationHandler->drawUSBQuery();
+        ESP_LOGI(TAG, "USB question: pageleft charges, pageright connects"); // for a host pressing buttons
         gpio_wakeup_disable(USB_POWER_TRIGGER);
         gpio_wakeup_enable(USB_POWER_TRIGGER,GPIO_INTR_HIGH_LEVEL);
         esp_sleep_enable_gpio_wakeup();
     }
 
-    if(wakeupReason==ESP_SLEEP_WAKEUP_TIMER) //if we have woken up from deep sleep because of a timer, this will trigger and shutdown the device
+    if(wakeupReason==ESP_SLEEP_WAKEUP_TIMER && !debugStandbyWake) //if we have woken up from deep sleep because of a timer, this will trigger and shutdown the device
     {
         Device::dubbleBuzz();
         device.displayOffScreen("POWER OFF");
@@ -265,8 +322,26 @@ void main_task(void *param) {
 
 
 
+    crashBoots = 0; // started up
+    if((transferStep & 0xffffff00) == TRANSFER_STEP_MAGIC) {
+        ESP_LOGE(TAG, "File transfer mode was stopped at step %u", (unsigned)(transferStep & 0xff));
+        transferStep = 0;
+    }
+    esp_timer_create_args_t deadlineArgs = {};
+    deadlineArgs.callback = transferStuck;
+    deadlineArgs.name = "transferDeadline";
+    esp_timer_create(&deadlineArgs, &transferDeadline);
     while(1) //this is the main interaction loop
     {
+        // once a pass has acted on a button and nothing is held, "ready" tells a host
+        // pressing buttons to go on; and once the main loop starts
+        static bool readyOwed = true;
+        bool anyButtonHeld = false;
+        for(int i=0;i<NUM_BUTTONS;i++) anyButtonHeld |= device.buttonStates[button_pins[i]];
+        if(readyOwed && !anyButtonHeld) {
+            ESP_LOGI(TAG, "ready");
+            readyOwed = false;
+        }
         if(renderer->epd.displaysPoweredOn)
         {
             esp_sleep_enable_timer_wakeup(displayTimeOut*1000000 + 100000); //if the displays are powered on, we will wakeup  in 10 seconds to turn them off
@@ -282,9 +357,36 @@ void main_task(void *param) {
 
         vTaskDelay(pdMS_TO_TICKS(20)); //short delay for debouncing
         device.pollButtons();
+        for(int i=0;i<NUM_BUTTONS;i++)
+            if(takeInjectedPress(button_pins[i])) {
+                device.buttonLatchedStates[button_pins[i]] = true;
+                break;
+            }
         // Presses made while the actions below run are held back until the latches they
         // act on are cleared, then latched for the next pass.
         device.setLatchTimeOut(INT32_MAX);
+        for(int i=0;i<NUM_BUTTONS;i++) readyOwed |= device.buttonLatchedStates[button_pins[i]];
+
+        if(debugDumpRequested)
+        {
+            debugDumpRequested = false;
+            dumpDisplayedScreens();
+        }
+        if(showRequested)
+        {
+            showRequested = false;
+            ESP_LOGI(TAG, "show %s: %s", showRequest, showNotice(showRequest) ? "shown" : "no such notice");
+            readyOwed = true;
+        }
+        if(chapterRequested >= 0)
+        {
+            int chapter = chapterRequested;
+            chapterRequested = -1;
+            bool reading = device.state==Device::State::Reading && reader->book;
+            if(reading) reader->openChapter(chapter);
+            ESP_LOGI(TAG, "chapter %d: %s", chapter, reading ? "opened" : "no book is open");
+            readyOwed = true;
+        }
 
         if (esp_timer_get_time() - renderer->epd.DisplayPowerTimer > displayTimeOut*1000000 && renderer->epd.displaysPoweredOn) //check if we wake up because the displays were still on
         {
@@ -324,6 +426,7 @@ void main_task(void *param) {
             {
                 device.usb_state=Device::usbState::Query;
                 device.notificationHandler->drawUSBQuery();
+                ESP_LOGI(TAG, "USB question: pageleft charges, pageright connects"); // for a host pressing buttons
                 gpio_wakeup_disable(USB_POWER_TRIGGER);
                 gpio_wakeup_enable(USB_POWER_TRIGGER,GPIO_INTR_HIGH_LEVEL);
                 esp_sleep_enable_gpio_wakeup();
@@ -358,7 +461,7 @@ void main_task(void *param) {
 
         //check if we wake because we need to enter deep sleep
         now = esp_timer_get_time();
-        if (now - last_interaction_time > device.deviceSettings.standbyTimeout*60000000) {
+        if (debugStandbyRequested || now - last_interaction_time > device.deviceSettings.standbyTimeout*60000000) {
             ESP_LOGI(TAG, "Entering deep sleep due to inactivity...");
             if(device.reader->book && device.state==Device::State::Reading)
             {
@@ -372,6 +475,11 @@ void main_task(void *param) {
             {
                 esp_sleep_enable_timer_wakeup((uint64_t)device.deviceSettings.standbyShutdown *    24ULL * 60ULL * 60ULL * 1000000ULL);
                 //esp_sleep_enable_timer_wakeup(120 * 1000000ULL);
+            }
+            if(debugStandbyRequested)
+            {
+                debugStandbyMagic = DEBUG_STANDBY_MAGIC;
+                esp_sleep_enable_timer_wakeup(3 * 1000000ULL);
             }
             renderer->deepSleep();
             esp_deep_sleep_start();
@@ -485,21 +593,31 @@ void main_task(void *param) {
         }
 
         //stop usb cdc and unmount sd card
+        esp_timer_start_once(transferDeadline, TRANSFER_DEADLINE_US);
+        setTransferStep(1);
         tinyusb_console_deinit(TINYUSB_CDC_ACM_0);
+        setTransferStep(2);
         tinyusb_cdcacm_deinit(TINYUSB_CDC_ACM_0);
+        setTransferStep(3);
         tinyusb_driver_uninstall();
+        setTransferStep(4);
         delete(sd);
         vTaskDelay(10);
 
         ESP_LOGI(TAG, "USB Mass Storage mode");
+        setTransferStep(5);
         if (usb_msc_sdmmc_start(GPIO_NUM_41, GPIO_NUM_40, GPIO_NUM_39, 1) == ESP_OK) {
+            esp_timer_stop(transferDeadline);
+            setTransferStep(6);
 
-            // Wait until USB cable disconnected (GPIO low)
-            while(gpio_get_level(GPIO_NUM_16)) {
+            // Wait until USB cable disconnected (GPIO low) or the host ejects the card
+            while(gpio_get_level(GPIO_NUM_16) && usb_msc_in_use_by_host()) {
                 vTaskDelay(10);
             }
 
             ESP_LOGI(TAG, "USB disconnected, stopping MSC...");
+            esp_timer_start_once(transferDeadline, TRANSFER_DEADLINE_US);
+            setTransferStep(7);
             usb_msc_stop();  // stop MSC
 
             
@@ -529,6 +647,8 @@ void main_task(void *param) {
     //     ESP_ERROR_CHECK(tinyusb_cdcacm_init(&acm_cfg));
     //     ESP_ERROR_CHECK(tinyusb_console_init(TINYUSB_CDC_ACM_0));
 
+        esp_timer_stop(transferDeadline);
+        transferStep = 0;
         esp_restart(); //restart the device to init everything properly
     }
 
@@ -536,6 +656,116 @@ void main_task(void *param) {
     }
 
     vTaskDelete(NULL);  
+}
+
+// Reboot into the ROM bootloader when the host sets 1200 baud (the Arduino "1200 bps
+// touch"), so new firmware can be flashed without holding the joystick while plugging in.
+static void rebootToBootloader(void *param)
+{
+    vTaskDelay(pdMS_TO_TICKS(100)); // let TinyUSB finish the host's control transfer
+    // Hand the USB PHY back to the USB-Serial/JTAG controller, which the ROM bootloader uses.
+    CLEAR_PERI_REG_MASK(RTC_CNTL_USB_CONF_REG, RTC_CNTL_SW_HW_USB_PHY_SEL | RTC_CNTL_SW_USB_PHY_SEL | RTC_CNTL_USB_PAD_ENABLE);
+    // Startup disabled the USB-Serial/JTAG pad and clock, since no console uses it, and only
+    // a power-on reset restores them. Enabling the clock and resetting the controller's
+    // registers re-enables the pad so the ROM can enumerate.
+    PERIPH_RCC_ATOMIC() {
+        usb_serial_jtag_ll_enable_bus_clock(true);
+        usb_serial_jtag_ll_reset_register();
+    }
+    REG_WRITE(RTC_CNTL_OPTION1_REG, RTC_CNTL_FORCE_DOWNLOAD_BOOT);
+    // esp_restart() resets only the CPUs, leaving the OTG controller as TinyUSB configured
+    // it. A system reset clears the controller but keeps the RTC registers set above.
+    esp_rom_software_reset_system();
+}
+
+static void printSdDiagnostics(void *param)
+{
+    sdDiagPrint();
+    vTaskDelete(NULL);
+}
+// Handle lines the host sends on the console port. "press NAME" queues a press, with NAME
+// one of pageleft, pageright, up, down, left, right, and middle (the joystick's center).
+// "show NAME" asks the main loop for a notice, and "chapter N" for a chapter of the book.
+// "panels off" stops driving the panels, so tests run without waiting for them, and
+// "panels on" drives them again.
+static void cdcReceived(int itf, cdcacm_event_t *event)
+{
+    static char line[32];
+    static size_t length = 0;
+    uint8_t data[64];
+    size_t received = 0;
+    if(tinyusb_cdcacm_read((tinyusb_cdcacm_itf_t)itf, data, sizeof data, &received) != ESP_OK) return;
+    static const struct { const char *name; gpio_num_t pin; } buttons[] = {
+        {"pageleft", PAGE_LEFT_BUTTON}, {"pageright", PAGE_RIGHT_BUTTON}, {"up", ARROW_UP_BUTTON},
+        {"down", ARROW_DOWN_BUTTON}, {"left", ARROW_LEFT_BUTTON}, {"right", ARROW_RIGHT_BUTTON},
+        {"middle", MIDDLE_BUTTON},
+    };
+    for(size_t i = 0; i < received; i++)
+    {
+        char c = data[i];
+        if(c != '\n' && c != '\r')
+        {
+            if(length < sizeof line - 1) line[length++] = c;
+            continue;
+        }
+        line[length] = 0;
+        length = 0;
+        if(strncmp(line, "chapter ", 8) == 0)
+        {
+            chapterRequested = atoi(line + 8);
+            continue;
+        }
+        if(strcmp(line, "panels off") == 0 || strcmp(line, "panels on") == 0)
+        {
+            // For fast tests: the panels are left as they are until turned on again.
+            EpdIf::panelsOff = line[8] == 'f';
+            ESP_LOGI(TAG, "panels %s", EpdIf::panelsOff ? "off" : "on");
+            continue;
+        }
+        if(strncmp(line, "show ", 5) == 0)
+        {
+            strlcpy(showRequest, line + 5, sizeof showRequest);
+            showRequested = true;
+            continue;
+        }
+        if(strncmp(line, "press ", 6) != 0) continue;
+        bool known = false;
+        for(const auto &button : buttons)
+            if(strcmp(line + 6, button.name) == 0) {
+                injectedPresses[button.pin]++;
+                known = true;
+            }
+        ESP_LOGI(TAG, "%s: %s", line, known ? "queued" : "no such button");
+    }
+}
+
+static void cdcLineCodingChanged(int itf, cdcacm_event_t *event)
+{
+    // This runs in the TinyUSB task, which must not block on the console, so the work
+    // happens in new tasks or in the main loop.
+    switch(event->line_coding_changed_data.p_line_coding->bit_rate)
+    {
+        case 1200:
+            ESP_LOGI(TAG, "1200 bps touch, rebooting into the ROM bootloader");
+            {   // a static task, so the reboot does not depend on free memory
+                static StaticTask_t rebootTask;
+                static StackType_t rebootStack[2048];
+                xTaskCreateStatic(rebootToBootloader, "rebootToBootloader", 2048, NULL, 10, rebootStack, &rebootTask);
+            }
+            break;
+        case 600:
+            debugStandbyRequested = true;
+            break;
+        case 2400:
+            xTaskCreate(printSdDiagnostics, "printSdDiagnostics", 4096, NULL, 5, NULL);
+            break;
+        case 4800:
+            Device::getInstance().state = Device::State::USB_FileTransfer;
+            break;
+        case 38400:
+            debugDumpRequested = true;
+            break;
+    }
 }
 
 void buttonPoller(void *param) //the buttonpoller runs on a different core from the main task, it reads buttons async
@@ -554,6 +784,22 @@ extern "C" void app_main(void)
     //startup procedure:
     //configure the power pin, rumble, and status led
     //power pin
+    switch(esp_reset_reason()) {
+    case ESP_RST_PANIC: case ESP_RST_INT_WDT: case ESP_RST_TASK_WDT: case ESP_RST_WDT:
+        crashBoots++;
+        break;
+    default:
+        crashBoots = 0;
+        break;
+    }
+    if(crashBoots >= CRASH_BOOTS_MAX) { // give up and release the latch, powering off unless on USB
+        crashBoots = 0;
+        gpio_hold_dis(GPIO_NUM_38);
+        gpio_reset_pin(GPIO_NUM_38);
+        gpio_set_direction(GPIO_NUM_38, GPIO_MODE_OUTPUT);
+        gpio_set_level(GPIO_NUM_38, 0);
+        while(true) vTaskDelay(portMAX_DELAY);
+    }
     gpio_reset_pin(GPIO_NUM_38);
     gpio_set_direction(GPIO_NUM_38, GPIO_MODE_OUTPUT);
     gpio_set_level(GPIO_NUM_38, 1);
@@ -589,6 +835,8 @@ extern "C" void app_main(void)
     ESP_ERROR_CHECK(tinyusb_driver_install(&tusb_cfg));
     tinyusb_config_cdcacm_t acm_cfg = {
         .cdc_port = TINYUSB_CDC_ACM_0,
+        .callback_rx = cdcReceived,
+        .callback_line_coding_changed = cdcLineCodingChanged,
     };
     ESP_ERROR_CHECK(tinyusb_cdcacm_init(&acm_cfg));
     ESP_ERROR_CHECK(tinyusb_console_init(TINYUSB_CDC_ACM_0));

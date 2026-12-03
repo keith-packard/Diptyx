@@ -47,18 +47,21 @@ SDCard::SDCard(const char *mount_point,
     // Mount filesystem. After a reset the card may still be busy with a command
     // from before it, and the first attempt times out; a failed mount releases
     // the host, so each attempt starts from scratch
-    for (int attempt = 1; attempt <= 5; attempt++) {
+    for (attempts = 1; attempts <= MAX_MOUNT_ATTEMPTS; attempts++) {
         ret = esp_vfs_fat_sdmmc_mount(m_mount_point.c_str(),
                                       &host,
                                       &slot_config,
                                       &mount_config,
                                       &m_card);
+        if (attempts == 1) firstError = ret;
         if (ret == ESP_OK) break;
-        ESP_LOGW(TAG, "Mount attempt %d failed (%s)", attempt, esp_err_to_name(ret));
-        vTaskDelay(pdMS_TO_TICKS(100 * attempt));
+        ESP_LOGW(TAG, "Mount attempt %d failed (%s)", attempts, esp_err_to_name(ret));
+        vTaskDelay(pdMS_TO_TICKS(100 * attempts));
     }
+    lastError = ret;
 
     if (ret != ESP_OK) {
+        attempts = MAX_MOUNT_ATTEMPTS;
         if (ret == ESP_FAIL) {
             ESP_LOGE(TAG, "Failed to mount filesystem. "
                           "Set format_if_mount_failed = true to format.");

@@ -355,7 +355,16 @@ void Epd::InitNormalBoth() {
     DisplayPowerTimer = esp_timer_get_time();
 }
 
+void Epd::recordShown(bool isLeft, const unsigned char *image)
+{
+    unsigned char *&copy = shown[isLeft];
+    if (!copy) copy = (unsigned char *)heap_caps_malloc(EPD_WIDTH * EPD_HEIGHT / 8, MALLOC_CAP_SPIRAM);
+    if (copy && image) memcpy(copy, image, EPD_WIDTH * EPD_HEIGHT / 8);
+}
+
 void Epd::DisplayPicture(bool isLeft, const UBYTE *blackimage) {
+    (isLeft ? lastLeftBuffer : lastRightBuffer) = blackimage;
+    recordShown(isLeft, blackimage);
     initSPI();
     DelayMs(10);
 
@@ -430,6 +439,10 @@ void Epd::forceDoubleRefresh()
 
 void Epd::DisplayPictureBoth(const unsigned char *leftScreenBuffer, const unsigned char *rightScreenBuffer)
 {
+    lastLeftBuffer = leftScreenBuffer;
+    lastRightBuffer = rightScreenBuffer;
+    recordShown(true, leftScreenBuffer);
+    recordShown(false, rightScreenBuffer);
     initSPI();
     DelayMs(10);
 
@@ -473,6 +486,10 @@ void Epd::DisplayPictureBoth(const unsigned char *leftScreenBuffer, const unsign
 
 void Epd::DisplayPictureBoth(const unsigned char *leftScreenBuffer, const unsigned char *rightScreenBuffer,std::function<void()> callback )
 {
+    lastLeftBuffer = leftScreenBuffer;
+    lastRightBuffer = rightScreenBuffer;
+    recordShown(true, leftScreenBuffer);
+    recordShown(false, rightScreenBuffer);
     initSPI();
     DelayMs(10);
 
@@ -547,6 +564,8 @@ void Epd::WaitUntilIdleBoth(void)
 void Epd::DisplayPicturePartial(bool isLeft, const UBYTE *blackimage,
                                 int partialMinX, int partialMinY,
                                 int partialMaxX, int partialMaxY) {
+    (isLeft ? lastLeftBuffer : lastRightBuffer) = blackimage;
+    recordShown(isLeft, blackimage);
     initSPI();
     DelayMs(10);
 
@@ -667,6 +686,8 @@ void Epd::DisplayPicturePartial(bool isLeft, const UBYTE *blackimage,
 void Epd::DisplayPicturePartialFast(bool isLeft, const UBYTE *blackimage,
                                     int partialMinX, int partialMinY,
                                     int partialMaxX, int partialMaxY) {
+    (isLeft ? lastLeftBuffer : lastRightBuffer) = blackimage;
+    recordShown(isLeft, blackimage);
     initSPI();
     DelayMs(10);
 

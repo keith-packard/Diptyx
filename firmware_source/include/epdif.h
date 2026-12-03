@@ -39,6 +39,9 @@ public:
     static void SpiTransfer(const unsigned char *data,gpio_num_t cs_pin,int length);
     static spi_device_handle_t spi_handle;
     static bool SPIactive;
+    // For testing over the console ("panels off"): nothing is sent to the panels and they
+    // read as idle at once, so displays take no time; what would be shown is still recorded.
+    static bool panelsOff;
 
 private:
     
