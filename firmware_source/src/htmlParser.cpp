@@ -148,6 +148,7 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
   //Walk through the list of tags and see what matches
   if (matches(tag_name, IMAGE_TAGS))
   {
+    if (previewElement >= 0 && !previewStarted) return true; // before the preview's page
     const char *src = element.Attribute("src");
     if (src)
     {
@@ -167,7 +168,7 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
         ESP_LOGI(TAG, "loading image: %s", src);
         Image image = Image(imagePath,epub->get_path());
         image.zip = this->zip;
-        bool drawPage = (this->currentPage==this->targetPage || this->currentPage==this->targetPage+1);
+        bool drawPage = drawingPage();
         if(!drawPage && indexingMode == false)
         {
           for(int i=0;i<cachedImages.size();i++)
@@ -203,10 +204,8 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
         if(contentParser->imageOverflowBuffer) //If the image overflows to the next page, we don't draw it yet, but push it to the next page
         {
             contentParser->finishPage();
-            this->currentPage++;
-            if(this->currentPage==this->targetPage+1) renderer->framebuffer=rightScreenBuffer;
-            if(this->currentPage>this->targetPage+1 && !this->indexingMode) doneParsing = true;
-            bool drawPage = (this->currentPage==this->targetPage || this->currentPage==this->targetPage+1);
+            nextPage(-1);
+            bool drawPage = drawingPage();
             if(drawPage) imagePresentOnPage=true;
             contentParser->parseOverflowedImage(styleHierarchy.back(), drawPage);
         }
@@ -223,6 +222,7 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
   }
   else if (matches(tag_name, COVER_TAGS))
   {
+    if (previewElement >= 0 && !previewStarted) return true; // before the preview's page
     const char *src = element.Attribute("xlink:href");
     if (src)
     {
@@ -239,7 +239,7 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
         if (imagePath.empty()) return true; // on the web, outside the book
         Image image = Image(imagePath,epub->get_path());
         image.zip = this->zip;
-        bool drawPage = (this->currentPage==this->targetPage || this->currentPage==this->targetPage+1);
+        bool drawPage = drawingPage();
         if(drawPage) imagePresentOnPage=true;
 
         this->styleHierarchy.emplace_back(this->styleHierarchy.back());
@@ -297,7 +297,7 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
   }
   else if (matches(tag_name, EMPTY_LINE_TAGS))
   {
-    bool drawPage = (this->currentPage==this->targetPage || this->currentPage==this->targetPage+1);
+    bool drawPage = drawingPage();
     this->contentParser->finishLine(drawPage,styleHierarchy.back().align);
     isNewLine = true;
   }
@@ -440,10 +440,10 @@ bool HtmlParser::Visit(const tinyxml2::XMLText &text)
   }
   if(this->currentPage<this->targetPage || this->indexingMode) currentElementIndex++;
 
-  // A long text node (a whole book in one <pre>, say) is laid out in pieces, so decoding
-  // it and carrying its rest from page to page stay small. Pieces end after white space,
-  // where it gives way to text, so decoding each alone collapses white space as decoding
-  // them together would.
+  // A long text node (a whole book in one <pre>, say) is laid out in pieces, each as a
+  // text node of its own, so decoding it and carrying its rest from page to page stay
+  // small. Pieces end after white space, where it gives way to text, so decoding each
+  // alone collapses white space as decoding them together would.
   const size_t PIECE = 2048;
   size_t start = 0;
   while(start < textValue.size())
@@ -465,17 +465,34 @@ bool HtmlParser::visitText(const std::string &textValue)
   std::vector<int> intArray;
   if(encoding==UTF8) intArray = decodeHtmlEntities(utf8ToCodePoints(textValue));
   else if(encoding==ISO8859_1) intArray = decodeHtmlEntities(ISO8859_1ToCodePoints(textValue));
+  textNodeIndex++;
+  textNodeLength = intArray.size();
 
+  bool newLine = this->isNewLine;
+  if(previewElement >= 0 && !previewStarted)
+  {
+    if(textNodeIndex < previewElement) // skipped, setting line state as layout would
+    {
+      if(this->isNewLine) contentParser->afterHeading = false;
+      this->isNewLine = false;
+      return true;
+    }
+    // The preview's page begins here, empty, partway into this text if it continues a line.
+    previewStarted = true;
+    currentPage = targetPage;
+    contentParser->finishPage();
+    int offset = std::min<int>(previewOffset, intArray.size());
+    intArray.erase(intArray.begin(), intArray.begin() + offset);
+    if(offset > 0) newLine = false;
+  }
 
-  bool drawPage = (this->currentPage==this->targetPage || this->currentPage==this->targetPage+1);
-  this->contentParser->parseTextBlock(intArray,this->isNewLine,styleHierarchy.back(),drawPage);
+  bool drawPage = drawingPage();
+  this->contentParser->parseTextBlock(intArray,newLine,styleHierarchy.back(),drawPage);
   
   this->isNewLine = false;
   if(contentParser->textOverflowBuffer.size()) 
   {
-    this->currentPage++;
-    if(this->currentPage==this->targetPage+1) renderer->framebuffer=rightScreenBuffer;
-    if(this->currentPage>this->targetPage+1 && !this->indexingMode) doneParsing = true;
+    nextPage(contentParser->textOverflowBuffer.size());
     this->emptyTextOverflow();
   }
   if(doneParsing) return false;
@@ -488,15 +505,13 @@ void HtmlParser::emptyTextOverflow()
   bool textOverFlowRemaining = true;
   while(textOverFlowRemaining)
   {
-    bool drawPage = (this->currentPage==this->targetPage || this->currentPage==this->targetPage+1);
+    bool drawPage = drawingPage();
     std::vector <int> textOverflowBufferCopy = contentParser->textOverflowBuffer;
     contentParser->textOverflowBuffer.clear();
     this->contentParser->parseTextBlock(textOverflowBufferCopy,false,styleHierarchy.back(),drawPage);
     if(contentParser->textOverflowBuffer.size())
     {
-      this->currentPage++;
-      if(this->currentPage==this->targetPage+1) renderer->framebuffer=rightScreenBuffer;
-      if(this->currentPage>this->targetPage+1 && !this->indexingMode) doneParsing = true;
+      nextPage(contentParser->textOverflowBuffer.size());
     }
     else
     {
@@ -514,14 +529,14 @@ bool HtmlParser::VisitExit(const tinyxml2::XMLElement &element)
   // ESP_LOGI(TAG, "style array length: %d", styleHierarchy.size());
   if (matches(tag_name, HEADER_TAGS))
   {
-    bool drawPage = (this->currentPage==this->targetPage || this->currentPage==this->targetPage+1);
+    bool drawPage = drawingPage();
     this->contentParser->finishLine(drawPage,styleHierarchy.back().align);
     this->contentParser->afterHeading = true;
     styleHierarchy.pop_back();
   }
   else if (matches(tag_name, BLOCK_TAGS))
   {
-    bool drawPage = (this->currentPage==this->targetPage || this->currentPage==this->targetPage+1);
+    bool drawPage = drawingPage();
     this->contentParser->finishLine(drawPage,styleHierarchy.back().align);
     if(styleHierarchy.back().paragraph) this->contentParser->finishParagraph();
     styleHierarchy.pop_back();
@@ -540,7 +555,7 @@ bool HtmlParser::VisitExit(const tinyxml2::XMLElement &element)
   }
   else if(matches(tag_name, BODY_TAGS)) //end of chapter
   {
-    bool drawPage = (this->currentPage==this->targetPage || this->currentPage==this->targetPage+1);
+    bool drawPage = drawingPage();
     this->contentParser->finishLine(drawPage);
     this->contentParser->finishPage(drawPage);
 
@@ -615,4 +630,36 @@ void HtmlParser::parse()
     doc.Accept(this);
   }
   if (doc.Error()) ESP_LOGE(TAG, "The chapter is malformed: %s", doc.ErrorStr());
+}
+void HtmlParser::nextPage(int remaining)
+{
+  this->currentPage++;
+  if(previewElement >= 0)
+  {
+    // A preview is one page. Before it starts, the pages skipped are not counted.
+    if(!previewStarted) currentPage = targetPage;
+    else if(!indexingMode) doneParsing = true;
+    return;
+  }
+  if(this->currentPage==this->targetPage+1)
+  {
+    renderer->framebuffer=rightScreenBuffer;
+    if(remaining < 0) // an image begins the right page; its text follows it
+    {
+      rightPageElement = textNodeIndex + 1;
+      rightPageOffset = 0;
+    }
+    else
+    {
+      rightPageElement = textNodeIndex;
+      rightPageOffset = textNodeLength - remaining;
+    }
+  }
+  if(this->currentPage>this->targetPage+1 && !this->indexingMode) doneParsing = true;
+}
+
+bool HtmlParser::drawingPage() const
+{
+  if(previewElement >= 0) return previewStarted && currentPage == targetPage;
+  return currentPage == targetPage || currentPage == targetPage + 1;
 }

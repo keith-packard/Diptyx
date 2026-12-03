@@ -53,6 +53,9 @@ public:
     void prevPage(void);
     void openPage(void);
     void middleButtonAction();
+    void openBookSettings();
+    // Lay out the current right page again with the current settings, from its first word.
+    bool previewRightPage(unsigned char *buffer);
     void rightButtonAction();
     void leftButtonAction();
     void upButtonAction();

@@ -2,6 +2,7 @@
 #include "UIElements.h"
 #include "device.h"
 #include <algorithm>
+#include <strings.h>
 
 // Menus are laid out in the interface font at the menu text size. Each item has a line for
 // its name and one for each description, rules separate the items, and the selected item is
@@ -180,16 +181,21 @@ int MenuElement::textLines() const
     return 1 + !elementDescription.empty();
 }
 
-// The reading progress, as a percentage or as page of pages; blank until the book has been
-// paginated, which opening it does
+// Returns the reading progress, as a percentage or as page of pages. It is blank until the
+// book has been paginated, which opening it does.
+static std::string readingProgress(const Book *book)
+{
+    if (book->totalPageCount <= 0) return "";
+    if (Device::getInstance().deviceSettings.showPagePercentage)
+        return std::to_string(book->currentPage + 1) + "/" + std::to_string(book->totalPageCount);
+    return std::to_string(100 * book->currentPage / std::max(1, book->totalPageCount - 2)) + "%";
+}
 
 // Draws the title, then the reading progress, with ❤ at the right of a favorite's title.
 void BookElement::renderIcon(int y, bool highlight)
 {
     MenuMetrics m = menuMetrics(renderer);
-    if(!Device::getInstance().deviceSettings.showPagePercentage) this->elementDescription = (book->totalPageCount > 0 ? std::to_string((100*(book->currentPage))/(book->totalPageCount-2)) + "%" : "?%");
-    else this->elementDescription = std::to_string(book->currentPage+1) + "/" +
-                    (book->totalPageCount > 0 ? std::to_string(book->totalPageCount) : "?");
+    this->elementDescription = readingProgress(book);
     int heart = renderer->uiTextWidth("❤", false, m.pixels) + m.pad;
     drawLines(y, highlight, {elementName, elementDescription}, openMarkWidth(renderer, m) + heart);
     if (book->favorite)
@@ -206,9 +212,7 @@ void RecentBookElement::renderIcon(int y, bool highlight)
     {
         this->elementName = "Recently opened";
         this->elementDescription = book->title;
-        if(!Device::getInstance().deviceSettings.showPagePercentage) this->elementExtraDescription = (book->totalPageCount > 0 ? std::to_string((100*(book->currentPage))/(book->totalPageCount-2)) + "%" : "?%");
-        else this->elementExtraDescription = std::to_string(book->currentPage+1) + "/" +
-                    (book->totalPageCount > 0 ? std::to_string(book->totalPageCount) : "?");
+        this->elementExtraDescription = readingProgress(book);
     }
     else
     {
@@ -385,12 +389,33 @@ void DropdownElement::ReadValue()
     }
 }
 
+// Returns a book's title as it sorts: as the book gives it, else without a leading article.
+static const char *sortTitle(const Book *book)
+{
+    if (!book->sortTitle.empty()) return book->sortTitle.c_str();
+    const char *t = book->title.c_str();
+    for (const char *article : {"The ", "An ", "A "}) {
+        size_t n = strlen(article);
+        if (strncasecmp(t, article, n) == 0 && t[n]) return t + n;
+    }
+    return t;
+}
+
+std::vector<Book*> sortedByTitle(std::vector<Book*> books)
+{
+    std::stable_sort(books.begin(), books.end(), [](const Book *a, const Book *b) {
+        if (!a || !b) return a != nullptr && b == nullptr;
+        return strcasecmp(sortTitle(a), sortTitle(b)) < 0;
+    });
+    return books;
+}
+
 void FavoritesFolderElement::initChildren() {
         children.clear();
 
         int favoriteCount = 0;
 
-        for (auto book : Device::getInstance().bookHandler->bookList) {
+        for (auto book : sortedByTitle(Device::getInstance().bookHandler->bookList)) {
             if (book != nullptr && book->favorite) {
                 auto bookElement = std::make_shared<BookElement>(renderer, book);
                 addChild(bookElement);

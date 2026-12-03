@@ -54,6 +54,13 @@ public:
     Renderer* renderer = nullptr;
     ContentParser* contentParser = nullptr;
     void emptyTextOverflow();
+    // Move to the next page: the right one of the spread being drawn, or past it.
+    // The remaining argument is how many characters of the current text node move to the
+    // new page, or -1 when an image moves there.
+    void nextPage(int remaining);
+    // Return whether the current page is drawn. That is the target spread's two pages, or
+    // in a preview, its one page once it has started.
+    bool drawingPage() const;
     bool isNewLine = true;
     bool precedingWhiteSpace = false;
     bool imagePresentOnPage = false;
@@ -62,6 +69,17 @@ public:
     bool outOfMemory();
     int pageReturn = 0;
     int currentElementIndex = 0;
+    int textNodeIndex = -1;       // the text node being laid out, counting every one in the chapter
+    int textNodeLength = 0;       // and its length in characters
+    // Where the target spread's right page begins, as a text node and a character in it.
+    // The element is -1 when there is no right page.
+    int rightPageElement = -1;
+    int rightPageOffset = 0;
+    // A preview lays out one page as the target page, beginning at a text node and a
+    // character in it and skipping the chapter before them. Set these before parse().
+    int previewElement = -1;
+    int previewOffset = 0;
+    bool previewStarted = false;
     int currentChapterIndex = 0; //the current chapter
     int currentChapterStartPageIndex = 0; //at what page does the chapter start
     bool indexingMode = false; //are we currently indexing a book

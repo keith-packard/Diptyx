@@ -185,6 +185,8 @@ void Reader::nextPage()
     std::rotate(fileParser->pageChapterIndex.begin(), fileParser->pageChapterIndex.begin() + 1, fileParser->pageChapterIndex.end());
     std::rotate(fileParser->pageElementIndex.begin(), fileParser->pageElementIndex.begin() + 1, fileParser->pageElementIndex.end());
     std::rotate(fileParser->pageImagePresent.begin(), fileParser->pageImagePresent.begin() + 1, fileParser->pageImagePresent.end());
+    std::rotate(fileParser->pageRightElement.begin(), fileParser->pageRightElement.begin() + 1, fileParser->pageRightElement.end());
+    std::rotate(fileParser->pageRightOffset.begin(), fileParser->pageRightOffset.begin() + 1, fileParser->pageRightOffset.end());
     if((imagePreviouslyPresent!=fileParser->pageImagePresent[1]) || fileParser->pageImagePresent[1]) 
     {
         if(Device::getInstance().deviceSettings.smartImageDetect)
@@ -244,6 +246,8 @@ void Reader::prevPage()
         std::rotate(fileParser->pageChapterIndex.begin(), fileParser->pageChapterIndex.begin() + 2, fileParser->pageChapterIndex.end());
         std::rotate(fileParser->pageElementIndex.begin(), fileParser->pageElementIndex.begin() + 2, fileParser->pageElementIndex.end());
         std::rotate(fileParser->pageImagePresent.begin(), fileParser->pageImagePresent.begin() + 2, fileParser->pageImagePresent.end());
+        std::rotate(fileParser->pageRightElement.begin(), fileParser->pageRightElement.begin() + 2, fileParser->pageRightElement.end());
+        std::rotate(fileParser->pageRightOffset.begin(), fileParser->pageRightOffset.begin() + 2, fileParser->pageRightOffset.end());
         
         if((imagePreviouslyPresent!=fileParser->pageImagePresent[1]) || fileParser->pageImagePresent[1]) 
         {
@@ -338,6 +342,21 @@ int Reader::findCurrentBookMarkIndex()
         }
     }
     return -1;
+}
+
+bool Reader::previewRightPage(unsigned char *buffer)
+{
+    return fileParser->renderPreview(fileParser->pageChapterIndex[1], fileParser->pageRightElement[1],
+                                     fileParser->pageRightOffset[1], buffer);
+}
+
+// Leave the book for Book settings, which return to it.
+void Reader::openBookSettings()
+{
+    Device::getInstance().state=Device::State::Menu;
+    Device::getInstance().bookHandler->saveBook(book);
+    Device::getInstance().saveAppState();
+    Device::getInstance().menuHandler->openBookSettings(book);
 }
 
 void Reader::rightButtonAction() //the right and left buttons are no longer used
@@ -500,7 +519,13 @@ void Reader::middleButtonAction()
         // state = State::Reading;
         // delete bookMarkMenuHandler;
         // openPage();
-        if(bookMarkMenuHandler->menuElements[bookMarkMenuHandler->currentMenuElementIndex].ID==BookMarkMenuHandler::MenuElementID::Return)
+        if(bookMarkMenuHandler->menuElements[bookMarkMenuHandler->currentMenuElementIndex].ID==BookMarkMenuHandler::MenuElementID::BookSettings)
+        {
+            state = State::Reading;
+            delete bookMarkMenuHandler;
+            openBookSettings();
+        }
+        else if(bookMarkMenuHandler->menuElements[bookMarkMenuHandler->currentMenuElementIndex].ID==BookMarkMenuHandler::MenuElementID::Return)
         {
             //Device::buzz();
                 state = State::Reading;

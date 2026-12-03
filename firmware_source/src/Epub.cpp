@@ -48,6 +48,27 @@ static std::vector<tinyxml2::XMLElement *> dublinCore(tinyxml2::XMLElement *pack
   return found;
 }
 
+// An attribute in the OPF namespace, such as file-as, by its local name. Its prefix is
+// whichever the element or an ancestor binds to the namespace; most books use opf:, but
+// some name it otherwise, such as ns0:. An undeclared opf: prefix is accepted too.
+static const char *opfAttribute(const tinyxml2::XMLElement *element, const char *name)
+{
+  static const char *OPF_NAMESPACE = "http://www.idpf.org/2007/opf";
+  for (auto attribute = element->FirstAttribute(); attribute; attribute = attribute->Next())
+  {
+    const char *colon = strchr(attribute->Name(), ':');
+    if (!colon || strcmp(colon + 1, name) != 0) continue;
+    std::string prefix(attribute->Name(), colon - attribute->Name());
+    if (prefix == "xmlns") continue;
+    std::string declaration = "xmlns:" + prefix;
+    const char *bound = nullptr;
+    for (auto scope = element; scope && !bound; scope = scope->Parent() ? scope->Parent()->ToElement() : nullptr)
+      bound = scope->Attribute(declaration.c_str());
+    if (bound ? strcmp(bound, OPF_NAMESPACE) == 0 : prefix == "opf") return attribute->Value();
+  }
+  return nullptr;
+}
+
 bool EpubParser::find_content_opf_file(std::string &content_opf_file)
 {
   // open up the meta data to find where the content.opf file lives
@@ -179,6 +200,25 @@ bool EpubParser::parse_content_opf(std::string &content_opf_file)
     m_title = std::string(m_path);
   }
   else m_title = titleText;
+
+  // Find the title as the book says it sorts. That is the EPUB 2 file-as attribute, an
+  // EPUB 3 file-as meta refining the title, or Calibre's title_sort.
+  m_sortTitle.clear();
+  m_sortAuthor.clear();
+  if (!titles.empty())
+  {
+    const char *fileAs = opfAttribute(titles[0], "file-as");
+    if (fileAs) m_sortTitle = fileAs;
+    const char *id = titles[0]->Attribute("id");
+    for (auto meta = metadata->FirstChildElement("meta"); meta && m_sortTitle.empty(); meta = meta->NextSiblingElement("meta"))
+    {
+      const char *name = meta->Attribute("name"), *content = meta->Attribute("content");
+      const char *refines = meta->Attribute("refines"), *property = meta->Attribute("property");
+      if (name && content && strcmp(name, "calibre:title_sort") == 0) m_sortTitle = content;
+      else if (id && refines && property && refines[0] == '#' && strcmp(refines + 1, id) == 0 &&
+               strcmp(property, "file-as") == 0 && meta->GetText()) m_sortTitle = meta->GetText();
+    }
+  }
   
   auto creators = dublinCore(package, "creator");
 
@@ -217,6 +257,19 @@ bool EpubParser::parse_content_opf(std::string &content_opf_file)
       }
 
       m_author = creator->GetText() ? creator->GetText() : "unknown author";
+
+      // Find the author as the book says it sorts, surname first. That is the EPUB 2
+      // file-as attribute, or an EPUB 3 file-as meta refining the creator.
+      m_sortAuthor.clear();
+      const char *fileAs = opfAttribute(creator, "file-as");
+      if (fileAs) m_sortAuthor = fileAs;
+      const char *id = creator->Attribute("id");
+      for (auto meta = metadata->FirstChildElement("meta"); meta && id && m_sortAuthor.empty(); meta = meta->NextSiblingElement("meta"))
+      {
+          const char *refines = meta->Attribute("refines"), *property = meta->Attribute("property");
+          if (refines && property && refines[0] == '#' && strcmp(refines + 1, id) == 0 &&
+              strcmp(property, "file-as") == 0 && meta->GetText()) m_sortAuthor = meta->GetText();
+      }
   }
 
 
@@ -671,6 +724,10 @@ bool EpubParser::load(Book *activeBook)
   }
   activeBook->author = get_author();
   activeBook->title = get_title();
+  activeBook->sortTitle = m_sortTitle;
+  activeBook->sortAuthor = m_sortAuthor;
+  activeBook->sortTitleRead = true;
+  activeBook->metadataVersion = Book::METADATA_VERSION;
   activeBook->path = get_path();
 
 
@@ -728,12 +785,30 @@ bool EpubParser::renderPageToBuffers(int pageNumber, unsigned char *leftScreenBu
         pageElementIndex[pageCacheIndex] = parser->currentElementIndex;
         pageChapterIndex[pageCacheIndex] = currentChapter;
         pageImagePresent[pageCacheIndex] = parser->imagePresentOnPage;
+        pageRightElement[pageCacheIndex] = parser->rightPageElement;
+        pageRightOffset[pageCacheIndex] = parser->rightPageOffset;
         free(html);
         delete parser;
         return true;
     }
 
   return false;
+}
+
+bool EpubParser::renderPreview(int chapter, int element, int offset, unsigned char *buffer)
+{
+  if (element < 0 || chapter < 0 || chapter >= get_spine_items_count()) return false;
+  std::string chapterPath = get_spine_item(chapter);
+  char *html = reinterpret_cast<char *>(get_item_contents(chapterPath));
+  if (!html) return false;
+  Device::getInstance().renderer->clearScreenBuffer(buffer);
+  HtmlParser parser(html, strlen(html), chapterPath, 0, this, buffer, nullptr);
+  parser.previewElement = element;
+  parser.previewOffset = offset;
+  parser.cachedImages = activeBook->cachedImages;
+  parser.parse();
+  free(html);
+  return parser.previewStarted;
 }
 
 bool EpubParser::indexChapters()
