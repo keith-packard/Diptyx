@@ -1,3 +1,4 @@
+#include <climits>
 #include "menuHandler.h"
 #include "htmlParser.h"
 #include "pageShowcase.h"
@@ -108,6 +109,7 @@ MenuHandler::MenuHandler(Renderer *renderer)
 
     fontSizeBox = std::make_shared<ValueElement>(renderer, std::string("Font size"),std::string("Size of the text in books"),
     std::vector<int> {1}, std::vector<std::string> {"placeholder"},&(Device::getInstance().renderSettings.fontPoints));
+    fontSizeBox->picker = true;
 
     auto manualButton = std::make_shared<ActionElement>(
     renderer,
@@ -240,6 +242,20 @@ auto fileTransferButton = std::make_shared<ActionElement>(
     readSettingsMenu->addChild(paragraphIndentBox);
     readSettingsMenu->addChild(horizontalMarginBox);
     readSettingsMenu->addChild(verticalMarginBox);
+    // The menu font, then its size, as in Book settings. The sizes offered are the menu
+    // font's (updateMenuSize).
+    menuFontBox = familyPicker("Menu font", "Typeface of the text in menus", &(Device::getInstance().deviceSettings.menuFont));
+    deviceSettingsMenu->addChild(menuFontBox);
+    menuSizeBox = std::make_shared<ValueElement>(renderer, std::string("Menu text size"),std::string("Size of the text in menus"),
+    std::vector<int> {15}, std::vector<std::string> {"8 pt"}, &(Device::getInstance().deviceSettings.menuPixels));
+    menuSizeBox->picker = true;
+    deviceSettingsMenu->addChild(menuSizeBox);
+    auto repeatDelayBox = std::make_shared<ValueElement>(renderer, std::string("Key repeat delay"),std::string("Hold time before a button repeats"),
+    std::vector<int> {0,300,500,750,1000}, std::vector<std::string> {"Off","0.3 s","0.5 s","0.75 s","1 s"},&(Device::getInstance().deviceSettings.repeatDelay));
+    deviceSettingsMenu->addChild(repeatDelayBox);
+    auto repeatIntervalBox = std::make_shared<ValueElement>(renderer, std::string("Key repeat interval"),std::string("Time between repeats while held"),
+    std::vector<int> {100,200,300,500}, std::vector<std::string> {"0.1 s","0.2 s","0.3 s","0.5 s"},&(Device::getInstance().deviceSettings.repeatInterval));
+    deviceSettingsMenu->addChild(repeatIntervalBox);
     deviceSettingsMenu->addChild(batteryVoltageBox);
     readSettingsMenu->addChild(textBoldBox);
     readSettingsMenu->addChild(showPagePercentageBox);
@@ -262,9 +278,33 @@ auto fileTransferButton = std::make_shared<ActionElement>(
     //drawMenu();
 }
 
+// Returns the selected item's picker if it is open, else null.
+static std::shared_ptr<ValueElement> openPicker(std::shared_ptr<MenuElement> menu)
+{
+    if(menu->children.empty() || menu->children[menu->selectedChildIndex]->getType()!=UIElementType::Value) return nullptr;
+    auto value = std::static_pointer_cast<ValueElement>(menu->children[menu->selectedChildIndex]);
+    return value->picker && value->selected ? value : nullptr;
+}
+
+// Move an open picker's selection by some steps. It wraps around the ends when the values
+// scroll infinitely, and otherwise stops at them.
+static void movePicker(ValueElement &value, int step)
+{
+    int count = value.values.size();
+    int index = value.selectedValueIndex + step;
+    if(value.infinitescrolling) index = ((index % count) + count) % count;
+    value.selectedValueIndex = std::max(0, std::min(index, count - 1));
+}
+
 void MenuHandler::upButtonAction() //all this type checking is kinda crazy, and should really be handled by the objects themselves
 {
     if (auto menu = std::static_pointer_cast<MenuElement>(currentElement)) {
+        if(auto picker = openPicker(menu))
+        {
+            movePicker(*picker, -Device::getInstance().listSteps(picker->values.size()));
+            drawValuePartial();
+            return;
+        }
         if(menu->children.size()>0 && menu->children[menu->selectedChildIndex]->getType()==UIElementType::HorizontalMenu)
         {
             if(auto horizontalMenu = std::static_pointer_cast<HorizontalMenuElement>(menu->children[menu->selectedChildIndex]))
@@ -281,6 +321,14 @@ void MenuHandler::upButtonAction() //all this type checking is kinda crazy, and 
                 }
             }
         }
+        // The second of two quick presses (a double press) jumps a page, whether it arrives
+        // in the main loop or while the first press's update is drawn.
+        if(Device::getInstance().doubleTapDetected)
+        {
+            Device::getInstance().clearDoubleTap();
+            doubleTapUpAction();
+            return;
+        }
         if(menu->selectedChildIndex>0)
         {
             //if(!this->buzzDisabled) Device::buzz();
@@ -289,11 +337,13 @@ void MenuHandler::upButtonAction() //all this type checking is kinda crazy, and 
                 std::static_pointer_cast<ValueElement>(menu->children[menu->selectedChildIndex])->selected = false;
                 std::static_pointer_cast<ValueElement>(menu->children[menu->selectedChildIndex])->ReadValue();
             }
-            menu->selectedChildIndex--;
-            if(menu->firstElementOnPage) renderer->epd.forceRefresh();
-            else renderer->epd.partialUpdatesRemaining[1] = 10;
+            int steps = Device::getInstance().listSteps(menu->children.size());
+            int index = std::max(0, menu->selectedChildIndex - steps);
+            // Skipping stops at the previous page's last item, so each page is seen.
+            if(menu->selectedChildIndex >= menu->pageStart && index < menu->pageStart) index = menu->pageStart - 1;
+            menu->selectedChildIndex = index;
             Device::getInstance().monitorDoubleTap(ARROW_UP_BUTTON);
-            drawMenu();
+            drawMenuSelection();
             //if(!this->buzzDisabled) Device::buzz();
         }
 
@@ -303,6 +353,12 @@ void MenuHandler::upButtonAction() //all this type checking is kinda crazy, and 
 void MenuHandler::downButtonAction()
 {
     if (auto menu = std::static_pointer_cast<MenuElement>(currentElement)) {
+        if(auto picker = openPicker(menu))
+        {
+            movePicker(*picker, Device::getInstance().listSteps(picker->values.size()));
+            drawValuePartial();
+            return;
+        }
 
         if(menu->children.size()>0 && menu->children[menu->selectedChildIndex]->getType()==UIElementType::HorizontalMenu)
         {
@@ -320,6 +376,12 @@ void MenuHandler::downButtonAction()
                 }
             }
         }
+        if(Device::getInstance().doubleTapDetected)
+        {
+            Device::getInstance().clearDoubleTap();
+            doubleTapDownAction();
+            return;
+        }
         if(menu->children.size()!=0 && menu->selectedChildIndex<menu->children.size()-1)
         {
             //if(!this->buzzDisabled) Device::buzz();
@@ -328,11 +390,13 @@ void MenuHandler::downButtonAction()
                 std::static_pointer_cast<ValueElement>(menu->children[menu->selectedChildIndex])->selected = false;
                 std::static_pointer_cast<ValueElement>(menu->children[menu->selectedChildIndex])->ReadValue();
             }
-            if(menu->lastElementOnPage) renderer->epd.forceRefresh();
-            else renderer->epd.partialUpdatesRemaining[1] = 8;
-            menu->selectedChildIndex++;
+            int steps = Device::getInstance().listSteps(menu->children.size());
+            int index = std::min((int)menu->children.size() - 1, menu->selectedChildIndex + steps);
+            // Skipping stops at the next page's first item, so each page is seen.
+            if(menu->selectedChildIndex < menu->pageEnd && index >= menu->pageEnd) index = menu->pageEnd;
+            menu->selectedChildIndex = index;
             Device::getInstance().monitorDoubleTap(ARROW_DOWN_BUTTON);
-            drawMenu();
+            drawMenuSelection();
             //if(!this->buzzDisabled) Device::buzz();
         }
     }
@@ -340,28 +404,16 @@ void MenuHandler::downButtonAction()
 
 void MenuHandler::doubleTapDownAction()
 {
-if (auto menu = std::static_pointer_cast<MenuElement>(currentElement)) {
-            //renderer->epd.forceRefresh();
-            //menu->selectedChildIndex+=7;
-            //if(menu->selectedChildIndex>=menu->children.size()) menu->selectedChildIndex=menu->children.size()-1;
-            //if(menu->firstElementOnPage && menu->selectedChildIndex>0) menu->selectedChildIndex-=1;
-            menu->nextPage();
-            drawMenu();
-}
-
+    auto menu = std::static_pointer_cast<MenuElement>(currentElement);
+    menu->nextPage();
+    drawMenuSelection();
 }
 
 void MenuHandler::doubleTapUpAction()
 {
-    if (auto menu = std::static_pointer_cast<MenuElement>(currentElement)) {
-                //renderer->epd.forceRefresh();
-                //menu->selectedChildIndex-=7;
-                //if(menu->selectedChildIndex<0) menu->selectedChildIndex=0;
-                //if(menu->lastElementOnPage && menu->selectedChildIndex<menu->children.size()-1) menu->selectedChildIndex+=1;
-                menu->prevPage();
-                drawMenu();
-    }
-    
+    auto menu = std::static_pointer_cast<MenuElement>(currentElement);
+    menu->prevPage();
+    drawMenuSelection();
 }
 
 void MenuHandler::middleButtonAction()
@@ -415,10 +467,16 @@ void MenuHandler::middleButtonAction()
                         if(Device::getInstance().deviceSettings.storeDataOnSD) Device::getInstance().bookHandler->transferDataToSD();
                         else Device::getInstance().bookHandler->transferDataToFlash();
                     }
+                    if(valueElement==menuFontBox)
+                    {
+                        Device::getInstance().applyMenuFont();
+                        updateMenuSize();
+                    }
                     updateFontSize();
                     updateFont();
                     Device::getInstance().saveSettings();
                     renderer->epd.forceRefresh();
+                    renderer->epd.takeOwedRefresh(); // a confirmed value is looked at, as on the sample page
                 }
                 valueElement->selected = !valueElement->selected;
                 drawMenu();
@@ -484,7 +542,8 @@ void MenuHandler::rightButtonAction()
             }
         }
     }
-    if(menu->children[menu->selectedChildIndex]->getType()==UIElementType::Value &&
+    if(openPicker(menu)) middleButtonAction(); // confirms
+    else if(menu->children[menu->selectedChildIndex]->getType()==UIElementType::Value &&
     std::static_pointer_cast<ValueElement>(menu->children[menu->selectedChildIndex])->selected)
     {
         //if(!this->buzzDisabled) Device::buzz();
@@ -576,7 +635,14 @@ void MenuHandler::leftButtonAction()
                 }
             }
         }
-        if(menu->children.size()>0 && menu->children[menu->selectedChildIndex]->getType()==UIElementType::Value &&
+        if(auto picker = openPicker(menu)) // cancels
+        {
+            picker->selected = false;
+            picker->ReadValue();
+            renderer->epd.forceRefresh();
+            drawMenu();
+        }
+        else if(menu->children.size()>0 && menu->children[menu->selectedChildIndex]->getType()==UIElementType::Value &&
         std::static_pointer_cast<ValueElement>(menu->children[menu->selectedChildIndex])->selected)
         {
             //if(!this->buzzDisabled) Device::buzz();
@@ -714,20 +780,26 @@ void MenuHandler::updateSettingsValues() {
     std::static_pointer_cast<DropdownElement>(librarySubMenuElement->children[0])->ReadValue();
 }
 
-void MenuHandler::layoutFontSelect()
+// Returns a picker of the font families, as the menus list them, that stores a family
+// index. The book font and menu font settings both use it.
+std::shared_ptr<ValueElement> MenuHandler::familyPicker(const std::string &name, const std::string &description, int *setting)
 {
-    //vTaskDelay(1500);
     std::vector<std::string> fontNames;
     std::vector<int> fontIDs;
-    for(int i=0;i<renderer->fontHandler.families.size();i++)
+    for(int i=0;i<(int)renderer->fontHandler.families.size();i++)
     {
-         printf("fontFam: %s", renderer->fontHandler.families[i].name.c_str());
-          printf("fontFam: %d", i);
-        fontNames.push_back(renderer->fontHandler.families[i].name);
+        fontNames.push_back(renderer->fontHandler.families[i].label);
         fontIDs.push_back(i);
     }
-    fontSelectBox = std::make_shared<ValueElement>(renderer, std::string("Active font"),std::string("Font used for text in books"),fontIDs ,fontNames,&(Device::getInstance().renderSettings.fontFamily));
-    fontSelectBox->infinitescrolling = true;
+    auto picker = std::make_shared<ValueElement>(renderer, name, description, fontIDs, fontNames, setting);
+    picker->infinitescrolling = true;
+    picker->picker = true;
+    return picker;
+}
+
+void MenuHandler::layoutFontSelect()
+{
+    fontSelectBox = familyPicker("Active font", "Font used for text in books", &(Device::getInstance().renderSettings.fontFamily));
     readSettingsMenu->addChild(fontSelectBox);
 }
 
@@ -735,47 +807,48 @@ void MenuHandler::updateFontSelect()
 {
     for(int i=0;i<fontSelectBox->valueDescriptions.size();i++)
     {
-        if(fontSelectBox->valueDescriptions[i]==renderer->fontHandler.currentFont.family) fontSelectBox->selectedValueIndex=i;
+        if(renderer->fontHandler.families[fontSelectBox->values[i]].name==renderer->fontHandler.currentFont.family) fontSelectBox->selectedValueIndex=i;
 
     }
+}
+
+// Offer a family's sizes in a size picker, selecting the one nearest pixels, and return it.
+int MenuHandler::fillSizePicker(ValueElement &picker, int family, int pixels)
+{
+    auto &families = renderer->fontHandler.families;
+    picker.values.clear();
+    picker.valueDescriptions.clear();
+    picker.selectedValueIndex = 0;
+    if (family < 0 || family >= (int)families.size()) return pixels;
+    for (auto [offered, decipoints] : families[family].sizes())
+    {
+        if (abs(offered - pixels) < abs(picker.values.empty() ? INT_MAX : picker.values[picker.selectedValueIndex] - pixels))
+            picker.selectedValueIndex = picker.values.size();
+        picker.values.push_back(offered);
+        picker.valueDescriptions.push_back(FontHandler::sizeName(decipoints));
+    }
+    return picker.values.empty() ? pixels : picker.values[picker.selectedValueIndex];
 }
 
 void MenuHandler::updateFontSize()
 {
-    std::string currentFontName = fontSelectBox->valueDescriptions[fontSelectBox->selectedValueIndex];
-    int currentFontSize = Device::getInstance().renderSettings.fontPoints;
-    fontSizeBox->selectedValueIndex = 0;
-    std::vector<int> availableFontSizes;
-    std::vector<std::string> sizeNames;
-    for(int i=0;i<renderer->fontHandler.families.size();i++)
-    {
-        if(renderer->fontHandler.families[i].name==currentFontName)
-        {
-            for(auto [pixels, decipoints] : renderer->fontHandler.families[i].sizes())
-            {
-                if(pixels==currentFontSize) fontSizeBox->selectedValueIndex = availableFontSizes.size();
-                availableFontSizes.push_back(pixels);
-                sizeNames.push_back(FontHandler::sizeName(decipoints));
-            }
-        }
-    }
+    // The font picker shows display names, and its values are family indexes.
+    fillSizePicker(*fontSizeBox, fontSelectBox->values[fontSelectBox->selectedValueIndex], Device::getInstance().renderSettings.fontPoints);
+}
 
-    fontSizeBox->values.clear();
-    fontSizeBox->valueDescriptions.clear();
-
-    for(int i=0;i<availableFontSizes.size();i++)
-    {
-        fontSizeBox->values.push_back(availableFontSizes[i]);
-        fontSizeBox->valueDescriptions.push_back(sizeNames[i]);
-    }
-
+// Offer the menu font's sizes in the menu text size picker, and move the setting to the
+// nearest one.
+void MenuHandler::updateMenuSize()
+{
+    Device &device = Device::getInstance();
+    device.deviceSettings.menuPixels = fillSizePicker(*menuSizeBox, device.deviceSettings.menuFont, device.deviceSettings.menuPixels);
 }
 
 void MenuHandler::updateFont()
 {
-    std::string fontName = fontSelectBox->valueDescriptions[fontSelectBox->selectedValueIndex];
+    int family = fontSelectBox->values[fontSelectBox->selectedValueIndex];
     int fontSize = fontSizeBox->values[fontSizeBox->selectedValueIndex];
-    renderer->fontHandler.loadFont(renderer->fontHandler.familyIndex(fontName), fontSize);
+    renderer->fontHandler.loadFont(family, fontSize);
     Device::getInstance().renderSettings.fontPoints = renderer->fontHandler.currentFont.pixels;
 }
 
@@ -786,6 +859,8 @@ void MenuHandler::drawMenu()
     //this->displayIdleCallbackReturn = nullptr;
     renderer->framebuffer = this->leftPageFrameBuffer;
     std::static_pointer_cast<MenuElement>(currentElement)->renderElement();
+    // An open picker is redrawn partially, however often. Closing it refreshes fully.
+    renderer->epd.deferFullRefresh = openPicker(std::static_pointer_cast<MenuElement>(currentElement)) != nullptr;
 
     //renderer->epd.DisplayPicture(true, renderer->framebuffer);
 
@@ -798,33 +873,51 @@ void MenuHandler::drawMenu()
         parser->parse();
         delete parser;
     }
-    this->renderer->drawBattery(rightPageFrameBuffer,Device::getInstance().getBatteryPercentage());
+    // Book settings shows a sample book page on the right
+    this->renderer->drawBattery(rightPageFrameBuffer,Device::getInstance().getBatteryPercentage(),currentElement==readSettingsMenu);
     renderer->epd.DisplayPictureBoth(leftPageFrameBuffer,rightPageFrameBuffer);
 
     if(Device::getInstance().buttonLatchedStates[MIDDLE_BUTTON]) {middleButtonAction(); return;}
     if(Device::getInstance().buttonLatchedStates[PAGE_RIGHT_BUTTON]) {rightPageAction(); return;}
     if(Device::getInstance().buttonLatchedStates[PAGE_LEFT_BUTTON]) {leftPageAction(); return;}
-    if(Device::getInstance().buttonLatchedStates[ARROW_DOWN_BUTTON]) {
-        if(Device::getInstance().doubleTapDetected)
-        {
-            Device::getInstance().clearDoubleTap();
-            doubleTapDownAction(); return;
-        }
-        
-        else{
-            Device::getInstance().clearDoubleTap();
-            downButtonAction(); return;
-        }}
-    if(Device::getInstance().buttonLatchedStates[ARROW_UP_BUTTON]) {
-        if(Device::getInstance().doubleTapDetected)
-        {
-            Device::getInstance().clearDoubleTap();
-            doubleTapUpAction(); return;
-        }
-        else{
-            Device::getInstance().clearDoubleTap();
-        upButtonAction(); return;
-        }}
+    if(Device::getInstance().buttonLatchedStates[ARROW_DOWN_BUTTON]) {downButtonAction(); return;}
+    if(Device::getInstance().buttonLatchedStates[ARROW_UP_BUTTON]) {upButtonAction(); return;}
+}
+
+// Moving the selection changes only the left page: redraw it alone, partially, which
+// lets repeats use the fast waveform. A new page of items is drawn with the cleanup table
+// at normal speed, even while repeating, leaving a clean screen for the next page.
+void MenuHandler::drawMenuSelection()
+{
+    Device::getInstance().clearButtonLatches();
+    Device::getInstance().setLatchTimeOut(100000);
+    renderer->framebuffer = this->leftPageFrameBuffer;
+    auto menu = std::static_pointer_cast<MenuElement>(currentElement);
+    int pageBefore = menu->pageStart;
+    menu->renderElement();
+    bool newPage = menu->pageStart != pageBefore;
+    renderer->epd.deferFullRefresh = !renderer->epd.forcedFullRefresh;
+    renderer->epd.cleanupPartial = newPage;
+    renderer->epd.DisplayPicturePartial(true, leftPageFrameBuffer, 0, 0, EPD_HEIGHT, EPD_WIDTH);
+    renderer->epd.cleanupPartial = false;
+    renderer->epd.deferFullRefresh = false;
+    if (newPage) Device::getInstance().restartRepeatTiming();
+
+    if(Device::getInstance().buttonLatchedStates[MIDDLE_BUTTON]) {middleButtonAction(); return;}
+    if(Device::getInstance().buttonLatchedStates[PAGE_RIGHT_BUTTON]) {rightPageAction(); return;}
+    if(Device::getInstance().buttonLatchedStates[PAGE_LEFT_BUTTON]) {leftPageAction(); return;}
+    if(Device::getInstance().buttonLatchedStates[ARROW_DOWN_BUTTON]) {downButtonAction(); return;}
+    if(Device::getInstance().buttonLatchedStates[ARROW_UP_BUTTON]) {upButtonAction(); return;}
+}
+
+// Redraw what a repeating button moved through with fast, faint updates, re-driving
+// every pixel so the faint ones are restored.
+void MenuHandler::redrawAfterRepeat()
+{
+    renderer->epd.cleanupPartial = true;
+    if (openPicker(std::static_pointer_cast<MenuElement>(currentElement))) drawValuePartial();
+    else drawMenu();
+    renderer->epd.cleanupPartial = false;
 }
 
 void MenuHandler::drawValuePartial()
@@ -833,15 +926,28 @@ void MenuHandler::drawValuePartial()
     Device::getInstance().setLatchTimeOut(200000);
   
     renderer->framebuffer = this->leftPageFrameBuffer;
-    std::static_pointer_cast<MenuElement>(currentElement)->renderElement();
-
+    // an open picker is redrawn alone, over the menu already drawn, and partially, however
+    // often; closing it refreshes fully
+    auto picker = openPicker(std::static_pointer_cast<MenuElement>(currentElement));
+    if (picker && picker->pickerWidth > 0) picker->renderPicker();
+    else std::static_pointer_cast<MenuElement>(currentElement)->renderElement();
+    renderer->epd.deferFullRefresh = picker != nullptr;
+    // An open picker is redrawn alone, over the menu already drawn, and partially, however
+    // often. Closing it refreshes fully.
     auto menu = std::static_pointer_cast<MenuElement>(currentElement);
     auto activeValueElement = std::static_pointer_cast<ValueElement>(menu->children[menu->selectedChildIndex]);
 
     int x = activeValueElement->drawValueXPos;
     int y = activeValueElement->drawValueYPos;
-    int width = activeValueElement->valueWidth();
-    int height = GLYPH_HEIGHT;
+    int width = EPD_HEIGHT - x; // to the page edge, covering the widest value
+    int height = activeValueElement->drawValueHeight;
+    if(activeValueElement->picker)
+    {
+        x = activeValueElement->pickerX;
+        y = activeValueElement->pickerY;
+        width = activeValueElement->pickerWidth;
+        height = activeValueElement->pickerHeight;
+    }
 
 
     renderer->epd.DisplayPicturePartial(true, leftPageFrameBuffer,

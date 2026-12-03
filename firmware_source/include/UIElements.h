@@ -13,8 +13,14 @@
 #include <functional>
 #include "bookHandler.h"
 
-#define MaxElementsPerPage 6
-#define maxMenuheight 28*GLYPH_HEIGHT
+// Menu layout at the menu text size, in pixels.
+struct MenuMetrics {
+    int pixels;       // text size, per em
+    int ascent, descent, line; // descent is positive, below the baseline
+    int pad;          // above and below each item's text
+    int titlePixels, titleAscent, titleDescent, titleHeight; // the title's size also sets ↩'s
+};
+MenuMetrics menuMetrics(Renderer *renderer);
 
 enum class UIElementType {
     Menu,
@@ -45,7 +51,8 @@ public:
 
     //virtual void renderElement() = 0;
     virtual UIElementType getType() const = 0;
-    virtual int getElementHeight() const { return 5*GLYPH_HEIGHT; }
+    virtual int getElementHeight() const;
+    virtual int textLines() const; // the name, then each description
     void renderElement();
     virtual void renderIcon(int y,bool Highlight);
 
@@ -54,6 +61,8 @@ public:
     std::string elementExtraDescription;
 
 protected:
+    void drawLines(int y, bool highlight, const std::vector<std::string> &lines, int reserve);
+    void drawOpenMark(int y);
     std::weak_ptr<UIElement> parent; // weak to avoid cyclic ownership
 };
 
@@ -94,15 +103,18 @@ class MenuElement : public UIElement {
 
     void renderElement();
     void renderIcon(int y,bool Highlight) override;
+    int textLines() const override;
     UIElementType getType() const override { return UIElementType::Menu; }
 
     std::vector<std::shared_ptr<UIElement>> children;
-    std::vector<std::vector<std::shared_ptr<UIElement>>> pages;
     int selectedChildIndex = 0;
     bool firstElementOnPage = false;
     bool lastElementOnPage = false;
     void nextPage();
     void prevPage();
+    int pageStart = -1; // the first item on the page last drawn
+    int pageEnd = -1;   // and the one after its last
+    std::vector<int> pageStarts; // the first item of each page up to the one last drawn
     private:
 
 };
@@ -119,7 +131,7 @@ class HorizontalMenuElement : public UIElement {
     //void renderElement();
     void renderIcon(int y, bool Highlight) override;
     UIElementType getType() const override { return UIElementType::HorizontalMenu; }
-    int getElementHeight() const override { return GLYPH_HEIGHT; }
+    int getElementHeight() const override;
 
     std::vector<std::shared_ptr<UIHorizontalElement>> children;
     int selectedChildIndex = 0;
@@ -143,9 +155,16 @@ class ValueElement : public UIElement {
     std::vector<std::string> valueDescriptions;
     int *valueAdress;
     bool infinitescrolling = false;
+    // When selected, a picker shows a list of values over the menu, moved through with up
+    // and down, rather than stepping through them in place with left and right.
+    bool picker = false;
+    void renderPicker();
+    int textLines() const override;
+    int pickerX = 0, pickerY = 0, pickerWidth = 0, pickerHeight = 0; // the list's area, for partial updates
     int valueWidth() const; // pixels: the widest value, as drawn while selected
     int drawValueXPos = 0;
     int drawValueYPos = 0; //these are determined dynamically, but we need these for drawing the values with partial updates..
+    int drawValueHeight = 0;
 
     private:
 
@@ -168,6 +187,7 @@ public:
     Book* book;
     UIElementType getType() const override { return UIElementType::Book; }
     void renderIcon(int y, bool Highlight) override;
+    int textLines() const override { return 2; } // the title, then the progress
 };
 
 class RecentBookElement : public BookElement {
@@ -177,6 +197,7 @@ public:
         : BookElement(renderer, nullptr) {}
 
     void renderIcon(int y, bool Highlight) override;
+    int textLines() const override { return 3; } // "Recently opened", the title, the progress
 };
 
 class FolderElement : public MenuElement {

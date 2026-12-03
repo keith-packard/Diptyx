@@ -6,6 +6,7 @@
 #include <Epub.h>
 #include <dirent.h>
 #include "esp_log.h"
+#include "driver/gpio.h"
 #include "renderer.h"
 #include <map>
 #include "bookHandler.h"
@@ -58,6 +59,9 @@ class BookMarkMenuHandler
 
 
         void drawMenu();
+        // Move through the chapter or bookmark list, wrapping around at either end. A press
+        // moves one item, a held button more, and a double press a tenth of the list.
+        void moveVertical(int direction, gpio_num_t pin);
 
         Renderer *renderer;
         Book *book;
@@ -65,6 +69,8 @@ class BookMarkMenuHandler
         int selectedBookMarkIndex = -1;
 
         unsigned char* preservedFramebuffer;
+
+        int drawnTop = 0; // the top of the area the menu last drew, refreshed with the next update
         unsigned char* leftPageFrameBuffer;
         unsigned char* rightPageFrameBuffer;
     private:

@@ -1,3 +1,4 @@
+#include <cmath>
 #include "nvs_flash.h"
 #include "nvs.h"
 #include "cJSON.h"
@@ -75,6 +76,12 @@ void Device::saveSettings() {
     cJSON_AddNumberToObject(device, "smartImageDetect", deviceSettings.smartImageDetect);
     cJSON_AddNumberToObject(device, "standbyShutdown", deviceSettings.standbyShutdown);
     cJSON_AddNumberToObject(device, "sunlightFullRefresh", deviceSettings.sunlightFullRefresh);
+    cJSON_AddNumberToObject(device, "menuPixels", deviceSettings.menuPixels);
+    auto &families = renderer->fontHandler.families;
+    bool chosen = deviceSettings.menuFont >= 0 && deviceSettings.menuFont < (int)families.size();
+    cJSON_AddStringToObject(device, "menuFont", chosen ? families[deviceSettings.menuFont].name.c_str() : "");
+    cJSON_AddNumberToObject(device, "repeatDelay", deviceSettings.repeatDelay);
+    cJSON_AddNumberToObject(device, "repeatInterval", deviceSettings.repeatInterval);
     cJSON_AddNumberToObject(device, "vcomLeft", deviceSettings.vcomLeft);
     cJSON_AddNumberToObject(device, "vcomRight", deviceSettings.vcomRight);
     cJSON_AddNumberToObject(device, "doubleTap", deviceSettings.doubleTapActive);
@@ -178,6 +185,21 @@ void Device::loadSettings() {
                     deviceSettings.standbyShutdown = j->valueint;
                 if ((j = cJSON_GetObjectItem(device, "sunlightFullRefresh")) && cJSON_IsNumber(j))
                     deviceSettings.sunlightFullRefresh = j->valueint;
+                if ((j = cJSON_GetObjectItem(device, "menuPixels")) && cJSON_IsNumber(j))
+                    deviceSettings.menuPixels = j->valueint;
+                else if ((j = cJSON_GetObjectItem(device, "menuTextSize")) && cJSON_IsNumber(j)) // the older setting, in points
+                    deviceSettings.menuPixels = lround(j->valueint * FontHandler::PANEL_DPI / 72);
+                if ((j = cJSON_GetObjectItem(device, "menuFont")) && cJSON_IsString(j))
+                {
+                    deviceSettings.menuFont = -1;
+                    auto &families = renderer->fontHandler.families;
+                    for (int i = 0; i < (int)families.size(); i++)
+                        if (families[i].name == j->valuestring) deviceSettings.menuFont = i;
+                }
+                if ((j = cJSON_GetObjectItem(device, "repeatDelay")) && cJSON_IsNumber(j))
+                    deviceSettings.repeatDelay = j->valueint;
+                if ((j = cJSON_GetObjectItem(device, "repeatInterval")) && cJSON_IsNumber(j))
+                    deviceSettings.repeatInterval = j->valueint;
                 if ((j = cJSON_GetObjectItem(device, "vcomLeft")) && cJSON_IsNumber(j))
                     deviceSettings.vcomLeft = j->valueint;
                 if ((j = cJSON_GetObjectItem(device, "vcomRight")) && cJSON_IsNumber(j))
@@ -195,6 +217,14 @@ void Device::loadSettings() {
     }
 
     nvs_close(nvs);
+}
+
+void Device::applyMenuFont()
+{
+    auto &families = renderer->fontHandler.families;
+    if (deviceSettings.menuFont < 0 || deviceSettings.menuFont >= (int)families.size())
+        deviceSettings.menuFont = renderer->fontHandler.familyIndex(""); // Vera Sans
+    renderer->fontHandler.setUiFamily(families[deviceSettings.menuFont].name);
 }
 
 void Device::loadFont()
@@ -303,6 +333,12 @@ void Device::configureButtons()
 
 }
 
+void Device::waitForDisplays()
+{
+    Device &device = getInstance();
+    if (device.renderer) device.renderer->epd.waitForRefresh();
+}
+
 void Device::clearButtonLatches()
 {
     //ESP_LOGI("Device", "Clearing all latches");
@@ -362,6 +398,77 @@ void Device::pollButtons()
 }
 
 
+bool Device::buttonFires(gpio_num_t pin)
+{
+    longList = false; // until the action says what it moves through
+    if (buttonLatchedStates[pin]) {
+        buttonRepeats[pin] = 0;
+        buttonPending[pin] = true;
+        actionSteps = 1;
+        return true;
+    }
+    if (!buttonStates[pin] || deviceSettings.repeatDelay <= 0 || buttonDoneAt[pin] == 0) return false;
+    int64_t now = esp_timer_get_time();
+    if (buttonRepeats[pin] == 0 ? now - buttonDoneAt[pin] < deviceSettings.repeatDelay * 1000LL
+                                : now - buttonStartAt[pin] < deviceSettings.repeatInterval * 1000LL) return false;
+    // Step by the intervals since the previous step, at most 10 and at most one more than
+    // the previous step, so a slow redraw does not end in a long jump.
+    actionSteps = buttonRepeats[pin] == 0 ? 1
+                : std::max(1, std::min({10, lastSteps + 1, int((now - buttonStartAt[pin]) / (deviceSettings.repeatInterval * 1000LL))}));
+    lastSteps = actionSteps;
+    buttonRepeats[pin]++;
+    buttonStartAt[pin] = now;
+    buttonPending[pin] = true;
+    return true;
+}
+
+bool Device::repeatUnfinished()
+{
+    for (int i = 0; i < NUM_BUTTONS; i++)
+        if (buttonRepeats[button_pins[i]] > 0) return true;
+    return false;
+}
+
+bool Device::takeRepeatEnded()
+{
+    bool ended = repeatEnded;
+    repeatEnded = false;
+    return ended;
+}
+
+void Device::restartRepeatTiming()
+{
+    int64_t now = esp_timer_get_time();
+    for (int i = 0; i < NUM_BUTTONS; i++)
+        if (buttonStates[button_pins[i]] && buttonRepeats[button_pins[i]] > 0) buttonStartAt[button_pins[i]] = now;
+    lastSteps = 0;
+}
+
+bool Device::buttonRepeating()
+{
+    for (int i = 0; i < NUM_BUTTONS; i++)
+        if (buttonStates[button_pins[i]] && buttonRepeats[button_pins[i]] > 0) return true;
+    return false;
+}
+
+bool Device::finishButtonActions()
+{
+    int64_t now = esp_timer_get_time();
+    bool acted = false;
+    for (int i = 0; i < NUM_BUTTONS; i++) {
+        gpio_num_t pin = button_pins[i];
+        acted |= buttonPending[pin];
+        if (buttonPending[pin]) buttonDoneAt[pin] = now;
+        else if (!buttonStates[pin]) { // released: no repeat until pressed again
+            buttonDoneAt[pin] = 0;
+            if (buttonRepeats[pin] > 0) repeatEnded = true;
+            buttonRepeats[pin] = 0;
+        }
+        buttonPending[pin] = false;
+    }
+    return acted;
+}
+
 void Device::setLatchTimeOut(int duration)
 {
     int64_t until = esp_timer_get_time() + duration;
@@ -390,8 +497,8 @@ void Device::displayOffScreen(std::string message)
         left_image.floydSteinbergDither();
         renderer->drawImage(left_image,0,0);
         
-        renderer->drawRectangle(0,0,(renderer->textWidth(message,true)+GLYPH_HEIGHT),2*GLYPH_WIDTH,true);
-        renderer->drawString(GLYPH_HEIGHT/2,GLYPH_WIDTH/2,message,1,true,false,false);
+        int width, height;
+        renderer->drawCornerMessage(message, width, height);
 
         renderer->framebuffer = menuHandler->rightPageFrameBuffer;
         Image right_image = Image("/sdcard/idle_screen_right.jpg","");
@@ -414,8 +521,8 @@ void Device::displayOffScreen(std::string message)
         cover_image.floydSteinbergDither();
         renderer->drawImage(cover_image,0,0);
         
-        renderer->drawRectangle(0,0,(renderer->textWidth(message,true)+GLYPH_HEIGHT),2*GLYPH_WIDTH,true);
-        renderer->drawString(GLYPH_HEIGHT/2,GLYPH_WIDTH/2,message,1,true,false,false);
+        int width, height;
+        renderer->drawCornerMessage(message, width, height);
         renderer->epd.forceRefresh();
         renderer->epd.DisplayPicture(true,renderer->framebuffer);
     }
@@ -431,15 +538,15 @@ void Device::displayOffScreen(std::string message)
         cover_image.floydSteinbergDither();
         renderer->drawImage(cover_image,0,0);
         
-        renderer->drawRectangle(0,0,(renderer->textWidth(message,true)+GLYPH_HEIGHT),2*GLYPH_WIDTH,true);
-        renderer->drawString(GLYPH_HEIGHT/2,GLYPH_WIDTH/2,message,1,true,false,false);
+        int width, height;
+        renderer->drawCornerMessage(message, width, height);
         renderer->epd.forceRefresh();
         renderer->epd.DisplayPicture(true,renderer->framebuffer);
     }
     else { //Idle screen 3: a small standby indicator on the bottom left
-        renderer->drawRectangle(0,0,(renderer->textWidth(message,true)+GLYPH_HEIGHT),2*GLYPH_WIDTH,true);
-        renderer->drawString(GLYPH_HEIGHT/2,GLYPH_WIDTH/2,message,1,true,false,false);
-        renderer->drawScreenPartial(true,0,0,(renderer->textWidth(message,true)+GLYPH_HEIGHT),2*GLYPH_WIDTH);
+        int width, height;
+        renderer->drawCornerMessage(message, width, height);
+        renderer->drawScreenPartial(true,0,0,width,height);
     }
 }
 

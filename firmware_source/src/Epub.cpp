@@ -2,6 +2,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <esp_log.h>
+#include "esp_timer.h"
 #include <map>
 #include <strings.h>
 #include "tinyxml2.h"
@@ -742,17 +743,23 @@ bool EpubParser::indexChapters()
     activeBook->cachedImages.clear();
     activeBook->totalPageCount = 0;
     activeBook->chapterCount = get_spine_items_count();
-    float percent = 0;
-    float prevPercent = 0;
     ESP_LOGI(TAG, "indexing %d chapters", activeBook->chapterCount);
+    // Progress counts the chapters' sizes, which vary widely. It is shown every two
+    // seconds, since each update holds up indexing.
+    std::vector<std::string> paths;
+    for(int i=0;i<get_spine_items_count();i++) paths.push_back(normalise_path(get_spine_item(i)));
+    std::vector<size_t> sizes = ZipFile(m_path.c_str()).file_sizes(paths);
+    size_t total = 0, done = 0;
+    for(size_t size : sizes) total += size;
+    int64_t shownAt = esp_timer_get_time();
     for(int i=0;i<get_spine_items_count();i++)
     {
-        //ESP_LOGI(TAG, "indexing chapter %d out of %d", i,get_spine_items_count());
-        percent += 1/float(get_spine_items_count());
-        if(percent>=prevPercent+0.1) 
+        int percent = total ? int(100 * done / total) : 100 * i / get_spine_items_count();
+        done += sizes[i];
+        if(esp_timer_get_time() - shownAt >= 2000000)
         {
-            prevPercent += 0.1;
-            if(!(Device::getInstance().state == Device::State::simpleReader)) Device::getInstance().notificationHandler->drawIndexingNotification(activeBook->title,int(100*percent));
+            shownAt = esp_timer_get_time();
+            if(!(Device::getInstance().state == Device::State::simpleReader)) Device::getInstance().notificationHandler->drawIndexingNotification(activeBook->title,percent);
         }
         std::string currentChapterPath = get_spine_item(i);
         char *html = reinterpret_cast<char *>(get_item_contents(currentChapterPath));

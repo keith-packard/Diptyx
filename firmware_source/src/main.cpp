@@ -245,6 +245,8 @@ void main_task(void *param) {
     device.loadAppState(); //load the state of the bookhandler
     device.initADC();
     device.loadSettings();
+    device.applyMenuFont();
+    menuHandler->updateMenuSize();
     device.saveSettings();
     if(device.safeBoot) renderer->fontHandler.loadFont(-1, 0); //in safeboot we use unifont only
     else device.loadFont();
@@ -333,14 +335,19 @@ void main_task(void *param) {
     esp_timer_create(&deadlineArgs, &transferDeadline);
     while(1) //this is the main interaction loop
     {
-        // once a pass has acted on a button and nothing is held, "ready" tells a host
-        // pressing buttons to go on; and once the main loop starts
-        static bool readyOwed = true;
-        bool anyButtonHeld = false;
-        for(int i=0;i<NUM_BUTTONS;i++) anyButtonHeld |= device.buttonStates[button_pins[i]];
-        if(readyOwed && !anyButtonHeld) {
-            ESP_LOGI(TAG, "ready");
-            readyOwed = false;
+        // Record when the last actions finished, for key repeat. Once an action has finished
+        // and its display update is done, "ready" tells a host pressing buttons to go on.
+        static bool readyOwed = true; // also owed once the main loop starts
+        readyOwed |= device.finishButtonActions();
+        if(device.takeRepeatEnded())
+        {
+            if(device.state==Device::State::Menu) menuHandler->redrawAfterRepeat();
+            else if(device.state==Device::State::Reading && reader->state==Reader::State::BookMarkMenu)
+            {
+                renderer->epd.cleanupPartial = true;
+                reader->bookMarkMenuHandler->drawMenu();
+                renderer->epd.cleanupPartial = false;
+            }
         }
         if(renderer->epd.displaysPoweredOn)
         {
@@ -348,7 +355,19 @@ void main_task(void *param) {
         }
         Device::getInstance().resetLatchTimeOut(10000);
         Device::getInstance().clearButtonLatches();
-        if(!gpio_get_level(GPIO_NUM_16)) //if usb is not connected we go into light sleep
+        // With no button down, let the refresh in flight finish and the panels power down.
+        bool anyButtonDown = false;
+        for(int i=0;i<NUM_BUTTONS;i++) anyButtonDown |= device.buttonStates[button_pins[i]];
+        if(!anyButtonDown) {
+            renderer->epd.finishRefresh();
+            if(readyOwed) {
+                ESP_LOGI(TAG, "ready");
+                readyOwed = false;
+            }
+        }
+        // the reading position, saved once the reader has been idle a few seconds after a
+        // page turn, waking from light sleep for it
+        if(!gpio_get_level(GPIO_NUM_16) && !device.repeatUnfinished()) // if USB is not connected we go into light sleep, unless a repeat's end is yet to be seen
         {
             esp_light_sleep_start();
         }
@@ -365,7 +384,6 @@ void main_task(void *param) {
         // Presses made while the actions below run are held back until the latches they
         // act on are cleared, then latched for the next pass.
         device.setLatchTimeOut(INT32_MAX);
-        for(int i=0;i<NUM_BUTTONS;i++) readyOwed |= device.buttonLatchedStates[button_pins[i]];
 
         if(debugDumpRequested)
         {
@@ -391,6 +409,7 @@ void main_task(void *param) {
         if (esp_timer_get_time() - renderer->epd.DisplayPowerTimer > displayTimeOut*1000000 && renderer->epd.displaysPoweredOn) //check if we wake up because the displays were still on
         {
             ESP_LOGI(TAG, "Powering down still active displays...");
+            renderer->epd.refreshIdle(); // the full refresh the interface put off
             renderer->epd.SleepBoth(); //turn both displays off
             //esp_sleep_enable_timer_wakeup((device.deviceSettings.standbyTimeout-displayTimeOut)*60000000 + 100000); //and reset the sleep timer
             continue; //and go back to sleep
@@ -487,7 +506,7 @@ void main_task(void *param) {
         last_interaction_time = now;
 
         //Now, we check if the buttons are pressed, and act depending on the current state:
-        if(device.buttonLatchedStates[PAGE_LEFT_BUTTON] || device.buttonStates[PAGE_LEFT_BUTTON] )
+        if(device.buttonFires(PAGE_LEFT_BUTTON))
         {
             if(device.usb_state==Device::usbState::Query)
             {
@@ -512,7 +531,7 @@ void main_task(void *param) {
                 simpleReader->leftPageAction();
             }
         }
-        if(device.buttonLatchedStates[MIDDLE_BUTTON] || device.buttonStates[MIDDLE_BUTTON])
+        if(device.buttonFires(MIDDLE_BUTTON))
         {
             if(device.usb_state==Device::usbState::FileTransfer || device.usb_state==Device::usbState::Query)
             {
@@ -531,7 +550,7 @@ void main_task(void *param) {
                 simpleReader->middleButtonAction();
             }
         }
-        if(device.buttonLatchedStates[ARROW_UP_BUTTON] || device.buttonStates[ARROW_UP_BUTTON])
+        if(device.buttonFires(ARROW_UP_BUTTON))
         {
             if(device.usb_state==Device::usbState::Query)
             {
@@ -546,7 +565,7 @@ void main_task(void *param) {
                 reader->upButtonAction();
             }
         }
-        if(device.buttonLatchedStates[ARROW_DOWN_BUTTON] || device.buttonStates[ARROW_DOWN_BUTTON])
+        if(device.buttonFires(ARROW_DOWN_BUTTON))
         {   
             ESP_LOGI("MAIN", "Main loop button press");
             if(device.usb_state==Device::usbState::Query)
@@ -562,7 +581,7 @@ void main_task(void *param) {
                 reader->downButtonAction();
             }
         }
-        if(device.buttonLatchedStates[PAGE_RIGHT_BUTTON] || device.buttonStates[PAGE_RIGHT_BUTTON])
+        if(device.buttonFires(PAGE_RIGHT_BUTTON))
         {
             if(device.usb_state==Device::usbState::Query)
             {

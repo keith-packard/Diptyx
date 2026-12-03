@@ -31,12 +31,15 @@ class MenuHandler
         void layoutLibraryMenu();
         void updateSettingsValues();
         void layoutFontSelect();
+        std::shared_ptr<ValueElement> familyPicker(const std::string &name, const std::string &description, int *setting);
         void updateFontSize();
         void updateFontSelect();
         void updateFont();
         
         void drawMenu();
         void drawValuePartial();
+        void redrawAfterRepeat();
+        void drawMenuSelection();
         bool buzzDisabled = false;
         std::function<void()> displayIdleCallbackReturn;
 
@@ -51,6 +54,10 @@ class MenuHandler
         std::shared_ptr<HorizontalMenuElement> librarySubMenuElement; 
         std::shared_ptr<ValueElement> fontSelectBox; 
         std::shared_ptr<ValueElement> fontSizeBox; 
+        std::shared_ptr<ValueElement> menuFontBox; 
+        std::shared_ptr<ValueElement> menuSizeBox; 
+        int fillSizePicker(ValueElement &picker, int family, int pixels);
+        void updateMenuSize();
         std::shared_ptr<FavoritesFolderElement> favoriteBooksFolder; 
 
         unsigned char* leftPageFrameBuffer;

@@ -97,7 +97,6 @@ bool Reader::renderPages(unsigned char* leftPageFrameBuffer,unsigned char* right
         //     this->renderer->drawBattery(rightPageFrameBuffer,batteryLevel);
         // }
         if(checkBookMark()) renderer->drawBookMark(rightPageFrameBuffer,true);
-        if(book->currentPage==0) this->renderer->epd.forceRefresh();
         return true;
     }
     return false;
@@ -378,20 +377,7 @@ void Reader::upButtonAction()
     }
     else if(state==State::BookMarkMenu)
     {
-            //         ESP_LOGI(TAG, "element index %d", bookMarkMenuHandler->currentVerticalElementIndex);
-            // ESP_LOGI(TAG, "max elements %d",bookMarkMenuHandler->maxVerticalElements);
-        // if(bookMarkMenuHandler->currentVerticalElementIndex<bookMarkMenuHandler->maxVerticalElements)
-        // {
-        //     //Device::buzz();
-
-        //     bookMarkMenuHandler->currentVerticalElementIndex+=1;
-        //     doWhileListening([&]() {bookMarkMenuHandler->drawMenu();});
-        // }
-        if(Device::getInstance().doubleTapDetected) bookMarkMenuHandler->currentVerticalElementIndex+=bookMarkMenuHandler->maxVerticalElements/10;
-        else bookMarkMenuHandler->currentVerticalElementIndex+=1;
-        if(bookMarkMenuHandler->currentVerticalElementIndex>bookMarkMenuHandler->maxVerticalElements) bookMarkMenuHandler->currentVerticalElementIndex-=bookMarkMenuHandler->maxVerticalElements;
-        Device::getInstance().clearDoubleTap();
-        Device::getInstance().monitorDoubleTap(ARROW_UP_BUTTON);
+        bookMarkMenuHandler->moveVertical(1, ARROW_UP_BUTTON);
         doWhileListening([&]() {bookMarkMenuHandler->drawMenu();});
     }
 }
@@ -414,11 +400,7 @@ void Reader::downButtonAction()
         // bookMarkMenuHandler->drawMenu();
         if(bookMarkMenuHandler->menuElements[bookMarkMenuHandler->currentMenuElementIndex].ID==BookMarkMenuHandler::MenuElementID::GotoChapter || bookMarkMenuHandler->menuElements[bookMarkMenuHandler->currentMenuElementIndex].ID==BookMarkMenuHandler::MenuElementID::GotoMark)
         {
-            if(Device::getInstance().doubleTapDetected) bookMarkMenuHandler->currentVerticalElementIndex-=bookMarkMenuHandler->maxVerticalElements/10;
-            else bookMarkMenuHandler->currentVerticalElementIndex-=1;
-            if(bookMarkMenuHandler->currentVerticalElementIndex<0) bookMarkMenuHandler->currentVerticalElementIndex+=bookMarkMenuHandler->maxVerticalElements+1;
-            Device::getInstance().clearDoubleTap();
-            Device::getInstance().monitorDoubleTap(ARROW_DOWN_BUTTON);
+            bookMarkMenuHandler->moveVertical(-1, ARROW_DOWN_BUTTON);
             doWhileListening([&]() {bookMarkMenuHandler->drawMenu();});
         }
         else

@@ -30,5 +30,8 @@ class NotificationHandler
         Renderer *renderer;
         
     private:
+        // The indexing notice on the left page. Later calls update its progress bar alone.
+        std::string indexingTitle;
+        int indexingBarY = -1;
 
 };

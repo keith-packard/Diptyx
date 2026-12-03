@@ -1,3 +1,4 @@
+#include <cmath>
 #include "renderer.h"
 #include "esp_log.h"
 #include <string>
@@ -585,14 +586,222 @@ void Renderer::drawText(int x, int y, int* text, int text_length, int size, bool
 
 int Renderer::textWidth(const std::string &utf8String, bool bold, int size)
 {
+    return uiTextWidth(utf8String, bold, FontHandler::UI_PIXELS*size);
+}
+
+// Characters no interface font has come from Unifont, scaled by whole pixels to about the
+// size.
+static int fallbackScale(int pixels)
+{
+    return std::max(1, (pixels + 8) / 16);
+}
+
+int Renderer::uiTextWidth(const std::string &utf8String, bool bold, int pixels)
+{
     int width = 0;
     for(int codepoint : utf8ToCodePoints(utf8String))
     {
         bool realBold;
-        const OutlineFont::Glyph *glyph = fontHandler.uiGlyph(codepoint, bold, FontHandler::UI_PIXELS*size, realBold);
-        width += glyph ? glyph->advance + (bold && !realBold) : fontHandler.fallbackWidth(codepoint)*size;
+        const OutlineFont::Glyph *glyph = fontHandler.uiGlyph(codepoint, bold, pixels, realBold);
+        width += glyph ? glyph->advance + (bold && !realBold) : fontHandler.fallbackWidth(codepoint)*fallbackScale(pixels);
     }
     return width;
+}
+
+int Renderer::drawUiCharacter(int x, int baseline, int codepoint, int pixels, bool bold, bool color)
+{
+    bool realBold;
+    const OutlineFont::Glyph *glyph = fontHandler.uiGlyph(codepoint, bold, pixels, realBold);
+    if(glyph)
+    {
+        bool overstrike = bold && !realBold;
+        for(int r=0;r<glyph->rows;r++)
+            for(int c=0;c<glyph->width;c++)
+                if(glyph->pixel(r,c))
+                    for(int pass=0;pass<=overstrike;pass++) drawPixel(x + glyph->left + c + pass, baseline + glyph->top - 1 - r, color);
+        return glyph->advance + overstrike;
+    }
+    const OutlineFont::Glyph &fallback = fontHandler.fallbackGlyph(codepoint);
+    int scale = fallbackScale(pixels);
+    for(int r=0;r<fallback.rows;r++)
+        for(int c=0;c<fallback.width;c++)
+            if(fallback.pixel(r,c)) drawRectangle(x + (fallback.left + c)*scale, baseline + (fallback.top - 1 - r)*scale, scale, scale, color);
+    return fontHandler.fallbackWidth(codepoint)*scale;
+}
+
+void Renderer::drawUiText(int x, int baseline, const std::string &utf8String, int pixels, bool bold, bool color)
+{
+    for(int codepoint : utf8ToCodePoints(utf8String)) x += drawUiCharacter(x, baseline, codepoint, pixels, bold, color);
+}
+
+int Renderer::uiPixels()
+{
+    return std::max(8, Device::getInstance().deviceSettings.menuPixels);
+}
+
+int Renderer::bookPixels()
+{
+    return std::max(8, fontHandler.currentFont.pixels);
+}
+
+std::string Renderer::fitUiText(std::string text, bool bold, int pixels, int width)
+{
+    if (uiTextWidth(text, bold, pixels) <= width) return text;
+    while (!text.empty() && uiTextWidth(text + "…", bold, pixels) > width) {
+        // Drop the last whole UTF-8 character: its continuation bytes, then its lead byte.
+        while (!text.empty() && (text.back() & 0xC0) == 0x80) text.pop_back();
+        if (!text.empty()) text.pop_back();
+    }
+    return text + "…";
+}
+
+std::vector<std::string> Renderer::wrapUiText(const std::string &text, bool bold, int pixels, int width)
+{
+    std::vector<std::string> lines;
+    std::string line;
+    size_t start = 0;
+    while (start <= text.size()) {
+        size_t end = text.find(' ', start);
+        if (end == std::string::npos) end = text.size();
+        std::string word = text.substr(start, end - start);
+        std::string candidate = line.empty() ? word : line + " " + word;
+        if (!line.empty() && uiTextWidth(candidate, bold, pixels) > width) {
+            lines.push_back(line);
+            line = word;
+        }
+        else line = candidate;
+        start = end + 1;
+    }
+    if (!line.empty()) lines.push_back(line);
+    for (auto &l : lines) l = fitUiText(l, bold, pixels, width); // a word wider than the line
+    return lines;
+}
+
+bool Renderer::bookTextInBookFont()
+{
+    return !fontHandler.uniFontEnabled && fontHandler.outline.isOpen();
+}
+
+void Renderer::bookTextMetrics(int &ascender, int &descender, int &lineHeight)
+{
+    fontHandler.uiLineMetrics(bookPixels(), ascender, descender, lineHeight);
+    if (bookTextInBookFont()) {
+        ascender = fontHandler.outline.ascender;
+        descender = fontHandler.outline.descender;
+        lineHeight = fontHandler.outline.lineHeight;
+    }
+}
+
+// Returns the book font's glyph for a character, or nullptr to use the interface fonts.
+// overstrike says whether bold must be synthesized.
+static const OutlineFont::Glyph *bookTextGlyph(Renderer *renderer, int codepoint, bool bold, bool &overstrike)
+{
+    overstrike = false;
+    if (!renderer->bookTextInBookFont()) return nullptr;
+    bool realBold, realItalic;
+    OutlineFont &face = renderer->fontHandler.outlineFace(bold, false, realBold, realItalic);
+    if (!face.hasGlyph(codepoint)) return nullptr;
+    overstrike = bold && !realBold;
+    return &face.glyph(codepoint);
+}
+
+int Renderer::bookTextWidth(const std::string &utf8String, bool bold)
+{
+    int width = 0;
+    for (int codepoint : utf8ToCodePoints(utf8String)) {
+        bool overstrike;
+        const OutlineFont::Glyph *glyph = bookTextGlyph(this, codepoint, bold, overstrike);
+        if (glyph) width += glyph->advance + overstrike;
+        else {
+            bool realBold;
+            const OutlineFont::Glyph *ui = fontHandler.uiGlyph(codepoint, bold, bookPixels(), realBold);
+            width += ui ? ui->advance + (bold && !realBold) : fontHandler.fallbackWidth(codepoint) * fallbackScale(bookPixels());
+        }
+    }
+    return width;
+}
+
+void Renderer::drawBookText(int x, int baseline, const std::string &utf8String, bool bold, bool color)
+{
+    for (int codepoint : utf8ToCodePoints(utf8String)) {
+        bool overstrike;
+        const OutlineFont::Glyph *glyph = bookTextGlyph(this, codepoint, bold, overstrike);
+        if (!glyph) { x += drawUiCharacter(x, baseline, codepoint, bookPixels(), bold, color); continue; }
+        for (int r = 0; r < glyph->rows; r++)
+            for (int c = 0; c < glyph->width; c++)
+                if (glyph->pixel(r, c))
+                    for (int pass = 0; pass <= overstrike; pass++) drawPixel(x + glyph->left + c + pass, baseline + glyph->top - 1 - r, color);
+        x += glyph->advance + overstrike;
+    }
+}
+
+std::string Renderer::fitBookText(std::string text, bool bold, int width)
+{
+    if (bookTextWidth(text, bold) <= width) return text;
+    while (!text.empty() && bookTextWidth(text + "…", bold) > width) {
+        while (!text.empty() && (text.back() & 0xC0) == 0x80) text.pop_back();
+        if (!text.empty()) text.pop_back();
+    }
+    return text + "…";
+}
+
+// Text in the status line. Over a book, it is interface text in the book font; on menu
+// pages, it is the interface font at the menu size.
+struct StatusText {
+    Renderer *renderer;
+    bool book;
+    int pixels, ascender, descender;
+
+    StatusText(Renderer *renderer, bool overBook) : renderer(renderer), book(overBook)
+    {
+        int lineHeight;
+        pixels = overBook ? renderer->bookPixels() : renderer->uiPixels();
+        if (book) renderer->bookTextMetrics(ascender, descender, lineHeight);
+        else renderer->fontHandler.uiLineMetrics(pixels, ascender, descender, lineHeight);
+    }
+    int width(const std::string &text)
+    {
+        return book ? renderer->bookTextWidth(text, false) : renderer->uiTextWidth(text, false, pixels);
+    }
+    void draw(int x, int baseline, const std::string &text, bool color = true)
+    {
+        if (book) renderer->drawBookText(x, baseline, text, false, color);
+        else renderer->drawUiText(x, baseline, text, pixels, false, color);
+    }
+    // Draw the text outlined in white, to stand out over an image.
+    void drawOutlined(int x, int baseline, const std::string &text)
+    {
+        draw(x - 1, baseline, text, false);
+        draw(x + 1, baseline, text, false);
+        draw(x, baseline - 1, text, false);
+        draw(x, baseline + 1, text, false);
+        draw(x, baseline, text);
+    }
+    // Returns the height of the digits, which the battery matches.
+    int digitHeight()
+    {
+        bool overstrike, realBold;
+        const OutlineFont::Glyph *glyph = book ? bookTextGlyph(renderer, '0', false, overstrike) : nullptr;
+        if (!glyph) glyph = renderer->fontHandler.uiGlyph('0', false, pixels, realBold);
+        return glyph ? glyph->top : ascender * 3 / 4;
+    }
+    int height() { return std::max(GLYPH_HEIGHT, ascender - descender + 2); }
+};
+
+int Renderer::statusHeight()
+{
+    return StatusText(this, true).height();
+}
+
+void Renderer::drawCornerMessage(const std::string &message, int &width, int &height)
+{
+    int pixels = uiPixels(), ascender, descender, lineHeight;
+    fontHandler.uiLineMetrics(pixels, ascender, descender, lineHeight);
+    int pad = std::max(2, pixels / 2);
+    width = uiTextWidth(message, true, pixels) + 2 * pad;
+    height = ascender - descender + 2 * pad;
+    drawRectangle(0, 0, width, height, true);
+    drawUiText(pad, pad - descender, message, pixels, true, false);
 }
 
 void Renderer::drawString(int x, int y,std::string textString, int size, bool bold,bool italics,bool color)
@@ -650,39 +859,6 @@ void Renderer::drawPaddedBox(int startx, int starty, int lengthx, int lengthy, i
     }
 }
 
-void Renderer::drawTextBox(int y, std::string line1, bool line1Bold,bool inverted)
-{
-    int originX = GLYPH_WIDTH;
-    int rectHeight = 2 * GLYPH_HEIGHT;
-    int rectWidth = EPD_HEIGHT - 2 * originX;
-    int padding = 4;
-    drawPaddedBox(originX,y,rectWidth,rectHeight,padding,!inverted);
-    drawString(originX + GLYPH_WIDTH/2, y + 0.5*GLYPH_HEIGHT + padding,line1,1,line1Bold,false,!inverted);
-}
-
-void Renderer::drawTextBox(int y, std::string line1, bool line1Bold,std::string line2, bool line2Bold,bool inverted)
-{
-    int originX = GLYPH_WIDTH;
-    int rectHeight = 3 * GLYPH_HEIGHT;
-    int rectWidth = EPD_HEIGHT - 2 * originX;
-    int padding = 4;
-    drawPaddedBox(originX,y,rectWidth,rectHeight,padding,!inverted);
-    drawString(originX + GLYPH_WIDTH/2, y + 1.5*GLYPH_HEIGHT + padding,line1,1,line1Bold,false,!inverted);
-    drawString(originX + GLYPH_WIDTH/2, y + 0.5*GLYPH_HEIGHT + padding,line2,1,line2Bold,false,!inverted);
-}
-
-void Renderer::drawTextBox(int y, std::string line1, bool line1Bold,std::string line2, bool line2Bold,std::string line3, bool line3Bold,bool inverted)
-{
-    int originX = GLYPH_WIDTH;
-    int rectHeight = 4 * GLYPH_HEIGHT;
-    int rectWidth = EPD_HEIGHT - 2 * originX;
-    int padding = 4;
-    drawPaddedBox(originX,y,rectWidth,rectHeight,padding,!inverted);
-    drawString(originX + GLYPH_WIDTH/2, y + 2.5*GLYPH_HEIGHT + padding,line1,1,line1Bold,false,!inverted);
-    drawString(originX + GLYPH_WIDTH/2, y + 1.5*GLYPH_HEIGHT + padding,line2,1,line2Bold,false,!inverted);
-    drawString(originX + GLYPH_WIDTH/2, y + 0.5*GLYPH_HEIGHT + padding,line3,1,line3Bold,false,!inverted);
-}
-
 void Renderer::drawPixel(int x, int y, bool ink)
 {
     if (x < 0 || x >= EPD_HEIGHT) return;
@@ -721,20 +897,8 @@ void Renderer::drawPageOverlay(unsigned char* framebuffer,int currentPage,int to
     if(totalPages < 2) return;
     if(!Device::getInstance().deviceSettings.showPagePercentage) pageString = std::to_string(currentPage) + "/" + std::to_string(totalPages);
     else pageString = std::to_string(((currentPage-1)*100) / (totalPages-1)) + "%";
-    int pageStringLength = pageString.length();
-    int coordx = EPD_HEIGHT/2 - GLYPH_WIDTH/4 - GLYPH_WIDTH*pageStringLength/4;
-    int coordy = 0;
-    int *textArray = (int*) calloc(pageStringLength,sizeof(int));
-    for(int i=0;i<pageStringLength;i++)
-    {
-        textArray[i] = static_cast<int>(pageString[i]);
-    }
-    this->drawText(coordx-1,coordy,textArray,pageStringLength,1,nullptr,nullptr,false);
-    this->drawText(coordx+1,coordy,textArray,pageStringLength,1,nullptr,nullptr,false);
-    this->drawText(coordx,coordy-1,textArray,pageStringLength,1,nullptr,nullptr,false);
-    this->drawText(coordx,coordy+1,textArray,pageStringLength,1,nullptr,nullptr,false);
-    this->drawText(coordx,coordy,textArray,pageStringLength,1,nullptr,nullptr,true);
-    free(textArray);
+    StatusText text(this, true);
+    text.drawOutlined((EPD_HEIGHT - text.width(pageString)) / 2, 1 - text.descender, pageString);
 }
 
 void Renderer::drawVoltage(unsigned char* framebuffer,float voltage)
@@ -747,50 +911,37 @@ void Renderer::drawVoltage(unsigned char* framebuffer,float voltage)
     this->drawString(coordx,coordy,voltageString,1,false,false);
 }
 
-void Renderer::drawBattery(unsigned char* framebuffer,int level)
+void Renderer::drawBattery(unsigned char* framebuffer,int level,bool overBook)
 {
     this->framebuffer = framebuffer;
-    drawRectangle(EPD_HEIGHT-6*GLYPH_WIDTH,0,EPD_HEIGHT,GLYPH_HEIGHT,false);
-    drawRectangle(0,0,6*GLYPH_WIDTH,GLYPH_HEIGHT,false);
-    int coordy = 0;
+    StatusText text(this, overBook);
+    int pixels = text.pixels;
+    int band = text.height(), baseline = 1 - text.descender;
+    // The battery is as tall as the percentage's digits and twice as wide, centered on them.
+    int digits = text.digitHeight();
+    const int height = std::max(9, digits), width = 2 * height, nub = std::max(2, height / 5);
+    std::string levelString = std::to_string(level) + "%";
+    std::string mark = level < 100 ? "⚡" : "🔌";
+    int group = text.width(levelString) + width + nub + 4 + uiTextWidth(mark, false, pixels) + 2 + GLYPH_WIDTH/2;
+    drawRectangle(EPD_HEIGHT - group, 0, group, band, false);
+    int sunlightWidth = uiTextWidth("☼", false, pixels) + GLYPH_WIDTH;
+    drawRectangle(0, 0, sunlightWidth, band, false);
     if (Device::getInstance().deviceSettings.displayBattery) {
-        // the percentage at the right, a battery filled to the level before it, and when
-        // USB is connected, a bolt while charging or a plug once full, each outlined in
-        // white to stand out over an image
-        std::string levelString = std::to_string(level) + "%";
-        int x = EPD_HEIGHT - GLYPH_WIDTH/2 - textWidth(levelString);
-        drawString(x-1, coordy, levelString, 1, false, false, false);
-        drawString(x+1, coordy, levelString, 1, false, false, false);
-        drawString(x, coordy-1, levelString, 1, false, false, false);
-        drawString(x, coordy+1, levelString, 1, false, false, false);
-        drawString(x, coordy, levelString, 1, false, false);
-        const int width = 22, height = 11, nub = 2;
+        // Draw the percentage at the right, a battery filled to the level before it, and,
+        // when USB is connected, a bolt below 100% or a plug at 100%.
+        int x = EPD_HEIGHT - GLYPH_WIDTH/2 - text.width(levelString);
+        text.draw(x, baseline, levelString);
         x -= width + nub + 4;
-        int y = coordy + 3;
-        drawRectangle(x - 1, y - 1, width + nub + 2, height + 2, false);
+        int y = baseline + (digits - height) / 2;
         drawRectangle(x, y, width, height, true);
         drawRectangle(x + 1, y + 1, width - 2, height - 2, false);
         drawRectangle(x + 2, y + 2, (width - 4) * std::min(std::max(level, 0), 100) / 100, height - 4, true);
-        drawRectangle(x + width, y + 3, nub, height - 6, true);
+        drawRectangle(x + width, y + height / 4, nub, height - 2 * (height / 4), true);
         Device::usbState usb = Device::getInstance().usb_state;
         if(usb==Device::usbState::Charging || usb==Device::usbState::Query)
-        {
-            int mark = level < 100 ? 0x26A1 : 0x1F50C; // ⚡ or 🔌
-            int markX = x - textWidth(std::string(level < 100 ? "⚡" : "🔌")) - 2;
-            drawCharacter(markX-1, coordy, mark, false, false, 1, false);
-            drawCharacter(markX+1, coordy, mark, false, false, 1, false);
-            drawCharacter(markX, coordy-1, mark, false, false, 1, false);
-            drawCharacter(markX, coordy+1, mark, false, false, 1, false);
-            drawCharacter(markX, coordy, mark);
-        }
+            drawUiText(x - uiTextWidth(mark, false, pixels) - 2, baseline, mark, pixels, false);
     }
-    if(Device::getInstance().deviceSettings.sunlightMode) {
-        this->drawCharacter(GLYPH_WIDTH-1,coordy,9788,false,false,1,false);
-        this->drawCharacter(GLYPH_WIDTH+1,coordy,9788,false,false,1,false);
-        this->drawCharacter(GLYPH_WIDTH,coordy-1,9788,false,false,1,false);
-        this->drawCharacter(GLYPH_WIDTH,coordy+1,9788,false,false,1,false);
-        this->drawCharacter(GLYPH_WIDTH,coordy,9788);
-    }
+    if(Device::getInstance().deviceSettings.sunlightMode) drawUiCharacter(GLYPH_WIDTH/2, baseline, 0x263C, pixels, false); // ☼
 }
 
 void Renderer::clearScreenBuffer(void)
@@ -853,13 +1004,14 @@ void Renderer::drawScreenPartial(bool screenID,int partialMinX,int partialMinY,i
     epd.DisplayPicturePartial(screenID, this->framebuffer, partialMinX, partialMinY, partialMaxX, partialMaxY);
 }
 
-void Renderer::drawProgressBar(int y,int length,int percent)
+void Renderer::drawProgressBar(int y,int percent)
 {
-    // a bar as wide as length half-width cells, filled to percent
-    int width = length*GLYPH_WIDTH/2;
+    // A bar filled to percent, as wide as a notice and two thirds as tall as the menu text.
+    int width = EPD_HEIGHT - 4*GLYPH_WIDTH;
+    int height = std::max(8, uiPixels() * 2 / 3);
     int startX = (EPD_HEIGHT - width)/2;
-    drawRectangle(startX, y + 2, width, GLYPH_HEIGHT - 4, true);
-    drawRectangle(startX + 1, y + 3, width - 2, GLYPH_HEIGHT - 6, false);
-    drawRectangle(startX + 2, y + 4, (width - 4) * std::min(std::max(percent, 0), 100) / 100, GLYPH_HEIGHT - 8, true);
+    drawRectangle(startX, y, width, height, true);
+    drawRectangle(startX + 1, y + 1, width - 2, height - 2, false);
+    drawRectangle(startX + 2, y + 2, (width - 4) * std::min(std::max(percent, 0), 100) / 100, height - 4, true);
 }
 
