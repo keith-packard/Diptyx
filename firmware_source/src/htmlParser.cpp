@@ -385,9 +385,28 @@ bool HtmlParser::Visit(const tinyxml2::XMLText &text)
   }
   if(this->currentPage<this->targetPage || this->indexingMode) currentElementIndex++;
 
-  // ESP_LOGI(TAG, "txt: %s", textValue.c_str());
-  // vTaskDelay(10);
-  
+  // A long text node (a whole book in one <pre>, say) is laid out in pieces, so decoding
+  // it and carrying its rest from page to page stay small. Pieces end after white space,
+  // where it gives way to text, so decoding each alone collapses white space as decoding
+  // them together would.
+  const size_t PIECE = 2048;
+  size_t start = 0;
+  while(start < textValue.size())
+  {
+    size_t end = textValue.size();
+    if(end - start > 2 * PIECE)
+    {
+      end = start + PIECE;
+      while(end < textValue.size() && !(isspace((unsigned char)textValue[end - 1]) && !isspace((unsigned char)textValue[end]))) end++;
+    }
+    if(!visitText(textValue.substr(start, end - start))) return false;
+    start = end;
+  }
+  return !doneParsing;
+}
+
+bool HtmlParser::visitText(const std::string &textValue)
+{
   std::vector<int> intArray;
   if(encoding==UTF8) intArray = decodeHtmlEntities(utf8ToCodePoints(textValue));
   else if(encoding==ISO8859_1) intArray = decodeHtmlEntities(ISO8859_1ToCodePoints(textValue));

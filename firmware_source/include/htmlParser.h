@@ -45,6 +45,8 @@ public:
 
     bool VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2::XMLAttribute *firstAttribute);
     bool Visit(const tinyxml2::XMLText &text);
+    // Lay out a text node, or a piece of a long one. Returns false once parsing is done.
+    bool visitText(const std::string &text);
     bool VisitExit(const tinyxml2::XMLElement &element);
     void parse();
     Encoding detectEncoding(const char* html, size_t length);
