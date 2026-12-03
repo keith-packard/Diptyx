@@ -46,7 +46,8 @@ UNIFONT_BASE = "unifont-ui.otb"
 # DejaVu Sans Bold, where ↩ and the medium angle bracket ornaments have the same stroke weight.
 ICONS = [
     (0x21A9, "dejavu", 0x21A9, 0),  # ↩ back
-    (0x276D, "dejavu", 0x276D, 0),  # ❭ opens a submenu
+    (0x276D, "dejavu", 0x276D, 0),  # ❭ opens a submenu; more actions to the right
+    (0x276C, "dejavu", 0x276C, 0),  # ❬ more actions to the left
     (0x2303, "dejavu", 0x276C, -90),  # ⌃ scroll up, ❬ turned up
     (0x2304, "dejavu", 0x276C, 90),   # ⌄ scroll down
     (0x25BC, "dejavu", 0x25BC, 0),     # ▼ dropdown

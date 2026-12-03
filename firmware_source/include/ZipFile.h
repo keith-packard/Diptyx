@@ -19,4 +19,6 @@ public:
   std::vector<std::string> get_file_list();
   // Whether the zip file holds a file of this name.
   bool has_file(const char *filename);
+  // Return the uncompressed sizes of files in the zip file, with 0 for any not found.
+  std::vector<size_t> file_sizes(const std::vector<std::string> &filenames);
 };

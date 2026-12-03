@@ -30,11 +30,14 @@ public:
     static constexpr double PANEL_DPI = 138.3;
     // This names a size in tenths of a point as the menu shows it, such as "9 pt" or "6.5 pt".
     static std::string sizeName(int decipoints);
+    // This returns a family name without a leading foundry name.
+    static std::string displayName(const std::string &family);
 
     // A family is a set of TrueType, OpenType, Type 1, or bitmap-only OpenType fonts in
     // /sdcard/fonts, the built-in Vera Sans, or the built-in Unifont.
     struct fontFamily {
         std::string name;
+        std::string label;          // as the menu shows it
         std::string stylePaths[4];  // its faces, indexed by bold + 2 * italic; none for Unifont
         std::vector<int> strikes;   // a bitmap family's sizes in pixels, ascending; empty if scalable
         // This returns the sizes the family offers, as pixels per em and tenths of a point.
@@ -63,6 +66,13 @@ public:
     // neither its text nor its icon font has one. realBold says whether bold came from a bold
     // face rather than overstriking.
     const OutlineFont::Glyph *uiGlyph(int index, bool bold, int pixels, bool &realBold);
+    // Set interface text in a family rather than Vera Sans, a bitmap family at its strike
+    // nearest each size. An empty or unknown name restores Vera Sans (or the files
+    // overriding it).
+    void setUiFamily(const std::string &family);
+    // This returns the interface text font's line metrics at a pixel size. The descender is
+    // negative.
+    void uiLineMetrics(int pixels, int &ascender, int &descender, int &lineHeight);
 
     // This returns the advance of a character in a style at a size factor, in pixels,
     // including the pixel a synthesized bold adds.
@@ -93,9 +103,12 @@ private:
         const uint8_t *start;
         const uint8_t *end;
         std::string overridePath;                           // the same file name in /sdcard/fonts
+        std::string familyPath;                             // a face of the chosen family, if any
+        std::unique_ptr<OutlineFont> base;                  // that file or override, read once
         std::map<int, std::unique_ptr<OutlineFont>> sizes;  // opened at each pixel size used
     };
     static UiFont uiFonts[3];  // text, bold text, icons
+    bool uiBoldSynthetic = false; // the chosen family has no bold face: bold is overstruck
     OutlineFont *uiFont(UiFont &font, int pixels);
     std::unique_ptr<OutlineFont> outlineStyles[4]; // bold, italic, and bold italic faces, opened when first used
     std::map<std::pair<int, int>, std::unique_ptr<OutlineFont>> scaledFaces; // by style and size factor

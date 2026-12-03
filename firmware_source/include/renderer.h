@@ -33,13 +33,35 @@ public:
     void drawClearScreen(bool screenID);
     void drawRectangle(int startx, int starty, int lengthx, int lengthy, bool ink);
     void drawPaddedBox(int startx, int starty, int lengthx, int lengthy, int padding, bool value);
-    void drawTextBox(int y, std::string line1, bool line1Bold,bool inverted=false);
-    void drawTextBox(int y, std::string line1, bool line1Bold,std::string line2, bool line2Bold,bool inverted=false);
-    void drawTextBox(int y, std::string line1, bool line1Bold,std::string line2, bool line2Bold,std::string line3, bool line3Bold,bool inverted=false);
     void drawPixel(int x, int y, bool ink);
     // a page-sized 1-bit image: rows from the top, leftmost pixel in the high bit, 1 for black
     // Returns the width in pixels of interface text drawn with drawString.
     int textWidth(const std::string &utf8String, bool bold = false, int size = 1);
+    // Measure and draw interface text at a pixel size, placed by its baseline (y grows up
+    // the page).
+    int uiTextWidth(const std::string &utf8String, bool bold, int pixels);
+    int drawUiCharacter(int x, int baseline, int codepoint, int pixels, bool bold, bool color = true);
+    void drawUiText(int x, int baseline, const std::string &utf8String, int pixels, bool bold, bool color = true);
+    // Returns the menu text size in pixels per em, which interface text outside books uses.
+    int uiPixels();
+    // Returns the book font's size, which interface text drawn over a book uses.
+    int bookPixels();
+    // Interface text drawn over a book (the in-book menu, the status line) is set in the
+    // book font, with characters it lacks from the interface fonts at its size. In safe
+    // boot, with Unifont as the book font, it is all interface font.
+    bool bookTextInBookFont();
+    void bookTextMetrics(int &ascender, int &descender, int &lineHeight);
+    int bookTextWidth(const std::string &utf8String, bool bold);
+    void drawBookText(int x, int baseline, const std::string &utf8String, bool bold, bool color = true);
+    std::string fitBookText(std::string text, bool bold, int width);
+    // Fit text to a width, either shortened with an ellipsis or broken into lines at spaces.
+    std::string fitUiText(std::string text, bool bold, int pixels, int width);
+    std::vector<std::string> wrapUiText(const std::string &text, bool bold, int pixels, int width);
+    // Returns the height in pixels of the status line at the bottom of book pages (page
+    // number, battery). It is set in the book font's size, like everything over the book.
+    int statusHeight();
+    // a message in a black box at the bottom left; returns the box's width and height
+    void drawCornerMessage(const std::string &message, int &width, int &height);
     int drawCharacter(int x, int y, int UTF8Index, bool bold=false,bool italics=false,int size=1,bool color = true, bool uniFont = true);
     void drawText(int x, int y, int* text, int text_length, int size, bool* boldMask=nullptr,bool* italicsMask=nullptr);
     void drawText(int x, int y, int* text, int text_length, int size, bool* boldMask=nullptr,bool* italicsMask=nullptr,bool color=true);
@@ -48,10 +70,12 @@ public:
     void drawString(int x, int y, std::vector<int> intArray,int size, std::vector<int> boldMask,std::vector<int> italicsMask,bool color = true, bool uniFont = true);
     void drawPageOverlay(unsigned char* framebuffer,int currentPage,int totalPages);
     void drawVoltage(unsigned char* framebuffer,float voltage);
-    void drawBattery(unsigned char* framebuffer,int level);
+    // Over a book page (or the sample page in Book settings), the battery is labeled in the
+    // book font; otherwise, in the interface font at the menu text size.
+    void drawBattery(unsigned char* framebuffer,int level,bool overBook = true);
     void drawImage(Image& image, int x, int y);
     void drawBookMark(unsigned char* framebuffer,bool value);
-    void drawProgressBar(int y,int length,int percent);
+    void drawProgressBar(int y, int percent); // across the page, sized for the menu text
     void clearScreenBuffer(void);
     void clearScreenBuffer(unsigned char* framebuffer);
     void drawScreenPartial(bool screenID,int partialMinX,int partialMinY,int partialMaxX,int partialMaxY);

@@ -6,6 +6,7 @@
 #include <vector>
 #include <algorithm>
 #include <dirent.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -31,15 +32,29 @@ extern const uint8_t unifont_ui_otb_end[] asm("_binary_unifont_ui_otb_end");
 }
 
 FontHandler::UiFont FontHandler::uiFonts[3] = {
-    {"Vera.ttf", vera_ttf_start, vera_ttf_end, "", {}},
-    {"VeraBd.ttf", verabd_ttf_start, verabd_ttf_end, "", {}},
-    {"ui-icons.ttf", ui_icons_ttf_start, ui_icons_ttf_end, "", {}},
+    {"Vera.ttf", vera_ttf_start, vera_ttf_end, "", "", nullptr, {}},
+    {"VeraBd.ttf", verabd_ttf_start, verabd_ttf_end, "", "", nullptr, {}},
+    {"ui-icons.ttf", ui_icons_ttf_start, ui_icons_ttf_end, "", "", nullptr, {}},
 };
 
 // Outline fonts offer whole point sizes from MIN_POINTS to MAX_POINTS, stepping by two above
 // STEP_POINTS. Bitmap fonts offer their strikes' sizes. At MAX_POINTS an em is 138 px, and a
 // line of the 480 px page holds about three words.
 static const int MIN_POINTS = 6, STEP_POINTS = 24, MAX_POINTS = 72;
+
+// These foundries begin many family names ("ITC Garamond", "Bitstream Vera Sans"). Others
+// are left alone. In "Monotype Corsiva" or "Stempel Garamond" the foundry names the cut,
+// and "AR PL" or "MS" are vendor codes that leave a worse name behind.
+static const char *const FOUNDRIES[] = {"Adobe", "Bitstream", "ITC", "Linotype", "URW"};
+
+std::string FontHandler::displayName(const std::string &family)
+{
+    for (const char *foundry : FOUNDRIES) {
+        std::string prefix = std::string(foundry) + " ";
+        if (family.size() > prefix.size() && family.compare(0, prefix.size(), prefix) == 0) return family.substr(prefix.size());
+    }
+    return family;
+}
 
 std::string FontHandler::sizeName(int decipoints)
 {
@@ -107,6 +122,7 @@ static const struct { const char *fileName; const uint8_t *start, *end; } builti
     {"VeraBd.ttf", verabd_ttf_start, verabd_ttf_end},
     {"VeraIt.ttf", verait_ttf_start, verait_ttf_end},
     {"VeraBI.ttf", verabi_ttf_start, verabi_ttf_end},
+    {"unifont-ui.otb", unifont_ui_otb_start, unifont_ui_otb_end}, // UniFont as an interface font
 };
 
 // Open a book font: a font on the card, read as glyphs need it, so a font of any size can be
@@ -143,17 +159,62 @@ void FontHandler::addBuiltinFamily()
     families.push_back(fam);
 }
 
+// An interface font at a pixel size: a face of the chosen family, else a file in
+// /sdcard/fonts of the same name, else the built-in font. The file is read once, and each
+// size shares it.
 OutlineFont *FontHandler::uiFont(UiFont &font, int pixels)
 {
     std::unique_ptr<OutlineFont> &face = font.sizes[pixels];
     if (!face)
     {
         face = std::make_unique<OutlineFont>();
-        bool opened = !font.overridePath.empty() && face->openStream(font.overridePath) && face->setPixelSize(pixels);
+        const std::string &path = !font.familyPath.empty() ? font.familyPath : font.overridePath;
+        if (!path.empty() && !font.base)
+        {
+            font.base = std::make_unique<OutlineFont>();
+            if (!openFontPath(*font.base, path)) font.base->close();
+        }
+        // A bitmap font is used at its strike nearest the size.
+        int size = pixels;
+        if (font.base && font.base->isOpen() && !font.base->isScalable())
+        {
+            int best = -1;
+            for (int strike : font.base->strikeSizes())
+                if (best < 0 || abs(strike - pixels) < abs(best - pixels)) best = strike;
+            if (best > 0) size = best;
+        }
+        bool opened = font.base && font.base->isOpen() && face->openShared(*font.base) && face->setPixelSize(size);
         if (!opened && !(face->openMemory(font.start, font.end - font.start) && face->setPixelSize(pixels)))
             ESP_LOGE(TAG, "Could not open the interface font %s", font.fileName);
     }
     return face.get();
+}
+
+void FontHandler::setUiFamily(const std::string &family)
+{
+    std::string regular, bold;
+    if (family == "UniFont") regular = std::string(BUILTIN) + "unifont-ui.otb";
+    else for (const auto &fam : families)
+        if (fam.name == family) {
+            regular = fam.stylePaths[0];
+            bold = fam.stylePaths[1];
+        }
+    uiBoldSynthetic = !regular.empty() && bold.empty();
+    uiFonts[0].familyPath = regular;
+    uiFonts[1].familyPath = bold.empty() ? regular : bold;
+    for (int i = 0; i < 2; i++) {
+        uiFonts[i].sizes.clear();
+        uiFonts[i].base.reset();
+    }
+    ESP_LOGI(TAG, "Interface text in %s", regular.empty() ? "Vera Sans" : regular.c_str());
+}
+
+void FontHandler::uiLineMetrics(int pixels, int &ascender, int &descender, int &lineHeight)
+{
+    OutlineFont *text = uiFont(uiFonts[0], pixels);
+    ascender = text->ascender;
+    descender = text->descender;
+    lineHeight = text->lineHeight;
 }
 
 const OutlineFont::Glyph *FontHandler::uiGlyph(int index, bool bold, int pixels, bool &realBold)
@@ -161,7 +222,7 @@ const OutlineFont::Glyph *FontHandler::uiGlyph(int index, bool bold, int pixels,
     OutlineFont *text = uiFont(uiFonts[bold ? 1 : 0], pixels);
     if (text->hasGlyph(index))
     {
-        realBold = bold;
+        realBold = bold && !uiBoldSynthetic;
         return &text->glyph(index);
     }
     OutlineFont *icons = uiFont(uiFonts[2], pixels);
@@ -320,13 +381,19 @@ void FontHandler::indexFonts() {
         if (std::find(outlineFiles.begin(), outlineFiles.end(), uiFontEntry.fileName) == outlineFiles.end()) continue;
         uiFontEntry.overridePath = std::string(fontsDir) + "/" + uiFontEntry.fileName;
         uiFontEntry.sizes.clear();
+        uiFontEntry.base.reset();
         ESP_LOGI(TAG, "Interface font from %s", uiFontEntry.overridePath.c_str());
     }
 
-    // the menu lists families by name, then UniFont, the fallback
-    std::sort(families.begin() + 1, families.end(),
-              [](const fontFamily &a, const fontFamily &b) { return a.name < b.name; });
-    std::rotate(families.begin(), families.begin() + 1, families.end());
+    // The menu shows families without their foundry, unless that makes two names the same
+    // ("ITC Symbol Std" and "Symbol Std" are different designs), and lists them by that name.
+    for (auto &fam : families) {
+        fam.label = displayName(fam.name);
+        for (const auto &other : families)
+            if (&other != &fam && (other.name == fam.label || displayName(other.name) == fam.label)) fam.label = fam.name;
+    }
+    std::sort(families.begin(), families.end(),
+              [](const fontFamily &a, const fontFamily &b) { return strcasecmp(a.label.c_str(), b.label.c_str()) < 0; });
 
     printf("Indexed %zu families from %s\n", families.size(), fontsDir);
 }

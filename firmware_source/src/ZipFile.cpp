@@ -178,3 +178,17 @@ bool ZipFile::has_file(const char *filename)
   mz_uint32 index;
   return locate(m_zip_archive, filename, index);
 }
+
+std::vector<size_t> ZipFile::file_sizes(const std::vector<std::string> &filenames)
+{
+  std::vector<size_t> sizes(filenames.size(), 0);
+  for (size_t i = 0; i < filenames.size(); i++)
+  {
+    mz_uint32 file_index = 0;
+    mz_zip_archive_file_stat file_stat;
+    if (locate(m_zip_archive, filenames[i].c_str(), file_index) &&
+        mz_zip_reader_file_stat(&m_zip_archive, file_index, &file_stat))
+      sizes[i] = file_stat.m_uncomp_size;
+  }
+  return sizes;
+}

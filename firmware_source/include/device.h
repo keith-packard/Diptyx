@@ -54,6 +54,10 @@ public:
         int vcomLeft = 23;
         int vcomRight = 23;
         int doubleTapActive = 1;
+        int menuPixels = 15;  // the menu text size, in pixels per em (15 is 8 pt)
+        int menuFont = -1;    // the family index of the interface text, -1 until set (Vera Sans); saved by name
+        int repeatDelay = 500; // milliseconds a button is held before it repeats, 0 for never
+        int repeatInterval = 200; // milliseconds between repeats
         BookSortingMethod bookSortingMethod = BookSortingMethod::Author;
     };
 
@@ -105,6 +109,37 @@ public:
     volatile int buttonLatchedStates[7] = {0};
     // A press seen while presses were held back (the latch timeout), latched once it ends.
     volatile bool buttonPressHeld[7] = {false};
+    int64_t buttonDoneAt[7] = {0}; // microseconds, when each button's last action finished
+    int64_t buttonStartAt[7] = {0}; // microseconds, when its last repeat started
+    int buttonRepeats[7] = {0};    // repeats since the button went down
+    bool buttonPending[7] = {false}; // its action ran in this pass of the main loop
+    // Whether a button's action should run. It runs on a new press, and while the button is
+    // held, first the repeat delay after the first action finished (a redraw can take longer
+    // than the delay), then each repeat interval after the previous repeat started.
+    bool buttonFires(gpio_num_t pin);
+    // How far the action buttonFires last allowed should move a picker or list. While
+    // repeating, it is the number of repeat intervals since the previous step, since a redraw
+    // can take longer than one.
+    int actionSteps = 1;
+    int lastSteps = 0; // the previous repeat's steps; the next may take at most one more
+    // Whether the list a repeating button moves through is long enough (more than
+    // LONG_LIST entries) for the fast refresh and value skipping. The action sets it.
+    static const int LONG_LIST = 9;
+    bool longList = false;
+    int listSteps(int entries) { longList = entries > LONG_LIST; return longList ? actionSteps : 1; }
+    // Called at the top of each pass of the main loop, once the last actions have finished.
+    bool finishButtonActions(); // true when an action ran since the last call
+    // Whether a held button is repeating its action.
+    bool buttonRepeating();
+    // After a slow redraw during a repeat, count the next step's intervals from now, so the
+    // step does not skip for the time the redraw took.
+    void restartRepeatTiming();
+    // Whether a button that was repeating has been released since the last call, so what it
+    // moved through quickly should be redrawn normally.
+    bool takeRepeatEnded();
+    // Whether a button has repeated and its release has not been seen yet.
+    bool repeatUnfinished();
+    bool repeatEnded = false;
 
     // // Example methods
     // void turnOn() { state = State::Active; }
@@ -124,7 +159,9 @@ public:
         Device::buzz();
     }
 
+    static void waitForDisplays(); // let a refresh in flight finish before cutting power
     static void shutdown() {
+        waitForDisplays();
         gpio_hold_dis(GPIO_NUM_38); //disable the hold on the power pin
         gpio_set_level(GPIO_NUM_38, 0); //set the led and power to low
         gpio_set_level(GPIO_NUM_48, 0);
@@ -187,6 +224,8 @@ public:
     void saveSettings();
     void loadSettings();
     void loadFont();
+    // Set interface text in the menuFont setting's family.
+    void applyMenuFont();
     void initADC();
     float getBatteryVoltage();
     int getBatteryPercentage();

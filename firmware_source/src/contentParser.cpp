@@ -172,8 +172,8 @@ void ContentParser::parseTextBlock(const std::vector<int> textBlock, bool newLin
     fontHeight = Device::getInstance().renderer->fontHandler.currentFont.lineHeight;
     fontHeight += spacingOf(Device::getInstance().renderSettings.lineSpacing, fontHeight);
     // the top margin is counted in pageSpacing; the bottom one is above the status line
-    // (page number and battery), which takes the bottom GLYPH_HEIGHT pixels
-    maxLines = (EPD_WIDTH - verticalMargin() - GLYPH_HEIGHT)/fontHeight;
+    // (page number and battery)
+    maxLines = (EPD_WIDTH - verticalMargin() - Device::getInstance().renderer->statusHeight())/fontHeight;
     bool spaceFound = false; 
     bool bold = style.bold; 
     bool italics = style.italic; 

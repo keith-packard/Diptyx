@@ -7,6 +7,18 @@
 #include "driver/adc.h"
 #include <functional>
 #include "device.h"
+
+// Draw the hint across the status line of the left page, over the page number.
+static void drawExitGuide(Renderer *renderer)
+{
+    std::string guide = "To exit, finish the manual by proceeding to the last page";
+    int pixels = renderer->bookPixels(), ascender, descender, lineHeight;
+    renderer->fontHandler.uiLineMetrics(pixels, ascender, descender, lineHeight);
+    guide = renderer->fitUiText(guide, false, pixels, EPD_HEIGHT - GLYPH_WIDTH);
+    int width = renderer->uiTextWidth(guide, false, pixels);
+    renderer->drawRectangle((EPD_HEIGHT - width)/2 - 2, 0, width + 4, renderer->statusHeight(), false);
+    renderer->drawUiText((EPD_HEIGHT - width)/2, 1 - descender, guide, pixels, false);
+}
 #include "esp_timer.h"
 #include "menuHandler.h"
 #include "reader.h"
@@ -108,8 +120,7 @@ void SimpleReader::openPage()
     {
         std::string manualExitGuide = "To exit, finish the manual by proceeding to the last page";
         this->renderer->framebuffer = leftPageFrameBuffer;
-        this->renderer->drawRectangle(EPD_HEIGHT/2 - renderer->textWidth(manualExitGuide)/2,2, renderer->textWidth(manualExitGuide),GLYPH_HEIGHT,false);
-        this->renderer->drawString(EPD_HEIGHT/2 - renderer->textWidth(manualExitGuide)/2,2,manualExitGuide,1,false,false);
+        drawExitGuide(renderer);
     }
     this->renderer->epd.DisplayPictureBoth(
         leftPageFrameBuffer,
@@ -162,8 +173,7 @@ void SimpleReader::nextPage()
     {
         std::string manualExitGuide = "To exit, finish the manual by proceeding to the last page";
         this->renderer->framebuffer = leftPageFrameBufferNext;
-        this->renderer->drawRectangle(EPD_HEIGHT/2 - renderer->textWidth(manualExitGuide)/2,2, renderer->textWidth(manualExitGuide),GLYPH_HEIGHT,false);
-        this->renderer->drawString(EPD_HEIGHT/2 - renderer->textWidth(manualExitGuide)/2,2,manualExitGuide,1,false,false);
+        drawExitGuide(renderer);
     }
     ESP_LOGI(TAG, "image present array: %d %d %d",
          static_cast<int>(fileParser->pageImagePresent[0]),
@@ -219,8 +229,7 @@ void SimpleReader::prevPage()
         {
         std::string manualExitGuide = "To exit, finish the manual by proceeding to the last page";
         this->renderer->framebuffer = leftPageFrameBufferPrevious;
-        this->renderer->drawRectangle(EPD_HEIGHT/2 - renderer->textWidth(manualExitGuide)/2,2, renderer->textWidth(manualExitGuide),GLYPH_HEIGHT,false);
-        this->renderer->drawString(EPD_HEIGHT/2 - renderer->textWidth(manualExitGuide)/2,2,manualExitGuide,1,false,false);
+        drawExitGuide(renderer);
         }   
         ESP_LOGI(TAG, "image present array: %d %d %d",
          static_cast<int>(fileParser->pageImagePresent[0]),

@@ -35,6 +35,7 @@ public:
         int lineSpacing = 0;
         int paragraphSpacing = 0;
         int paragraphIndent = -1;
+        int statusHeight = 0; // pixels below the text for the status line, which the book font's size sets
     };
 
     struct BookMark {
