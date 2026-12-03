@@ -115,28 +115,46 @@ static int tusb_open(const char *path, int flags, int mode)
     return 0;
 }
 
+// How long a write may wait for room in the transmit buffer while a host has the port open
+#define TUSB_WRITE_WAIT_MS 200
+
+// Queue a character; while a host has the port open (DTR set), wait for room rather than
+// drop it, until the write's deadline passes. With no host listening, output is dropped.
+static bool tusb_put(char c, TickType_t deadline)
+{
+    while (!tinyusb_cdcacm_write_queue_char(s_vfstusb.cdc_intf, c)) {
+        if (!tud_cdc_n_connected(s_vfstusb.cdc_intf) || (int32_t)(xTaskGetTickCount() - deadline) >= 0) {
+            return false;
+        }
+        tud_cdc_n_write_flush(s_vfstusb.cdc_intf);
+        vTaskDelay(1);
+    }
+    return true;
+}
+
 static ssize_t tusb_write(int fd, const void *data, size_t size)
 {
     FD_CHECK(fd, -1);
     size_t written_sz = 0;
     const char *data_c = (const char *)data;
+    TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(TUSB_WRITE_WAIT_MS);
     _lock_acquire(&(s_vfstusb.write_lock));
     for (size_t i = 0; i < size; i++) {
         int c = data_c[i];
         if (c != '\n') {
-            if (!tinyusb_cdcacm_write_queue_char(s_vfstusb.cdc_intf, c)) {
+            if (!tusb_put(c, deadline)) {
                 break; // can't write anymore
             }
         } else {
             if (s_vfstusb.tx_mode == ESP_LINE_ENDINGS_CRLF || s_vfstusb.tx_mode == ESP_LINE_ENDINGS_CR) {
                 char cr = '\r';
-                if (!tinyusb_cdcacm_write_queue_char(s_vfstusb.cdc_intf, cr)) {
+                if (!tusb_put(cr, deadline)) {
                     break; // can't write anymore
                 }
             }
             if (s_vfstusb.tx_mode == ESP_LINE_ENDINGS_CRLF || s_vfstusb.tx_mode == ESP_LINE_ENDINGS_LF) {
                 char lf = '\n';
-                if (!tinyusb_cdcacm_write_queue_char(s_vfstusb.cdc_intf, lf)) {
+                if (!tusb_put(lf, deadline)) {
                     break; // can't write anymore
                 }
             }

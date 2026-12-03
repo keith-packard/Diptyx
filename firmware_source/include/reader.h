@@ -46,6 +46,8 @@ public:
     // int getCurrentChapter(int page);
     // int getCurrentPageInChapter(int page);
     void nextChapter(void);
+    // Open the start of a chapter, by its place in the book's spine.
+    void openChapter(int chapter);
     void prevChapter(void);
     void nextPage(void);
     void prevPage(void);

@@ -57,6 +57,13 @@ public:
     void DisplayPicturePartial(bool isLeft, const UBYTE *blackimage,int partialMinX,int partialMinY,int partialMaxX,int partialMaxY);
     void DisplayPicturePartialFast(bool isLeft, const UBYTE *blackimage,int partialMinX,int partialMinY,int partialMaxX,int partialMaxY);
     int partialUpdatesRemaining[2] = {0,0};
+    // The buffers last sent to each panel.
+    const unsigned char *lastLeftBuffer = nullptr;
+    const unsigned char *lastRightBuffer = nullptr;
+    // Copies of what was sent to each panel, for dumping what is displayed. The reader
+    // goes on to render other pages into the buffers it sent.
+    unsigned char *shown[2] = {nullptr, nullptr};
+    void recordShown(bool isLeft, const unsigned char *image);
     void forceDoubleRefresh();
     bool forcedDoubleRefresh = false;
     bool quickMode = false;

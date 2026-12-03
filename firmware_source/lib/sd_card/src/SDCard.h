@@ -23,4 +23,8 @@ public:
   // reads a FatFS internal and lives alone in SDCardFatfs.cpp for that reason.
   uint32_t directoryCluster(const std::string &path);
   bool mountedSuccesfully = false;
+  static const int MAX_MOUNT_ATTEMPTS = 5;
+  int attempts = 0;            //mount attempts made, including the successful one
+  esp_err_t firstError = ESP_OK;
+  esp_err_t lastError = ESP_OK;
 };
