@@ -74,6 +74,27 @@ public:
     // negative.
     void uiLineMetrics(int pixels, int &ascender, int &descender, int &lineHeight);
 
+    // A TextStyle says how a character of book text is set: in a family (the book's, the
+    // monospace one, or another), in a style, at a size in pixels per em.
+    struct TextStyle {
+        int pixels = 0;
+        bool bold = false, italic = false, mono = false;
+    };
+    // This returns the face setting text in a style: an outline face at its real size, or a
+    // bitmap font's strike near it; otherwise the face at the book's size, to be drawn scaled
+    // by drawScale. Monospace text uses the card's monospace.ttf (or .otf) and its
+    // monospace-bold, -italic, and -bolditalic faces, else the built-in Vera Sans Mono.
+    OutlineFont &textFace(const TextStyle &style, bool &realBold, bool &realItalic, int &drawScale);
+    // This says whether text in a style has its own glyph for a character, rather than
+    // Unifont's.
+    bool hasTextGlyph(int index, const TextStyle &style);
+    // This returns the advance of a character in a style, in pixels, including the pixel a
+    // synthesized bold adds.
+    int textWidth(int index, const TextStyle &style);
+    // This returns the line metrics of text in a style, in pixels. The descender is negative.
+    void textMetrics(const TextStyle &style, int &ascender, int &descender, int &lineHeight);
+    // Unifont's scale for a character it supplies in text of a size
+    int fallbackScale(int pixels) const;
     // This returns the advance of a character in a style at a size factor, in pixels,
     // including the pixel a synthesized bold adds.
     int getFontCharWidth(int index, bool bold = false, bool italic = false, int size = 1);
@@ -111,7 +132,17 @@ private:
     bool uiBoldSynthetic = false; // the chosen family has no bold face: bold is overstruck
     OutlineFont *uiFont(UiFont &font, int pixels);
     std::unique_ptr<OutlineFont> outlineStyles[4]; // bold, italic, and bold italic faces, opened when first used
-    std::map<std::pair<int, int>, std::unique_ptr<OutlineFont>> scaledFaces; // by style and size factor
+    std::map<std::pair<int, int>, std::unique_ptr<OutlineFont>> scaledFaces; // by style and pixel size
+    // the monospace faces, by style: the card's or the built-in ones, opened at the book's
+    // size when first used, and at other sizes as text asks for them
+    std::string monoPaths[4];
+    std::unique_ptr<OutlineFont> monoStyles[4];
+    std::map<std::pair<int, int>, std::unique_ptr<OutlineFont>> monoScaled;
+    OutlineFont *monoFace(bool bold, bool italic, bool &realBold, bool &realItalic);
+    void findMonoFonts(const std::vector<std::string> &fileNames);
+    // This returns base at another pixel size, from sized, keyed by style and size. It
+    // returns nullptr when base has no such size.
+    OutlineFont *sizedFace(OutlineFont &base, std::map<std::pair<int, int>, std::unique_ptr<OutlineFont>> &sized, int style, int pixels);
     std::vector<std::unique_ptr<OutlineFont>> fallbacks; // tried in order
     size_t embeddedFallbacks = 0; // the built-in subsets, last in the chain
 };

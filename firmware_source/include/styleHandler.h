@@ -3,36 +3,58 @@
 #include <unordered_map>
 #include "miniCSS.h"
 
-enum TextAlign { LEFT_ALIGN, CENTERED, RIGHT_ALIGN };
+enum TextAlign { LEFT_ALIGN, CENTERED, RIGHT_ALIGN, JUSTIFIED };
+enum WhiteSpace { WHITE_SPACE_NORMAL, WHITE_SPACE_PRE, WHITE_SPACE_PRE_LINE };
+enum TextTransform { TRANSFORM_NONE, TRANSFORM_UPPERCASE, TRANSFORM_LOWERCASE, TRANSFORM_CAPITALIZE };
+enum Display { DISPLAY_DEFAULT, DISPLAY_INLINE, DISPLAY_BLOCK, DISPLAY_NONE };
+enum ListStyle { LIST_DISC, LIST_CIRCLE, LIST_SQUARE, LIST_DECIMAL, LIST_LOWER_ALPHA, LIST_UPPER_ALPHA,
+                 LIST_LOWER_ROMAN, LIST_UPPER_ROMAN, LIST_NONE };
 
+// The computed style of an element, from the book's CSS. Lengths are in panel pixels.
 class Style {
 public:
-    // Style properties
-    int fontSize = 1;
+    // These properties are inherited.
+    int pixels = 0;      // the font size, in pixels per em
     int bold = 0;
     int italic = 0;
-    int indent = 0;
+    bool mono = false;   // set in the monospace family
+    bool smallCaps = false;
+    int transform = TRANSFORM_NONE;
+    int whiteSpace = WHITE_SPACE_NORMAL;
+    int align = LEFT_ALIGN;
+    int indent = 0;      // the first line's indent (text-indent), which may be negative
+    int listStyle = LIST_DISC;
+    int left = 0;        // the block's distance from the page's text margins
+    int right = 0;
+    int rise = 0;        // the baseline's height above the line's (vertical-align)
+    bool paragraph = false; // inside a <p>, where the paragraph settings apply
+
+    // These properties are not inherited.
+    int marginTop = 0;
+    int marginBottom = 0;
+    int display = DISPLAY_DEFAULT;
     int width = 0;
     int height = 0;
     bool widthSet = false;
     bool heightSet = false;
-    int align = LEFT_ALIGN;
-    bool paragraph = false; // inside a <p>, where the paragraph settings apply
-    
 
-    // Constructor: optionally inherit from parent
-    Style(const Style* parent = nullptr);
+    // The root style has the book's font and size, before the book's CSS.
+    Style();
+    // A child's style inherits its parent's inherited properties.
+    explicit Style(const Style *parent);
 
-    // Apply a class name from cssCache to override properties
-    void applyClass(const CSSCache& cssCache, const std::string& className);
+    // Apply declarations in cascade order. block says whether the element lays out as a
+    // block, where margins apply.
+    void apply(const StyleMap &declarations, bool block);
     int translateDimension(const std::string& value, int parentValue);
+
 private:
-    // Translation helpers
-    int translateFontSize(const std::string& fontSizeValue);
-    int translateTextAlign(const std::string& textAlignValue);
-    int translateFontWeight(const std::string& fontWeightValue);
-    int translateItalic(const std::string& italicValue);
-    int translateIndent(const std::string& indentValue);
+    int parentPixels = 0; // the parent's font size, which em and % font sizes are relative to
     int translateHeight(const std::string& value, int parentValue);
     int translateWidth(const std::string& value, int parentValue);
 };
+
+// This converts a CSS length to panel pixels: em and ex of a font size, rem of the book's
+// font size, % of base, and px, pt, pc, in, cm, and mm as physical lengths. It returns false
+// when value is not a length.
+bool cssLength(const std::string &value, int emPixels, int base, int &pixels);

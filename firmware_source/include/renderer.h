@@ -22,7 +22,10 @@ typedef unsigned long   UDOUBLE;
 int utf8ToCodePoints(const char* utf8, int* out, int maxOutLen);
 std::vector<int> ISO8859_1ToCodePoints(const std::string& input);
 std::vector<int> utf8ToCodePoints(const std::string& utf8);
-std::vector<int> decodeHtmlEntities(const std::vector<int>& input);
+// Decode a text node's entities. Runs of white space collapse to one space, unless
+// keepSpaces (white-space: pre) keeps spaces and tabs, and keepNewlines keeps line breaks
+// as '\n'. A no-break space stays U+00A0, which is set as a space without a line break.
+std::vector<int> decodeHtmlEntities(const std::vector<int>& input, bool keepSpaces = false, bool keepNewlines = false);
 
 
 class Renderer {
@@ -72,6 +75,8 @@ public:
     // band's width and height.
     void drawStandbyBand(const std::string &message, int &width, int &height);
     int drawCharacter(int x, int y, int UTF8Index, bool bold=false,bool italics=false,int size=1,bool color = true, bool uniFont = true);
+    // Draw a character of book text in a style with its baseline at y; returns its advance.
+    int drawTextCharacter(int x, int baseline, int index, const FontHandler::TextStyle &style, bool color = true);
     void drawText(int x, int y, int* text, int text_length, int size, bool* boldMask=nullptr,bool* italicsMask=nullptr);
     void drawText(int x, int y, int* text, int text_length, int size, bool* boldMask=nullptr,bool* italicsMask=nullptr,bool color=true);
     void drawText(int x, int y, int* text, int text_length, int size, bool bold,bool italics);

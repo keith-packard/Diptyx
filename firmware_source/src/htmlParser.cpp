@@ -1,4 +1,6 @@
 #include <htmlParser.h>
+#include <strings.h>
+#include <algorithm>
 #include <esp_log.h>
 #include <ctype.h>
 #include <string.h>
@@ -9,14 +11,15 @@
 static const char *TAG = "HTML Parser";
 
 const std::vector<std::string_view> HEADER_TAGS = {"h1", "h2", "h3", "h4", "h5", "h6"};
-const std::vector<std::string_view> BLOCK_TAGS  = {"p", "li", "div", "blockquote", "svg","table","tbody","tr","td"};
+// Elements laid out as blocks unless the book's CSS says otherwise.
+const std::vector<std::string_view> BLOCK_TAGS  = {"p", "li", "div", "blockquote", "svg", "table", "tbody", "thead", "tfoot",
+    "tr", "td", "th", "caption", "center", "pre", "ul", "ol", "dl", "dt", "dd", "section", "article", "aside", "header",
+    "footer", "nav", "figure", "figcaption", "main", "address", "hgroup", "h1", "h2", "h3", "h4", "h5", "h6"};
+const std::vector<std::string_view> LIST_TAGS = {"ul", "ol"};
 const std::vector<std::string_view> EMPTY_LINE_TAGS = {"br", "br/"};
-const std::vector<std::string_view> INLINE_TAGS = {"span", "a"};
-const std::vector<std::string_view> BOLD_TAGS = {"b","strong"};
-const std::vector<std::string_view> ITALIC_TAGS = {"i", "em"};
 const std::vector<std::string_view> IMAGE_TAGS = {"img"};
 const std::vector<std::string_view> COVER_TAGS = {"image"};
-const std::vector<std::string_view> SKIP_TAGS = {"title", "style","hidden","script"};
+const std::vector<std::string_view> SKIP_TAGS = {"title", "hidden", "script"};
 const std::vector<std::string_view> BODY_TAGS = {"body"};
 const std::vector<std::string_view> LINK_TAGS = {"link"};
 
@@ -140,6 +143,117 @@ bool HtmlParser::outOfMemory()
   return true;
 }
 
+// Compute an element's style: its parent's, with the style sheet's declarations for it
+// applied. The block argument returns whether it is laid out as a block.
+Style HtmlParser::elementStyle(const tinyxml2::XMLElement &element, bool &block)
+{
+  Style style(styleHierarchy.empty() ? nullptr : &styleHierarchy.back());
+  StyleMap declarations = styleSheet.computed(element);
+  std::string tag = element.Name();
+  for (char &c : tag) c = tolower((unsigned char)c);
+  block = matches(tag, BLOCK_TAGS);
+  // A table's rows are lines, and their cells run along them.
+  const tinyxml2::XMLNode *parent = element.Parent();
+  if ((tag == "td" || tag == "th") && parent && parent->ToElement() && strcasecmp(parent->ToElement()->Name(), "tr") == 0)
+    block = false;
+  auto display = declarations.find("display");
+  if (display != declarations.end())
+  {
+    std::string value = trim(display->second);
+    if (value == "inline" || value == "inline-block") block = false;
+    else if (value == "block" || value == "list-item" || value.compare(0, 5, "table") == 0) block = true;
+  }
+  if (block) style.paragraph = tag == "p";
+  style.apply(declarations, block);
+  return style;
+}
+
+// Return the width a table cell's text would take on a line.
+int HtmlParser::cellWidth(const tinyxml2::XMLElement &cell, const Style &style)
+{
+  FontHandler::TextStyle text;
+  text.pixels = style.pixels;
+  text.bold = style.bold;
+  text.italic = style.italic;
+  text.mono = style.mono;
+  int width = 0;
+  for (const tinyxml2::XMLNode *node = cell.FirstChild(); node; node = node->NextSibling())
+  {
+    if (const tinyxml2::XMLElement *child = node->ToElement()) width += cellWidth(*child, style);
+    else if (node->ToText())
+      for (int c : decodeHtmlEntities(utf8ToCodePoints(node->Value()))) width += renderer->fontHandler.textWidth(c == 0x00A0 ? ' ' : c, text);
+  }
+  return width;
+}
+
+// Return where a table's columns begin, from its widest cells, an em apart. The list is
+// empty when the table has fewer than two columns or they do not fit a line.
+std::vector<int> HtmlParser::measureColumns(const tinyxml2::XMLElement &table, const Style &style)
+{
+  std::vector<int> widths;
+  std::vector<const tinyxml2::XMLElement *> rows;
+  for (const tinyxml2::XMLElement *child = table.FirstChildElement(); child; child = child->NextSiblingElement())
+  {
+    if (strcasecmp(child->Name(), "tr") == 0) rows.push_back(child);
+    else for (const tinyxml2::XMLElement *row = child->FirstChildElement("tr"); row; row = row->NextSiblingElement("tr")) rows.push_back(row);
+  }
+  for (const tinyxml2::XMLElement *row : rows)
+  {
+    size_t column = 0;
+    for (const tinyxml2::XMLElement *cell = row->FirstChildElement(); cell; cell = cell->NextSiblingElement(), column++)
+    {
+      bool block;
+      Style cellStyle = elementStyle(*cell, block);
+      int width = cellWidth(*cell, cellStyle) + 1;
+      if (column >= widths.size()) widths.push_back(0);
+      widths[column] = std::max(widths[column], width);
+    }
+  }
+  std::vector<int> columns;
+  int x = 0;
+  for (int width : widths)
+  {
+    columns.push_back(x);
+    x += width + style.pixels;
+  }
+  if (widths.size() < 2 || x - style.pixels > contentParser->lineRoom(style)) columns.clear();
+  return columns;
+}
+
+
+// Return the marker a list item begins with.
+static std::vector<int> listMarker(int listStyle, int number)
+{
+  std::string text;
+  switch (listStyle)
+  {
+    case LIST_NONE: return {};
+    case LIST_DISC: return {0x2022, 0x00A0};
+    case LIST_CIRCLE: return {0x25E6, 0x00A0};
+    case LIST_SQUARE: return {0x25AA, 0x00A0};
+    case LIST_LOWER_ALPHA: case LIST_UPPER_ALPHA:
+      for (int n = number; n > 0; n = (n - 1) / 26) text.insert(text.begin(), char((listStyle == LIST_LOWER_ALPHA ? 'a' : 'A') + (n - 1) % 26));
+      break;
+    case LIST_LOWER_ROMAN: case LIST_UPPER_ROMAN:
+    {
+      static const struct { int value; const char *numeral; } numerals[] = {
+        {1000, "m"}, {900, "cm"}, {500, "d"}, {400, "cd"}, {100, "c"}, {90, "xc"},
+        {50, "l"}, {40, "xl"}, {10, "x"}, {9, "ix"}, {5, "v"}, {4, "iv"}, {1, "i"}};
+      int n = std::min(number, 3999);
+      for (const auto &numeral : numerals)
+        for (; n >= numeral.value; n -= numeral.value) text += numeral.numeral;
+      if (listStyle == LIST_UPPER_ROMAN) for (char &c : text) c = toupper(c);
+      break;
+    }
+    default:
+      text = std::to_string(number);
+  }
+  std::vector<int> marker(text.begin(), text.end());
+  marker.push_back('.');
+  marker.push_back(0x00A0);
+  return marker;
+}
+
 bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2::XMLAttribute *firstAttribute)
 {
   if(doneParsing || outOfMemory()) return false;
@@ -149,6 +263,7 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
   if (matches(tag_name, IMAGE_TAGS))
   {
     if (previewElement >= 0 && !previewStarted) return true; // before the preview's page
+    if (styleHierarchy.empty()) return true;
     const char *src = element.Attribute("src");
     if (src)
     {
@@ -184,18 +299,9 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
           }
         }
 
-        this->styleHierarchy.emplace_back(this->styleHierarchy.back());
-        const char *styleClass = element.Attribute("class");
-        if(styleClass)
-        {
-          std::string firstClass(styleClass);
-          size_t spacePos = firstClass.find_first_of(" \t\r\n");
-          if(spacePos != std::string::npos)
-              firstClass.resize(spacePos);
-
-          this->styleHierarchy.back().applyClass(cssCache, firstClass.c_str());
-        }
-
+        bool block;
+        this->styleHierarchy.push_back(elementStyle(element, block));
+        contentParser->finishBlock(drawPage, styleHierarchy.back().align);
         contentParser->parseImage(image,styleHierarchy.back(),drawPage);
         ESP_LOGI(TAG, "done drawing image: %s", src);
 
@@ -223,6 +329,7 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
   else if (matches(tag_name, COVER_TAGS))
   {
     if (previewElement >= 0 && !previewStarted) return true; // before the preview's page
+    if (styleHierarchy.empty()) return true;
     const char *src = element.Attribute("xlink:href");
     if (src)
     {
@@ -242,18 +349,8 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
         bool drawPage = drawingPage();
         if(drawPage) imagePresentOnPage=true;
 
-        this->styleHierarchy.emplace_back(this->styleHierarchy.back());
-        const char *styleClass = element.Attribute("class");
-        if(styleClass)
-        {
-          std::string firstClass(styleClass);
-          size_t spacePos = firstClass.find_first_of(" \t\r\n");
-          if(spacePos != std::string::npos)
-              firstClass.resize(spacePos);
-
-          this->styleHierarchy.back().applyClass(cssCache, firstClass.c_str());
-        }
-
+        bool block;
+        this->styleHierarchy.push_back(elementStyle(element, block));
         this->styleHierarchy.back().width = EPD_HEIGHT; //'image' tags are only used on covers, and should cover the full page
         this->styleHierarchy.back().height = EPD_WIDTH;
         this->styleHierarchy.back().widthSet = true;
@@ -269,103 +366,52 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
       ESP_LOGI(TAG, "Could not find src attribute");
     }
   }
+  else if (strcasecmp(tag_name, "style") == 0) // a style sheet in the chapter
+  {
+    for (const tinyxml2::XMLNode *child = element.FirstChild(); child; child = child->NextSibling())
+      if (child->ToText()) styleSheet.parse(child->Value());
+    return false;
+  }
   else if (matches(tag_name, SKIP_TAGS))
   {
     return false;
   }
   else if (matches(tag_name, BODY_TAGS))
   {
+    // The reader sets the page's margins, so the body's are not used.
     this->styleHierarchy.emplace_back();
+    this->styleHierarchy.back().apply(styleSheet.computed(element), false);
     this->styleHierarchy.back().height = EPD_WIDTH;
     this->styleHierarchy.back().width = EPD_HEIGHT;
   }
-  else if (matches(tag_name, HEADER_TAGS))
-  {
-    this->styleHierarchy.emplace_back(this->styleHierarchy.back());
-    this->styleHierarchy.back().fontSize = 2;
-    this->isNewLine = true;
-    const char *styleClass = element.Attribute("class");
-    if(styleClass)
-    {
-        std::string firstClass(styleClass);
-        size_t spacePos = firstClass.find_first_of(" \t\r\n");
-        if(spacePos != std::string::npos)
-            firstClass.resize(spacePos);
-
-        this->styleHierarchy.back().applyClass(cssCache, firstClass.c_str());
-    }
-  }
   else if (matches(tag_name, EMPTY_LINE_TAGS))
   {
+    if (styleHierarchy.empty()) return true;
+    bool block;
+    if (elementStyle(element, block).display == DISPLAY_NONE) return true; // a break the book hides
     bool drawPage = drawingPage();
-    this->contentParser->finishLine(drawPage,styleHierarchy.back().align);
+    int align = styleHierarchy.back().align;
+    this->contentParser->finishLine(drawPage, align == JUSTIFIED ? LEFT_ALIGN : align);
+    isNewLine = true;
+    afterBreak = true;
+  }
+  else if (strcasecmp(tag_name, "hr") == 0)
+  {
+    if (styleHierarchy.empty() || (previewElement >= 0 && !previewStarted)) return true;
+    bool block;
+    Style style = elementStyle(element, block);
+    if (style.display == DISPLAY_NONE) return true;
+    contentParser->addSpace(style.marginTop);
+    if (!contentParser->parseRule(style, drawingPage()))
+    {
+      contentParser->finishPage();
+      nextPage(-1);
+      contentParser->parseRule(style, drawingPage());
+    }
+    contentParser->addSpace(style.marginBottom);
     isNewLine = true;
   }
-  else if (matches(tag_name, BLOCK_TAGS))
-  {
-    this->isNewLine = true;
-
-    this->styleHierarchy.emplace_back(this->styleHierarchy.back());
-    this->styleHierarchy.back().paragraph = strcmp(tag_name, "p") == 0;
-
-    const char *styleClass = element.Attribute("class");
-    if(styleClass)
-    {
-        std::string firstClass(styleClass);
-        size_t spacePos = firstClass.find_first_of(" \t\r\n");
-        if(spacePos != std::string::npos)
-            firstClass.resize(spacePos);
-
-        this->styleHierarchy.back().applyClass(cssCache, firstClass.c_str());
-    }
-  }
-  else if (matches(tag_name, INLINE_TAGS))
-  {
-    precedingWhiteSpace = element.hasPrecedingWhitespace;
-    this->styleHierarchy.emplace_back(this->styleHierarchy.back());
-
-    const char *styleClass = element.Attribute("class");
-    if(styleClass)
-    {
-      std::string firstClass(styleClass);
-      size_t spacePos = firstClass.find_first_of(" \t\r\n");
-      if(spacePos != std::string::npos)
-          firstClass.resize(spacePos);
-
-      this->styleHierarchy.back().applyClass(cssCache, firstClass.c_str());
-    }
-  }
-  else if (matches(tag_name, BOLD_TAGS))
-  {
-    this->styleHierarchy.emplace_back(this->styleHierarchy.back());
-    this->styleHierarchy.back().bold = true;
-        const char *styleClass = element.Attribute("class");
-    if(styleClass)
-    {
-        std::string firstClass(styleClass);
-        size_t spacePos = firstClass.find_first_of(" \t\r\n");
-        if(spacePos != std::string::npos)
-            firstClass.resize(spacePos);
-
-        this->styleHierarchy.back().applyClass(cssCache, firstClass.c_str());
-    }
-  }
-  else if (matches(tag_name, ITALIC_TAGS))
-  {
-    this->styleHierarchy.emplace_back(this->styleHierarchy.back());
-    this->styleHierarchy.back().italic = true;
-        const char *styleClass = element.Attribute("class");
-    if(styleClass)
-    {
-        std::string firstClass(styleClass);
-        size_t spacePos = firstClass.find_first_of(" \t\r\n");
-        if(spacePos != std::string::npos)
-            firstClass.resize(spacePos);
-
-        this->styleHierarchy.back().applyClass(cssCache, firstClass.c_str());
-    }
-  }
-    else if (matches(tag_name, LINK_TAGS))
+  else if (matches(tag_name, LINK_TAGS))
   {
     const char *rel = element.Attribute("rel");
     if (rel)
@@ -393,10 +439,8 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
               if (raw_css) {
                   std::string css(reinterpret_cast<char *>(raw_css), css_size); // construct with length
                   free(raw_css);
-                  merge_css(this->cssCache, parse_css_string(css));
+                  styleSheet.parse(css);
               }
-              
-              //ESP_LOGI(TAG, "css style for h1: %s",cssCache["h1"]["font-size"].c_str());
             }
 
           }
@@ -404,12 +448,56 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
         }
     }
   }
-  const char* hiddenAttr = element.Attribute("hidden");
-  if (hiddenAttr && (strcmp(hiddenAttr, "true") == 0 || strcmp(hiddenAttr, "hidden") == 0))
+  else if (!styleHierarchy.empty())
   {
-    return false;
+    // Any other element in the body is styled by the style sheet, and laid out as a block
+    // or as text in its parent's lines.
+    bool block;
+    Style style = elementStyle(element, block);
+    const char* hiddenAttr = element.Attribute("hidden");
+    bool hidden = style.display == DISPLAY_NONE || (hiddenAttr && (strcmp(hiddenAttr, "true") == 0 || strcmp(hiddenAttr, "hidden") == 0 || !*hiddenAttr));
+    bool list = matches(tag_name, LIST_TAGS);
+    bool table = block && strcasecmp(tag_name, "table") == 0;
+    if (!hidden)
+    {
+      bool drawPage = drawingPage();
+      if (block)
+      {
+        contentParser->finishBlock(drawPage, styleHierarchy.back().align);
+        if (!style.paragraph) contentParser->addSpace(style.marginTop);
+        isNewLine = true;
+        afterBreak = false;
+        if (style.whiteSpace != WHITE_SPACE_NORMAL) preStart = true;
+      }
+      else precedingWhiteSpace = element.hasPrecedingWhitespace;
+      // Set a row's cells at their columns, or an em space apart.
+      if (!block && (strcasecmp(tag_name, "td") == 0 || strcasecmp(tag_name, "th") == 0) &&
+          element.PreviousSiblingElement() && !(previewElement >= 0 && !previewStarted))
+      {
+        int column = 0;
+        for (const tinyxml2::XMLElement *cell = element.PreviousSiblingElement(); cell; cell = cell->PreviousSiblingElement()) column++;
+        if (!tableColumns.empty() && column < (int)tableColumns.back().size()) contentParser->tabTo(tableColumns.back()[column], style);
+        else contentParser->parseTextBlock({0x2003}, false, style, drawPage);
+        precedingWhiteSpace = false;
+      }
+      if (table) tableColumns.push_back(measureColumns(element, style));
+      if (list)
+      {
+        const char *start = element.Attribute("start");
+        listCounters.push_back(start ? atoi(start) - 1 : 0);
+      }
+      if (strcasecmp(tag_name, "li") == 0 && !(previewElement >= 0 && !previewStarted))
+      {
+        int number = listCounters.empty() ? 1 : ++listCounters.back();
+        if (const char *value = element.Attribute("value")) number = atoi(value);
+        std::vector<int> marker = listMarker(style.listStyle, number);
+        if (!marker.empty()) contentParser->parseMarker(marker, style);
+      }
+    }
+    styleHierarchy.push_back(style);
+    openElements.push_back({&element, block && !hidden, matches(tag_name, HEADER_TAGS), list && !hidden, table && !hidden});
+    if (hidden) return false;
   }
-
 
   return true;
 }
@@ -418,6 +506,7 @@ bool HtmlParser::Visit(const tinyxml2::XMLText &text)
 {
   
   if(doneParsing || outOfMemory()) return false;
+  if(styleHierarchy.empty()) return true; // outside the body
   std::string textValue = text.Value();
   if(this->precedingWhiteSpace)
   {
@@ -462,19 +551,47 @@ bool HtmlParser::Visit(const tinyxml2::XMLText &text)
 
 bool HtmlParser::visitText(const std::string &textValue)
 {
+  const Style &style = styleHierarchy.back();
+  bool keepSpaces = style.whiteSpace == WHITE_SPACE_PRE;
+  bool keepNewlines = style.whiteSpace != WHITE_SPACE_NORMAL;
   std::vector<int> intArray;
-  if(encoding==UTF8) intArray = decodeHtmlEntities(utf8ToCodePoints(textValue));
-  else if(encoding==ISO8859_1) intArray = decodeHtmlEntities(ISO8859_1ToCodePoints(textValue));
+  if(encoding==UTF8) intArray = decodeHtmlEntities(utf8ToCodePoints(textValue), keepSpaces, keepNewlines);
+  else if(encoding==ISO8859_1) intArray = decodeHtmlEntities(ISO8859_1ToCodePoints(textValue), keepSpaces, keepNewlines);
+  if(keepNewlines)
+  {
+    // A line break just after <pre> is not part of its text.
+    if(preStart && !intArray.empty() && intArray[0] == '\n') intArray.erase(intArray.begin());
+    // Tabs reach the next multiple of eight columns.
+    std::vector<int> expanded;
+    expanded.reserve(intArray.size());
+    for(int c : intArray)
+    {
+      if(c == '\t')
+      {
+        do expanded.push_back(' '); while(++preColumn % 8);
+        continue;
+      }
+      preColumn = c == '\n' ? 0 : preColumn + 1;
+      expanded.push_back(c);
+    }
+    intArray.swap(expanded);
+  }
+  preStart = false;
   textNodeIndex++;
   textNodeLength = intArray.size();
+  // White space between blocks sets nothing.
+  if(!keepSpaces && contentParser->line.empty() && std::all_of(intArray.begin(), intArray.end(), [](int c) { return c == ' '; }))
+    return true;
 
-  bool newLine = this->isNewLine;
+  // A line after <br> is not a paragraph's first line, so it is not indented.
+  bool newLine = this->isNewLine && !afterBreak;
   if(previewElement >= 0 && !previewStarted)
   {
     if(textNodeIndex < previewElement) // skipped, setting line state as layout would
     {
       if(this->isNewLine) contentParser->afterHeading = false;
       this->isNewLine = false;
+      this->afterBreak = false;
       return true;
     }
     // The preview's page begins here, empty, partway into this text if it continues a line.
@@ -490,6 +607,7 @@ bool HtmlParser::visitText(const std::string &textValue)
   this->contentParser->parseTextBlock(intArray,newLine,styleHierarchy.back(),drawPage);
   
   this->isNewLine = false;
+  this->afterBreak = false;
   if(contentParser->textOverflowBuffer.size()) 
   {
     nextPage(contentParser->textOverflowBuffer.size());
@@ -524,39 +642,28 @@ void HtmlParser::emptyTextOverflow()
 bool HtmlParser::VisitExit(const tinyxml2::XMLElement &element)
 {
   if(doneParsing) return false;
-  const char *tag_name = element.Name();
-  // ESP_LOGI(TAG, "element exited: %s", element.Name());
-  // ESP_LOGI(TAG, "style array length: %d", styleHierarchy.size());
-  if (matches(tag_name, HEADER_TAGS))
+  if(!openElements.empty() && openElements.back().element == &element)
+  {
+    OpenElement open = openElements.back();
+    openElements.pop_back();
+    const Style &style = styleHierarchy.back();
+    if(open.block)
+    {
+      bool drawPage = drawingPage();
+      this->contentParser->finishBlock(drawPage, style.align);
+      if(style.paragraph) this->contentParser->finishParagraph();
+      else this->contentParser->addSpace(style.marginBottom);
+      if(open.heading) this->contentParser->afterHeading = true;
+      isNewLine = true;
+    }
+    if(open.list && !listCounters.empty()) listCounters.pop_back();
+    if(open.table && !tableColumns.empty()) tableColumns.pop_back();
+    styleHierarchy.pop_back();
+  }
+  else if(matches(element.Name(), BODY_TAGS)) // end of chapter
   {
     bool drawPage = drawingPage();
-    this->contentParser->finishLine(drawPage,styleHierarchy.back().align);
-    this->contentParser->afterHeading = true;
-    styleHierarchy.pop_back();
-  }
-  else if (matches(tag_name, BLOCK_TAGS))
-  {
-    bool drawPage = drawingPage();
-    this->contentParser->finishLine(drawPage,styleHierarchy.back().align);
-    if(styleHierarchy.back().paragraph) this->contentParser->finishParagraph();
-    styleHierarchy.pop_back();
-  }
-    else if (matches(tag_name, INLINE_TAGS))
-  {
-    styleHierarchy.pop_back();
-  }
-  else if (matches(tag_name, BOLD_TAGS))
-  {
-    styleHierarchy.pop_back();
-  }
-  else if (matches(tag_name, ITALIC_TAGS))
-  {
-    styleHierarchy.pop_back();
-  }
-  else if(matches(tag_name, BODY_TAGS)) //end of chapter
-  {
-    bool drawPage = drawingPage();
-    this->contentParser->finishLine(drawPage);
+    this->contentParser->finishBlock(drawPage);
     this->contentParser->finishPage(drawPage);
 
     //in both these cases, no page is rendered:
@@ -567,7 +674,6 @@ bool HtmlParser::VisitExit(const tinyxml2::XMLElement &element)
     }
 
   }
-  //ESP_LOGI(TAG, "style array length: %d", styleHierarchy.size());
   return true;
 }
 

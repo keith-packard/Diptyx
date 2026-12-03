@@ -281,11 +281,28 @@ int utf8ToCodePoints(const char* utf8, int* out, int maxOutLen) {
     return j;  // Number of codepoints written
 }
 
-std::vector<int> decodeHtmlEntities(const std::vector<int>& input) {
+std::vector<int> decodeHtmlEntities(const std::vector<int>& input, bool keepSpaces, bool keepNewlines) {
     std::vector<int> output;
 
     size_t i = 0;
     bool lastWasSpace = false;
+    // Handle white space as the white-space property asks: kept as is, or collapsed.
+    auto space = [&](int cp) {
+        if (cp == 0x00A0) {
+            output.push_back(cp);
+            lastWasSpace = false;
+        } else if (cp == '\r') {
+        } else if (cp == '\n' && keepNewlines) {
+            output.push_back('\n');
+            lastWasSpace = true;
+        } else if (keepSpaces) {
+            output.push_back(cp == '\n' ? ' ' : cp);
+            lastWasSpace = false;
+        } else if (!lastWasSpace) {
+            output.push_back(' ');
+            lastWasSpace = true;
+        }
+    };
 
     while (i < input.size()) {
         // Handle HTML entities
@@ -317,13 +334,10 @@ std::vector<int> decodeHtmlEntities(const std::vector<int>& input) {
                 }
 
                 if (codepoint != -1) {
-                    // Collapse whitespace from entities (nbsp, etc.)
                     if (codepoint == ' ' || codepoint == '\t' || codepoint == '\n' ||
-                        codepoint == '\r' || codepoint == 0x00A0) 
+                        codepoint == '\r' || codepoint == 0x00A0)
                     {
-                        if (!lastWasSpace)
-                            output.push_back(' ');
-                        lastWasSpace = true;
+                        space(codepoint);
                     } else {
                         output.push_back(codepoint);
                         lastWasSpace = false;
@@ -343,16 +357,8 @@ std::vector<int> decodeHtmlEntities(const std::vector<int>& input) {
             continue;
         }
 
-        // Whitespace collapsers
-        bool isSpaceChar =
-            (cp == ' '  || cp == '\t' ||
-             cp == '\n' || cp == '\r' ||
-             cp == 0x00A0 || cp == 0x000A|| cp == 0x0009); 
-
-        if (isSpaceChar) {
-            if (!lastWasSpace)
-                output.push_back(' ');
-            lastWasSpace = true;
+        if (cp == ' ' || cp == '\t' || cp == '\n' || cp == '\r' || cp == 0x00A0) {
+            space(cp);
             i++;
             continue;
         }
@@ -548,6 +554,49 @@ int Renderer::drawCharacter(int x, int y, int UTF8Index, bool bold,bool italics,
         }
         return (glyph.advance + (bold && !realBold))*scale;
     }
+}
+
+int Renderer::drawTextCharacter(int x, int baseline, int index, const FontHandler::TextStyle &style, bool color)
+{
+    if (index == ' ' || index == 0x00A0) return fontHandler.textWidth(' ', style);
+    if (index == 0x2003) return style.pixels > 0 ? style.pixels : fontHandler.currentFont.pixels; // an em space
+    if (!fontHandler.hasTextGlyph(index, style))
+    {
+        // Unifont's 16-pixel cell has its baseline 2 rows above its bottom.
+        int scale = fontHandler.fallbackScale(style.pixels);
+        const OutlineFont::Glyph &glyph = fontHandler.fallbackGlyph(index);
+        for (int r = 0; r < glyph.rows; r++)
+        {
+            int k = glyph.top - 1 - r; // row above the baseline
+            int slant = style.italic ? (k - 6) / 4 : 0;
+            for (int c = 0; c < glyph.width; c++)
+            {
+                if (!glyph.pixel(r, c)) continue;
+                for (int pass = 0; pass <= style.bold; pass++)
+                    drawRectangle(x + (glyph.left + c + 1 + slant + pass) * scale, baseline + k * scale, scale, scale, color);
+            }
+        }
+        return (glyph.advance + style.bold) * scale;
+    }
+    // A style the family has no face for is synthesized.
+    bool realBold, realItalic;
+    int scale;
+    OutlineFont &face = fontHandler.textFace(style, realBold, realItalic, scale);
+    const OutlineFont::Glyph &glyph = face.glyph(index);
+    int height = face.ascender - face.descender;
+    bool overstrike = style.bold && !realBold;
+    for (int r = 0; r < glyph.rows; r++)
+    {
+        int k = glyph.top - 1 - r; // row above the baseline
+        int slant = (style.italic && !realItalic) ? (k - face.descender - height / 2) / 2 : 0;
+        for (int c = 0; c < glyph.width; c++)
+        {
+            if (!glyph.pixel(r, c)) continue;
+            for (int pass = 0; pass <= overstrike; pass++)
+                drawRectangle(x + (glyph.left + c + slant + pass) * scale, baseline + k * scale, scale, scale, color);
+        }
+    }
+    return (glyph.advance + overstrike) * scale;
 }
 
 void Renderer::drawText(int x, int y, int* text, int text_length, int size, bool* boldMask,bool* italicsMask)

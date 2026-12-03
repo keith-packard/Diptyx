@@ -26,7 +26,20 @@ class HtmlParser : public tinyxml2::XMLVisitor
 private:
     std::string base_path;
     std::string styleSheetRef;
-    CSSCache cssCache;
+    StyleSheet styleSheet;
+    // An element in the body whose style is on styleHierarchy. openElements holds them,
+    // innermost last.
+    struct OpenElement {
+        const tinyxml2::XMLElement *element;
+        bool block, heading, list, table;
+    };
+    // Each open table's column positions, empty when its columns do not fit a line.
+    std::vector<std::vector<int>> tableColumns;
+    std::vector<int> measureColumns(const tinyxml2::XMLElement &table, const Style &style);
+    int cellWidth(const tinyxml2::XMLElement &cell, const Style &style);
+    std::vector<OpenElement> openElements;
+    std::vector<int> listCounters; // the last number of each open list
+    Style elementStyle(const tinyxml2::XMLElement &element, bool &block);
     int currentPage = 0;
     int targetPage = 0;
     EpubParser *epub = nullptr;
@@ -62,6 +75,9 @@ public:
     // in a preview, its one page once it has started.
     bool drawingPage() const;
     bool isNewLine = true;
+    bool afterBreak = false;  // the line began after a <br>, so it is not a first line
+    bool preStart = false;    // a preformatted block began, so a line break first in it is dropped
+    int preColumn = 0;        // the column preformatted text has reached, for tab stops
     bool precedingWhiteSpace = false;
     bool imagePresentOnPage = false;
     bool doneParsing = false;
