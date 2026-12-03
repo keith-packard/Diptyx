@@ -3,6 +3,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include <algorithm>
+#include <cmath>
 
 static const char *TAG = "Image";
 
@@ -797,6 +798,44 @@ void Image::scaleImage(int targetW, int targetH) {
     ESP_LOGI(TAG, "Image scaled to %dx%d", targetW, targetH);
 }
 
+
+// Decode the image to fit a width by height page, keeping its proportions, and center it
+// on the page in the average gray of its edges.
+void Image::decodeToPage(int width, int height)
+{
+    prepare();
+    if (imageWidth <= 0 || imageHeight <= 0) return;
+    double scale = std::min((double)width / imageWidth, (double)height / imageHeight);
+    decodeAndScale(std::max(1, (int)lround(imageWidth * scale)), std::max(1, (int)lround(imageHeight * scale)));
+    fillPage(width, height);
+}
+
+// Center the image on a width by height page, filling the margins with the average gray
+// of the image's edges that meet them. Once dithered, the image then seems to fill the page.
+void Image::fillPage(int width, int height)
+{
+    if (imageData.empty() || imageWidth == 0 || imageHeight == 0) return;
+    if (imageWidth >= width && imageHeight >= height) return;
+    long sum = 0, count = 0;
+    if (imageWidth < width)
+        for (int y = 0; y < imageHeight; y++) {
+            sum += imageData[y * imageWidth] + imageData[y * imageWidth + imageWidth - 1];
+            count += 2;
+        }
+    if (imageHeight < height)
+        for (int x = 0; x < imageWidth; x++) {
+            sum += imageData[x] + imageData[(imageHeight - 1) * imageWidth + x];
+            count += 2;
+        }
+    uint8_t fill = sum / count;
+    int left = (width - std::min(imageWidth, width)) / 2, top = (height - std::min(imageHeight, height)) / 2;
+    std::vector<uint8_t> page(width * height, fill);
+    for (int y = 0; y < std::min(imageHeight, height); y++)
+        memcpy(&page[(top + y) * width + left], &imageData[y * imageWidth], std::min(imageWidth, width));
+    imageData.swap(page);
+    imageWidth = width;
+    imageHeight = height;
+}
 
 void Image::floydSteinbergDither() {
     ESP_LOGI(TAG, "timestamp 010 %d %d",1,esp_timer_get_time());

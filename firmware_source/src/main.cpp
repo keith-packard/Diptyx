@@ -155,8 +155,6 @@ void main_task(void *param) {
     sd = new SDCard("/sdcard", GPIO_NUM_41, GPIO_NUM_40, GPIO_NUM_39); //mount the sd card
     sdDiagRecordMount(wakeupReason, sd->attempts, sd->firstError, sd->lastError);
 
-    if(sd->mountedSuccesfully) renderer->fontHandler.indexFonts(); //load the fonts
-
     reader = new Reader();
     device.reader = reader;
     simpleReader = new SimpleReader();
@@ -230,13 +228,23 @@ void main_task(void *param) {
             if(esp_timer_get_time() - now> 3000000) //shutdown if pressed for more than 3s
             {
                 Device::dubbleBuzz();
-                notificationHandler->drawNotification("Power off");
+                notificationHandler->drawPowerOffNotification();
                 Device::shutdown();
             }
 
         }
 
 
+
+    // Booting with USB connected asks first whether to charge or to connect to the
+    // computer, before the library loads, so books can be added without waiting for it.
+    // The question needs the menu font and size, so the fonts are indexed and the settings
+    // read first. Connecting goes straight to file transfer, which restarts the device
+    // when the computer is done.
+    bool timerShutdown = wakeupReason==ESP_SLEEP_WAKEUP_TIMER && !debugStandbyWake;
+    bool usbAtBoot = !timerShutdown && gpio_get_level(GPIO_NUM_16) && !gpio_get_level(USB_POWER_TRIGGER);
+    if(!usbAtBoot) notificationHandler->drawSplash(); // while the fonts and library load
+    renderer->fontHandler.indexFonts(); //load the fonts
 
     menuHandler =  new MenuHandler(renderer); //populate the handlers
     device.menuHandler = menuHandler;
@@ -249,72 +257,93 @@ void main_task(void *param) {
     device.applyMenuFont();
     menuHandler->updateMenuSize();
     device.saveSettings();
-    if(device.safeBoot) renderer->fontHandler.loadFont(-1, 0); //in safeboot we use unifont only
-    else device.loadFont();
-    bookHandler->listBooks();
-    menuHandler->updateSettingsValues();
-    menuHandler->layoutLibraryMenu(); //load the book menu structure, and load the current settings values
-    menuHandler->updateFontSelect(); //and update the font options in the menu
-    menuHandler->updateFontSize(); //and update the font size options
-    
-    if(device.safeBoot) device.state=Device::State::Menu; 
 
-    
-    if(device.state==Device::State::Reading) //Here we check if there is actually a valid book loading
-    {
-        Book *book = bookHandler->findBookByPath(device.activeBookPath);
-        if(!book) device.state=Device::State::Menu; 
-        else if(book->totalPageCount==0) device.state=Device::State::Menu; 
-        // After a crash, the book being read may be what crashed, and opening it again
-        // would crash on every boot; start in the menu, where it can be opened by hand.
-        esp_reset_reason_t reason = esp_reset_reason();
-        if(reason==ESP_RST_PANIC || reason==ESP_RST_INT_WDT || reason==ESP_RST_TASK_WDT || reason==ESP_RST_WDT)
-        {
-            ESP_LOGW(TAG, "Starting in the menu after a crash (reset reason %d)", (int)reason);
-            device.state=Device::State::Menu;
-        }
-    }
-
-
-    if(device.state==Device::State::Menu)//boot into the bookmenu
-    {
-        menuHandler->drawMenu();
-        
-    }
-    else if(device.state==Device::State::Reading) //or boot into reading
-    {
-        Book *book = bookHandler->findBookByPath(device.activeBookPath);
-        if(reader->init(book,renderer))
-        {
-            reader->openPage();
-            device.recentBookPath = book->path;
-            menuHandler->SetBookElementActive(book);
-        }
-        else
-        {
-            device.state=Device::State::Menu; // the book cannot be read any more
-            menuHandler->drawMenu();
-        }
-    }
-    else if(device.state==Device::State::simpleReader) //or boot into the simplereader
-    {
-        simpleReader->init(Device::getInstance().activeBookPath,renderer);
-    }
-
-    if(gpio_get_level(GPIO_NUM_16) && !gpio_get_level(USB_POWER_TRIGGER) && device.usb_state==Device::usbState::Unconnected && device.state!=Device::State::simpleReader) //check if we're booting with usb connected
+    bool connectAtBoot = false;
+    if(usbAtBoot)
     {
         device.usb_state=Device::usbState::Query;
-        device.notificationHandler->drawUSBQuery();
+        notificationHandler->drawUSBQuery();
         ESP_LOGI(TAG, "USB question: pageleft charges, pageright connects"); // for a host pressing buttons
-        gpio_wakeup_disable(USB_POWER_TRIGGER);
-        gpio_wakeup_enable(USB_POWER_TRIGGER,GPIO_INTR_HIGH_LEVEL);
-        esp_sleep_enable_gpio_wakeup();
+        while(device.usb_state==Device::usbState::Query)
+        {
+            vTaskDelay(10);
+            if(!gpio_get_level(GPIO_NUM_16)) device.usb_state=Device::usbState::Unconnected; // unplugged
+            else if(!gpio_get_level(PAGE_LEFT_BUTTON) || takeInjectedPress(PAGE_LEFT_BUTTON)) device.usb_state=Device::usbState::Charging;
+            else if(!gpio_get_level(PAGE_RIGHT_BUTTON) || takeInjectedPress(PAGE_RIGHT_BUTTON)) device.usb_state=Device::usbState::FileTransfer;
+        }
+        if(device.usb_state!=Device::usbState::Unconnected)
+        {
+            Device::buzz();
+            gpio_wakeup_disable(USB_POWER_TRIGGER);
+            gpio_wakeup_enable(USB_POWER_TRIGGER,GPIO_INTR_HIGH_LEVEL);
+            esp_sleep_enable_gpio_wakeup();
+        }
+        while(!gpio_get_level(PAGE_LEFT_BUTTON) || !gpio_get_level(PAGE_RIGHT_BUTTON)) vTaskDelay(10); // until it is let go
+        connectAtBoot = device.usb_state==Device::usbState::FileTransfer;
+        if(!connectAtBoot) notificationHandler->drawSplash();
+    }
+
+    if(connectAtBoot) device.state=Device::State::USB_FileTransfer;
+    else
+    {
+        if(device.safeBoot) renderer->fontHandler.loadFont(-1, 0); //in safeboot we use unifont only
+        else device.loadFont();
+        bookHandler->listBooks();
+        notificationHandler->splashShown = false; // loading is done
+        menuHandler->updateSettingsValues();
+        menuHandler->layoutLibraryMenu(); //load the book menu structure, and load the current settings values
+        menuHandler->updateFontSelect(); //and update the font options in the menu
+        menuHandler->updateFontSize(); //and update the font size options
+    
+        if(device.safeBoot) device.state=Device::State::Menu; 
+
+    
+        if(device.state==Device::State::Reading) //Here we check if there is actually a valid book loading
+        {
+            Book *book = bookHandler->findBookByPath(device.activeBookPath);
+            if(!book) device.state=Device::State::Menu; 
+            else if(book->totalPageCount==0) device.state=Device::State::Menu; 
+            // After a crash, the book being read may be what crashed, and opening it again
+            // would crash on every boot; start in the menu, where it can be opened by hand.
+            esp_reset_reason_t reason = esp_reset_reason();
+            if(reason==ESP_RST_PANIC || reason==ESP_RST_INT_WDT || reason==ESP_RST_TASK_WDT || reason==ESP_RST_WDT)
+            {
+                ESP_LOGW(TAG, "Starting in the menu after a crash (reset reason %d)", (int)reason);
+                device.state=Device::State::Menu;
+            }
+        }
+
+
+        if(device.state==Device::State::Menu)//boot into the bookmenu
+        {
+            menuHandler->drawMenu();
+        
+        }
+        else if(device.state==Device::State::Reading) //or boot into reading
+        {
+            Book *book = bookHandler->findBookByPath(device.activeBookPath);
+            if(reader->init(book,renderer))
+            {
+                reader->openPage();
+                device.recentBookPath = book->path;
+                menuHandler->SetBookElementActive(book);
+            }
+            else
+            {
+                device.state=Device::State::Menu; // the book cannot be read any more
+                menuHandler->drawMenu();
+            }
+        }
+        else if(device.state==Device::State::simpleReader) //or boot into the simplereader
+        {
+            simpleReader->init(Device::getInstance().activeBookPath,renderer);
+        }
     }
 
     if(wakeupReason==ESP_SLEEP_WAKEUP_TIMER && !debugStandbyWake) //if we have woken up from deep sleep because of a timer, this will trigger and shutdown the device
     {
         Device::dubbleBuzz();
-        device.displayOffScreen("POWER OFF");
+        device.notificationHandler->drawPowerOffNotification();
         renderer->deepSleep();
         Device::shutdown();
     }
@@ -451,7 +480,7 @@ void main_task(void *param) {
                         device.bookHandler->saveBook(device.reader->book);
                     }
                     Device::dubbleBuzz();
-                    device.displayOffScreen("POWER OFF");
+                    device.notificationHandler->drawPowerOffNotification();
                     renderer->deepSleep();
                     Device::shutdown();
                 }
@@ -511,7 +540,7 @@ void main_task(void *param) {
                 device.bookHandler->saveBook(device.reader->book);
             }
 
-            device.displayOffScreen("STANDBY");
+            device.displayOffScreen("Standby");
             esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL); //and now we enter deep sleep
             configure_buttons_deep_sleep();
             if(device.deviceSettings.standbyShutdown!=0)
@@ -634,7 +663,31 @@ void main_task(void *param) {
         {
             device.bookHandler->saveBook(device.reader->book);
         }
+        // When file transfer is entered from the menu before a cable is connected, ask for
+        // one, leaving the console and the card as they are until it arrives. Page Right, or
+        // ten minutes without one, returns to the menu as it was, without restarting.
+        bool cabled = gpio_get_level(GPIO_NUM_16);
+        if(!cabled) {
+            device.notificationHandler->drawFileTransferNotification(false);
+            int64_t waitingSince = esp_timer_get_time();
+            while(!(cabled = gpio_get_level(GPIO_NUM_16))) {
+                if(!gpio_get_level(PAGE_RIGHT_BUTTON) || esp_timer_get_time() - waitingSince > 10LL * 60 * 1000000) break;
+                vTaskDelay(10);
+            }
+            if(!cabled) {
+                while(!gpio_get_level(PAGE_RIGHT_BUTTON)) vTaskDelay(10); // until Exit is let go
+                device.clearButtonLatches();
+                device.state = Device::State::Menu;
+                device.usb_state = Device::usbState::Unconnected;
+                last_interaction_time = esp_timer_get_time();
+                renderer->epd.forceRefresh();
+                menuHandler->drawMenu();
+                continue;
+            }
+        }
         device.bookHandler->invalidateIndex(); // the computer may change the book data
+        device.notificationHandler->drawFileTransferNotification(true);
+        renderer->epd.waitForRefresh();
 
         //stop usb cdc and unmount sd card
         esp_timer_start_once(transferDeadline, TRANSFER_DEADLINE_US);
@@ -654,7 +707,7 @@ void main_task(void *param) {
             esp_timer_stop(transferDeadline);
             setTransferStep(6);
 
-            // Wait until USB cable disconnected (GPIO low) or the host ejects the card
+            // Wait until the host ejects the card, or the cable is unplugged.
             while(gpio_get_level(GPIO_NUM_16) && usb_msc_in_use_by_host()) {
                 vTaskDelay(10);
             }

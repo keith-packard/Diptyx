@@ -1,4 +1,5 @@
 #include "bookHandler.h"
+#include "notificationHandler.h"
 #include "htmlParser.h"
 #include "reader.h"
 #include "cJSON.h"
@@ -615,8 +616,15 @@ void BookHandler::loadBooks()
         return;
     }
 
+    // Reading the cached books advances the boot splash's progress from 10 to 50 percent.
+    int total = 0, done = 0;
+    for (struct dirent *e; (e = readdir(dir)) != nullptr;) total++;
+    rewinddir(dir);
+    NotificationHandler *notices = Device::getInstance().notificationHandler;
+
     struct dirent *entry;
     while ((entry = readdir(dir)) != nullptr) {
+        if (notices) notices->drawSplashProgress(10 + 40 * done++ / std::max(1, total));
         if (entry->d_type == DT_DIR) continue;
 
         std::string filename(entry->d_name);
@@ -1054,6 +1062,10 @@ void BookHandler::listBooks(void)
             const std::string fileName = entryName;
 
             foundPaths.push_back(fullPath);
+            // The scan advances the boot splash's progress from 50 percent, measured against
+            // the number of cached books.
+            if (dev.notificationHandler)
+                dev.notificationHandler->drawSplashProgress(50 + 50 * (int)foundPaths.size() / std::max<int>(1, indexedBooks.size()));
 
             Book* book = nullptr;
 
@@ -1169,9 +1181,10 @@ void BookHandler::listBooks(void)
 
                     if (fileParser && fileParser->load(book))
                     {
-                        dev.notificationHandler->drawIndexingNotification(
-                            book->title
-                        );
+                        // Show each book's indexing notice, except at boot, where the
+                        // splash's progress bar stands for it.
+                        if (!dev.notificationHandler->splashShown)
+                            dev.notificationHandler->drawIndexingNotification(book->title);
 
                         // Force re-indexing when the book is opened
                         book->renderSettings.fontSize = -1;

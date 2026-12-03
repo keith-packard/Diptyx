@@ -16,15 +16,21 @@ bool showNotice(const std::string &name)
         notices->drawUSBQuery();
         device.usb_state = state;
     }
-    else if (name == "transfer") notices->drawManualFileTransfer(false);
+    else if (name == "splash") {
+        notices->drawSplash();
+        notices->splashShown = false; // nothing is loading
+    }
+    else if (name == "transfer") notices->drawFileTransferNotification(true);
+    else if (name == "transfer-uncabled") notices->drawFileTransferNotification(false);
     else if (name == "loading-book") notices->drawIndexingNotification(title);
     else if (name == "indexing") notices->drawIndexingNotification(title, 40);
     else if (name == "opening") notices->drawBookOpeningNotification(title);
     else if (name == "error") notices->drawErrorNotification(title);
     else if (name == "sd-error") notices->drawSDcardErrorNotification();
     else if (name == "storage") notices->drawStorageAccessNotication();
-    else if (name == "power-off") device.displayOffScreen("POWER OFF");
-    else if (name == "standby") device.displayOffScreen("STANDBY");
+    else if (name == "power-off") notices->drawPowerOffNotification();
+    else if (name == "notice") notices->drawNotification("Opening userManual.epub");
+    else if (name == "standby") device.displayOffScreen("Standby");
     else if (name == "back") {
         device.renderer->epd.forceRefresh();
         if (device.state == Device::State::Reading && device.reader->book) device.reader->openPage();

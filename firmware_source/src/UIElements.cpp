@@ -1,6 +1,7 @@
 #include <cmath>
 #include "UIElements.h"
 #include "device.h"
+#include "engravings.h"
 #include <algorithm>
 #include <strings.h>
 
@@ -66,12 +67,12 @@ void UIElement::drawLines(int y, bool highlight, const std::vector<std::string> 
     }
 }
 
-// Draws ❭ at the right of a highlighted item that opens something, centered on its height.
-void UIElement::drawOpenMark(int y)
+// Draws ❭ at the right of an item that leads somewhere, centered on its height.
+void UIElement::drawOpenMark(int y, bool highlight)
 {
     MenuMetrics m = menuMetrics(renderer);
     int x = EPD_HEIGHT - MENU_SIDE - m.pad - renderer->uiTextWidth("❭", false, m.pixels);
-    renderer->drawUiCharacter(x, y + getElementHeight() / 2 - m.ascent / 2, 0x276D, m.pixels, false, false);
+    renderer->drawUiCharacter(x, y + getElementHeight() / 2 - m.ascent / 2, 0x276D, m.pixels, false, !highlight);
 }
 
 static int openMarkWidth(Renderer *renderer, const MenuMetrics &m)
@@ -79,9 +80,13 @@ static int openMarkWidth(Renderer *renderer, const MenuMetrics &m)
     return renderer->uiTextWidth("❭", false, m.pixels) + m.pad;
 }
 
-void MenuElement::renderElement()
+// The menu is drawn into the renderer's framebuffer, the left page. Given the right page,
+// the items continue there, in the same rows as on the left.
+void MenuElement::renderElement(unsigned char *rightPage)
 {
+    unsigned char *leftPage = renderer->framebuffer;
     renderer->clearScreenBuffer();
+    if (rightPage) renderer->clearScreenBuffer(rightPage);
     MenuMetrics m = menuMetrics(renderer);
 
     // The title is centered. Except in the main menu, ↩ at the bottom left labels the left
@@ -97,47 +102,109 @@ void MenuElement::renderElement()
     renderer->drawUiText((EPD_HEIGHT - renderer->uiTextWidth(title, true, titlePixels)) / 2, titleBaseline, title, titlePixels, true);
 
     if(selectedChildIndex<0) selectedChildIndex=0;
-    if(children.size()==0) return;
+    if(children.size()==0) {
+        // An empty menu, such as Favorite Books before any are chosen, shows only the inset
+        // on the right page.
+        if (rightPage) {
+            renderer->framebuffer = rightPage;
+            renderer->drawInset(inset);
+            renderer->framebuffer = leftPage;
+        }
+        return;
+    }
     if(selectedChildIndex>=(int)children.size()) selectedChildIndex=children.size()-1;
 
-    // pages of items between the title and the bottom, each leaving a row above for ⌃ and
-    // one below for ⌄ and ↩; find the page holding the selected item
+    // Items fill pages between the title and the bottom, in one column or two, each page
+    // leaving a row above for ⌃ and one below for ⌄ and ↩. Find the page holding the
+    // selected item.
     int top = EPD_WIDTH - m.titleHeight - m.line;
     int bottom = back ? m.titleHeight : m.line;
-    int start = 0, end = 0;
-    pageStarts.clear();
-    while (true) {
-        pageStarts.push_back(start);
-        int used = 0;
-        end = start;
-        while (end < (int)children.size() && (end == start || used + children[end]->getElementHeight() + 1 <= top - bottom)) {
+    int columns = rightPage ? 2 : 1;
+    auto fill = [&](int first) {
+        int used = 0, end = first;
+        while (end < (int)children.size() && (end == first || used + children[end]->getElementHeight() + 1 <= top - bottom)) {
             used += children[end]->getElementHeight() + 1;
             end++;
         }
-        if (selectedChildIndex < end || end >= (int)children.size()) break;
-        start = end;
+        return end;
+    };
+    std::vector<int> breaks; // where each column of the page starts, then where the page ends
+    int start = 0, spread = 0;
+    pageStarts.clear();
+    while (true) {
+        pageStarts.push_back(start);
+        breaks.assign(1, start);
+        for (int c = 0; c < columns; c++) breaks.push_back(fill(breaks.back()));
+        if (selectedChildIndex < breaks.back() || breaks.back() >= (int)children.size()) break;
+        start = breaks.back();
+        spread++;
+    }
+    int end = breaks.back();
+
+    // Across a spread, the right page's title band holds guide words (the first and last
+    // items drawn) and which spread of how many this is. A menu that fits one spread shows
+    // its number of items instead.
+    if (rightPage) {
+        int spreads = 0;
+        for (int first = 0; first < (int)children.size(); spreads++)
+            for (int c = 0; c < columns; c++) first = fill(first);
+        renderer->framebuffer = rightPage;
+        int baseline = EPD_WIDTH - m.titleHeight / 2 - (m.ascent - m.descent) / 2;
+        std::string count = spreads > 1 ? std::to_string(spread + 1) + " / " + std::to_string(spreads)
+                                        : std::to_string(children.size()) + (children.size() == 1 ? " item" : " items");
+        int countWidth = renderer->uiTextWidth(count, false, m.pixels);
+        renderer->drawUiText(EPD_HEIGHT - MENU_SIDE - m.pad - countWidth, baseline, count, m.pixels, false);
+        if (spreads > 1) {
+            // The guide words give the range of the list's content in its order. Controls,
+            // such as the library's sorting, and the favorites kept ahead of it are not entries.
+            auto entry = [&](int i) { return children[i]->isEntry() ? children[i]->elementName : std::string(); };
+            std::string firstName, lastName;
+            for (int i = start; i < end && firstName.empty(); i++) firstName = entry(i);
+            for (int i = end - 1; i >= start && lastName.empty(); i--) lastName = entry(i);
+            std::string guide = firstName == lastName ? firstName : firstName + " – " + lastName;
+            int width = EPD_HEIGHT - 2 * MENU_SIDE - 3 * m.pad - countWidth;
+            renderer->drawUiText(MENU_SIDE + m.pad, baseline, fitText(renderer, guide, true, m.pixels, width), m.pixels, true);
+        }
+        // When the items all fit on the left page, the right page shows a small engraving,
+        // centered.
+        if (breaks[1] == breaks[2]) renderer->drawInset(inset);
+        renderer->framebuffer = leftPage;
     }
 
     int arrowX = EPD_HEIGHT / 2 - renderer->uiTextWidth("⌃", false, m.pixels) / 2;
     if (start > 0) renderer->drawUiCharacter(arrowX, top + m.descent, 0x2303, m.pixels, false);
-    if (end < (int)children.size()) renderer->drawUiCharacter(arrowX, bottom / 2 - (m.ascent - m.descent) / 2, 0x2304, m.pixels, false);
 
-    int y = top;
-    for (int i = start; i < end; i++) {
-        if (i > start) {
-            y -= 1;
-            renderer->drawRectangle(MENU_SIDE, y, EPD_HEIGHT - 2 * MENU_SIDE, 1, true); // the rule between items
+    std::vector<std::pair<int, int>> controls; // the controls drawn, and where
+    for (int c = 0; c < columns; c++) {
+        renderer->framebuffer = c ? rightPage : leftPage;
+        int y = top;
+        for (int i = breaks[c]; i < breaks[c + 1]; i++) {
+            if (i > breaks[c]) {
+                y -= 1;
+                renderer->drawRectangle(MENU_SIDE, y, EPD_HEIGHT - 2 * MENU_SIDE, 1, true); // the rule between items
+            }
+            y -= children[i]->getElementHeight();
+            children[i]->onRight = c > 0;
+            children[i]->renderIcon(y, selectedChildIndex == i);
+            if (children[i]->getType() == UIElementType::HorizontalMenu) controls.push_back({i, y});
         }
-        y -= children[i]->getElementHeight();
+    }
+    // An open dropdown, such as the library's sorting, covers the items below it, so the
+    // controls are drawn again over them.
+    for (auto [i, y] : controls) {
+        renderer->framebuffer = children[i]->onRight ? rightPage : leftPage;
         children[i]->renderIcon(y, selectedChildIndex == i);
     }
+    if (end < (int)children.size()) renderer->drawUiCharacter(arrowX, bottom / 2 - (m.ascent - m.descent) / 2, 0x2304, m.pixels, false);
 
-    // an open picker covers the items beside it, so it is drawn after them
+    // An open picker covers the items beside it, so it is drawn after them, on their page.
     if(children[selectedChildIndex]->getType()==UIElementType::Value)
     {
         auto value = std::static_pointer_cast<ValueElement>(children[selectedChildIndex]);
+        renderer->framebuffer = value->onRight ? rightPage : leftPage;
         if(value->picker && value->selected) value->renderPicker();
     }
+    renderer->framebuffer = leftPage;
 
     pageStart = start;
     pageEnd = end;
@@ -166,14 +233,14 @@ void UIElement::renderIcon(int y, bool highlight)
 {
     MenuMetrics m = menuMetrics(renderer);
     drawLines(y, highlight, {elementName, elementDescription, elementExtraDescription}, openMarkWidth(renderer, m));
-    if (highlight) drawOpenMark(y);
+    if (leads()) drawOpenMark(y, highlight);
 }
 
 void MenuElement::renderIcon(int y, bool highlight)
 {
     MenuMetrics m = menuMetrics(renderer);
     drawLines(y, highlight, {elementName, elementDescription}, openMarkWidth(renderer, m));
-    if (highlight) drawOpenMark(y);
+    drawOpenMark(y, highlight);
 }
 
 int MenuElement::textLines() const
@@ -201,7 +268,7 @@ void BookElement::renderIcon(int y, bool highlight)
     if (book->favorite)
         renderer->drawUiCharacter(EPD_HEIGHT - MENU_SIDE - m.pad - openMarkWidth(renderer, m) - heart + m.pad,
                                   y + getElementHeight() - m.pad - m.ascent, 0x2764, m.pixels, false, !highlight);
-    if (highlight) drawOpenMark(y);
+    drawOpenMark(y, highlight);
 }
 
 void RecentBookElement::renderIcon(int y, bool highlight)
@@ -221,7 +288,7 @@ void RecentBookElement::renderIcon(int y, bool highlight)
         this->elementExtraDescription = "";
     }
     drawLines(y, highlight, {elementName, elementDescription, elementExtraDescription}, openMarkWidth(renderer, m));
-    if (highlight && book!=nullptr) drawOpenMark(y);
+    if (leads()) drawOpenMark(y, highlight);
 }
 
 
