@@ -1787,6 +1787,21 @@ public:
     XMLError ParseInPlace( char* xml, size_t nBytes );
 
     /**
+    	Parse a document in place, as ParseInPlace does, visiting each node as it
+    	is read instead of building the whole tree first. An element is entered as
+    	soon as its start tag is read. Once it is exited its children are freed,
+    	and it stays, without them, as an earlier sibling of the elements after it,
+    	so the tree holds only the open elements and their earlier siblings. An
+    	element for which whole returns true is parsed completely and then visited
+    	as Accept would, so the visitor can look at its descendants. The visitor
+    	sees the calls Accept would make, and parsing stops where Accept's walk
+    	would stop. A document that turns out to be malformed has been visited up
+    	to the error.
+    */
+    XMLError ParseVisiting( char* xml, size_t nBytes, XMLVisitor* visitor,
+                            bool (*whole)( const XMLElement& ) = 0 );
+
+    /**
     	Load an XML file from disk.
     	Returns XML_SUCCESS (0) on success, or
     	an errorID.
@@ -1985,6 +2000,28 @@ private:
 	// in the document vs. a linked list in the XMLNode,
 	// and the performance is the same.
 	DynArray<XMLNode*, 10> _unlinked;
+
+    // The state of ParseVisiting. Each level is the document or an open element:
+    // whether its children are visited, whether it was entered and so is owed an
+    // exit, whether it has already been exited (a child's walk returned false),
+    // and whether it is in, or is the root of, an element parsed whole.
+    struct StreamLevel {
+        XMLNode* node;
+        bool visitChildren;
+        bool entered;
+        bool exited;
+        bool keep;
+        bool wholeRoot;
+    };
+    XMLVisitor* _streamVisitor = 0;
+    bool (*_streamWhole)( const XMLElement& ) = 0;
+    DynArray<StreamLevel, 16> _streamLevels;
+    XMLNode* _streamParent = 0;     // the node whose children are being parsed
+    bool _streamDone = false;       // the walk has ended, so parsing stops
+    void StreamOpen( XMLElement* element );
+    void StreamClose( XMLElement* element );
+    bool StreamChild( XMLNode* node );
+    void StreamChildFailed();
 
     MemPoolT< sizeof(XMLElement) >	 _elementPool;
     MemPoolT< sizeof(XMLAttribute) > _attributePool;

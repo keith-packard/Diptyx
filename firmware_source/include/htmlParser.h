@@ -58,6 +58,8 @@ public:
     bool precedingWhiteSpace = false;
     bool imagePresentOnPage = false;
     bool doneParsing = false;
+    // Stop the walk when free memory runs low, as when the last page needed is laid out.
+    bool outOfMemory();
     int pageReturn = 0;
     int currentElementIndex = 0;
     int currentChapterIndex = 0; //the current chapter
