@@ -48,7 +48,7 @@ int countBlackPixels(unsigned char* framebuffer)
     return sum;
 }
 
-void Reader::init(Book *book,Renderer* renderer)
+bool Reader::init(Book *book,Renderer* renderer)
 {
     this->renderer = renderer;
     this->book = book;
@@ -62,7 +62,9 @@ void Reader::init(Book *book,Renderer* renderer)
     {
         ESP_LOGI(TAG, "book title: %s", (book->title).c_str());
         //ESP_LOGI(TAG, "first chapter: %s", (epub->get_spine_item(0)).c_str());
+        return true;
     }
+    return false;
 }
 
 void Reader::doWhileListening(std::function<void()> func)

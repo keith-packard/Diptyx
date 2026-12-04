@@ -59,6 +59,9 @@ public:
     int currentPageElementIndex = 0;
     int currentPageChapterIndex = 0;
     bool badParse = false;
+    // Why the book could not be read, for the notice shown when it is opened; empty when
+    // the reader does not know.
+    std::string parseError;
     // A fingerprint of what the parse depended on: the firmware build, and the file's size
     // and modification time. It is set when parsing fails or leaves the title or author
     // missing. If any of these change, the book is parsed again.

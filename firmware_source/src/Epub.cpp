@@ -594,6 +594,36 @@ EpubParser::EpubParser(const std::string &path)
 }
 
 // load in the meta data for the epub file
+// The EPUB container lists encrypted files in META-INF/encryption.xml, each with its
+// algorithm. The IDPF and Adobe font obfuscation schemes only scramble fonts; any other
+// algorithm applied to a document of the spine is DRM, which the reader cannot undo.
+bool EpubParser::content_encrypted()
+{
+  if (!zip.has_file("META-INF/encryption.xml")) return false;
+  size_t size = 0;
+  char *xml = (char *)zip.read_file_to_memory("META-INF/encryption.xml", &size);
+  if (!xml) return false;
+  bool encrypted = false;
+  tinyxml2::XMLDocument doc;
+  if (doc.Parse(xml, size) == tinyxml2::XML_SUCCESS && doc.RootElement())
+    for (auto data = doc.RootElement()->FirstChildElement(); data && !encrypted; data = data->NextSiblingElement())
+    {
+      auto method = data->FirstChildElementIgnoreNamespace("EncryptionMethod");
+      auto cipher = data->FirstChildElementIgnoreNamespace("CipherData");
+      auto reference = cipher ? cipher->FirstChildElementIgnoreNamespace("CipherReference") : nullptr;
+      const char *algorithm = method ? method->Attribute("Algorithm") : nullptr;
+      const char *uri = reference ? reference->Attribute("URI") : nullptr;
+      if (!algorithm || !uri || strcmp(algorithm, "http://www.idpf.org/2008/embedding") == 0 ||
+          strcmp(algorithm, "http://ns.adobe.com/pdf/enc#RC") == 0)
+        continue;
+      std::string path = normalise_path(decodePercent20(uri));
+      for (const auto &item : m_spine)
+        if (normalise_path(item.second) == path) encrypted = true;
+    }
+  free(xml);
+  return encrypted;
+}
+
 bool EpubParser::load(Book *activeBook)
 {
   ESP_LOGE(TAG, "loading EPUB: %s", m_path.c_str());
@@ -613,6 +643,12 @@ bool EpubParser::load(Book *activeBook)
   if (m_spine.empty())
   {
     ESP_LOGE(TAG, "Empty spine");
+    return false;
+  }
+  if (content_encrypted())
+  {
+    ESP_LOGE(TAG, "The book's text is encrypted: %s", m_path.c_str());
+    activeBook->parseError = "It is protected by DRM, which the reader cannot remove.";
     return false;
   }
   // The table of contents is only used for navigation, so a book without a usable one

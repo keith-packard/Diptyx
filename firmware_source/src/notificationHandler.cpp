@@ -145,7 +145,7 @@ void NotificationHandler::drawBookOpeningNotification(std::string bookTitle)
 }
 
 
-void NotificationHandler::drawErrorNotification(std::string bookTitle)
+void NotificationHandler::drawErrorNotification(std::string bookTitle, const std::string &reason)
 {
     renderer->framebuffer = Device::getInstance().menuHandler->leftPageFrameBuffer;
     renderer->clearScreenBuffer();
@@ -157,12 +157,12 @@ void NotificationHandler::drawErrorNotification(std::string bookTitle)
     renderer->drawRectangle(originX,originY,rectWidth,rectHeight,true);
     renderer->drawRectangle(originX+padding,originY+padding,rectWidth-2*padding,rectHeight-2*padding,false);
 
-    std::string displayString = std::string("Error rendering book: ") + bookTitle;
+    std::string displayString = std::string(reason.empty() ? "Error rendering book: " : "Cannot open book: ") + bookTitle;
     if (displayString.length() > 50) {
         displayString = displayString.substr(0, 50);
     }
     renderer->drawString(EPD_HEIGHT/2 - displayString.length()*GLYPH_WIDTH/4, originY + 2.5*GLYPH_HEIGHT,displayString,1,true,false,true);
-    displayString = std::string("Please inform the Diptyx development team");
+    displayString = reason.empty() ? std::string("Please inform the Diptyx development team") : reason;
     renderer->drawString(EPD_HEIGHT/2 - displayString.length()*GLYPH_WIDTH/4, originY + 1.5*GLYPH_HEIGHT,displayString,1,false,false,true);
     renderer->epd.DisplayPicture(true,renderer->framebuffer);
 }

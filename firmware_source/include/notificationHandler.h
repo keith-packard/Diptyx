@@ -23,7 +23,8 @@ class NotificationHandler
         void drawIndexingNotification(std::string bookTitle,int percent);
         void drawBookOpeningNotification(std::string bookTitle);
         void drawNotification(std::string notificationText);
-        void drawErrorNotification(std::string bookTitle);
+        // A book that cannot be read; reason says why, when the reader knows.
+        void drawErrorNotification(std::string bookTitle, const std::string &reason = "");
         void drawSDcardErrorNotification();
         void drawStorageAccessNotication();
         Renderer *renderer;

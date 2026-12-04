@@ -216,10 +216,17 @@ void main_task(void *param) {
     else if(device.state==Device::State::Reading) //or boot into reading
     {
         Book *book = bookHandler->findBookByPath(device.activeBookPath);
-        reader->init(book,renderer);
-        reader->openPage();
-        device.recentBookPath = book->path;
-        menuHandler->SetBookElementActive(book);
+        if(reader->init(book,renderer))
+        {
+            reader->openPage();
+            device.recentBookPath = book->path;
+            menuHandler->SetBookElementActive(book);
+        }
+        else
+        {
+            device.state=Device::State::Menu; // the book cannot be read any more
+            menuHandler->drawMenu();
+        }
     }
     else if(device.state==Device::State::simpleReader) //or boot into the simplereader
     {

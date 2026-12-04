@@ -17,4 +17,6 @@ public:
   uint8_t *read_file_to_memory(const char *filename, size_t *size = nullptr);
   bool read_file_to_file(const char *filename, const char *dest);
   std::vector<std::string> get_file_list();
+  // Whether the zip file holds a file of this name.
+  bool has_file(const char *filename);
 };
