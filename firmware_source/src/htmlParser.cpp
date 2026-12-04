@@ -1,5 +1,7 @@
 #include <htmlParser.h>
 #include <esp_log.h>
+#include <ctype.h>
+#include <string.h>
 #include "device.h"
 #include "esp_heap_caps.h"
 
@@ -55,6 +57,14 @@ std::string resolve_relative_path(const std::string& base_file,
 
     if (relative.empty()) {
         return "";
+    }
+    // A URL with a scheme ("http:", "https:"), unlike a path, is outside the book, on the
+    // web, which the reader does not reach (RFC 3986: a letter, then letters, digits, "+",
+    // "-", or ".", then a colon).
+    if (isalpha((unsigned char)relative[0])) {
+        size_t i = 1;
+        while (i < relative.size() && (isalnum((unsigned char)relative[i]) || strchr("+-.", relative[i]))) i++;
+        if (i < relative.size() && relative[i] == ':') return "";
     }
 
     if (relative[0] == '/') {
@@ -124,6 +134,7 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
         srcStr,             // src
         this->epub->get_base_path()      // EPUB root path
         );
+        if (imagePath.empty()) return true; // on the web, outside the book
 
         ESP_LOGI(TAG, "loading image: %s", src);
         Image image = Image(imagePath,epub->get_path());
@@ -197,6 +208,7 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
         srcStr,             // src
         this->epub->get_base_path()      // EPUB root path
         );
+        if (imagePath.empty()) return true; // on the web, outside the book
         Image image = Image(imagePath,epub->get_path());
         image.zip = this->zip;
         bool drawPage = (this->currentPage==this->targetPage || this->currentPage==this->targetPage+1);
@@ -348,7 +360,7 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
               );
               ESP_LOGI(TAG, "css path: %s", css_path.c_str());
               size_t css_size;
-              uint8_t* raw_css = this->epub->get_item_contents(css_path, &css_size);
+              uint8_t* raw_css = css_path.empty() ? nullptr : this->epub->get_item_contents(css_path, &css_size); // empty on the web
               if (raw_css) {
                   std::string css(reinterpret_cast<char *>(raw_css), css_size); // construct with length
                   free(raw_css);
