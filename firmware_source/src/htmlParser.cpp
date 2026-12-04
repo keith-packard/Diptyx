@@ -310,6 +310,7 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
         ESP_LOGI(TAG, "loading image: %s", src);
         Image image = Image(imagePath,epub->get_path());
         image.zip = this->zip;
+        image.cover = imagePath == epub->getCoverImagePath();
         bool drawPage = drawingPage();
         if(!drawPage && indexingMode == false)
         {
@@ -373,6 +374,7 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
         if (imagePath.empty()) return true; // on the web, outside the book
         Image image = Image(imagePath,epub->get_path());
         image.zip = this->zip;
+        image.cover = true;
         bool drawPage = drawingPage();
         if(drawPage) imagePresentOnPage=true;
 

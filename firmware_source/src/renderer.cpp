@@ -984,7 +984,7 @@ void Renderer::drawPageOverlay(unsigned char* framebuffer,int currentPage,int to
 {
     this->framebuffer = framebuffer;
     std::string pageString;
-    if(totalPages < 2) return;
+    if(totalPages < 2 || fullBleed.count(framebuffer)) return;
     if(!Device::getInstance().deviceSettings.showPagePercentage) pageString = std::to_string(currentPage) + "/" + std::to_string(totalPages);
     else pageString = std::to_string(((currentPage-1)*100) / (totalPages-1)) + "%";
     StatusText text(this, true);
@@ -1004,6 +1004,7 @@ void Renderer::drawVoltage(unsigned char* framebuffer,float voltage)
 void Renderer::drawBattery(unsigned char* framebuffer,int level,bool overBook)
 {
     this->framebuffer = framebuffer;
+    if (fullBleed.count(framebuffer)) return;
     StatusText text(this, overBook);
     int pixels = text.pixels;
     int band = text.height(), baseline = 1 - text.descender;
@@ -1043,6 +1044,7 @@ void Renderer::drawBattery(unsigned char* framebuffer,int level,bool overBook)
 
 void Renderer::clearScreenBuffer(void)
 {
+    fullBleed.erase(this->framebuffer);
     for(int i=0;i<EPD_WIDTH*EPD_HEIGHT/8;i++)
     {
         this->framebuffer[i] = 0x00;
@@ -1051,6 +1053,7 @@ void Renderer::clearScreenBuffer(void)
 
 void Renderer::clearScreenBuffer(unsigned char* framebuffer)
 {
+    fullBleed.erase(framebuffer);
     for(int i=0;i<EPD_WIDTH*EPD_HEIGHT/8;i++)
     {
         framebuffer[i] = 0x00;
@@ -1076,6 +1079,7 @@ void Renderer::drawImage(Image& image,int startX, int startY)
     }
     int w = image.imageWidth;
     int h = image.imageHeight;
+    if (w >= EPD_HEIGHT && h >= EPD_WIDTH) fullBleed.insert(this->framebuffer);
     std::vector<uint8_t> pixels = image.imageData;
     for(int x=0;x<w;x++)
     {

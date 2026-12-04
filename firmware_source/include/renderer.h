@@ -3,6 +3,7 @@
 #include "epd5in83b_V2.h"
 #include "imageHandler.h"
 #include "string"
+#include <set>
 #include "fontHandler.h"
 
 
@@ -98,6 +99,9 @@ public:
     // Returns the progress bar's left edge and width. Its partial updates are limited to
     // them, so they send nothing else in its rows.
     void progressBarSpan(int &x, int &width);
+    // Pages filled by a full-panel image (a cover), on which the page number and battery
+    // are omitted.
+    std::set<const unsigned char *> fullBleed;
     void clearScreenBuffer(void);
     void clearScreenBuffer(unsigned char* framebuffer);
     void drawScreenPartial(bool screenID,int partialMinX,int partialMinY,int partialMaxX,int partialMaxY);

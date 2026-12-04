@@ -30,6 +30,8 @@ public:
     void parseTextBlock(const std::vector<int> &textBlock, bool newLine, const Style &style, bool draw);
     void parseImage(Image& image, Style& style,bool draw);
     void parseOverflowedImage(Style style,bool draw);
+    void imageSize(Image &image, Style &style);
+    int imageLeft(const Style &style, int width);
     // End the line, aligned. A justified line is spread to the margins only when wrapped,
     // since a block's last line or one ended by a line break is not.
     void finishLine(bool draw, int align=LEFT_ALIGN, bool wrapped=false);
