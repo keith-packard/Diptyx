@@ -4,6 +4,7 @@
 #include "freertos/task.h"
 #include <algorithm>
 #include <cmath>
+#include "stb_image.h"
 
 static const char *TAG = "Image";
 
@@ -456,6 +457,14 @@ ESP_LOGI(TAG, "timestamp 02 %d %d",1,esp_timer_get_time());
         free(data);
         return;
     }
+    if (jpeg.getJPEGType() == JPEG_MODE_PROGRESSIVE) {
+        // JPEGDEC draws only the first scan of a progressive JPEG, at an eighth of its
+        // size, so decode the whole image with stb_image instead.
+        jpeg.close();
+        decodeWithStb(data, size, targetW, targetH);
+        free(data);
+        return;
+    }
 ESP_LOGI(TAG, "timestamp 03 %d %d",1,esp_timer_get_time());
     // Must be set AFTER openRAM().
     jpeg.setPixelType(EIGHT_BIT_GRAYSCALE);
@@ -634,6 +643,38 @@ ESP_LOGI(TAG, "timestamp 08 %d %d",1,esp_timer_get_time());
 //     ESP_LOGI(TAG, "JPEG decoded %dx%d (scale=%d)", imageWidth, imageHeight, scale);
 // }
 
+
+// Decode a progressive JPEG with stb_image, which holds the whole image at once. Shrink it
+// as JPEGDEC would, averaging down by a power of two up to 8, then scale it to the target
+// size.
+void Image::decodeWithStb(const uint8_t *data, size_t size, int targetW, int targetH)
+{
+    int width, height, components;
+    stbi_uc *pixels = stbi_load_from_memory(data, size, &width, &height, &components, 1);
+    if (!pixels) {
+        ESP_LOGE(TAG, "JPEG decode failed: %s", stbi_failure_reason());
+        return;
+    }
+    int scale = 0;
+    while (scale < 3 && (width >> (scale + 1)) >= targetW && (height >> (scale + 1)) >= targetH)
+        scale++;
+    int factor = 1 << scale, outW = width >> scale, outH = height >> scale;
+    imageData.resize((size_t)outW * outH);
+    for (int y = 0; y < outH; y++)
+        for (int x = 0; x < outW; x++) {
+            int sum = 0;
+            for (int dy = 0; dy < factor; dy++)
+                for (int dx = 0; dx < factor; dx++)
+                    sum += pixels[(y * factor + dy) * width + x * factor + dx];
+            imageData[y * outW + x] = sum >> (2 * scale);
+        }
+    stbi_image_free(pixels);
+    imageWidth = outW;
+    imageHeight = outH;
+    if (imageWidth != targetW || imageHeight != targetH)
+        scaleImage(targetW, targetH);
+    ESP_LOGI(TAG, "JPEG decoded by stb_image %dx%d (scale=%d)", width, height, scale);
+}
 
 void Image::decodePNGAndScale(int targetW, int targetH)
 {

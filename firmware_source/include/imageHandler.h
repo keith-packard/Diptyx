@@ -28,6 +28,7 @@ public:
     void prepare();
     void decodeAndScale(int newWidth, int newHeight);
     void decodePNGAndScale(int targetW, int targetH);
+    void decodeWithStb(const uint8_t *data, size_t size, int targetW, int targetH);
     void decodeJPEGAndScale(int targetW, int targetH);
     void scaleImage(int newWidth, int newHeight);
     void floydSteinbergDither();
