@@ -4,6 +4,7 @@
 #include "freertos/task.h"
 #include "driver/spi_master.h"
 #include "esp_log.h"
+#include "esp_system.h"
 #include "epd5in83b_V2.h"
 #include "contentParser.h"
 #include "SDCard.h"
@@ -205,6 +206,14 @@ void main_task(void *param) {
         Book *book = bookHandler->findBookByPath(device.activeBookPath);
         if(!book) device.state=Device::State::Menu; 
         else if(book->totalPageCount==0) device.state=Device::State::Menu; 
+        // After a crash, the book being read may be what crashed, and opening it again
+        // would crash on every boot; start in the menu, where it can be opened by hand.
+        esp_reset_reason_t reason = esp_reset_reason();
+        if(reason==ESP_RST_PANIC || reason==ESP_RST_INT_WDT || reason==ESP_RST_TASK_WDT || reason==ESP_RST_WDT)
+        {
+            ESP_LOGW(TAG, "Starting in the menu after a crash (reset reason %d)", (int)reason);
+            device.state=Device::State::Menu;
+        }
     }
 
 
