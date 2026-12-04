@@ -2266,6 +2266,7 @@ XMLDocument::XMLDocument( bool processEntities, Whitespace whitespaceMode ) :
     _errorStr(),
     _errorLineNum( 0 ),
     _charBuffer( 0 ),
+    _ownsCharBuffer( true ),
     _parseCurLineNum( 0 ),
 	_parsingDepth(0),
     _unlinked(),
@@ -2310,8 +2311,11 @@ void XMLDocument::Clear()
 #endif
     ClearError();
 
-    delete [] _charBuffer;
+    if ( _ownsCharBuffer ) {
+        delete [] _charBuffer;
+    }
     _charBuffer = 0;
+    _ownsCharBuffer = true;
 	_parsingDepth = 0;
 
 #if 0
@@ -2542,6 +2546,29 @@ XMLError XMLDocument::Parse( const char* xml, size_t nBytes )
         // clean up now essentially dangling memory.
         // and the parse fail can put objects in the
         // pools that are dead and inaccessible.
+        DeleteChildren();
+        _elementPool.Clear();
+        _attributePool.Clear();
+        _textPool.Clear();
+        _commentPool.Clear();
+    }
+    return _errorID;
+}
+
+
+XMLError XMLDocument::ParseInPlace( char* xml, size_t nBytes )
+{
+    Clear();
+
+    if ( nBytes == 0 || !xml || !*xml ) {
+        SetError( XML_ERROR_EMPTY_DOCUMENT, 0, 0 );
+        return _errorID;
+    }
+    _charBuffer = xml;
+    _ownsCharBuffer = false;
+
+    Parse();
+    if ( Error() ) {
         DeleteChildren();
         _elementPool.Clear();
         _attributePool.Clear();

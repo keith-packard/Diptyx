@@ -684,6 +684,7 @@ bool EpubParser::renderPageToBuffers(int pageNumber, unsigned char *leftScreenBu
         Device::getInstance().renderer->clearScreenBuffer(rightScreenBuffer);
         HtmlParser *parser = nullptr;
         parser = new HtmlParser(html, strlen(html), currentChapterPath,currentPageInChapter,this,leftScreenBuffer,rightScreenBuffer);
+        parser->parseInPlace = true; // html is freed after parsing
         parser->cachedImages = activeBook->cachedImages;
         parser->zip = &(this->zip);
         parser->parse();
@@ -724,6 +725,7 @@ bool EpubParser::indexChapters()
             HtmlParser *parser = nullptr;
             ESP_LOGI(TAG, "render Chapter: %s", currentChapterPath.c_str());
             parser = new HtmlParser(html, strlen(html), currentChapterPath,-2,this,nullptr,nullptr);
+            parser->parseInPlace = true; // html is freed after parsing
             parser->zip = &(this->zip);
             parser->indexingMode = true;
             parser->currentChapterIndex = i;

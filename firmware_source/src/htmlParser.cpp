@@ -501,7 +501,9 @@ bool HtmlParser::VisitExit(const tinyxml2::XMLElement &element)
 
 Encoding HtmlParser::detectEncoding(const char* html, size_t length)
 {
-    std::string raw(html, length);
+    // The XML declaration can only begin the document, after a byte order mark and white
+    // space at most, so a chapter is not copied whole to find it.
+    std::string raw(html, std::min<size_t>(length, 1024));
 
     size_t start = raw.find("<?xml");
     if (start == std::string::npos) {
@@ -540,6 +542,7 @@ void HtmlParser::parse()
 {
   tinyxml2::XMLDocument doc(false, tinyxml2::PEDANTIC_WHITESPACE);
   encoding = detectEncoding(htmlRaw,htmlLength);
-  doc.Parse(htmlRaw, htmlLength);
+  if (parseInPlace) doc.ParseInPlace(const_cast<char *>(htmlRaw), htmlLength);
+  else doc.Parse(htmlRaw, htmlLength);
   doc.Accept(this);
 }

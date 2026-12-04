@@ -1780,6 +1780,13 @@ public:
     XMLError Parse( const char* xml, size_t nBytes=static_cast<size_t>(-1) );
 
     /**
+    	Parse an XML document from a buffer the caller owns, in place: TinyXML-2
+    	writes into the buffer as it parses, rather than parsing a copy. The buffer
+    	must hold nBytes followed by a null, and outlive the document.
+    */
+    XMLError ParseInPlace( char* xml, size_t nBytes );
+
+    /**
     	Load an XML file from disk.
     	Returns XML_SUCCESS (0) on success, or
     	an errorID.
@@ -1968,6 +1975,7 @@ private:
     mutable StrPair	_errorStr;
     int             _errorLineNum;
     char*			_charBuffer;
+    bool			_ownsCharBuffer;	// false when ParseInPlace parsed the caller's buffer
     int				_parseCurLineNum;
 	int				_parsingDepth;
 	// Memory tracking does add some overhead.
