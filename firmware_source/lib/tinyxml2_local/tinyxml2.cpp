@@ -1133,7 +1133,7 @@ char* XMLNode::ParseDeep( char* p, StrPair* parentEndTag, int* curLineNumPtr )
 		return 0;
 
 	bool first = true;
-	while( p && *p ) {
+	while( p && *p && !_document->_streamDone ) {
         XMLNode* node = 0;
 
         p = _document->Identify( p, &node, first );
@@ -1146,10 +1146,17 @@ char* XMLNode::ParseDeep( char* p, StrPair* parentEndTag, int* curLineNumPtr )
        const int initialLineNum = node->_parseLineNum;
 
         StrPair endTag;
+        _document->_streamParent = this;
         p = node->ParseDeep( p, &endTag, curLineNumPtr );
         if ( !p ) {
-            _document->DeleteNode( node );
-            if ( !_document->Error() ) {
+            // ParseVisiting links an element when its start tag is read.
+            if ( node->_parent ) {
+                node->_parent->DeleteChild( node );
+            }
+            else {
+                _document->DeleteNode( node );
+            }
+            if ( !_document->Error() && !_document->_streamDone ) {
                 _document->SetError( XML_ERROR_PARSING, initialLineNum, 0);
             }
             break;
@@ -1216,8 +1223,30 @@ char* XMLNode::ParseDeep( char* p, StrPair* parentEndTag, int* curLineNumPtr )
             }
             if ( mismatch ) {
                 _document->SetError( XML_ERROR_MISMATCHED_ELEMENT, initialLineNum, "XMLElement name=%s", ele->Name());
-                _document->DeleteNode( node );
+                if ( node->_parent ) {
+                    node->_parent->DeleteChild( node );
+                }
+                else {
+                    _document->DeleteNode( node );
+                }
                 break;
+            }
+        }
+        if ( _document->_streamVisitor ) {
+            // ParseVisiting has visited and freed a node other than an element, unless
+            // it is part of an element parsed whole, and linked each element already.
+            if ( !ele ) {
+                // Reading text ends its string with a null in place, and the string ends
+                // where the next tag begins, which is yet to be parsed: keep its '<'.
+                const char next = *p;
+                const bool visited = _document->StreamChild( node );
+                *p = next;
+                if ( visited ) {
+                    continue;
+                }
+            }
+            else if ( node->_parent == this ) {
+                continue;
             }
         }
         InsertEndChild( node );
@@ -2169,10 +2198,20 @@ char* XMLElement::ParseDeep( char* p, StrPair* parentEndTag, int* curLineNumPtr 
 
     p = ParseAttributes( p, curLineNumPtr );
     if ( !p || !*p || _closingType != OPEN ) {
+        if ( p && _closingType == CLOSED && _document->_streamVisitor ) {
+            _document->StreamOpen( this );
+            _document->StreamClose( this );
+        }
         return p;
     }
 
+    if ( _document->_streamVisitor ) {
+        _document->StreamOpen( this );
+    }
     p = XMLNode::ParseDeep( p, parentEndTag, curLineNumPtr );
+    if ( p && _document->_streamVisitor ) {
+        _document->StreamClose( this );
+    }
     return p;
 }
 
@@ -2576,6 +2615,110 @@ XMLError XMLDocument::ParseInPlace( char* xml, size_t nBytes )
         _commentPool.Clear();
     }
     return _errorID;
+}
+
+
+XMLError XMLDocument::ParseVisiting( char* xml, size_t nBytes, XMLVisitor* visitor,
+                                     bool (*whole)( const XMLElement& ) )
+{
+    Clear();
+
+    if ( nBytes == 0 || !xml || !*xml ) {
+        SetError( XML_ERROR_EMPTY_DOCUMENT, 0, 0 );
+        return _errorID;
+    }
+    _charBuffer = xml;
+    _ownsCharBuffer = false;
+    _streamVisitor = visitor;
+    _streamWhole = whole;
+    _streamDone = false;
+    _streamLevels.Clear();
+    StreamLevel document = { this, visitor->VisitEnter( *this ), true, false, false, false };
+    _streamLevels.Push( document );
+
+    Parse();
+    if ( !Error() && !_streamDone ) {
+        visitor->VisitExit( *this );
+    }
+    _streamVisitor = 0;
+    _streamWhole = 0;
+    _streamParent = 0;
+    _streamLevels.Clear();
+    DeleteChildren();
+    return _errorID;
+}
+
+void XMLDocument::StreamOpen( XMLElement* element )
+{
+    if ( !element->_parent ) {
+        _streamParent->InsertEndChild( element );
+    }
+    const StreamLevel parent = _streamLevels[_streamLevels.Size() - 1];
+    StreamLevel level = { element, false, false, false, parent.keep, false };
+    if ( !parent.keep && parent.visitChildren && !parent.exited ) {
+        if ( _streamWhole && _streamWhole( *element ) ) {
+            level.keep = level.wholeRoot = true;
+        }
+        else {
+            level.entered = true;
+            level.visitChildren = _streamVisitor->VisitEnter( *element, element->FirstAttribute() );
+        }
+    }
+    _streamLevels.Push( level );
+}
+
+void XMLDocument::StreamClose( XMLElement* element )
+{
+    const StreamLevel level = _streamLevels.Pop();
+    if ( level.keep && !level.wholeRoot ) {
+        return;     // part of an element parsed whole, which is visited at its end
+    }
+    bool result = true;
+    if ( level.wholeRoot ) {
+        result = element->Accept( _streamVisitor );
+    }
+    else if ( level.entered && !level.exited ) {
+        result = _streamVisitor->VisitExit( *element );
+    }
+    element->DeleteChildren();
+    // An element exited early has already passed its result up.
+    if ( !result && !level.exited ) {
+        StreamChildFailed();
+    }
+}
+
+bool XMLDocument::StreamChild( XMLNode* node )
+{
+    const StreamLevel level = _streamLevels[_streamLevels.Size() - 1];
+    if ( level.keep ) {
+        return false;
+    }
+    const bool result = level.visitChildren && !level.exited ? node->Accept( _streamVisitor ) : true;
+    DeleteNode( node );
+    if ( !result ) {
+        StreamChildFailed();
+    }
+    return true;
+}
+
+void XMLDocument::StreamChildFailed()
+{
+    // A child's walk returned false. As Accept does, visit no more of the parent's
+    // children and exit the parent now, passing its result up in turn; once the
+    // document is exited, parsing stops.
+    for ( int i = static_cast<int>( _streamLevels.Size() ) - 1; i >= 0; i-- ) {
+        StreamLevel& level = _streamLevels[i];
+        level.visitChildren = false;
+        level.exited = true;
+        if ( level.node == this ) {
+            _streamVisitor->VisitExit( *this );
+            _streamDone = true;
+            return;
+        }
+        if ( _streamVisitor->VisitExit( *level.node->ToElement() ) ) {
+            return;
+        }
+    }
 }
 
 

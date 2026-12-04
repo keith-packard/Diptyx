@@ -1,6 +1,7 @@
 #include <htmlParser.h>
 #include <esp_log.h>
 #include "device.h"
+#include "esp_heap_caps.h"
 
 //This code is a heavily modified version of Atomic 14's Epub reader
 static const char *TAG = "HTML Parser";
@@ -88,9 +89,22 @@ HtmlParser::~HtmlParser()
   delete contentParser;
 }
 
+// A chapter laid out as it is parsed allocates in small pieces: tinyxml2's nodes, in 4 KB
+// blocks, and the layout's lines and styles. The walk stops once free PSRAM falls below
+// this, which leaves room for any one of them, so no allocation fails during a chapter.
+static const size_t PARSE_RESERVE = 256 * 1024;
+
+bool HtmlParser::outOfMemory()
+{
+  if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) >= PARSE_RESERVE) return false;
+  ESP_LOGE(TAG, "Memory is low, so the rest of the chapter is left out");
+  doneParsing = true;
+  return true;
+}
+
 bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2::XMLAttribute *firstAttribute)
 {
-  if(doneParsing) return false;
+  if(doneParsing || outOfMemory()) return false;
   const char *tag_name = element.Name();
 
   //Walk through the list of tags and see what matches
@@ -362,7 +376,7 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
 bool HtmlParser::Visit(const tinyxml2::XMLText &text)
 {
   
-  if(doneParsing) return false;
+  if(doneParsing || outOfMemory()) return false;
   std::string textValue = text.Value();
   if(this->precedingWhiteSpace)
   {
@@ -538,11 +552,24 @@ ESP_LOGI(TAG, "Detected UTF8");
     return UTF8;
 }
 
+// Tables are measured from all their rows before they are laid out, and style elements
+// read from their text, so these are parsed whole before they are visited.
+static bool parsedWhole(const tinyxml2::XMLElement &element)
+{
+  return strcasecmp(element.Name(), "table") == 0 || strcasecmp(element.Name(), "style") == 0;
+}
+
 void HtmlParser::parse()
 {
   tinyxml2::XMLDocument doc(false, tinyxml2::PEDANTIC_WHITESPACE);
   encoding = detectEncoding(htmlRaw,htmlLength);
-  if (parseInPlace) doc.ParseInPlace(const_cast<char *>(htmlRaw), htmlLength);
-  else doc.Parse(htmlRaw, htmlLength);
-  doc.Accept(this);
+  // A chapter is laid out as it is parsed, holding only the open elements and their
+  // earlier siblings, so even a chapter of tens of thousands of elements fits in memory.
+  if (parseInPlace) doc.ParseVisiting(const_cast<char *>(htmlRaw), htmlLength, this, parsedWhole);
+  else
+  {
+    doc.Parse(htmlRaw, htmlLength);
+    doc.Accept(this);
+  }
+  if (doc.Error()) ESP_LOGE(TAG, "The chapter is malformed: %s", doc.ErrorStr());
 }
