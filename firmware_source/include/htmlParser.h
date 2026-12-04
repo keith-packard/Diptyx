@@ -41,6 +41,7 @@ public:
     ~HtmlParser();
 
     const char *htmlRaw;
+    bool parseInPlace = false; // the html is the parser's to overwrite, and is parsed without a copy
     int htmlLength;
 
     bool VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2::XMLAttribute *firstAttribute);
