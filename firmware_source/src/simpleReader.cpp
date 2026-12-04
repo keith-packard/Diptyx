@@ -71,7 +71,7 @@ void SimpleReader::init(std::string bookName,Renderer* renderer)
 int SimpleReader::getCurrentPageAbsolute(int chapter, int page)
 {
     int pageCounter = 0;
-    for(int i = 0;i<chapter;i++)
+    for(int i = 0;i<chapter && i<(int)book->chapterPageCounts.size();i++)
     {
         pageCounter+= book->chapterPageCounts[i];
     }

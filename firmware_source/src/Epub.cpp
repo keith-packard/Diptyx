@@ -6,6 +6,7 @@
 #include <strings.h>
 #include "tinyxml2.h"
 #include "ZipFile.h"
+#include <algorithm>
 #include "Epub.h"
 #include "device.h"
 
@@ -642,7 +643,8 @@ bool EpubParser::load(Book *activeBook)
 int EpubParser::getCurrentPageInChapter(int currentPage)
 {
   int pageCounter = currentPage;
-  for(int i = 0;i<this->get_spine_items_count();i++)
+  int chapters = std::min(get_spine_items_count(), (int)activeBook->chapterPageCounts.size());
+  for(int i = 0;i<chapters;i++)
   {
         if(pageCounter<activeBook->chapterPageCounts[i]) return pageCounter;
         pageCounter-= activeBook->chapterPageCounts[i];
@@ -661,7 +663,8 @@ std::string EpubParser::getCoverImagePath() {
 int EpubParser::getCurrentChapter(int currentPage)
 {
     int pageCounter = currentPage;
-    for(int i = 0;i<this->get_spine_items_count();i++)
+    int chapters = std::min(get_spine_items_count(), (int)activeBook->chapterPageCounts.size());
+    for(int i = 0;i<chapters;i++)
     {
         pageCounter-= activeBook->chapterPageCounts[i];
         if(pageCounter<0) return i;
@@ -746,7 +749,13 @@ bool EpubParser::indexChapters()
             activeBook->wordCount += parser->contentParser->wordCount;
             free(html);
             delete parser;
-        } 
+        }
+        else
+        {
+            // A chapter that cannot be read has no pages, but keeps its place, so the
+            // chapters after it keep their page counts.
+            activeBook->chapterPageCounts.push_back(0);
+        }
     }
     return true;
 }

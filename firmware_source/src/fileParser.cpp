@@ -41,7 +41,7 @@ bool FileParser::blockPageOverlay()
 int FileParser::getCurrentPageAbsolute(int chapter, int page)
 {
     int pageCounter = 0;
-    for(int i = 0;i<chapter;i++)
+    for(int i = 0;i<chapter && i<(int)activeBook->chapterPageCounts.size();i++)
     {
         pageCounter+= activeBook->chapterPageCounts[i];
     }
