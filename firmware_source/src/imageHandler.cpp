@@ -878,6 +878,10 @@ void Image::fillPage(int width, int height)
     imageHeight = height;
 }
 
+// Dither to black and white by Floyd-Steinberg error diffusion. Gray values are sRGB, so
+// they are converted to linear light first, where an area's share of white pixels is the
+// light it reflects. Rows alternate direction (serpentine), which breaks up the diagonal
+// patterns a single direction leaves in flat areas.
 void Image::floydSteinbergDither() {
     ESP_LOGI(TAG, "timestamp 010 %d %d",1,esp_timer_get_time());
     if (imageData.empty() || imageWidth == 0 || imageHeight == 0) {
@@ -885,49 +889,40 @@ void Image::floydSteinbergDither() {
         return;
     }
 
+    constexpr int WHITE = 4095;
+    static int16_t linear[256];
+    if (linear[255] == 0)
+        for (int v = 0; v < 256; v++) {
+            float c = v / 255.0f;
+            c = c <= 0.04045f ? c / 12.92f : powf((c + 0.055f) / 1.055f, 2.4f);
+            linear[v] = (int16_t)lroundf(c * WHITE);
+        }
+
     const int width = imageWidth;
     const int height = imageHeight;
 
-    // Use int16_t: enough range for error diffusion (-255..+255)
-    std::vector<int16_t> currLine(width, 0);
-    std::vector<int16_t> nextLine(width, 0);
+    // Errors carried to this row and the next, with a column of slack at each end.
+    std::vector<int32_t> currLine(width + 2, 0);
+    std::vector<int32_t> nextLine(width + 2, 0);
 
     for (int y = 0; y < height; y++) {
-        for (int x = 0; x < width; x++) {
-            // Current pixel value + propagated error
-            int oldPixel = imageData[y * width + x] + currLine[x];
+        bool reverse = y & 1;
+        int step = reverse ? -1 : 1;
+        for (int i = 0; i < width; i++) {
+            int x = reverse ? width - 1 - i : i;
+            uint8_t &pixel = imageData[y * width + x];
+            int value = linear[pixel] + currLine[x + 1];
+            int quantized = value < WHITE / 2 ? 0 : WHITE;
+            pixel = quantized ? 255 : 0;
 
-            // Clamp into 0–255 before thresholding
-            if (oldPixel < 0)   oldPixel = 0;
-            if (oldPixel > 255) oldPixel = 255;
-
-            // Quantize to black/white
-            int newPixel = (oldPixel < 128) ? 0 : 255;
-            imageData[y * width + x] = static_cast<uint8_t>(newPixel);
-
-            int error = oldPixel - newPixel;
-
-            // Distribute error (with rounding instead of truncation)
-            auto distribute = [&](int e, int num) {
-                return static_cast<int16_t>((e * num + 8) >> 4); // divide by 16
-            };
-
-
-            if (x + 1 < width) {
-                currLine[x + 1] += distribute(error, 7);
-            }
-            if (y + 1 < height) {
-                if (x > 0) {
-                    nextLine[x - 1] += distribute(error, 3);
-                }
-                nextLine[x] += distribute(error, 5);
-                if (x + 1 < width) {
-                    nextLine[x + 1] += distribute(error, 1);
-                }
-            }
+            // Spread the error, in sixteenths, ahead on this row and to the row below.
+            int error = value - quantized;
+            currLine[x + 1 + step] += (error * 7 + 8) >> 4;
+            nextLine[x + 1 - step] += (error * 3 + 8) >> 4;
+            nextLine[x + 1]        += (error * 5 + 8) >> 4;
+            nextLine[x + 1 + step] += (error * 1 + 8) >> 4;
         }
 
-        // Move to next line
         currLine.swap(nextLine);
         std::fill(nextLine.begin(), nextLine.end(), 0);
     }
