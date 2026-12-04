@@ -1163,7 +1163,12 @@ char* XMLNode::ParseDeep( char* p, StrPair* parentEndTag, int* curLineNumPtr )
         }
 
         const XMLDeclaration* const decl = node->ToDeclaration();
-        if ( decl ) {
+        // Only the XML declaration itself, <?xml ...?>, must begin the document; other
+        // processing instructions, which tinyxml2 also reads as declarations, may
+        // appear anywhere (XML 1.0, section 2.6).
+        const char* const declValue = decl ? decl->Value() : 0;
+        if ( decl && XMLUtil::StringEqual( declValue, "xml", 3 ) &&
+             ( !declValue[3] || XMLUtil::IsWhiteSpace( declValue[3] ) ) ) {
             // Declarations are only allowed at document level
             //
             // Multiple declarations are allowed but all declarations
