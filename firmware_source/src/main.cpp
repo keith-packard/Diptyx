@@ -32,6 +32,7 @@
 #include "hal/usb_serial_jtag_ll.h"
 #include "sdDiagnostics.h"
 #include "debugDump.h"
+#include "bookFontCache.h"
 
 int64_t last_interaction_time = 0;
 #define POSITION_IDLE_US 3000000 // the reading position is saved after this long without a page turn
@@ -686,6 +687,7 @@ void main_task(void *param) {
             }
         }
         device.bookHandler->invalidateIndex(); // the computer may change the book data
+        BookFontCache::closeFiles();
         device.notificationHandler->drawFileTransferNotification(true);
         renderer->epd.waitForRefresh();
 

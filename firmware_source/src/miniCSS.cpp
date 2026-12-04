@@ -138,15 +138,47 @@ StyleMap parse_declarations(const std::string &block)
 
 StyleSheet::StyleSheet()
 {
-    parse(USER_AGENT_CSS, ORIGIN_READER);
+    parse(USER_AGENT_CSS, ORIGIN_READER, "");
 }
 
-void StyleSheet::parse(const std::string &css)
+void StyleSheet::parse(const std::string &css, const std::string &base)
 {
-    parse(css, ORIGIN_BOOK);
+    parse(css, ORIGIN_BOOK, base);
 }
 
-void StyleSheet::parse(const std::string &rawCss, int origin)
+static std::string unquoted(std::string s)
+{
+    s = trim(s);
+    if (s.size() >= 2 && (s[0] == '"' || s[0] == '\'') && s.back() == s[0]) s = s.substr(1, s.size() - 2);
+    return s;
+}
+
+void StyleSheet::addFontFace(const StyleMap &declarations, const std::string &base)
+{
+    FontFace face;
+    auto found = declarations.find("font-family");
+    if (found == declarations.end()) return;
+    face.family = lower(unquoted(found->second));
+    found = declarations.find("src");
+    if (found == declarations.end()) return;
+    // Use the first url(...) in the list. local() fonts are the device's, which it does not have.
+    size_t url = found->second.find("url(");
+    if (url == std::string::npos) return;
+    size_t end = found->second.find(')', url);
+    if (end == std::string::npos) return;
+    face.url = unquoted(found->second.substr(url + 4, end - url - 4));
+    face.base = base;
+    found = declarations.find("font-weight");
+    if (found != declarations.end()) {
+        std::string weight = lower(trim(found->second));
+        face.bold = weight == "bold" || weight == "bolder" || atoi(weight.c_str()) >= 600;
+    }
+    found = declarations.find("font-style");
+    if (found != declarations.end()) face.italic = lower(trim(found->second)) != "normal";
+    fontFaces.push_back(face);
+}
+
+void StyleSheet::parse(const std::string &rawCss, int origin, const std::string &base)
 {
     std::string css = withoutComments(rawCss);
     size_t pos = 0;
@@ -167,7 +199,9 @@ void StyleSheet::parse(const std::string &rawCss, int origin)
             std::string query = lower(prelude);
             if (query.compare(0, 6, "@media") == 0 && query.find("amzn") == std::string::npos &&
                 query.find("print") == std::string::npos && query.find("kindle") == std::string::npos)
-                parse(body, origin);
+                parse(body, origin, base);
+            else if (query.compare(0, 10, "@font-face") == 0)
+                addFontFace(parse_declarations(body), base);
         } else {
             addRule(prelude, parse_declarations(body), origin);
         }

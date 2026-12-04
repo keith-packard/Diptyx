@@ -57,7 +57,9 @@ Style::Style(const Style *parent)
     pixels = parent->pixels;
     bold = parent->bold;
     italic = parent->italic;
-    mono = parent->mono;
+    fontClass = parent->fontClass;
+    namedFamily = parent->namedFamily;
+    bodyClass = parent->bodyClass;
     smallCaps = parent->smallCaps;
     transform = parent->transform;
     whiteSpace = parent->whiteSpace;
@@ -90,18 +92,117 @@ static int fontPixels(const std::string &value, int parent)
     return parent;
 }
 
-// The values a margin or padding shorthand gives top, right, bottom, and left
-static void boxValues(const std::string &value, std::string sides[4])
+// This returns the class a family's name says it is, when the card lacks the family. It
+// knows the common names and aliases of serif, sans serif, and monospaced faces, and words
+// such as "Sans" in a name; otherwise it returns NO_CLASS.
+static int aliasClass(const std::string &family)
 {
+    static const struct { const char *name; int fontClass; } aliases[] = {
+        {"sans", OutlineFont::SANS_SERIF}, {"sans serif", OutlineFont::SANS_SERIF}, {"sansserif", OutlineFont::SANS_SERIF},
+        {"helvetica", OutlineFont::SANS_SERIF}, {"arial", OutlineFont::SANS_SERIF}, {"verdana", OutlineFont::SANS_SERIF},
+        {"tahoma", OutlineFont::SANS_SERIF}, {"frutiger", OutlineFont::SANS_SERIF}, {"futura", OutlineFont::SANS_SERIF},
+        {"gill sans", OutlineFont::SANS_SERIF}, {"optima", OutlineFont::SANS_SERIF}, {"calibri", OutlineFont::SANS_SERIF},
+        {"roman", OutlineFont::SERIF}, {"times", OutlineFont::SERIF}, {"times new roman", OutlineFont::SERIF},
+        {"georgia", OutlineFont::SERIF}, {"garamond", OutlineFont::SERIF}, {"palatino", OutlineFont::SERIF},
+        {"palatino linotype", OutlineFont::SERIF}, {"book antiqua", OutlineFont::SERIF}, {"baskerville", OutlineFont::SERIF},
+        {"caslon", OutlineFont::SERIF}, {"minion", OutlineFont::SERIF}, {"bookman", OutlineFont::SERIF},
+        {"century", OutlineFont::SERIF}, {"cambria", OutlineFont::SERIF}, {"charter", OutlineFont::SERIF},
+        {"mono", OutlineFont::MONOSPACE}, {"courier", OutlineFont::MONOSPACE}, {"courier new", OutlineFont::MONOSPACE},
+        {"consolas", OutlineFont::MONOSPACE}, {"menlo", OutlineFont::MONOSPACE}, {"monaco", OutlineFont::MONOSPACE},
+        {"lucida console", OutlineFont::MONOSPACE}, {"source code pro", OutlineFont::MONOSPACE},
+        {"fira code", OutlineFont::MONOSPACE}, {"inconsolata", OutlineFont::MONOSPACE}, {"typewriter", OutlineFont::MONOSPACE},
+        {"fixed", OutlineFont::MONOSPACE},
+    };
+    for (const auto &alias : aliases)
+        if (family == alias.name) return alias.fontClass;
+    // A family may be named for its kind: "... Mono", "... Sans", "... Serif", "... Roman".
+    std::istringstream words(family);
+    std::string word;
+    bool sans = false, serif = false, mono = false, roman = false;
+    while (words >> word) {
+        sans |= word == "sans" || word == "sans-serif";
+        serif |= word == "serif";
+        mono |= word == "mono" || word == "monospace" || word == "monospaced";
+        roman |= word == "roman";
+    }
+    if (mono) return OutlineFont::MONOSPACE;
+    if (sans) return OutlineFont::SANS_SERIF;
+    if (serif || roman) return OutlineFont::SERIF;
+    return FontHandler::NO_CLASS;
+}
+
+// This finds a free font, which the card may have, made to stand in for a common one. URW's
+// base 35 (in Debian's fonts-urw-base35), Liberation (fonts-liberation), and Gelasio for
+// Georgia match their originals metric for metric. EB Garamond (fonts-ebgaramond), Libre
+// Baskerville, Jost for Futura, and DejaVu Sans (fonts-dejavu, Vera's descendant) or Vera
+// Sans for the wide humanist sans serifs, Verdana and Tahoma, match them by design. The
+// card's real Georgia, Verdana, or Tahoma (ttf-mscorefonts-installer, fonts-wine) is found
+// by name first.
+static int substitute(FontHandler &fonts, const std::string &family)
+{
+    static const struct { const char *name; const char *substitutes[2]; } table[] = {
+        {"helvetica", {"nimbus sans", "liberation sans"}}, {"arial", {"liberation sans", "nimbus sans"}},
+        {"helvetica neue", {"nimbus sans", "liberation sans"}}, {"helveticaneue", {"nimbus sans", "liberation sans"}},
+        {"helvetica neue lt", {"nimbus sans", "liberation sans"}},
+        {"nimbus sans l", {"nimbus sans", "liberation sans"}},
+        {"times", {"nimbus roman", "liberation serif"}}, {"times new roman", {"liberation serif", "nimbus roman"}},
+        {"nimbus roman no9 l", {"nimbus roman", "liberation serif"}},
+        {"courier", {"nimbus mono ps", "liberation mono"}}, {"courier new", {"liberation mono", "nimbus mono ps"}},
+        {"nimbus mono l", {"nimbus mono ps", "liberation mono"}},
+        {"palatino", {"p052", nullptr}}, {"palatino linotype", {"p052", nullptr}}, {"book antiqua", {"p052", nullptr}},
+        {"palatino lt std", {"p052", nullptr}}, {"georgia", {"gelasio", nullptr}},
+        {"garamond", {"eb garamond", nullptr}}, {"adobe garamond pro", {"eb garamond", nullptr}},
+        {"verdana", {"dejavu sans", "bitstream vera sans"}}, {"tahoma", {"dejavu sans", "bitstream vera sans"}},
+        {"charis", {"charis sil", nullptr}},
+        {"baskerville", {"libre baskerville", nullptr}}, {"futura", {"jost*", "jost"}},
+        {"century schoolbook", {"c059", nullptr}}, {"century schoolbook l", {"c059", nullptr}},
+        {"new century schoolbook", {"c059", nullptr}}, {"bookman", {"urw bookman", nullptr}},
+        {"itc bookman", {"urw bookman", nullptr}}, {"avant garde", {"urw gothic", nullptr}},
+        {"itc avant garde gothic", {"urw gothic", nullptr}}, {"zapf chancery", {"z003", nullptr}},
+    };
+    for (const auto &entry : table)
+        if (family == entry.name)
+            for (const char *name : entry.substitutes)
+                if (name) {
+                    int found = fonts.findFamily(name);
+                    if (found >= 0) return found;
+                }
+    return -1;
+}
+
+// This finds the generic family and the font a font-family list asks for, falling back
+// through it as CSS does. The font is the first entry naming a font the book or the card
+// has, or a free font made to stand in for it. Failing that, the generic family is that of
+// the first entry whose kind is known, by its name or as a generic family.
+static void fontFamilies(const std::string &value, int &fontClass, int &named)
+{
+    FontHandler &fonts = Device::getInstance().renderer->fontHandler;
+    fontClass = FontHandler::NO_CLASS;
+    named = -1;
+    std::vector<std::string> list;
     std::istringstream in(value);
-    std::string part[4];
-    int n = 0;
-    while (n < 4 && in >> part[n]) n++;
-    if (n == 0) return;
-    sides[0] = part[0];
-    sides[1] = n > 1 ? part[1] : part[0];
-    sides[2] = n > 2 ? part[2] : part[0];
-    sides[3] = n > 3 ? part[3] : sides[1];
+    std::string family;
+    while (std::getline(in, family, ',')) {
+        family = trim(family);
+        if (family.size() >= 2 && (family[0] == '"' || family[0] == '\'')) family = family.substr(1, family.size() - 2);
+        list.push_back(family);
+    }
+    for (const auto &name : list) {
+        int found = fonts.findFamily(name);
+        if (found < 0) found = substitute(fonts, name);
+        if (found >= 0) {
+            named = found;
+            fontClass = fonts.familyAt(found)->fontClass;
+            return;
+        }
+    }
+    for (const auto &name : list) {
+        if (name == "monospace") { fontClass = OutlineFont::MONOSPACE; return; }
+        if (name == "serif") { fontClass = OutlineFont::SERIF; return; }
+        if (name == "sans-serif") { fontClass = OutlineFont::SANS_SERIF; return; }
+        fontClass = aliasClass(name);
+        if (fontClass != FontHandler::NO_CLASS) return;
+    }
 }
 
 void Style::apply(const StyleMap &declarations, bool block)
@@ -124,10 +225,7 @@ void Style::apply(const StyleMap &declarations, bool block)
         } else if (property == "font-style") {
             italic = value == "italic" || value == "oblique";
         } else if (property == "font-family") {
-            // the generic family, or a monospace face named for itself
-            mono = value.find("monospace") != std::string::npos || value.find("courier") != std::string::npos ||
-                   value.find("mono") != std::string::npos || value.find("consolas") != std::string::npos ||
-                   value.find("menlo") != std::string::npos;
+            fontFamilies(value, fontClass, namedFamily);
         } else if (property == "font-variant" || property == "font-variant-caps") {
             smallCaps = value.find("small-caps") != std::string::npos;
         } else if (property == "text-transform") {
@@ -147,6 +245,12 @@ void Style::apply(const StyleMap &declarations, bool block)
             if (value == "super") rise += parent * 2 / 5;
             else if (value == "sub") rise -= parent / 5;
             else if (cssLength(value, pixels, pixels, length)) rise += length;
+        } else if (property == "page-break-before" || property == "break-before" ||
+                   property == "page-break-after" || property == "break-after") {
+            bool page = value == "always" || value == "page" || value == "left" || value == "right" ||
+                        value == "recto" || value == "verso";
+            if (property.find("before") != std::string::npos) breakBefore = page;
+            else breakAfter = page;
         } else if (property == "display") {
             display = value == "none" ? DISPLAY_NONE : value == "inline" || value == "inline-block" ? DISPLAY_INLINE :
                       value == "block" || value == "list-item" || value == "table" || value == "table-row" ||
@@ -163,10 +267,6 @@ void Style::apply(const StyleMap &declarations, bool block)
             while (words >> word)
                 for (const auto &style : styles)
                     if (word == style.name) listStyle = style.style;
-        } else if (property == "margin") {
-            boxValues(value, margin);
-        } else if (property == "padding") {
-            boxValues(value, padding);
         } else if (property == "margin-top") {
             margin[0] = value;
         } else if (property == "margin-right") {

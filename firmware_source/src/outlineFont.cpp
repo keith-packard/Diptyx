@@ -8,7 +8,10 @@
 #include FT_FREETYPE_H
 #include FT_DRIVER_H
 #include FT_MODULE_H
+#include FT_ADVANCES_H
 #include FT_TRUETYPE_TABLES_H
+#include <algorithm>
+#include <sys/stat.h>
 
 static const char *TAG = "outlineFont";
 
@@ -119,8 +122,93 @@ bool OutlineFont::openMemory(const uint8_t *data, size_t size)
     return false;
 }
 
+// Faces opened by openStream read their files through two shared handles. A read from a
+// file neither handle has open closes the one used less recently and opens the file in its
+// place, so any number of streamed faces hold at most two files open.
+struct StreamHandle {
+    std::string path;
+    FILE *file = nullptr;
+    uint32_t used = 0;
+};
+static StreamHandle streamHandles[2];
+static uint32_t streamUse = 0;
+
+struct StreamSource {
+    FT_StreamRec rec;
+    std::string path;
+};
+
+static FILE *streamFile(const std::string &path)
+{
+    StreamHandle *oldest = &streamHandles[0];
+    for (auto &handle : streamHandles) {
+        if (handle.file && handle.path == path) {
+            handle.used = ++streamUse;
+            return handle.file;
+        }
+        if (handle.used < oldest->used) oldest = &handle;
+    }
+    if (oldest->file) fclose(oldest->file);
+    oldest->file = fopen(path.c_str(), "rb");
+    oldest->path = path;
+    oldest->used = ++streamUse;
+    if (!oldest->file) ESP_LOGE(TAG, "Could not open %s", path.c_str());
+    return oldest->file;
+}
+
+// FreeType's stream read: a count of 0 is a seek, which returns 0 on success; otherwise it
+// returns the number of bytes read.
+static unsigned long streamRead(FT_Stream stream, unsigned long offset, unsigned char *buffer, unsigned long count)
+{
+    FILE *file = streamFile(static_cast<StreamSource *>(stream->descriptor.pointer)->path);
+    if (!file || fseek(file, offset, SEEK_SET) != 0) return count ? 0 : 1;
+    return count ? fread(buffer, 1, count, file) : 0;
+}
+
+static void streamClose(FT_Stream stream)
+{
+}
+
+void OutlineFont::closeStreamFiles()
+{
+    for (auto &handle : streamHandles) {
+        if (handle.file) fclose(handle.file);
+        handle = StreamHandle();
+    }
+}
+
+bool OutlineFont::openStream(const std::string &path)
+{
+    close();
+    if (!library()) return false;
+    struct stat st;
+    if (stat(path.c_str(), &st) != 0) {
+        ESP_LOGE(TAG, "Could not open %s", path.c_str());
+        return false;
+    }
+    StreamSource *source = new StreamSource();
+    source->path = path;
+    source->rec.size = st.st_size;
+    source->rec.descriptor.pointer = source;
+    source->rec.read = streamRead;
+    source->rec.close = streamClose;
+    FT_Open_Args args = {};
+    args.flags = FT_OPEN_STREAM;
+    args.stream = &source->rec;
+    if (FT_Open_Face(library(), &args, 0, &face) != 0) {
+        ESP_LOGE(TAG, "Could not open %s", path.c_str());
+        face = nullptr;
+        delete source;
+        return false;
+    }
+    stream = source;
+    streamPath = path;
+    return true;
+}
+
 bool OutlineFont::openShared(const OutlineFont &source)
 {
+    if (!source.streamPath.empty()) return openStream(source.streamPath);
     return source.data && openMemory(source.data, source.dataSize);
 }
 
@@ -141,6 +229,9 @@ void OutlineFont::close()
     clearCache();
     if (face) FT_Done_Face(face);
     face = nullptr;
+    delete static_cast<StreamSource *>(stream);
+    stream = nullptr;
+    streamPath.clear();
     free(memory);
     memory = nullptr;
     data = nullptr;
@@ -212,8 +303,42 @@ const OutlineFont::Glyph &OutlineFont::glyph(int codepoint)
     return glyph;
 }
 
+// This returns a face's Class. A face is monospaced if a space, an i, and an M advance
+// alike. Otherwise it is serif or sans serif by its OS/2 table's IBM family class, then its
+// PANOSE serif style, then the shape of its capital I, then its name.
+static int classify(FT_Face face, const std::string &family)
+{
+    if (!FT_IS_SCALABLE(face) && face->num_fixed_sizes > 0) FT_Select_Size(face, 0);
+    FT_Int32 flags = FT_IS_SCALABLE(face) ? FT_LOAD_NO_SCALE : FT_LOAD_DEFAULT;
+    FT_Fixed advances[3];
+    const FT_ULong probes[3] = {' ', 'i', 'M'};
+    bool measured = true;
+    for (int i = 0; i < 3; i++) {
+        FT_UInt index = FT_Get_Char_Index(face, probes[i]);
+        if (!index || FT_Get_Advance(face, index, flags, &advances[i]) != 0) measured = false;
+    }
+    if (measured && advances[0] == advances[1] && advances[1] == advances[2]) return OutlineFont::MONOSPACE;
+    if (const TT_OS2 *os2 = (const TT_OS2 *)FT_Get_Sfnt_Table(face, FT_SFNT_OS2)) {
+        int ibm = os2->sFamilyClass >> 8;
+        if (ibm == 8) return OutlineFont::SANS_SERIF;
+        if (ibm >= 1 && ibm <= 7) return OutlineFont::SERIF;
+        int serifStyle = os2->panose[1];
+        if (serifStyle >= 11 && serifStyle <= 13) return OutlineFont::SANS_SERIF;
+        if (serifStyle >= 2 && serifStyle <= 10) return OutlineFont::SERIF;
+    }
+    // A sans serif's capital I is a bar of four points (up to six are allowed); a serif's
+    // has serifs.
+    FT_UInt capital = FT_Get_Char_Index(face, 'I');
+    if (FT_IS_SCALABLE(face) && capital && FT_Load_Glyph(face, capital, FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING) == 0 &&
+        face->glyph->format == FT_GLYPH_FORMAT_OUTLINE && face->glyph->outline.n_points > 0)
+        return face->glyph->outline.n_points <= 6 ? OutlineFont::SANS_SERIF : OutlineFont::SERIF;
+    std::string name = family;
+    std::transform(name.begin(), name.end(), name.begin(), ::tolower);
+    return name.find("sans") != std::string::npos ? OutlineFont::SANS_SERIF : OutlineFont::SERIF;
+}
+
 bool OutlineFont::describe(const std::string &path, std::string &family, std::string &style,
-                           bool &bold, bool &italic, bool &setsText, std::vector<int> &strikes)
+                           bool &bold, bool &italic, bool &setsText, std::vector<int> &strikes, int &fontClass)
 {
     FT_Face probe;
     if (!library() || FT_New_Face(library(), path.c_str(), 0, &probe) != 0) return false;
@@ -243,6 +368,7 @@ bool OutlineFont::describe(const std::string &path, std::string &family, std::st
     strikes.clear();
     if (!FT_IS_SCALABLE(probe))
         for (int i = 0; i < probe->num_fixed_sizes; i++) strikes.push_back((probe->available_sizes[i].y_ppem + 32) >> 6);
+    fontClass = classify(probe, family);
     FT_Done_Face(probe);
     return !family.empty();
 }

@@ -37,10 +37,11 @@ public:
         int paragraphIndent = -1;
         int statusHeight = 0; // pixels below the text for the status line, which the book font's size sets
         int layout = 0;       // the LAYOUT_VERSION the book was paginated with
+        int fontUsage = 1;    // the text set in the reader's font (FontHandler::Usage)
     };
     // The page layout's version. It is raised when the firmware lays books out differently,
     // so books are paginated again.
-    static const int LAYOUT_VERSION = 5;
+    static const int LAYOUT_VERSION = 9;
 
     struct BookMark {
         int pageIndex = 0;

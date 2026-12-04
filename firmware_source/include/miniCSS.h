@@ -22,7 +22,15 @@ StyleMap parse_declarations(const std::string &block);
 class StyleSheet {
 public:
     StyleSheet();
-    void parse(const std::string &css);
+    // Read css, whose @font-face URLs are relative to the file at base.
+    void parse(const std::string &css, const std::string &base = "");
+    // A FontFace is a font the book supplies (@font-face). It records the family as CSS
+    // names it, lowercased, the face's style, and its file, a URL relative to base.
+    struct FontFace {
+        std::string family, url, base;
+        bool bold = false, italic = false;
+    };
+    std::vector<FontFace> fontFaces;
     // This returns the declarations applying to an element, resolved in cascade order: the
     // reader's defaults, then the book's rules by specificity and order, then the element's
     // style attribute, with !important declarations last.
@@ -41,7 +49,8 @@ private:
         int priority;                     // origin and importance, then specificity
         int order;
     };
-    void parse(const std::string &css, int origin);
+    void parse(const std::string &css, int origin, const std::string &base);
+    void addFontFace(const StyleMap &declarations, const std::string &base);
     void addRule(const std::string &selectors, const StyleMap &declarations, int origin);
     static bool matches(const std::vector<Compound> &selector, int last, const tinyxml2::XMLElement *element);
     std::vector<Rule> rules;

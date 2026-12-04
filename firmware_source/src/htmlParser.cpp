@@ -175,7 +175,8 @@ int HtmlParser::cellWidth(const tinyxml2::XMLElement &cell, const Style &style)
   text.pixels = style.pixels;
   text.bold = style.bold;
   text.italic = style.italic;
-  text.mono = style.mono;
+  text.family = renderer->fontHandler.runFamily(style.fontClass, style.namedFamily, style.bodyClass,
+                                                Device::getInstance().renderSettings.fontUsage);
   int width = 0;
   for (const tinyxml2::XMLNode *node = cell.FirstChild(); node; node = node->NextSibling())
   {
@@ -220,6 +221,32 @@ std::vector<int> HtmlParser::measureColumns(const tinyxml2::XMLElement &table, c
   return columns;
 }
 
+void HtmlParser::registerFontFaces()
+{
+  if (!epub) return; // the sample page in Book settings has no book
+  for (; fontFacesRegistered < styleSheet.fontFaces.size(); fontFacesRegistered++)
+  {
+    const StyleSheet::FontFace &face = styleSheet.fontFaces[fontFacesRegistered];
+    std::string path = resolve_relative_path(face.base, face.url, epub->get_base_path());
+    if (path.empty()) continue; // on the web, outside the book
+    // A font that cannot be cached is not used; its text is set in the card's fonts.
+    int fontClass;
+    std::string cached = epub->cache_font(path, fontClass);
+    if (cached.empty()) continue;
+    renderer->fontHandler.addEmbeddedFace(epub->get_path(), face.family, face.bold, face.italic, cached, fontClass);
+  }
+}
+
+void HtmlParser::breakPage()
+{
+  breakPending = false;
+  if (previewElement >= 0 && !previewStarted) return; // before a preview's page, nothing is laid out
+  bool drawPage = drawingPage();
+  contentParser->finishBlock(drawPage);
+  if (!contentParser->pageHasContent()) return;
+  contentParser->finishPage(drawPage);
+  nextPage(-1);
+}
 
 // Return the marker a list item begins with.
 static std::vector<int> listMarker(int listStyle, int number)
@@ -369,7 +396,8 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
   else if (strcasecmp(tag_name, "style") == 0) // a style sheet in the chapter
   {
     for (const tinyxml2::XMLNode *child = element.FirstChild(); child; child = child->NextSibling())
-      if (child->ToText()) styleSheet.parse(child->Value());
+      if (child->ToText()) styleSheet.parse(child->Value(), base_path);
+    registerFontFaces();
     return false;
   }
   else if (matches(tag_name, SKIP_TAGS))
@@ -381,6 +409,7 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
     // The reader sets the page's margins, so the body's are not used.
     this->styleHierarchy.emplace_back();
     this->styleHierarchy.back().apply(styleSheet.computed(element), false);
+    this->styleHierarchy.back().bodyClass = this->styleHierarchy.back().fontClass;
     this->styleHierarchy.back().height = EPD_WIDTH;
     this->styleHierarchy.back().width = EPD_HEIGHT;
   }
@@ -439,7 +468,8 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
               if (raw_css) {
                   std::string css(reinterpret_cast<char *>(raw_css), css_size); // construct with length
                   free(raw_css);
-                  styleSheet.parse(css);
+                  styleSheet.parse(css, css_path);
+                  registerFontFaces();
               }
             }
 
@@ -461,6 +491,11 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
     if (!hidden)
     {
       bool drawPage = drawingPage();
+      if (block && (style.breakBefore || breakPending))
+      {
+        breakPage();
+        drawPage = drawingPage();
+      }
       if (block)
       {
         contentParser->finishBlock(drawPage, styleHierarchy.back().align);
@@ -583,6 +618,7 @@ bool HtmlParser::visitText(const std::string &textValue)
   if(!keepSpaces && contentParser->line.empty() && std::all_of(intArray.begin(), intArray.end(), [](int c) { return c == ' '; }))
     return true;
 
+  if(breakPending) breakPage();
   // A line after <br> is not a paragraph's first line, so it is not indented.
   bool newLine = this->isNewLine && !afterBreak;
   if(previewElement >= 0 && !previewStarted)
@@ -654,6 +690,7 @@ bool HtmlParser::VisitExit(const tinyxml2::XMLElement &element)
       if(style.paragraph) this->contentParser->finishParagraph();
       else this->contentParser->addSpace(style.marginBottom);
       if(open.heading) this->contentParser->afterHeading = true;
+      if(style.breakAfter) breakPending = true;
       isNewLine = true;
     }
     if(open.list && !listCounters.empty()) listCounters.pop_back();

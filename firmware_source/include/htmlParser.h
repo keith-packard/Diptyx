@@ -40,6 +40,12 @@ private:
     std::vector<OpenElement> openElements;
     std::vector<int> listCounters; // the last number of each open list
     Style elementStyle(const tinyxml2::XMLElement &element, bool &block);
+    // Hand the font handler the book's fonts that the style sheet has gained (@font-face).
+    void registerFontFaces();
+    size_t fontFacesRegistered = 0;
+    // Begin a new page for a page break, unless this one is still empty.
+    void breakPage();
+    bool breakPending = false; // a block asked for a page break after it
     int currentPage = 0;
     int targetPage = 0;
     EpubParser *epub = nullptr;

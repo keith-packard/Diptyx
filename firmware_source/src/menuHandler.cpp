@@ -61,6 +61,9 @@ MenuHandler::MenuHandler(Renderer *renderer)
     auto textBoldBox = std::make_shared<ValueElement>(renderer, std::string("Default font weight"),std::string("Default boldness of text in books"),
     std::vector<int> {0,1}, std::vector<std::string> {std::string("Auto"),std::string("Bold")},&(Device::getInstance().renderSettings.fontBold));
 
+    auto fontUsageBox = std::make_shared<ValueElement>(renderer, std::string("User specified font used for"),std::string("Text in your font rather than the book's"),
+    std::vector<int> {0,1,2}, std::vector<std::string> {std::string("All"),std::string("Body"),std::string("None")},&(Device::getInstance().renderSettings.fontUsage));
+
     auto showPagePercentageBox = std::make_shared<ValueElement>(renderer, std::string("Reading progress percentage/pages"),std::string("Show current page as a number or percentage"),
     std::vector<int> {1,0}, std::vector<std::string> {std::string("Percentage"),std::string("Number")},&(Device::getInstance().deviceSettings.showPagePercentage));
 
@@ -156,6 +159,7 @@ MenuHandler::MenuHandler(Renderer *renderer)
         Device::getInstance().renderSettings.lineSpacing = 0;
         Device::getInstance().renderSettings.paragraphSpacing = 0;
         Device::getInstance().renderSettings.paragraphIndent = -1;
+        Device::getInstance().renderSettings.fontUsage = 1;
         Device::getInstance().renderSettings.marginsVertical = 4 * SPACING_ONE;
         Device::getInstance().renderSettings.marginsHorizontal = 4 * SPACING_ONE;
         Device::getInstance().renderSettings.fontPoints = 16;
@@ -236,6 +240,7 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
     deviceSettingsMenu->addChild(repeatIntervalBox);
     deviceSettingsMenu->addChild(batteryVoltageBox);
     readSettingsMenu->addChild(textBoldBox);
+    readSettingsMenu->addChild(fontUsageBox);
     readSettingsMenu->addChild(showPagePercentageBox);
     readSettingsMenu->addChild(restoreBookSettingsButton);
     deviceSettingsMenu->addChild(buzzerBox);

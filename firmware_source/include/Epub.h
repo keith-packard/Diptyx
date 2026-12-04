@@ -23,6 +23,14 @@ class EpubParser: public FileParser
 private:
   // the title read from the EPUB meta data
   std::string m_title;
+  std::string m_uniqueIdentifier; // the identifier the package names unique, the IDPF font key
+  std::string m_uuid;             // a urn:uuid identifier, the Adobe font key
+  bool m_encryptionRead = false;
+  std::unordered_map<std::string, std::pair<std::string, int>> m_cachedFonts; // cache_font's results, by font
+  // Find how a file is obfuscated: its first length bytes are XORed with key, repeated; a
+  // length of 0 means it is not obfuscated. This returns false when it is encrypted.
+  bool font_obfuscation(const std::string &path, size_t &length, std::vector<uint8_t> &key);
+  std::vector<std::pair<std::string, std::string>> m_obfuscated; // files encryption.xml lists, and their algorithms
   std::string m_sortTitle; // empty when the book gives none
   std::string m_sortAuthor; // likewise
   // the author
@@ -70,6 +78,11 @@ public:
   
 
   const std::string &get_path() const { return m_path; }
+  // Find a font of the book's in the book font cache, adding it if it is not there. The
+  // font is decompressed to the cache with the obfuscation META-INF/encryption.xml lists
+  // for it undone (the IDPF and Adobe schemes). This returns the cached font's path and its
+  // OutlineFont::Class, or an empty path when the font cannot be cached, and so is not used.
+  std::string cache_font(const std::string &item_href, int &fontClass);
   const std::string &get_title();
   const std::string &get_author();
   const std::string &get_cover_image_item();
