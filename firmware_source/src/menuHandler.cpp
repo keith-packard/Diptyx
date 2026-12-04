@@ -504,7 +504,9 @@ void MenuHandler::rightButtonAction()
                 drawMenu();
                 return;
             }
-            if(!book->matchesRenderSettings(book->getCurrentRenderSettings()))
+            // A book with no page counts was paginated while its chapters could not be read;
+            // paginate it again in case they can be read now.
+            if(!book->matchesRenderSettings(book->getCurrentRenderSettings()) || book->chapterPageCounts.empty())
             {
                 Device::getInstance().notificationHandler->drawIndexingNotification(book->title,0);
                 Device::getInstance().bookHandler->reindexBook(book);
