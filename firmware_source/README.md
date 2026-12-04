@@ -1,6 +1,8 @@
 ## Firmware source
 Here, the firmware source of the Diptyx E-reader can be found. This firmware was developed in VSCODE, with PlatformIO and ESP-IDF.
 
+Screens of the interface, before and after the work on fonts and layout, are in [The Diptyx interface, before and after](../docs/interface/README.md).
+
 ## License
 
 All original source code in this repository are released under the MIT License.
