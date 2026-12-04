@@ -1,11 +1,52 @@
 
 #include <esp_log.h>
+#include <ctype.h>
+#include <stdlib.h>
+#include <string.h>
 #include "ZipFile.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
 #define TAG "ZIP"
+
+// Return a name with its percent escapes decoded ("%20" becomes a space).
+static std::string decoded(const char *name)
+{
+  std::string out;
+  for (const char *p = name; *p; p++)
+  {
+    if (p[0] == '%' && isxdigit((unsigned char)p[1]) && isxdigit((unsigned char)p[2]))
+    {
+      char hex[3] = {p[1], p[2], 0};
+      out += (char)strtol(hex, nullptr, 16);
+      p += 2;
+    }
+    else
+      out += *p;
+  }
+  return out;
+}
+
+// Find a file in the archive by its name, or else by its name with percent escapes
+// decoded on both sides. Some books refer to "a%20b.jpg" stored as "a b.jpg". Others
+// store "a %26 b.htm", which their manifest's decoded name, "a & b.htm", must find.
+static bool locate(mz_zip_archive &zip, const char *filename, mz_uint32 &index)
+{
+  if (mz_zip_reader_locate_file_v2(&zip, filename, nullptr, 0, &index)) return true;
+  std::string wanted = decoded(filename);
+  for (mz_uint32 i = 0; i < mz_zip_reader_get_num_files(&zip); i++)
+  {
+    char name[512];
+    mz_zip_reader_get_filename(&zip, i, name, sizeof(name));
+    if (decoded(name) == wanted)
+    {
+      index = i;
+      return true;
+    }
+  }
+  return false;
+}
 
 
 ZipFile::ZipFile(const char *filename)
@@ -37,7 +78,7 @@ uint8_t *ZipFile::read_file_to_memory(const char *filename, size_t *size)
   uint64_t t0 = esp_timer_get_time();
   // find the file
   mz_uint32 file_index = 0;
-  if (!mz_zip_reader_locate_file_v2(&m_zip_archive, filename, nullptr, 0, &file_index))
+  if (!locate(m_zip_archive, filename, file_index))
   {
     ESP_LOGE(TAG, "Could not find file %s", filename);
     return nullptr;
@@ -100,7 +141,7 @@ bool ZipFile::read_file_to_file(const char *filename, const char *dest)
       return false;
     }
     // is this the file we're looking for?
-    if (strcmp(filename, file_stat.m_filename) == 0)
+    if (strcmp(filename, file_stat.m_filename) == 0 || decoded(filename) == decoded(file_stat.m_filename))
     {
       ESP_LOGI(TAG, "Extracting %s\n", file_stat.m_filename);
       mz_zip_reader_extract_file_to_file(&m_zip_archive, file_stat.m_filename, dest, 0);
