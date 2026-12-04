@@ -192,6 +192,7 @@ std::string Book::toJSON() const {
     cJSON_AddNumberToObject(root, "currentPageElementIndex", currentPageElementIndex);
     cJSON_AddNumberToObject(root, "currentPage", currentPage);
     cJSON_AddNumberToObject(root, "badParse", badParse);
+    if (!parseError.empty()) cJSON_AddStringToObject(root, "parseError", parseError.c_str());
     cJSON_AddStringToObject(root, "parseFingerprint", parseFingerprint.c_str());
     cJSON_AddStringToObject(root, "fileFingerprint", fileFingerprint.c_str());
     cJSON_AddNumberToObject(root, "favorite", favorite);
@@ -285,6 +286,8 @@ Book *Book::fromJSON(const std::string &json) {
     book->chapterCount = cJSON_IsNumber(jchapterCount) ? jchapterCount->valueint : 0;
     book->currentPage = cJSON_IsNumber(jread) ? jread->valueint : 0;
     book->badParse = cJSON_IsNumber(jbadParse) ? jbadParse->valueint : false;
+    cJSON *jparseError = cJSON_GetObjectItem(root, "parseError");
+    book->parseError = cJSON_IsString(jparseError) ? jparseError->valuestring : "";
     book->parseFingerprint = cJSON_IsString(jparseFingerprint) ? jparseFingerprint->valuestring : "";
     book->fileFingerprint = cJSON_IsString(jfileFingerprint) ? jfileFingerprint->valuestring : "";
     book->favorite = cJSON_IsNumber(jfavorite) ? jfavorite->valueint : false;
@@ -936,7 +939,7 @@ void BookHandler::listBooks(void)
                     else
                     {
                         // Parsing failed; retain the entry as malformed
-                        dev.notificationHandler->drawErrorNotification(fileName);
+                        dev.notificationHandler->drawErrorNotification(fileName, book->parseError);
 
                         book->title = fileName;
                         book->author = "error during parsing";
@@ -1183,7 +1186,15 @@ void BookHandler::reindexBook(Book *book) {
     if (!book) return;
 
     Reader reader;
-    reader.init(book, nullptr);
+    if (!reader.init(book, nullptr))
+    {
+        // The book cannot be read (it may have been listed by firmware that did not
+        // notice why): remember that, rather than paginating it.
+        book->badParse = true;
+        book->parseFingerprint = parseFingerprint(book->path);
+        saveBook(book);
+        return;
+    }
     reader.indexPages();
     book->renderSettings = book->getCurrentRenderSettings();
 

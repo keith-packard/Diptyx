@@ -172,3 +172,9 @@ std::vector<std::string> ZipFile::get_file_list()
   }
   return fileList;
 }
+
+bool ZipFile::has_file(const char *filename)
+{
+  mz_uint32 index;
+  return locate(m_zip_archive, filename, index);
+}

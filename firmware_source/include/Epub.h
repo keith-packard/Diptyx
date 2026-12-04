@@ -42,6 +42,9 @@ private:
   // find the path for the content.opf file
   bool find_content_opf_file(std::string &content_opf_file);
   bool parse_content_opf(std::string &content_opf_file);
+  // Whether META-INF/encryption.xml encrypts any of the spine's documents (DRM), as
+  // opposed to obfuscating fonts.
+  bool content_encrypted();
   bool parse_toc_ncx_file();
   bool parse_nav_file();
   ZipFile zip;

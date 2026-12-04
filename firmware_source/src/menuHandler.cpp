@@ -499,7 +499,7 @@ void MenuHandler::rightButtonAction()
 
             if(book->badParse)
             {
-                Device::getInstance().notificationHandler->drawErrorNotification(book->title);
+                Device::getInstance().notificationHandler->drawErrorNotification(book->title, book->parseError);
                 vTaskDelay(500);
                 drawMenu();
                 return;
@@ -512,9 +512,15 @@ void MenuHandler::rightButtonAction()
                 Device::getInstance().bookHandler->reindexBook(book);
                 //book->currentPage = 0;
             }
-            Device::getInstance().notificationHandler->drawBookOpeningNotification(book->title);
             Reader *reader = Device::getInstance().reader;
-            reader->init(book,renderer);
+            if(book->badParse || !reader->init(book,renderer))
+            {
+                Device::getInstance().notificationHandler->drawErrorNotification(book->title, book->parseError);
+                vTaskDelay(500);
+                drawMenu();
+                return;
+            }
+            Device::getInstance().notificationHandler->drawBookOpeningNotification(book->title);
 
             
             renderer->epd.forceRefresh();

@@ -27,7 +27,8 @@ public:
         BookMarkMenu
     };
 
-    void init(Book *book,Renderer* renderer);
+    // This returns false when the book cannot be loaded, which leaves the reader unusable.
+    bool init(Book *book,Renderer* renderer);
     void indexPages(void);
     bool renderPages(unsigned char* leftPageFrameBuffer,unsigned char* rightPageFrameBuffer,int pageCacheIndex);
     std::string currentBookPath;
