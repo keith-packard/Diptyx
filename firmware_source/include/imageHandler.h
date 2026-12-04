@@ -41,6 +41,7 @@ public:
     ZipFile* zip = nullptr;
     bool zipOwned = false;
 
+    bool cover = false;  // a book's cover, drawn to fill the page (decodeToPage)
 private:
     static unsigned int in_func(JDEC* jd, uint8_t* buf, unsigned int len);
     static int out_func(JDEC* jd, void* bitmap, JRECT* rect);

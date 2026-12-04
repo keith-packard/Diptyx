@@ -30,7 +30,7 @@ int ContentParser::linesUsed() const
 // points, so they keep text clear of the bezel whatever the font size.
 static int horizontalMargin()
 {
-    return lround(Device::getInstance().renderSettings.marginsHorizontal * FontHandler::PANEL_DPI / (72 * SPACING_ONE));
+    return Style::pageMargin();
 }
 
 static int verticalMargin()
@@ -297,6 +297,50 @@ bool ContentParser::parseRule(const Style &style, bool draw)
     return true;
 }
 
+// Set the size to draw an image at in style's width and height. The size is its CSS width
+// and height, or its own, with a missing one following its proportions. Then, keeping its
+// proportions, it is no larger than max-width and max-height, the text column, and the
+// page. A cover, or an image at least the panel's size, fills the panel, margins and all,
+// keeping its proportions in the gray of its edges.
+void ContentParser::imageSize(Image &image, Style &style)
+{
+    double w = style.widthSet ? style.width : image.imageWidth;
+    double h = style.heightSet ? style.height : image.imageHeight;
+    if (image.imageWidth > 0 && image.imageHeight > 0) {
+        if (style.widthSet && !style.heightSet) h = w * image.imageHeight / image.imageWidth;
+        if (style.heightSet && !style.widthSet) w = h * image.imageWidth / image.imageHeight;
+    }
+    if (w <= 0 || h <= 0) {
+        style.width = style.height = 0;
+        return;
+    }
+    if (image.cover || (w >= EPD_HEIGHT && h >= EPD_WIDTH)) {
+        image.cover = true;
+        style.width = EPD_HEIGHT;
+        style.height = EPD_WIDTH;
+        return;
+    }
+    double scale = 1;
+    int room = EPD_HEIGHT - 2 * horizontalMargin() - style.left - style.right;
+    scale = std::min(scale, room / w);
+    scale = std::min(scale, (maxLines - 1) * fontHeight / h);
+    if (style.maxWidth) scale = std::min(scale, style.maxWidth / w);
+    if (style.maxHeight) scale = std::min(scale, style.maxHeight / h);
+    style.width = std::max(1, (int)lround(w * scale));
+    style.height = std::max(1, (int)lround(h * scale));
+}
+
+// Return where an image width pixels wide starts, aligned in the text column.
+int ContentParser::imageLeft(const Style &style, int width)
+{
+    if (width >= EPD_HEIGHT) return 0;
+    int left = horizontalMargin() + style.left;
+    int room = EPD_HEIGHT - left - horizontalMargin() - style.right;
+    if (style.align == CENTERED) left += (room - width) / 2;
+    else if (style.align == RIGHT_ALIGN) left += room - width;
+    return std::max(0, left);
+}
+
 void ContentParser::parseImage(Image& image, Style& style,bool draw)
 {
     updateMetrics();
@@ -304,38 +348,11 @@ void ContentParser::parseImage(Image& image, Style& style,bool draw)
     if(!image.cached) image.prepare();
     ESP_LOGI(TAG, "Image height: %d",image.imageHeight);
     ESP_LOGI(TAG, "Image width: %d",image.imageWidth);
-    if(style.widthSet && style.heightSet)
-    {
-        style.width = std::min(style.width,EPD_HEIGHT);
-        style.height = std::min(style.height,EPD_WIDTH);
-    }
-    else if(style.widthSet && !style.heightSet)
-    {
-        style.width = std::min(style.width,EPD_HEIGHT);
-        int newHeight = static_cast<int>((static_cast<float>(image.imageHeight)/static_cast<float>(image.imageWidth)) * static_cast<float>(style.width));
-        style.height = std::min(newHeight,EPD_WIDTH);
-    }
-    else if(!style.widthSet && style.heightSet)
-    {
-        style.height = std::min(style.height,EPD_WIDTH);
-        int newWidth = static_cast<int>((static_cast<float>(image.imageWidth)/static_cast<float>(image.imageHeight)) * static_cast<float>(style.height));
-        style.width = std::min(newWidth,EPD_HEIGHT);
-    }
-    else if(!style.widthSet && !style.heightSet)
-    {
-        style.height = std::min(image.imageHeight,EPD_WIDTH);
-        style.width = std::min(image.imageWidth,EPD_HEIGHT);
-    }
-
-    if(style.height>EPD_WIDTH || style.width>EPD_HEIGHT)
-    {
-        style.width = std::min(style.width,EPD_HEIGHT);
-        style.height = std::min(style.height,EPD_WIDTH);
-        //image.scaleImage(newWidth,newHeight);
-    }
+    imageSize(image, style);
     if(draw)
     {
-        image.decodeAndScale(style.width,style.height);
+        if (image.cover) image.decodeToPage(style.width, style.height);
+        else image.decodeAndScale(style.width,style.height);
         image.floydSteinbergDither();
     }
     else
@@ -346,15 +363,14 @@ void ContentParser::parseImage(Image& image, Style& style,bool draw)
 
     int w = image.imageWidth;
     int h = image.imageHeight;
-    int x=0;
-    if(style.align==RIGHT_ALIGN) x =  EPD_HEIGHT - w;
-    if(style.align==CENTERED) x = EPD_HEIGHT/2 - w/2;
-    if(style.align==LEFT_ALIGN) x=0;
+    int x = imageLeft(style, w);
 
     ESP_LOGI(TAG, "Final image height: %d",image.imageHeight);
     ESP_LOGI(TAG, "Final image width: %d",image.imageWidth);
 
     int y= (currentLine*fontHeight)+pageSpacing;
+    // A cover fills its page, margins and all: this one if nothing is on it yet, or the next.
+    if (image.cover && w >= EPD_HEIGHT && currentLine == 0) y = 0;
     currentLine += h/fontHeight+1;
     if(linesUsed()>maxLines+2 && y!=0 )
     {
@@ -373,17 +389,15 @@ void ContentParser::parseOverflowedImage(Style style,bool draw)
     Image& image = *(this->imageOverflowBuffer);
     int w = image.imageWidth;
     int h = image.imageHeight;
-    int x=0;
-    if(style.align==RIGHT_ALIGN) x =  EPD_HEIGHT - w;
-    if(style.align==CENTERED) x = EPD_HEIGHT/2 - w/2;
-    if(style.align==LEFT_ALIGN) x=0;
+    int x = imageLeft(style, w);
 
-    int y= (currentLine*fontHeight)+pageSpacing;
+    int y= image.cover && w >= EPD_HEIGHT ? 0 : (currentLine*fontHeight)+pageSpacing;
     currentLine += h/fontHeight+1;
     if(draw)
     {
         image.prepare();
-        image.decodeAndScale(style.width,style.height);
+        if (image.cover) image.decodeToPage(style.width, style.height);
+        else image.decodeAndScale(style.width,style.height);
         image.floydSteinbergDither();
         renderer->drawImage(image,x,y);
     }

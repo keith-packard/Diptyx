@@ -210,8 +210,8 @@ void Style::apply(const StyleMap &declarations, bool block)
     // Apply the font size first, since other lengths are in its ems.
     auto found = declarations.find("font-size");
     if (found != declarations.end()) pixels = fontPixels(found->second, parentPixels ? parentPixels : pixels);
-    // text a line can hold, which % margins and indents are relative to
-    int lineWidth = EPD_HEIGHT - left - right;
+    // The width a line can hold is what % margins, indents, and widths are relative to.
+    int lineWidth = EPD_HEIGHT - 2 * pageMargin() - left - right;
 
     std::string margin[4], padding[4];
     for (const auto &[property, rawValue] : declarations)
@@ -283,10 +283,19 @@ void Style::apply(const StyleMap &declarations, bool block)
             padding[2] = value;
         } else if (property == "padding-left") {
             padding[3] = value;
-        } else if (property == "width") {
-            width = translateWidth(value, width);
-        } else if (property == "height") {
-            height = translateHeight(value, height);
+        } else if (property == "width" || property == "max-width") {
+            int length;
+            if (cssLength(value, pixels, lineWidth, length) && length > 0) {
+                if (property == "width") width = length, widthSet = true;
+                else maxWidth = length;
+            }
+        } else if (property == "height" || property == "max-height") {
+            // A % height is of the page's height.
+            int length;
+            if (cssLength(value, pixels, EPD_WIDTH, length) && length > 0) {
+                if (property == "height") height = length, heightSet = true;
+                else maxHeight = length;
+            }
         }
     }
 
@@ -307,76 +316,7 @@ void Style::apply(const StyleMap &declarations, bool block)
     right = std::max(0, std::min(right + sides[1], EPD_HEIGHT / 4));
 }
 
-int Style::translateDimension(const std::string& value, int parentValue) {
-    if (value.empty()) return -1;
-
-    //this->dimensionsSet = true;
-    // Trim whitespace
-    std::string valStr = value;
-    while (!valStr.empty() && isspace(valStr.front())) valStr.erase(valStr.begin());
-    while (!valStr.empty() && isspace(valStr.back())) valStr.pop_back();
-    if(valStr.empty()) return -1;
-
-    // Handle pixels
-    size_t pxPos = valStr.find("px");
-    if(pxPos != std::string::npos) {
-        std::string numberPart = valStr.substr(0, pxPos);
-        char* endPtr = nullptr;
-        long val = std::strtol(numberPart.c_str(), &endPtr, 10);
-        if(endPtr != numberPart.c_str() && *endPtr == '\0') return static_cast<int>(val);
-        return -1; // fallback
-    }
-
-    //Handle -em units
-    size_t emPos = valStr.find("em");
-    if(emPos != std::string::npos) {
-        std::string numberPart = valStr.substr(0, emPos);
-        char* endPtr = nullptr;
-        double val = std::strtod(numberPart.c_str(), &endPtr);
-        if(endPtr != numberPart.c_str()) {
-            return static_cast<int>(std::round(val*pixels));
-        }
-        return pixels; // fallback
-    }
-
-    // Handle percentage
-    size_t percentPos = valStr.find("%");
-    if(percentPos != std::string::npos) {
-        std::string numberPart = valStr.substr(0, percentPos);
-        char* endPtr = nullptr;
-        double val = std::strtod(numberPart.c_str(), &endPtr);
-        if(endPtr != numberPart.c_str()) {
-            return static_cast<int>(std::round(val / 100.0 * parentValue));
-        }
-        return parentValue; // fallback
-    }
-
-    // Fallback numeric value
-    char* endPtr = nullptr;
-    long val = std::strtol(valStr.c_str(), &endPtr, 10);
-    if(endPtr != valStr.c_str() && *endPtr == '\0') return static_cast<int>(val);
-
-    return -1; // default
-}
-
-int Style::translateHeight(const std::string& value, int parentValue)
+int Style::pageMargin()
 {
-    int newHeight = translateDimension(value,parentValue);
-    if(newHeight==-1) return parentValue;
-    else
-    {
-        this->heightSet=true;
-        return newHeight;
-    }
-}
-
-int Style::translateWidth(const std::string& value, int parentValue)
-{
-    int newWidth = translateDimension(value,parentValue);
-    if(newWidth==-1) return parentValue;
-    else
-    {
-        this->widthSet=true;
-        return newWidth;
-    }
+    return lround(Device::getInstance().renderSettings.marginsHorizontal * FontHandler::PANEL_DPI / (72 * SPACING_ONE));
 }

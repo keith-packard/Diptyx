@@ -37,10 +37,12 @@ public:
     int display = DISPLAY_DEFAULT;
     bool breakBefore = false; // begins a new page (page-break-before, break-before)
     bool breakAfter = false;  // what follows begins a new page
-    int width = 0;
+    int width = 0;       // width and height, in pixels, when set
     int height = 0;
     bool widthSet = false;
     bool heightSet = false;
+    int maxWidth = 0;    // max-width and max-height, in pixels, or 0
+    int maxHeight = 0;
 
     // The root style has the book's font and size, before the book's CSS.
     Style();
@@ -50,12 +52,12 @@ public:
     // Apply declarations in cascade order. block says whether the element lays out as a
     // block, where margins apply.
     void apply(const StyleMap &declarations, bool block);
-    int translateDimension(const std::string& value, int parentValue);
+
+    // This returns the space at each side of the page's text, which the reader sets in points.
+    static int pageMargin();
 
 private:
     int parentPixels = 0; // the parent's font size, which em and % font sizes are relative to
-    int translateHeight(const std::string& value, int parentValue);
-    int translateWidth(const std::string& value, int parentValue);
 };
 
 // This converts a CSS length to panel pixels: em and ex of a font size, rem of the book's
