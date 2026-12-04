@@ -2,6 +2,7 @@
 Here, the firmware source of the Diptyx E-reader can be found. This firmware was developed in VSCODE, with PlatformIO and ESP-IDF.
 
 Screens of the interface, before and after the work on fonts and layout, are in [The Diptyx interface, before and after](../docs/interface/README.md).
+Book pages, before and after the work on style sheets and fonts, are in [Books on the Diptyx, before and after](../docs/books/README.md).
 
 ## License
 
