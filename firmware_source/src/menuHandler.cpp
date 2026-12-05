@@ -3,6 +3,7 @@
 #include <strings.h>
 #include "menuHandler.h"
 #include "wifi.h"
+#include "webServer.h"
 #include <time.h>
 #include "htmlParser.h"
 #include "pageShowcase.h"
@@ -181,7 +182,7 @@ MenuHandler::MenuHandler(Renderer *renderer)
 
 auto fileTransferButton = leading(std::make_shared<ActionElement>(
     renderer,
-    "Transfer files",
+    "Transfer files over USB",
     "Enter USB mass storage mode",
     []() {
         // Enter the main loop's file transfer mode, as the USB question does. It waits for a
@@ -213,6 +214,9 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
     mainMenu->addChild(libraryMenu);
     mainMenu->addChild(settingsMenu);
     mainMenu->addChild(fileTransferButton);
+    webTransferItem = std::make_shared<ActionElement>(renderer, std::string(), std::string(), [this]() { toggleWebTransfer(); });
+    mainMenu->addChild(webTransferItem);
+    updateWebTransferItem();
     mainMenu->addChild(manualButton);
     mainMenu->addChild(versionButton);
     settingsMenu->addChild(readSettingsMenu);
@@ -747,7 +751,11 @@ void MenuHandler::layoutWifiMenu()
                                                                 last ? "Joined last; forget it and its password" : "Forget it and its password",
                                                                 [this, ssid, last]() {
                 // Forgetting the network last joined leaves it, too.
-                if (last) Wifi::stop();
+                if (last)
+                {
+                    stopWebTransfer();
+                    Wifi::stop();
+                }
                 Wifi::forgetNetwork(ssid);
                 updateWifiShortcut();
                 refreshWifiMenu();
@@ -780,6 +788,65 @@ void MenuHandler::joinNetwork(const std::string &ssid, bool open, int channel)
     }
 }
 
+static std::string jsonString(const std::string &text)
+{
+    std::string out = "\"";
+    for (unsigned char c : text) {
+        if (c == '"' || c == '\\') { out += '\\'; out += c; }
+        else if (c < 0x20) { char escape[8]; snprintf(escape, sizeof escape, "\\u%04x", c); out += escape; }
+        else out += c;
+    }
+    return out + "\"";
+}
+
+// The library as the menu shows it, for the web server's page: the favorites, then each
+// way of sorting, its groups in the menu's order, each with its books by title. Paths are
+// relative to the card.
+std::string MenuHandler::libraryJson()
+{
+    BookHandler *books = Device::getInstance().bookHandler;
+    auto bookList = [](const std::vector<Book *> &list, bool favoritesOnly) {
+        std::string out = "[";
+        for (Book *book : sortedByTitle(list)) {
+            if (!book || (favoritesOnly && !book->favorite)) continue;
+            std::string path = book->path.compare(0, 7, "/sdcard") == 0 ? book->path.substr(7) : book->path;
+            if (out.size() > 1) out += ",";
+            out += "{\"title\":" + jsonString(book->title) + ",\"author\":" + jsonString(book->author) +
+                   ",\"path\":" + jsonString(path) + "}";
+        }
+        return out + "]";
+    };
+    auto groups = [&](std::vector<Folder> folders) {
+        std::sort(folders.begin(), folders.end(), [](const Folder &a, const Folder &b) {
+            const std::string &an = a.sortName.empty() ? a.name : a.sortName;
+            const std::string &bn = b.sortName.empty() ? b.name : b.sortName;
+            return strcasecmp(an.c_str(), bn.c_str()) < 0;
+        });
+        std::string out = "[";
+        for (const Folder &folder : folders) {
+            if (out.size() > 1) out += ",";
+            out += "{\"name\":" + jsonString(folder.name) + ",\"books\":" + bookList(folder.bookList, false) + "}";
+        }
+        return out + "]";
+    };
+    const char *sort = "author";
+    switch (Device::getInstance().deviceSettings.bookSortingMethod) {
+        case BookSortingMethod::Folder: sort = "folder"; break;
+        case BookSortingMethod::Alphabetical: sort = "title"; break;
+        default: break;
+    }
+    return std::string("{\"sort\":\"") + sort + "\",\"favorites\":" + bookList(books->bookList, true) +
+           ",\"author\":" + groups(books->authorList) + ",\"folder\":" + groups(books->folderList) +
+           ",\"title\":" + groups(books->alphabeticList) + "}";
+}
+
+bool MenuHandler::inLibrary()
+{
+    for (std::shared_ptr<UIElement> element = currentElement; element; element = element->getParent())
+        if (element == libraryMenu) return true;
+    return false;
+}
+
 // The Wi-Fi status: the network the reader is connected to, though the radio is off
 // until a feature needs it.
 std::string MenuHandler::wifiStatus()
@@ -800,6 +867,7 @@ void MenuHandler::updateWifiShortcut()
     if (known && Wifi::savedNetwork(ssid, password)) {
         if (Wifi::online())
             item = std::make_shared<ActionElement>(renderer, "Disconnect from " + ssid, wifiStatus(), [this]() {
+                stopWebTransfer();
                 Wifi::setOnline(false);
                 Wifi::stop();
                 updateWifiShortcut();
@@ -827,6 +895,58 @@ void MenuHandler::updateWifiShortcut()
         if (settingsMenu->selectedChildIndex >= index) settingsMenu->selectedChildIndex++;
     }
     wifiShortcut = item;
+}
+
+// The main menu's item for the web server, after Transfer files: what starts it, or, while it runs, where to find it.
+void MenuHandler::updateWebTransferItem()
+{
+    if (WebServer::running()) {
+        webTransferItem->elementName = "Stop transferring files over Wi-Fi";
+        webTransferItem->elementDescription = "Browse to http://diptyx.local/";
+        webTransferItem->elementExtraDescription = "or http://" + Wifi::address() + "/";
+    }
+    else {
+        webTransferItem->elementName = "Transfer files over Wi-Fi";
+        webTransferItem->elementDescription = "Move files with a web browser on your network";
+        webTransferItem->elementExtraDescription = "";
+    }
+}
+
+// Start the web server, rejoining the network, or stop it. It runs while the device is
+// used, until stopped here, by standby, or after WEB_IDLE_US without a request.
+void MenuHandler::toggleWebTransfer()
+{
+    NotificationHandler *notices = Device::getInstance().notificationHandler;
+    if (WebServer::running()) stopWebTransfer();
+    else {
+        std::string ssid, password, message;
+        if (!Wifi::online() || !Wifi::savedNetwork(ssid, password))
+            message = "Connect to a Wi-Fi network first.";
+        else {
+            notices->drawNotification("Connecting to Wi-Fi");
+            Wifi::Result joined = Wifi::join(20000, &ssid);
+            if (joined == Wifi::Result::NotFound) message = "No saved network is in range.";
+            else if (joined != Wifi::Result::Connected) message = "Could not connect to " + ssid + ".";
+            else if (!WebServer::start()) message = "The web server could not be started.";
+            else WebServer::publishLibrary(libraryJson());
+        }
+        if (!message.empty()) {
+            Wifi::stop();
+            notices->drawNotification(message);
+            vTaskDelay(pdMS_TO_TICKS(3000));
+        }
+        updateWebTransferItem();
+    }
+    renderer->epd.forceRefresh();
+    drawMenu();
+}
+
+void MenuHandler::stopWebTransfer()
+{
+    if (!WebServer::running()) return;
+    WebServer::stop();
+    Wifi::stop();
+    updateWebTransferItem();
 }
 
 // Connect and save the network, then report it.

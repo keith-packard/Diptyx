@@ -77,6 +77,14 @@ class MenuHandler
         void layoutWifiMenu();
         std::shared_ptr<UIElement> wifiShortcut; // Settings' connect or disconnect item
         void updateWifiShortcut();
+        std::shared_ptr<UIElement> webTransferItem;
+        void updateWebTransferItem();
+        void toggleWebTransfer();
+        void stopWebTransfer();
+        // Whether the menu shows the library or a folder in it, whose items the library's
+        // changes would replace.
+        bool inLibrary();
+        std::string libraryJson();
         bool tickClock();
     private:
         void joinNetwork(const std::string &ssid, bool open, int channel);

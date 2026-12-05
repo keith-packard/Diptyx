@@ -60,6 +60,7 @@ ICONS = [
     (0x2191, "dejavu-sans", 0x2191, 0),     # ↑
     (0x2192, "dejavu-sans", 0x2192, 0),     # → the keyboard's insertion point forward
     (0x2193, "dejavu-sans", 0x2193, 0),     # ↓
+    (0x21C5, "dejavu-sans", 0x21C5, 0),     # ⇅ files move over Wi-Fi
 ]
 ICON_SOURCES = ("DejaVu Sans (Bitstream Vera license, DejaVu changes public domain); Symbola 9.17 "
                 "(free for any use); Lato (SIL Open Font License 1.1)")
@@ -103,7 +104,7 @@ def build_icons(sources, output):
     from fontTools.misc.transform import Transform
     from fontTools.pens.boundsPen import BoundsPen
     from fontTools.pens.cu2quPen import Cu2QuPen
-    from fontTools.pens.recordingPen import RecordingPen
+    from fontTools.pens.recordingPen import DecomposingRecordingPen
     from fontTools.pens.transformPen import TransformPen
     from fontTools.pens.ttGlyphPen import TTGlyphPen
     from fontTools.ttLib import TTFont
@@ -119,7 +120,7 @@ def build_icons(sources, output):
         name = font.getBestCmap()[source]
         scale = UNITS_PER_EM / font["head"].unitsPerEm
         advance, lsb = font["hmtx"][name]
-        outline = RecordingPen()
+        outline = DecomposingRecordingPen(glyph_set)  # composites, such as ⇅, as outlines
         glyph_set[name].draw(outline)
         bounds = BoundsPen(glyph_set)
         glyph_set[name].draw(bounds)

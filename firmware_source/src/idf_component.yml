@@ -1,3 +1,4 @@
 ## IDF Component Manager Manifest File
 dependencies:
   espressif/freetype: "^2.13.0"
+  espressif/mdns: "^1.4.0"

@@ -1284,13 +1284,35 @@ void BookHandler::listBooks(void)
         }
     }
 
-authorList.clear();
-folderList.clear();
-alphabeticList.clear();
-Folder *parseErrorFolder = new Folder("*Error during parsing");
+    organize();
+    writeIndex();
+    restorePosition();
 
-// Find an existing group or create a new one
-auto getOrCreateGroup = [](std::vector<Folder>& groups,
+    // Step 5: Restore the active folder and book
+
+    Book* activeBook = findBookByPath(dev.activeBookPath);
+
+    // dev.activeFolder = nullptr;
+
+    // if (activeBook != nullptr)
+    // {
+    //     dev.activeFolder = getParentFolder(activeBook);
+    // }
+
+    // If the active book or its group cannot be found,
+    // leave activeFolder as nullptr.
+}
+
+// Group the books by author, by folder, and by the first letter of the title.
+void BookHandler::organize()
+{
+    authorList.clear();
+    folderList.clear();
+    alphabeticList.clear();
+    Folder parseErrorFolder("*Error during parsing");
+
+    // Find an existing group or create a new one
+    auto getOrCreateGroup = [](std::vector<Folder>& groups,
                            const std::string& name) -> Folder&
 {
     for (auto& group : groups)
@@ -1303,7 +1325,7 @@ auto getOrCreateGroup = [](std::vector<Folder>& groups,
     return groups.back();
 };
 
-// Organize books into all three lists
+    // Organize books into all three lists
     for (Book* b : bookList)
     {
         if (b == nullptr)
@@ -1311,7 +1333,7 @@ auto getOrCreateGroup = [](std::vector<Folder>& groups,
 
         if(b->badParse)
         {
-            parseErrorFolder->bookList.push_back(b);
+            parseErrorFolder.bookList.push_back(b);
             continue;
         }
 
@@ -1364,29 +1386,73 @@ auto getOrCreateGroup = [](std::vector<Folder>& groups,
 
         getOrCreateGroup(alphabeticList, letter).bookList.push_back(b);
     }
-    if(parseErrorFolder->bookList.size()>0)
+    if(parseErrorFolder.bookList.size()>0)
     {
-        alphabeticList.push_back(*parseErrorFolder);
-        authorList.push_back(*parseErrorFolder);
-        folderList.push_back(*parseErrorFolder);
+        alphabeticList.push_back(parseErrorFolder);
+        authorList.push_back(parseErrorFolder);
+        folderList.push_back(parseErrorFolder);
     }
 
-    writeIndex();
-    restorePosition();
+}
 
-    // Step 5: Restore the active folder and book
+// A book file added or replaced while the device runs, as by the web server: read it as
+// the listing at boot reads a new or changed file. Call organize() after the changes.
+void BookHandler::addBook(const std::string &path)
+{
+    auto it = indexedBooks.find(path);
+    if (it != indexedBooks.end())
+    {
+        Book *book = it->second;
+        ESP_LOGI(TAG, "Refreshing metadata of a replaced file: %s", path.c_str());
+        book->renderSettings.fontSize = -1;
+        book->badParse = false;
+        refreshMetadata(book, path);
+        saveBook(book);
+        return;
+    }
+    Device &dev = Device::getInstance();
+    std::string fileName = path.substr(path.find_last_of('/') + 1);
+    Book::RenderSettings currentRS {
+        dev.renderSettings.fontSize,
+        dev.renderSettings.fontBold,
+        dev.renderSettings.marginsHorizontal,
+        dev.renderSettings.marginsVertical
+    };
+    Book *book = new Book(path, fileName, "", "", 0, 0, std::vector<int>{}, currentRS);
+    ESP_LOGI(TAG, "Indexing new book: %s", path.c_str());
+    rtc_setCurrentlyParsing(path);
+    std::unique_ptr<FileParser> fileParser = createFileParser(path);
+    if (fileParser && fileParser->load(book))
+    {
+        book->renderSettings.fontSize = -1;
+        if (incompleteMetadata(book)) book->parseFingerprint = parseFingerprint(path);
+    }
+    else
+    {
+        book->title = fileName;
+        book->author = "error during parsing";
+        book->badParse = true;
+        book->parseFingerprint = parseFingerprint(path);
+    }
+    rtc_clearCurrentlyParsing();
+    book->fileFingerprint = fileFingerprint(path);
+    bookList.push_back(book);
+    indexedBooks[path] = book;
+    saveBook(book);
+}
 
-    Book* activeBook = findBookByPath(dev.activeBookPath);
-
-    // dev.activeFolder = nullptr;
-
-    // if (activeBook != nullptr)
-    // {
-    //     dev.activeFolder = getParentFolder(activeBook);
-    // }
-
-    // If the active book or its group cannot be found,
-    // leave activeFolder as nullptr.
+// A book file deleted while the device runs. Call organize() after the changes.
+void BookHandler::removeBook(const std::string &path)
+{
+    auto it = indexedBooks.find(path);
+    Book *indexed = it != indexedBooks.end() ? it->second : nullptr;
+    for (auto b = bookList.begin(); b != bookList.end();)
+    {
+        if ((*b)->path != path) { ++b; continue; }
+        if (*b != indexed) delete *b; // a copy of a book found elsewhere
+        b = bookList.erase(b);
+    }
+    deleteBook(path);
 }
 
 Folder* BookHandler::getParentFolder(Book* book)
