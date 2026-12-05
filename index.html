@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Diptyx Firmware Flasher</title>
+  <meta name="description" content="Install this fork's firmware on a Diptyx e-reader from Chrome or Edge, over USB.">
+  <link rel="stylesheet" href="flasher.css">
+  <script type="module" src="flasher.js"></script>
+</head>
+<body>
+<main>
+  <h1>Diptyx firmware flasher</h1>
+  <p class="lede">
+    Installs the firmware of <a href="https://github.com/keith-packard/Diptyx">keith-packard/Diptyx</a>,
+    a fork of the <a href="https://www.diptyx.dev/">Diptyx</a> e-reader's firmware with FreeType
+    fonts, books laid out by their style sheets, and Wi-Fi. It runs in this page, over USB, in
+    Chrome or Edge on a computer.
+  </p>
+
+  <p id="unsupported" class="warning" hidden>
+    This browser cannot reach USB serial devices. Use Chrome or Edge on Windows, macOS,
+    Linux, or ChromeOS.
+  </p>
+
+  <section>
+    <h2>1. Choose the firmware</h2>
+    <div id="releases"><p class="muted">Looking for releases…</p></div>
+    <details>
+      <summary>Use a file from your computer</summary>
+      <p>
+        A full image (<code>diptyx_firmware_X.bin</code>) is written at 0x0, and a patch
+        (<code>diptyx_firmware_X_patch.bin</code>) at 0x10000.
+      </p>
+      <input type="file" id="file" accept=".bin">
+    </details>
+    <p id="chosen" class="chosen" hidden></p>
+  </section>
+
+  <section>
+    <h2>2. Connect the Diptyx and install</h2>
+    <p>
+      Connect the Diptyx with a USB cable and turn it on. If it runs this fork's firmware, the
+      page restarts it into its bootloader for you: choose the Diptyx in the first list, then,
+      when asked, in the second (it then calls itself a "USB JTAG/serial debug unit").
+    </p>
+    <div class="buttons">
+      <button id="connect" disabled>Connect and install</button>
+      <button id="bootloader" hidden>Choose the Diptyx's bootloader</button>
+    </div>
+    <div id="progress" hidden><div id="bar"></div></div>
+    <p id="status" class="status"></p>
+    <details>
+      <summary>Messages</summary>
+      <pre id="log"></pre>
+    </details>
+  </section>
+
+  <section>
+    <h2>If the Diptyx is not found</h2>
+    <p>
+      Upstream's firmware cannot be restarted into the bootloader from here, and neither can a
+      device that does not start. Put it into flash mode by hand: turn it off and leave it for
+      20 seconds, then hold the joystick's center down while plugging in the USB cable. Then
+      choose "Connect and install" and pick the "USB JTAG/serial debug unit".
+    </p>
+    <p>
+      After an install from flash mode, unplug the cable, wait 20 seconds, and start the Diptyx
+      with its power button.
+    </p>
+  </section>
+
+  <footer>
+    <p>
+      The patch keeps your settings and books' records. The full image also resets the
+      settings, the built-in manual, and records kept in the device's own storage; books and
+      everything else on the SD card are untouched. Release notes are in
+      <a href="https://github.com/keith-packard/Diptyx/tree/keithp/firmware_release">firmware_release</a>.
+    </p>
+    <p class="muted">
+      Flashing uses Espressif's <a href="https://github.com/espressif/esptool-js">esptool-js</a>
+      0.7.1 (Apache License 2.0), served with this page. The page's source is the
+      <a href="https://github.com/keith-packard/Diptyx/tree/gh-pages">gh-pages</a> branch.
+    </p>
+  </footer>
+</main>
+</body>
+</html>
