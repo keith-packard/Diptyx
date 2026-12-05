@@ -34,6 +34,7 @@
 #include "debugDump.h"
 #include "bookFontCache.h"
 #include "wifi.h"
+#include "http.h"
 #include "webServer.h"
 
 static const int64_t WEB_IDLE_US = 15 * 60 * 1000000LL; // the web server stops after this long without a request
@@ -58,6 +59,7 @@ static volatile bool showRequested = false;
 static volatile int chapterRequested = -1;
 // A Wi-Fi scan the host asked for ("wifi scan"), which the main loop runs and logs.
 static volatile bool wifiScanRequested = false;
+static char fetchRequest[256]; // "fetch URL" on the console: get it over Wi-Fi and log how it went
 // Presses the host queued with "press NAME" lines on the console port, counted by GPIO.
 // The main loop latches each as a press in turn.
 static volatile int injectedPresses[NUM_BUTTONS] = {0};
@@ -503,6 +505,30 @@ void main_task(void *param) {
             if(WebServer::running()) WebServer::publishLibrary(menuHandler->libraryJson());
             readyOwed = true;
         }
+        if(fetchRequest[0])
+        {
+            std::string url = fetchRequest;
+            fetchRequest[0] = 0;
+            bool connected = Wifi::connected();
+            if(Wifi::join() != Wifi::Result::Connected) ESP_LOGI(TAG, "fetch: not connected");
+            else
+            {
+                size_t internal = heap_caps_get_free_size(MALLOC_CAP_INTERNAL), lowest = internal;
+                int64_t start = esp_timer_get_time();
+                std::string head;
+                Http::Response response = Http::get(url, [&](const char *data, size_t length) {
+                    if(head.size() < 200) head.append(data, std::min(length, 200 - head.size()));
+                    lowest = std::min(lowest, heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+                    return true;
+                });
+                ESP_LOGI(TAG, "fetch: %d %s, %lld bytes in %lld ms, internal RAM %u free before, %u at least during",
+                         response.status, response.type.c_str(), (long long)response.received,
+                         (long long)(esp_timer_get_time() - start) / 1000, (unsigned)internal, (unsigned)lowest);
+                ESP_LOGI(TAG, "fetch: %s", head.c_str());
+            }
+            if(!connected) Wifi::stop();
+            readyOwed = true;
+        }
         if(wifiScanRequested)
         {
             wifiScanRequested = false;
@@ -848,7 +874,7 @@ static void printSdDiagnostics(void *param)
 // so tests run without waiting for them, and "panels on" drives them again.
 static void cdcReceived(int itf, cdcacm_event_t *event)
 {
-    static char line[32];
+    static char line[288]; // room for "fetch " and a long address
     static size_t length = 0;
     uint8_t data[64];
     size_t received = 0;
@@ -883,6 +909,11 @@ static void cdcReceived(int itf, cdcacm_event_t *event)
         if(strcmp(line, "wifi scan") == 0)
         {
             wifiScanRequested = true;
+            continue;
+        }
+        if(strncmp(line, "fetch ", 6) == 0)
+        {
+            strlcpy(fetchRequest, line + 6, sizeof fetchRequest);
             continue;
         }
         if(strncmp(line, "show ", 5) == 0)
