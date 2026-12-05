@@ -16,6 +16,7 @@
 #include "nvs.h"
 #include "lwip/pbuf.h"
 #include "device.h"
+#include "mdns.h"
 #include "cJSON.h"
 #include <stdio.h>
 #include <sys/stat.h>
@@ -27,6 +28,7 @@ static const char *NETWORKS_PATH = "/sdcard/book_data/wifi-networks.json";
 static bool started = false;
 static bool isConnected = false;
 static bool sntpStarted = false;
+static int mdnsUsers = 0; // what uses mDNS (Wifi::mdnsAcquire)
 static volatile bool scanning = false, scanFinished = false;
 static esp_netif_t *station = nullptr;
 static EventGroupHandle_t events = nullptr;
@@ -139,6 +141,10 @@ bool Wifi::start()
 void Wifi::stop()
 {
     if (!started) return;
+    if (mdnsUsers) {
+        mdns_free();
+        mdnsUsers = 0;
+    }
     // The signal shown while the radio is off is the one it last saw.
     if (isConnected && online()) setOnline(true);
     if (sntpStarted) {
@@ -594,4 +600,20 @@ void Wifi::forgetNetwork(const std::string &ssid)
         else setNvsNetwork(&networks[0].ssid, &networks[0].password);
     }
     writeNetworks(networks);
+}
+
+bool Wifi::mdnsAcquire()
+{
+    if (mdnsUsers == 0) {
+        if (mdns_init() != ESP_OK) return false;
+        mdns_hostname_set("diptyx");
+        mdns_instance_name_set("Diptyx e-reader");
+    }
+    mdnsUsers++;
+    return true;
+}
+
+void Wifi::mdnsRelease()
+{
+    if (mdnsUsers > 0 && --mdnsUsers == 0) mdns_free();
 }

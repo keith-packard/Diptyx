@@ -271,6 +271,7 @@ public:
     }
     bool leads() const override { return leadsTo && action; }
     bool leadsTo = false; // choosing it leads somewhere (MenuHandler's leading)
+    void setAction(ActionCallback callback) { action = std::move(callback); }
 
 
     void trigger() {

@@ -15,6 +15,12 @@
 #include "tinyusb_cdc_acm.h"
 #include "tinyusb_console.h"
 #include "tinyusb_default_config.h"
+#include "http.h"
+#include "opds.h"
+#include "mdns.h"
+#include <sys/stat.h>
+#include <unistd.h>
+#include "cJSON.h"
 
 PageShowcase pageShowcase;
 
@@ -216,6 +222,12 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
     mainMenu->addChild(fileTransferButton);
     webTransferItem = std::make_shared<ActionElement>(renderer, std::string(), std::string(), [this]() { toggleWebTransfer(); });
     mainMenu->addChild(webTransferItem);
+    librariesMenu = std::make_shared<MenuElement>(renderer, std::string("Network libraries"),
+                                                  std::string("Download books from libraries online and on your network"));
+    mainMenu->addChild(librariesMenu);
+    // A catalog is entered from the libraries, and returns to them, without being one of them.
+    catalogMenu = std::make_shared<MenuElement>(renderer, std::string("Catalog"), std::string());
+    catalogMenu->setParent(librariesMenu);
     updateWebTransferItem();
     mainMenu->addChild(manualButton);
     mainMenu->addChild(versionButton);
@@ -299,6 +311,7 @@ static void movePicker(ValueElement &value, int step)
 void MenuHandler::upButtonAction() //all this type checking is kinda crazy, and should really be handled by the objects themselves
 {
     if(textEntry) { finishTextEntry(textEntry->up()); return; }
+    if(choiceBar) return;
     if (auto menu = std::static_pointer_cast<MenuElement>(currentElement)) {
         if(auto picker = openPicker(menu))
         {
@@ -354,6 +367,7 @@ void MenuHandler::upButtonAction() //all this type checking is kinda crazy, and 
 void MenuHandler::downButtonAction()
 {
     if(textEntry) { finishTextEntry(textEntry->down()); return; }
+    if(choiceBar) return;
     if (auto menu = std::static_pointer_cast<MenuElement>(currentElement)) {
         if(auto picker = openPicker(menu))
         {
@@ -421,6 +435,13 @@ void MenuHandler::doubleTapUpAction()
 void MenuHandler::middleButtonAction()
 {
     if(textEntry) { finishTextEntry(textEntry->press()); return; }
+    if(choiceBar) {
+        int chosen = choiceBar->chosen();
+        choiceBar.reset();
+        auto done = std::move(choiceDone);
+        if(done) done(chosen);
+        return;
+    }
     if(currentElement->getType()==UIElementType::Menu || currentElement->getType()==UIElementType::Folder)
     {    
         auto menu = std::static_pointer_cast<MenuElement>(currentElement);
@@ -431,6 +452,7 @@ void MenuHandler::middleButtonAction()
             {        
                 //if(!this->buzzDisabled) Device::buzz();
                 if(menu->children[menu->selectedChildIndex]==wifiMenu) refreshWifiMenu();
+                if(menu->children[menu->selectedChildIndex]==librariesMenu) openLibraries();
                 this->currentElement = menu->children[menu->selectedChildIndex];
                 renderer->epd.forceRefresh();
                 drawMenu();
@@ -626,12 +648,30 @@ void MenuHandler::openBookSettings(Book *book)
 void MenuHandler::rightPageAction()
 {
     if(textEntry) { finishTextEntry(textEntry->right()); return; }
+    if(choiceBar) { choiceBar->right(); return; }
     rightButtonAction();
 }
 
 void MenuHandler::leftPageAction()
 {
     if(textEntry) { finishTextEntry(textEntry->left()); return; }
+    if(choiceBar) { choiceBar->left(); return; }
+    // Leaving the libraries ends the search for them, and the radio, unless the web server
+    // uses it.
+    if(currentElement == librariesMenu)
+    {
+        stopLibrarySearch();
+        if(!WebServer::running()) Wifi::stop();
+    }
+    // In the catalog, the back button returns to the feed before, until the first.
+    if(currentElement == catalogMenu && !catalogHistory.empty())
+    {
+        auto [previous, selected] = catalogHistory.back();
+        catalogHistory.pop_back();
+        openCatalog(previous, false, selected);
+        drawMenu();
+        return;
+    }
     leftButtonAction();
 }
 
@@ -708,7 +748,7 @@ void MenuHandler::pollWifiScan()
     wifiScanning = false;
     if (!wifiScanWasConnected) Wifi::stop();
     layoutWifiMenu();
-    if (currentElement == wifiMenu && !textEntry) drawMenu();
+    if (currentElement == wifiMenu && !textEntry && !choiceBar) drawMenu();
 }
 
 void MenuHandler::layoutWifiMenu()
@@ -845,6 +885,523 @@ bool MenuHandler::inLibrary()
     for (std::shared_ptr<UIElement> element = currentElement; element; element = element->getParent())
         if (element == libraryMenu) return true;
     return false;
+}
+
+// The libraries: those built in, a catalog by its address, then those found on the network
+// by mDNS as they answer: calibre's content servers (_calibre._tcp, whose feed is at the
+// path its TXT record gives, /opds by default) and other OPDS servers (_opds._tcp). Wi-Fi
+// is joined for the search, and kept while the libraries are browsed.
+// Public catalogs whose books download as EPUB without a login.
+static const MenuHandler::Library BUILT_IN_LIBRARIES[] = {
+    // Gutenberg's feeds name a search description that is not there; this is its search.
+    {"Project Gutenberg", "https://www.gutenberg.org/ebooks.opds/", "https://www.gutenberg.org/ebooks/search.opds/?query={searchTerms}",
+     "Over 75,000 free books"},
+    {"Unglue.it", "https://unglue.it/api/opds/", "", "Free and openly licensed books"},
+    {"Wikisource", "https://ws-export.wmcloud.org/opds/en/Ready_for_export.xml", "", "Works from English Wikisource"},
+    {"Ebooks libres et gratuits", "https://www.ebooksgratuits.com/opds/", "", "Classiques en français"},
+    {"textos.info", "https://www.textos.info/catalogo.atom", "", "Clásicos en español"},
+};
+
+// The catalogs added by address, and the logins of any catalog, by its first feed, in
+// /sdcard/book_data/catalogs.json, which the web server does not serve.
+static const char *CATALOGS = "/sdcard/book_data/catalogs.json";
+
+static std::vector<MenuHandler::Library> readCatalogs()
+{
+    std::vector<MenuHandler::Library> catalogs;
+    FILE *f = fopen(CATALOGS, "r");
+    if (!f) return catalogs;
+    std::string text;
+    char buffer[512];
+    for (size_t n; (n = fread(buffer, 1, sizeof buffer, f)) > 0;) text.append(buffer, n);
+    fclose(f);
+    cJSON *root = cJSON_Parse(text.c_str()), *entry;
+    cJSON_ArrayForEach(entry, root) {
+        auto field = [&](const char *key) {
+            const char *value = cJSON_GetStringValue(cJSON_GetObjectItem(entry, key));
+            return std::string(value ? value : "");
+        };
+        MenuHandler::Library catalog{field("name"), field("url"), field("search"), "", field("user"), field("password"), field("scheme")};
+        catalog.key = field("key");
+        catalog.saved = cJSON_IsTrue(cJSON_GetObjectItem(entry, "saved"));
+        if (!catalog.url.empty()) catalogs.push_back(catalog);
+    }
+    cJSON_Delete(root);
+    return catalogs;
+}
+
+// Written to a temporary file, then renamed, so a power cut leaves the old list or the new.
+static void writeCatalogs(const std::vector<MenuHandler::Library> &catalogs)
+{
+    cJSON *root = cJSON_CreateArray();
+    for (const auto &catalog : catalogs) {
+        cJSON *entry = cJSON_CreateObject();
+        cJSON_AddStringToObject(entry, "name", catalog.name.c_str());
+        cJSON_AddStringToObject(entry, "url", catalog.url.c_str());
+        cJSON_AddStringToObject(entry, "search", catalog.search.c_str());
+        cJSON_AddStringToObject(entry, "user", catalog.user.c_str());
+        cJSON_AddStringToObject(entry, "password", catalog.password.c_str());
+        cJSON_AddStringToObject(entry, "scheme", catalog.scheme.c_str());
+        if (!catalog.key.empty()) cJSON_AddStringToObject(entry, "key", catalog.key.c_str());
+        cJSON_AddBoolToObject(entry, "saved", catalog.saved);
+        cJSON_AddItemToArray(root, entry);
+    }
+    char *text = cJSON_Print(root);
+    cJSON_Delete(root);
+    if (!text) return;
+    mkdir("/sdcard/book_data", 0777);
+    std::string temp = std::string(CATALOGS) + ".tmp";
+    FILE *f = fopen(temp.c_str(), "w");
+    bool ok = f && fputs(text, f) >= 0;
+    ok = f && fclose(f) == 0 && ok;
+    cJSON_free(text);
+    unlink(CATALOGS);
+    if (!ok || rename(temp.c_str(), CATALOGS) != 0) {
+        ESP_LOGE("MenuHandler", "Could not write %s", CATALOGS);
+        unlink(temp.c_str());
+    }
+}
+
+// Keep a catalog's record (an added catalog, or a login), replacing the one for its feed;
+// a record with neither is dropped.
+static void keepCatalog(const MenuHandler::Library &catalog)
+{
+    auto catalogs = readCatalogs();
+    catalogs.erase(std::remove_if(catalogs.begin(), catalogs.end(),
+                                  [&](const MenuHandler::Library &c) { return c.id() == catalog.id(); }), catalogs.end());
+    if (catalog.saved || !catalog.user.empty() || !catalog.password.empty()) catalogs.push_back(catalog);
+    writeCatalogs(catalogs);
+}
+static const char *const SEARCHED_SERVICES[][3] = {{"_calibre", "_tcp", "/opds"}, {"_opds", "_tcp", "/"}};
+static const char *CALIBRE_SERVICE = "_calibre";
+static const uint32_t LIBRARY_SEARCH_MS = 3000;
+
+void MenuHandler::addLibraryItem(const Library &found)
+{
+    librariesMenu->addChild(libraryItem(found));
+}
+
+std::shared_ptr<UIElement> MenuHandler::libraryItem(const Library &found)
+{
+    // A catalog takes the login given for it before, kept by its key.
+    Library entry = found;
+    if (entry.user.empty() && entry.password.empty())
+        for (const Library &kept : readCatalogs())
+            if (kept.id() == entry.id()) {
+                entry.user = kept.user;
+                entry.password = kept.password;
+                entry.scheme = kept.scheme;
+            }
+    return leading(std::make_shared<ActionElement>(renderer, entry.name, entry.detail, [this, entry]() {
+        library = entry;
+        catalogHistory.clear();
+        catalogUrl.clear();
+        catalogMenu->elementName = entry.name;
+        openCatalog(entry.url, false);
+        currentElement = catalogMenu;
+        drawMenu();
+    }));
+}
+
+void MenuHandler::openLibraries()
+{
+    stopLibrarySearch();
+    librariesMenu->children.clear();
+    librariesMenu->selectedChildIndex = 0;
+    discovered.clear();
+    // The built-in catalogs, calibre's content server, then those added by address.
+    for (const Library &builtIn : BUILT_IN_LIBRARIES) addLibraryItem(builtIn);
+    calibreFound = false;
+    calibreLibrary = std::make_shared<ActionElement>(renderer, std::string("Calibre"),
+                                                     std::string("Looking for Calibre's content server"), nullptr);
+    librariesMenu->addChild(calibreLibrary);
+    for (Library &kept : readCatalogs())
+        if (kept.saved) {
+            kept.detail = kept.url;
+            addLibraryItem(kept);
+        }
+    librariesMenu->addChild(leading(std::make_shared<ActionElement>(renderer, std::string("Catalog by address"),
+                                                            std::string("Type the address of an OPDS catalog"), [this]() {
+        textEntry = std::make_unique<TextEntry>(renderer, leftPageFrameBuffer, rightPageFrameBuffer, "Catalog by address",
+                                                "Type the address of the catalog's OPDS feed, then choose Done.", "https://");
+        textEntryDone = [this](const std::string &url) {
+            // The catalog is saved, under its feed's title, once its first feed is read.
+            Library typed{url, url, "", ""};
+            typed.adding = true;
+            library = typed;
+            catalogHistory.clear();
+            catalogUrl.clear();
+            catalogMenu->elementName = "Catalog";
+            openCatalog(url, false);
+            currentElement = catalogMenu;
+            drawMenu();
+        };
+        textEntry->show();
+    })));
+    showProgress(0, -1);
+    std::string ssid;
+    size_t known = Wifi::knownNetworks().size();
+    bool wasOnline = Wifi::online() && known;
+    Wifi::Result joined = Wifi::join(20000, &ssid);
+    if (joined != Wifi::Result::Connected) {
+        // Without a network, only the libraries listed are offered, and the first item says why.
+        std::string why = !wasOnline ? "Connect to a network in Settings, Wi-Fi"
+                        : joined == Wifi::Result::NotFound ? (known == 1 ? ssid + " is out of range" : "No saved network is in range")
+                        : joined == Wifi::Result::WrongPassword ? "The password for " + ssid + " was not accepted"
+                        : "Could not connect to " + ssid;
+        calibreLibrary->elementDescription = "Not searched for without a network";
+        librariesMenu->addChild(std::make_shared<ActionElement>(renderer, std::string("Not connected"), why, nullptr));
+        std::rotate(librariesMenu->children.begin(), librariesMenu->children.end() - 1, librariesMenu->children.end());
+        librariesMenu->selectedChildIndex = 1;
+        updateWifiShortcut();
+        return;
+    }
+    if (!Wifi::mdnsAcquire()) return;
+    for (const auto &service : SEARCHED_SERVICES) {
+        mdns_search_once_t *search = mdns_query_async_new(nullptr, service[0], service[1], MDNS_TYPE_PTR, LIBRARY_SEARCH_MS, 20, nullptr);
+        if (search) librarySearches.push_back({search, service[2], strcmp(service[0], CALIBRE_SERVICE) == 0});
+    }
+    if (librarySearches.empty()) Wifi::mdnsRelease();
+}
+
+// Called by the main loop: libraries found are added to the menu, redrawn when shown.
+void MenuHandler::pollLibrarySearch()
+{
+    bool added = false;
+    for (auto it = librarySearches.begin(); it != librarySearches.end();) {
+        mdns_result_t *results = nullptr;
+        uint8_t count = 0;
+        if (!mdns_query_async_get_results(it->search, 0, &results, &count)) { ++it; continue; }
+        for (mdns_result_t *r = results; r; r = r->next) {
+            const mdns_ip_addr_t *address = r->addr;
+            while (address && address->addr.type != ESP_IPADDR_TYPE_V4) address = address->next;
+            if (!address || !r->port) continue;
+            std::string path = it->path;
+            for (size_t i = 0; i < r->txt_count; i++)
+                if (strcmp(r->txt[i].key, "path") == 0 && r->txt[i].value) path = r->txt[i].value;
+            char host[48];
+            snprintf(host, sizeof host, IPSTR ":%u", IP2STR(&address->addr.u_addr.ip4), r->port);
+            std::string url = std::string("http://") + host + (path.empty() || path[0] != '/' ? "/" : "") + path;
+            if (std::find(discovered.begin(), discovered.end(), url) != discovered.end()) continue;
+            discovered.push_back(url);
+            std::string name = r->instance_name ? r->instance_name : r->hostname ? r->hostname : host;
+            // Its login is kept by its host name, port, and path, not its address.
+            std::string key = r->hostname ? std::string(r->hostname) + ".local:" + std::to_string(r->port) +
+                                                (path.empty() || path[0] != '/' ? "/" : "") + path
+                                          : "";
+            // The first calibre found takes calibre's place in the list.
+            if (it->calibre && !calibreFound) {
+                calibreFound = true;
+                std::string where = r->hostname ? std::string("On ") + r->hostname + ", at " + host : std::string("At ") + host;
+                Library calibre{"Calibre", url, "", where};
+                calibre.key = key;
+                auto found = libraryItem(calibre);
+                std::replace(librariesMenu->children.begin(), librariesMenu->children.end(), calibreLibrary, found);
+                found->setParent(librariesMenu);
+                calibreLibrary = found;
+            }
+            else {
+                Library other{name, url, "", std::string("On your network, at ") + host};
+                other.key = key;
+                addLibraryItem(other);
+            }
+            added = true;
+        }
+        if (it->calibre && !calibreFound) {
+            calibreLibrary->elementDescription = "None found: start Calibre's content server";
+            std::static_pointer_cast<ActionElement>(calibreLibrary)->setAction([this]() {
+                openLibraries();
+                drawMenu();
+            });
+            added = true;
+        }
+        mdns_query_results_free(results);
+        mdns_query_async_delete(it->search);
+        it = librarySearches.erase(it);
+        if (librarySearches.empty()) Wifi::mdnsRelease();
+    }
+    if (added && currentElement == librariesMenu && !textEntry && !choiceBar) drawMenu();
+}
+
+void MenuHandler::stopLibrarySearch()
+{
+    if (librarySearches.empty()) return;
+    for (auto &search : librarySearches) mdns_query_async_delete(search.search);
+    librarySearches.clear();
+    Wifi::mdnsRelease();
+}
+
+// A catalog's feed shown as the catalog menu: feeds as items that open them, and each
+// book's files as items that download them, then its related feeds. The items replaced
+// are kept until the next feed, as the item chosen is still running.
+// Feeds seen recently are kept, parsed, so going back, or opening one again soon, needs
+// no network.
+static const size_t CACHED_FEEDS = 16;
+static const int64_t FEED_LIFETIME_US = 15 * 60 * 1000000LL;
+
+void MenuHandler::openCatalog(const std::string &url, bool forward, int selected)
+{
+    if (forward && !catalogUrl.empty()) catalogHistory.push_back({catalogUrl, catalogMenu->selectedChildIndex});
+    catalogUrl = url;
+    NotificationHandler *notices = Device::getInstance().notificationHandler;
+    std::string message;
+    bool refused = false; // the catalog asks for a login, or refused the one given
+    Opds::Feed feed;
+    int64_t now = esp_timer_get_time();
+    auto cached = std::find_if(catalogCache.begin(), catalogCache.end(), [&](const CachedFeed &c) {
+        return c.url == url && now - c.fetchedAt < FEED_LIFETIME_US;
+    });
+    if (cached != catalogCache.end()) feed = cached->feed;
+    else {
+    showProgress(0, -1);
+    if (Wifi::join() != Wifi::Result::Connected) message = "Connect to a Wi-Fi network first.";
+    else {
+        std::string body;
+        Http::Credentials login{library.user, library.password, library.scheme};
+        bool loggingIn = !library.user.empty() || !library.password.empty();
+        Http::Response response = Http::getText(url, body, 4 << 20, [this](int64_t received, int64_t length) {
+            showProgress(received, length);
+        }, loggingIn ? &login : nullptr);
+        if (response.status == 401) {
+            library.plainLogin = response.scheme == "Basic" && strncasecmp(response.url.c_str(), "http:", 5) == 0;
+            message = !response.error.empty() ? library.name + " now asks for the password unencrypted, so it was not sent."
+                    : loggingIn ? "The login for " + library.name + " was not accepted." : library.name + " asks for a login.";
+            refused = true;
+        }
+        else if (!response.ok()) message = "The catalog could not be loaded: " +
+                                           (response.error.empty() ? "status " + std::to_string(response.status) : response.error);
+        else {
+            // The scheme a login was accepted by is kept, so a later request for it by
+            // another may be refused.
+            if (loggingIn && !response.scheme.empty() && response.scheme != library.scheme) {
+                library.scheme = response.scheme;
+                if (!library.adding) keepCatalog(library);
+            }
+            feed = Opds::parse(body.data(), body.size(), response.url);
+            message = feed.error;
+            if (message.empty()) {
+                catalogCache.erase(std::remove_if(catalogCache.begin(), catalogCache.end(),
+                                                  [&](const CachedFeed &c) { return c.url == url; }), catalogCache.end());
+                catalogCache.push_front({url, feed, now});
+                if (catalogCache.size() > CACHED_FEEDS) catalogCache.pop_back();
+            }
+        }
+    }
+    }
+    retiredCatalogItems = std::move(catalogMenu->children);
+    catalogMenu->children.clear();
+    catalogMenu->selectedChildIndex = 0;
+    if (!message.empty()) {
+        notices->drawNotification(message);
+        vTaskDelay(pdMS_TO_TICKS(3000));
+        if (refused)
+            catalogMenu->addChild(leading(std::make_shared<ActionElement>(renderer, std::string("Log in"),
+                                                                          library.plainLogin ? std::string("Sent unencrypted, readable on the network")
+                                                                                             : std::string("Type the user name and password it asks for"),
+                                                                          [this, url]() { askForLogin(url); })));
+        catalogMenu->addChild(std::make_shared<ActionElement>(renderer, std::string("Try again"), url,
+                                                              [this, url]() { openCatalog(url, false); drawMenu(); }));
+        renderer->epd.forceRefresh();
+        return;
+    }
+    // A catalog typed by address is saved, under its title, once its first feed is read.
+    if (library.adding) {
+        library.adding = false;
+        library.saved = true;
+        if (!feed.title.empty()) library.name = feed.title;
+        catalogMenu->elementName = library.name;
+        keepCatalog(library);
+    }
+    // A library's search is its own template, or the feed's: a template, or an OpenSearch
+    // description to read it from.
+    if (!library.search.empty() || !feed.search.empty()) {
+        std::string described = feed.search;
+        catalogMenu->addChild(leading(std::make_shared<ActionElement>(renderer, std::string("Search"), std::string("Find books by title, author, or subject"), [this, described]() {
+            textEntry = std::make_unique<TextEntry>(renderer, leftPageFrameBuffer, rightPageFrameBuffer, "Search " + library.name,
+                                                    "Type words from a title, an author, or a subject, then choose Done.");
+            textEntryDone = [this, described](const std::string &terms) {
+                // A template, OpenSearch's or a URI template, is used as it is; any other
+                // address is an OpenSearch description to read one from.
+                if (library.search.empty() && described.find('{') != std::string::npos) library.search = described;
+                if (library.search.empty()) {
+                    std::string description;
+                    Http::Credentials login{library.user, library.password, library.scheme};
+                    bool loggingIn = !library.user.empty() || !library.password.empty();
+                    Http::Response response = Http::getText(described, description, 4 << 20, nullptr, loggingIn ? &login : nullptr);
+                    if (response.ok()) library.search = Opds::searchTemplate(description.data(), description.size(), response.url);
+                }
+                if (library.search.empty()) {
+                    Device::getInstance().notificationHandler->drawNotification(library.name + " cannot be searched.");
+                    vTaskDelay(pdMS_TO_TICKS(2500));
+                    renderer->epd.forceRefresh();
+                }
+                else openCatalog(Opds::searchUrl(library.search, terms));
+                drawMenu();
+            };
+            textEntry->show();
+        })));
+    }
+    for (const Opds::Entry &entry : feed.entries) {
+        if (!entry.isBook()) {
+            std::string target = entry.feed;
+            std::string detail = entry.author.empty() ? entry.summary : entry.author;
+            catalogMenu->addChild(leading(std::make_shared<ActionElement>(renderer, entry.title, detail,
+                                                                  [this, target]() { openCatalog(target); drawMenu(); })));
+            continue;
+        }
+        for (const Opds::Link *file : entry.downloads()) {
+            Opds::Link link = *file;
+            std::string title = entry.title, detail = link.title.empty() ? link.type : link.title;
+            if (link.length > 0) detail += ", " + std::to_string((link.length + 51200) / 102400 / 10) + "." +
+                                           std::to_string((link.length + 51200) / 102400 % 10) + " MB";
+            auto item = std::make_shared<ActionElement>(renderer, "Download " + title, detail, nullptr);
+            std::weak_ptr<ActionElement> weak = item;
+            item->setAction([this, link, title, weak]() { downloadBook(link, title, weak.lock()); });
+            catalogMenu->addChild(item);
+        }
+        for (const Opds::Link &related : entry.related) {
+            // A book offered as several entries, as Gutenberg offers it with and without
+            // images, lists the same related feeds with each.
+            bool seen = false;
+            for (const Opds::Entry &earlier : feed.entries) {
+                if (&earlier == &entry) break;
+                for (const Opds::Link &other : earlier.related) seen |= other.href == related.href;
+            }
+            if (seen) continue;
+            std::string target = related.href;
+            catalogMenu->addChild(leading(std::make_shared<ActionElement>(renderer, related.title, std::string(),
+                                                                  [this, target]() { openCatalog(target); drawMenu(); })));
+        }
+    }
+    if (!feed.next.empty()) {
+        std::string next = feed.next;
+        catalogMenu->addChild(leading(std::make_shared<ActionElement>(renderer, std::string("More"), std::string("The next page"),
+                                                              [this, next]() { openCatalog(next); drawMenu(); })));
+    }
+    // A catalog added by address can be removed from its first feed.
+    if (library.saved && catalogHistory.empty()) {
+        catalogMenu->addChild(std::make_shared<ActionElement>(renderer, std::string("Remove from Network libraries"),
+                                                              library.url, [this]() {
+            Library removed = library;
+            removed.saved = false;
+            keepCatalog(removed);
+            openLibraries();
+            currentElement = librariesMenu;
+            renderer->epd.forceRefresh();
+            drawMenu();
+        }));
+    }
+    if (selected > 0 && selected < (int)catalogMenu->children.size()) catalogMenu->selectedChildIndex = selected;
+    renderer->epd.forceRefresh();
+}
+
+// Ask for the login a catalog wants, user name then password, keep it, and read the feed
+// again with it.
+void MenuHandler::askForLogin(const std::string &url)
+{
+    textEntry = std::make_unique<TextEntry>(renderer, leftPageFrameBuffer, rightPageFrameBuffer, "User name",
+                                            "Type the user name for " + library.name + ", then choose Done.", library.user);
+    textEntryDone = [this, url](const std::string &user) {
+        library.user = user;
+        // Basic over plain HTTP sends the password as it is typed, which anyone on the
+        // network can read; HTTPS, or Digest, does not.
+        std::string warning = library.plainLogin ? " It will be sent unencrypted, so anyone on the network could read it." : "";
+        textEntry = std::make_unique<TextEntry>(renderer, leftPageFrameBuffer, rightPageFrameBuffer, "Password",
+                                                "Type the password for " + library.name + ", then choose Done." + warning, library.password);
+        textEntryDone = [this, url](const std::string &password) {
+            // A login given again is accepted by whatever scheme the server asks for now.
+            library.password = password;
+            library.scheme.clear();
+            if (!library.adding) keepCatalog(library);
+            openCatalog(url, false);
+            drawMenu();
+        };
+        textEntry->show();
+    };
+    textEntry->show();
+}
+
+// A loading bar on the page shown, between its title and its items, as a browser shows
+// one: filled as far as the body has arrived, or, when its length is not known, a quarter
+// of the width moving along as it arrives. It is updated about twice a second, with the
+// fast partial waveform.
+void MenuHandler::showProgress(int64_t received, int64_t length)
+{
+    int64_t now = esp_timer_get_time();
+    bool done = length > 0 && received >= length;
+    if (received > 0 && !done && now - progressShownAt < 500000) return;
+    progressShownAt = now;
+    MenuMetrics m = menuMetrics(renderer);
+    const int side = 8, height = 4;
+    int width = EPD_HEIGHT - 2 * side, y = EPD_WIDTH - m.titleHeight - m.line / 2 - height / 2;
+    renderer->framebuffer = leftPageFrameBuffer;
+    renderer->drawRectangle(side, y, width, height, false);
+    if (length > 0) renderer->drawRectangle(side, y, (int)(width * std::min<int64_t>(received, length) / length), height, true);
+    else {
+        int segment = width / 4, travel = width - segment;
+        int at = (int)((received / 16384) * (travel / 8) % (2 * travel));
+        renderer->drawRectangle(side + (at < travel ? at : 2 * travel - at), y, segment, height, true);
+    }
+    renderer->epd.deferFullRefresh = true;
+    renderer->epd.DisplayPicturePartial(true, leftPageFrameBuffer, 0, 0, EPD_HEIGHT, EPD_WIDTH);
+    renderer->epd.deferFullRefresh = false;
+}
+
+// Download a book into /sdcard/Downloads, named for its title, and add it to the library.
+// The loading bar shows its progress; once it is in the library, its item says so.
+void MenuHandler::downloadBook(const Opds::Link &link, const std::string &title, std::shared_ptr<ActionElement> item)
+{
+    NotificationHandler *notices = Device::getInstance().notificationHandler;
+    std::string name;
+    for (unsigned char c : title) name += (isalnum(c) || c >= 0x80 || strchr(" -_,.'()", c)) ? (char)c : '_';
+    if (name.size() > 80) name.resize(80);
+    const char *extension = link.type.find("epub") != std::string::npos ? ".epub"
+                          : link.type.find("text/plain") != std::string::npos ? ".txt" : ".cbz";
+    mkdir("/sdcard/Downloads", 0777);
+    std::string path = "/sdcard/Downloads/" + name + extension, partial = path + ".part", downloaded;
+    showProgress(0, -1);
+    std::string message;
+    if (Wifi::join() != Wifi::Result::Connected) message = "Connect to a Wi-Fi network first.";
+    else if (FILE *file = fopen(partial.c_str(), "wb")) {
+        Http::Credentials login{library.user, library.password, library.scheme};
+        bool loggingIn = !library.user.empty() || !library.password.empty();
+        Http::Response response = Http::get(link.href, [&](const char *data, size_t length) {
+            return fwrite(data, 1, length, file) == length;
+        }, 60000, [this](int64_t received, int64_t length) { showProgress(received, length); }, loggingIn ? &login : nullptr);
+        bool written = fclose(file) == 0;
+        if (response.ok() && written) {
+            remove(path.c_str());
+            rename(partial.c_str(), path.c_str());
+            BookHandler *books = Device::getInstance().bookHandler;
+            books->addBook(path);
+            books->organize();
+            layoutLibraryMenu();
+            if (item) item->elementDescription = "In the library, in Downloads";
+            downloaded = path;
+        }
+        else {
+            remove(partial.c_str());
+            message = "The download failed: " + (response.error.empty() ? "status " + std::to_string(response.status) : response.error);
+        }
+    }
+    else message = "Cannot write the book to the card.";
+    if (!message.empty()) {
+        notices->drawNotification(message);
+        vTaskDelay(pdMS_TO_TICKS(2500));
+        renderer->epd.forceRefresh();
+    }
+    drawMenu();
+    // Once downloaded, the book can be opened at once, or the catalog browsed further.
+    if (!downloaded.empty()) {
+        choiceBar = std::make_unique<ChoiceBar>(renderer, leftPageFrameBuffer, "Downloaded " + title + ".",
+                                                std::vector<std::string>{"Back to the catalog", "Open book"}, 1);
+        choiceDone = [this, downloaded](int chosen) {
+            Book *book = chosen == 1 ? Device::getInstance().bookHandler->findBookByPath(downloaded) : nullptr;
+            if (book) openBook(book);
+            else drawMenu();
+        };
+        choiceBar->show();
+    }
 }
 
 // The Wi-Fi status: the network the reader is connected to, though the radio is off
@@ -1279,6 +1836,7 @@ void MenuHandler::drawMenu()
     // While the keyboard is open, it is what the menu shows; redraws (a change in USB
     // power, say) draw it again rather than the menu under it.
     if(textEntry) { textEntry->show(); return; }
+    if(choiceBar) { choiceBar->show(); return; }
     Device::getInstance().clearButtonLatches();
     Device::getInstance().setLatchTimeOut(100000);
     //this->displayIdleCallbackReturn = nullptr;

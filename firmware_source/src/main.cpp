@@ -396,8 +396,12 @@ void main_task(void *param) {
         // With no button down, let the refresh in flight finish and the panels power down.
         bool anyButtonDown = false;
         for(int i=0;i<NUM_BUTTONS;i++) anyButtonDown |= device.buttonStates[button_pins[i]];
-        // The Wi-Fi menu lists the networks a scan finds when it answers.
-        if(device.state==Device::State::Menu) menuHandler->pollWifiScan();
+        // The menus list the libraries and networks found as their searches answer.
+        if(device.state==Device::State::Menu)
+        {
+            menuHandler->pollLibrarySearch();
+            menuHandler->pollWifiScan();
+        }
         // The Wi-Fi menu's clock is redrawn as the minute changes, waking for it.
         if(device.state==Device::State::Menu && !anyButtonDown && menuHandler->tickClock() && !renderer->epd.displaysPoweredOn)
             esp_sleep_enable_timer_wakeup((60 - time(nullptr) % 60) * 1000000ULL + 100000);
