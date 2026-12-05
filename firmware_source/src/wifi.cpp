@@ -696,6 +696,27 @@ void Wifi::setDeviceName(const std::string &name)
     if (mdnsUsers) claimName();
 }
 
+std::string Wifi::accessPassword()
+{
+    nvs_handle_t nvs;
+    if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs) != ESP_OK) return "";
+    char buffer[65];
+    size_t length = sizeof buffer;
+    std::string password = nvs_get_str(nvs, "access", buffer, &length) == ESP_OK ? buffer : "";
+    nvs_close(nvs);
+    return password;
+}
+
+void Wifi::setAccessPassword(const std::string &password)
+{
+    nvs_handle_t nvs;
+    if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs) != ESP_OK) return;
+    if (password.empty()) nvs_erase_key(nvs, "access");
+    else nvs_set_str(nvs, "access", password.substr(0, 64).c_str());
+    nvs_commit(nvs);
+    nvs_close(nvs);
+}
+
 // While mDNS runs, the name it answers to; otherwise the name it would claim.
 std::string Wifi::hostname()
 {

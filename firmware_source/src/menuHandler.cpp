@@ -822,6 +822,22 @@ void MenuHandler::layoutWifiMenu()
         };
         textEntry->show();
     })));
+    // The password the web page asks for.
+    std::string password = Wifi::accessPassword();
+    wifiMenu->addChild(leading(std::make_shared<ActionElement>(renderer, std::string("Password"),
+                                                               password.empty() ? std::string("None: the web page is open to the network")
+                                                                                : "Asked for by the web page: " + password,
+                                                               [this, password]() {
+        textEntry = std::make_unique<TextEntry>(renderer, leftPageFrameBuffer, rightPageFrameBuffer, "Password",
+                                                "Type a password for the web page, or clear it to leave it open, then choose Done.",
+                                                password);
+        textEntryDone = [this](const std::string &typed) {
+            Wifi::setAccessPassword(typed);
+            layoutWifiMenu();
+            drawMenu();
+        };
+        textEntry->show();
+    })));
     // The selection stays on the item it was on, as the networks arrive.
     for (size_t i = 0; i < wifiMenu->children.size(); i++)
         if (wifiMenu->children[i]->elementName == selected) wifiMenu->selectedChildIndex = i;
