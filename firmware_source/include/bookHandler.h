@@ -133,6 +133,9 @@ public:
     void initFilesystem();
 
     void listBooks(void);
+    void organize();
+    void addBook(const std::string &path);
+    void removeBook(const std::string &path);
     void updateReadPage(const std::string &bookPath, int newPageCount);
 
     void loadBooks(); // populate indexedBooks from memory

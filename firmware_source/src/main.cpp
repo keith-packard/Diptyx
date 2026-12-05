@@ -34,7 +34,9 @@
 #include "debugDump.h"
 #include "bookFontCache.h"
 #include "wifi.h"
+#include "webServer.h"
 
+static const int64_t WEB_IDLE_US = 15 * 60 * 1000000LL; // the web server stops after this long without a request
 int64_t last_interaction_time = 0;
 #define POSITION_IDLE_US 3000000 // the reading position is saved after this long without a page turn
 int displayTimeOut = 10; //time in seconds before shutting down screens (in menus)
@@ -468,6 +470,39 @@ void main_task(void *param) {
             ESP_LOGI(TAG, "chapter %d: %s", chapter, reading ? "opened" : "no book is open");
             readyOwed = true;
         }
+        // The web server runs beside everything else. The book last read is kept from it;
+        // the books it changed are taken into the library, unless the menu is showing the
+        // library, whose items would be replaced under it; and it stops after a while
+        // without a request. Its requests keep the device from standby. On USB power, where
+        // the radio costs nothing, it keeps the device from standby while it runs, however
+        // idle, and is not stopped for idling.
+        bool usbPower = gpio_get_level(GPIO_NUM_16);
+        static std::vector<WebServer::Change> libraryChanges;
+        if(WebServer::running())
+        {
+            WebServer::protect(device.activeBookPath);
+            for(auto &change : WebServer::takeChanges()) libraryChanges.push_back(change);
+            last_interaction_time = std::max(last_interaction_time, usbPower ? esp_timer_get_time() : WebServer::lastRequest());
+            if(!usbPower && esp_timer_get_time() - WebServer::lastRequest() > WEB_IDLE_US)
+            {
+                ESP_LOGI(TAG, "Stopping the idle web server");
+                menuHandler->stopWebTransfer();
+                if(device.state==Device::State::Menu) menuHandler->drawMenu();
+            }
+        }
+        if(!libraryChanges.empty() && !(device.state==Device::State::Menu && menuHandler->inLibrary()))
+        {
+            for(auto &change : libraryChanges)
+            {
+                if(change.removed) bookHandler->removeBook(change.path);
+                else bookHandler->addBook(change.path);
+            }
+            libraryChanges.clear();
+            bookHandler->organize();
+            menuHandler->layoutLibraryMenu();
+            if(WebServer::running()) WebServer::publishLibrary(menuHandler->libraryJson());
+            readyOwed = true;
+        }
         if(wifiScanRequested)
         {
             wifiScanRequested = false;
@@ -575,6 +610,7 @@ void main_task(void *param) {
                 debugStandbyMagic = DEBUG_STANDBY_MAGIC;
                 esp_sleep_enable_timer_wakeup(3 * 1000000ULL);
             }
+            menuHandler->stopWebTransfer();
             Wifi::stop();
             renderer->deepSleep();
             esp_deep_sleep_start();
@@ -710,6 +746,7 @@ void main_task(void *param) {
         }
         device.bookHandler->invalidateIndex(); // the computer may change the book data
         BookFontCache::closeFiles();
+        menuHandler->stopWebTransfer(); // the computer takes the card
         device.notificationHandler->drawFileTransferNotification(true);
         renderer->epd.waitForRefresh();
 

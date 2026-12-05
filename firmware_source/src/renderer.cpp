@@ -10,6 +10,7 @@
 #include <algorithm>
 #include "device.h"
 #include "wifi.h"
+#include "webServer.h"
 
 
 
@@ -998,16 +999,17 @@ void Renderer::drawBattery(unsigned char* framebuffer,int level,bool overBook)
     // At the right, from the edge inward, equally spaced: the percentage, a battery filled
     // to the level, and, when USB is connected, a bolt below 100% or a plug at 100%. Over
     // a menu, while Wi-Fi is online, its signal follows, a dot under three arcs filled as
-    // far as its strength.
+    // far as its strength, and ⇅ while the web server runs.
     Device::usbState usb = Device::getInstance().usb_state;
     bool battery = Device::getInstance().deviceSettings.displayBattery;
     bool plugged = battery && (usb == Device::usbState::Charging || usb == Device::usbState::Query);
     bool wifi = !overBook && Wifi::online();
+    bool serving = wifi && WebServer::running();
     int fan = std::min(band - 2, std::max(9, digits * 5 / 4)); // the arcs' outer radius
     int fanHalf = (int)(fan * 0.7072f + 0.5f);                 // and half their width
     int space = std::max(3, digits / 3);
     int x = EPD_HEIGHT - GLYPH_WIDTH/2;
-    int levelX = 0, batteryX = 0, markX = 0, fanX = 0;
+    int levelX = 0, batteryX = 0, markX = 0, fanX = 0, servingX = 0;
     auto place = [&](int itemWidth) { x -= itemWidth; int at = x; x -= space; return at; };
     if (battery) {
         levelX = place(text.width(levelString));
@@ -1015,7 +1017,9 @@ void Renderer::drawBattery(unsigned char* framebuffer,int level,bool overBook)
     }
     if (plugged) markX = place(uiTextWidth(mark, false, pixels));
     if (wifi) fanX = place(2 * fanHalf + 1) + fanHalf;
+    if (serving) servingX = place(uiTextWidth("⇅", false, pixels));
     drawRectangle(x, 0, EPD_HEIGHT - x, band, false);
+    if (serving) drawUiText(servingX, baseline, "⇅", pixels, false);
     if (wifi) {
         // The arcs span a right angle, opening upward from the dot, each pixel inked by
         // its distance from the dot's center. An arc beyond the signal's strength is gray,
