@@ -4,6 +4,52 @@
 #include "cJSON.h"
 #include "esp_log.h"
 #include "device.h"
+#include <algorithm>
+#include <time.h>
+#include "wifi.h"
+
+const TimeZone TIME_ZONES[] = {
+    {"Automatic (from the network)", nullptr, ""},
+    {"UTC", "UTC0", "UTC Etc/UTC"},
+    {"US Pacific", "PST8PDT,M3.2.0,M11.1.0", "America/Los_Angeles US/Pacific America/Vancouver"},
+    {"US Mountain", "MST7MDT,M3.2.0,M11.1.0", "America/Denver US/Mountain America/Edmonton"},
+    {"Arizona", "MST7", "America/Phoenix US/Arizona"},
+    {"US Central", "CST6CDT,M3.2.0,M11.1.0", "America/Chicago US/Central America/Winnipeg"},
+    {"US Eastern", "EST5EDT,M3.2.0,M11.1.0", "America/New_York US/Eastern America/Toronto"},
+    {"Alaska", "AKST9AKDT,M3.2.0,M11.1.0", "America/Anchorage US/Alaska"},
+    {"Hawaii", "HST10", "Pacific/Honolulu US/Hawaii"},
+    {"UK and Ireland", "GMT0BST,M3.5.0/1,M10.5.0", "Europe/London Europe/Dublin"},
+    {"Central Europe", "CET-1CEST,M3.5.0,M10.5.0/3", "Europe/Paris Europe/Berlin Europe/Amsterdam Europe/Madrid Europe/Rome Europe/Stockholm"},
+    {"Eastern Europe", "EET-2EEST,M3.5.0/3,M10.5.0/4", "Europe/Athens Europe/Helsinki Europe/Kiev Europe/Kyiv"},
+    {"India", "IST-5:30", "Asia/Kolkata Asia/Calcutta"},
+    {"China", "CST-8", "Asia/Shanghai Asia/Hong_Kong Asia/Taipei"},
+    {"Japan", "JST-9", "Asia/Tokyo"},
+    {"Australia Eastern", "AEST-10AEDT,M10.1.0,M4.1.0/3", "Australia/Sydney Australia/Melbourne"},
+    {"New Zealand", "NZST-12NZDT,M9.5.0,M4.1.0/3", "Pacific/Auckland"},
+};
+const int TIME_ZONE_COUNT = sizeof TIME_ZONES / sizeof TIME_ZONES[0];
+
+bool Device::clockSet()
+{
+    return time(nullptr) >= 1700000000; // after 2023, so set by NTP, or restored from NVS
+}
+
+std::string Device::clockText()
+{
+    time_t now = time(nullptr);
+    if (!clockSet()) return "";
+    // Without a time zone, chosen or from the network, the time is not shown at all.
+    int zone = deviceSettings.timeZone > 0 && deviceSettings.timeZone < TIME_ZONE_COUNT ? deviceSettings.timeZone : 0;
+    std::string rule = zone ? TIME_ZONES[zone].rule : Wifi::networkTimeZone();
+    if (rule.empty()) return "";
+    setenv("TZ", rule.c_str(), 1);
+    tzset();
+    struct tm when; // (not "local", which zlib's zutil.h defines as a macro)
+    localtime_r(&now, &when);
+    char text[24];
+    strftime(text, sizeof text, "%I:%M %p", &when);
+    return text[0] == '0' ? text + 1 : text;
+}
 #include "engravings.h"
 #include <sys/stat.h>
 #include "driver/adc.h"
@@ -78,6 +124,7 @@ void Device::saveSettings() {
     cJSON_AddNumberToObject(device, "storeDataOnSD", deviceSettings.storeDataOnSD);
     cJSON_AddNumberToObject(device, "smartImageDetect", deviceSettings.smartImageDetect);
     cJSON_AddNumberToObject(device, "standbyShutdown", deviceSettings.standbyShutdown);
+    cJSON_AddNumberToObject(device, "timeZone", deviceSettings.timeZone);
     cJSON_AddNumberToObject(device, "sunlightFullRefresh", deviceSettings.sunlightFullRefresh);
     cJSON_AddNumberToObject(device, "menuPixels", deviceSettings.menuPixels);
     auto &families = renderer->fontHandler.families;
@@ -188,6 +235,8 @@ void Device::loadSettings() {
                     deviceSettings.smartImageDetect = j->valueint;
                 if ((j = cJSON_GetObjectItem(device, "standbyShutdown")) && cJSON_IsNumber(j))
                     deviceSettings.standbyShutdown = j->valueint;
+                if ((j = cJSON_GetObjectItem(device, "timeZone")) && cJSON_IsNumber(j))
+                    deviceSettings.timeZone = j->valueint;
                 if ((j = cJSON_GetObjectItem(device, "sunlightFullRefresh")) && cJSON_IsNumber(j))
                     deviceSettings.sunlightFullRefresh = j->valueint;
                 if ((j = cJSON_GetObjectItem(device, "menuPixels")) && cJSON_IsNumber(j))

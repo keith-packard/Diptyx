@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Make the engravings shown across both pages, in src/images, from their artwork.
+"""Make the engravings shown across both pages, or on one, in src/images, from their artwork.
 
   conspicilla  Conspicilla, spectacle sellers and readers, plate 15 of Stradanus's Nova
       Reperta (Jan Collaert after Jan van der Straet, c. 1590; Rijksmuseum
@@ -19,6 +19,12 @@
   luyken_paper  De Papiermaaker and De Boeckdrucker, the papermaker and the printer,
       from the same series (Rijksmuseum RP-P-OB-44.516 and RP-P-OB-44.517, CC0), in
       art/luyken-paper.png
+  schlosser  Der Schlosser, the locksmith, plate 110 of Christoph Weigel's Abbildung der
+      gemein-nützlichen Haupt-Stände (Regensburg, 1698; Bibliothèque nationale de France,
+      Gallica btv1b8553025f, view 121, public domain), one page, in art/schlosser.png:
+      the plate's title and picture, without its verse, taken from the scan's red channel,
+      in which the library's red stamp all but disappears, with the paper made white;
+      made for the keyboard, but not shown, so not built into the firmware
   readers  two readers in spectacles at a bookseller's counter, from Conspicilla, an inset
       160 by 216 pixels, a third of a page each way, in art/readers.png: cropped from the
       Rijksmuseum's scan, reduced, then sharpened and its paper made white, so its lines
@@ -40,14 +46,15 @@ to the shading between.
 
 include/engravings.h says where the firmware shows each.
 
-Each file in art/ holds both pages side by side (960 by 648), except those in INSETS, which
-hold a smaller image at its size. Each print is cropped to its scene, without the plate
-border, caption, or verse, and its tones are mapped to the printing shop's so that all of
-them dither alike. Each image is dithered (Floyd-Steinberg), which on the panel keeps more
-of its shading than thresholding, though thresholding keeps its lines crisper. --threshold
-NAME thresholds that image instead, for comparison. Each page is written as NAME_left.bin
-and NAME_right.bin, packed 1-bit rows (480 by 648 pixels, top row first, leftmost pixel in
-the high bit, 1 for black), which Renderer::drawBitmap draws.
+Each file in art/ holds both pages side by side (960 by 648), except those in PAGES, which
+hold one page (480 by 648), and those in INSETS, which hold a smaller image at its size. Each print is cropped to its
+scene, without the plate border, caption, or verse, and its tones are mapped to the printing
+shop's so that all of them dither alike. Each image is dithered (Floyd-Steinberg), which on
+the panel keeps more of its shading than thresholding, though thresholding keeps its lines
+crisper. --threshold NAME thresholds that image instead, for comparison. Each page is
+written as NAME_left.bin and NAME_right.bin, packed 1-bit rows (480 by 648 pixels, top
+row first, leftmost pixel in the high bit, 1 for black), which Renderer::drawBitmap
+draws.
 
     make_splash.py [--threshold NAME]...
 
@@ -67,6 +74,7 @@ WIDTH, HEIGHT = 480, 648
 THRESHOLD = 128
 IMAGES = {"conspicilla": "conspicilla.png", "casse": "casse.png", "impressio": None, "sculptura": "sculptura.png",
           "luyken_binder": "luyken-binder.png", "luyken_paper": "luyken-paper.png"}
+PAGES = {"schlosser": "schlosser.png"}
 INSETS = {"readers": "readers.png", "compositor": "compositor.png", "pressman": "pressman.png",
           "apprentice": "apprentice.png"}
 
@@ -103,13 +111,16 @@ def convert(image, output, threshold, size=(WIDTH, HEIGHT)):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--threshold", action="append", choices=list(IMAGES) + list(INSETS), default=[],
+    parser.add_argument("--threshold", action="append", choices=list(IMAGES) + list(PAGES) + list(INSETS), default=[],
                         help="threshold this image rather than dither it")
     args = parser.parse_args()
     os.makedirs(OUTPUT, exist_ok=True)
     for name in IMAGES:
         for side, page in zip(("left", "right"), pages(name)):
             convert(page, os.path.join(OUTPUT, f"{name}_{side}.bin"), name in args.threshold)
+    for name, file in PAGES.items():
+        page = Image.open(os.path.join(ART, file)).convert("L")
+        convert(page, os.path.join(OUTPUT, f"{name}.bin"), name in args.threshold)
     for name, file in INSETS.items():
         inset = Image.open(os.path.join(ART, file)).convert("L")
         convert(inset, os.path.join(OUTPUT, f"{name}.bin"), name in args.threshold, inset.size)

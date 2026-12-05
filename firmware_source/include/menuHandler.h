@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include "wifi.h"
 #include <list>
 #include <vector>
 #include <string.h>
@@ -11,6 +12,7 @@
 #include <map>
 #include <memory>
 #include "UIElements.h"
+#include "textEntry.h"
 
 class MenuHandler
 {
@@ -66,7 +68,30 @@ class MenuHandler
 
         unsigned char* leftPageFrameBuffer;
         unsigned char* rightPageFrameBuffer;
+        // Settings' Wi-Fi menu: the networks in range, from a scan each time it is opened.
+        std::shared_ptr<MenuElement> wifiMenu;
+        void refreshWifiMenu();
+        void pollWifiScan();
+        bool wifiScanning = false, wifiScanWasConnected = false;
+        std::vector<Wifi::Network> wifiNetworks;
+        void layoutWifiMenu();
+        std::shared_ptr<UIElement> wifiShortcut; // Settings' connect or disconnect item
+        void updateWifiShortcut();
+        bool tickClock();
     private:
+        void joinNetwork(const std::string &ssid, bool open, int channel);
+        void connectTo(const std::string &ssid, const std::string &password, int channel);
+        void connectKnown();
+        void reportConnection(Wifi::Result result, const std::string &ssid);
+        std::string wifiStatus();
+        std::string wifiTimeServer; // the server that last set the clock
+        std::string clockLine();
+        std::string shownClock; // the time the menu last showed, to redraw when it changes
+        // The keyboard, while text is being typed; input goes to it, and when it is done its
+        // text goes to textEntryDone.
+        std::unique_ptr<TextEntry> textEntry;
+        std::function<void(const std::string &)> textEntryDone;
+        void finishTextEntry(TextEntry::Outcome outcome);
         Book *bookToReturnTo = nullptr; // set while Book settings were opened from the reader
         std::shared_ptr<UIElement> elementBeforeBookSettings;
 };

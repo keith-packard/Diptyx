@@ -9,6 +9,7 @@
 #include <cctype>
 #include <algorithm>
 #include "device.h"
+#include "wifi.h"
 
 
 
@@ -994,25 +995,62 @@ void Renderer::drawBattery(unsigned char* framebuffer,int level,bool overBook)
     const int height = std::max(9, digits), width = 2 * height, nub = std::max(2, height / 5);
     std::string levelString = std::to_string(level) + "%";
     std::string mark = level < 100 ? "⚡" : "🔌";
-    int group = text.width(levelString) + width + nub + 4 + uiTextWidth(mark, false, pixels) + 2 + GLYPH_WIDTH/2;
-    drawRectangle(EPD_HEIGHT - group, 0, group, band, false);
+    // At the right, from the edge inward, equally spaced: the percentage, a battery filled
+    // to the level, and, when USB is connected, a bolt below 100% or a plug at 100%. Over
+    // a menu, while Wi-Fi is online, its signal follows, a dot under three arcs filled as
+    // far as its strength.
+    Device::usbState usb = Device::getInstance().usb_state;
+    bool battery = Device::getInstance().deviceSettings.displayBattery;
+    bool plugged = battery && (usb == Device::usbState::Charging || usb == Device::usbState::Query);
+    bool wifi = !overBook && Wifi::online();
+    int fan = std::min(band - 2, std::max(9, digits * 5 / 4)); // the arcs' outer radius
+    int fanHalf = (int)(fan * 0.7072f + 0.5f);                 // and half their width
+    int space = std::max(3, digits / 3);
+    int x = EPD_HEIGHT - GLYPH_WIDTH/2;
+    int levelX = 0, batteryX = 0, markX = 0, fanX = 0;
+    auto place = [&](int itemWidth) { x -= itemWidth; int at = x; x -= space; return at; };
+    if (battery) {
+        levelX = place(text.width(levelString));
+        batteryX = place(width + nub);
+    }
+    if (plugged) markX = place(uiTextWidth(mark, false, pixels));
+    if (wifi) fanX = place(2 * fanHalf + 1) + fanHalf;
+    drawRectangle(x, 0, EPD_HEIGHT - x, band, false);
+    if (wifi) {
+        // The arcs span a right angle, opening upward from the dot, each pixel inked by
+        // its distance from the dot's center. An arc beyond the signal's strength is gray,
+        // every other pixel.
+        int cx = fanX, y = baseline;
+        int strength = Wifi::signalLevel(Wifi::lastRssi());
+        float dot = fan * 0.2f, spacing = (fan - dot) / 3, gap = spacing * 0.4f;
+        for (int dy = 0; dy < fan; dy++)
+            for (int dx = -fan; dx <= fan; dx++) {
+                float px = dx, py = dy + 0.5f, r = sqrtf(px * px + py * py);
+                bool ink = r <= dot;
+                for (int k = 1; k <= 3 && !ink && std::fabs(px) <= py + 0.5f; k++) {
+                    float outer = dot + k * spacing, inner = outer - spacing + gap;
+                    if (r >= inner && r <= outer) ink = k <= strength || (dx + dy) % 2 == 0;
+                }
+                if (ink) drawPixel(cx + dx, y + dy, true);
+            }
+    }
+    std::string clock = overBook ? "" : Device::getInstance().clockText();
+    if (!clock.empty()) {
+        int clockWidth = text.width(clock);
+        drawRectangle((EPD_HEIGHT - clockWidth) / 2 - GLYPH_WIDTH/2, 0, clockWidth + GLYPH_WIDTH, band, false);
+        text.draw((EPD_HEIGHT - clockWidth) / 2, baseline, clock);
+    }
     int sunlightWidth = uiTextWidth("☼", false, pixels) + GLYPH_WIDTH;
     drawRectangle(0, 0, sunlightWidth, band, false);
-    if (Device::getInstance().deviceSettings.displayBattery) {
-        // Draw the percentage at the right, a battery filled to the level before it, and,
-        // when USB is connected, a bolt below 100% or a plug at 100%.
-        int x = EPD_HEIGHT - GLYPH_WIDTH/2 - text.width(levelString);
-        text.draw(x, baseline, levelString);
-        x -= width + nub + 4;
+    if (battery) {
+        text.draw(levelX, baseline, levelString);
         int y = baseline + (digits - height) / 2;
-        drawRectangle(x, y, width, height, true);
-        drawRectangle(x + 1, y + 1, width - 2, height - 2, false);
-        drawRectangle(x + 2, y + 2, (width - 4) * std::min(std::max(level, 0), 100) / 100, height - 4, true);
-        drawRectangle(x + width, y + height / 4, nub, height - 2 * (height / 4), true);
-        Device::usbState usb = Device::getInstance().usb_state;
-        if(usb==Device::usbState::Charging || usb==Device::usbState::Query)
-            drawUiText(x - uiTextWidth(mark, false, pixels) - 2, baseline, mark, pixels, false);
+        drawRectangle(batteryX, y, width, height, true);
+        drawRectangle(batteryX + 1, y + 1, width - 2, height - 2, false);
+        drawRectangle(batteryX + 2, y + 2, (width - 4) * std::min(std::max(level, 0), 100) / 100, height - 4, true);
+        drawRectangle(batteryX + width, y + height / 4, nub, height - 2 * (height / 4), true);
     }
+    if (plugged) drawUiText(markX, baseline, mark, pixels, false);
     if(Device::getInstance().deviceSettings.sunlightMode) drawUiCharacter(GLYPH_WIDTH/2, baseline, 0x263C, pixels, false); // ☼
 }
 

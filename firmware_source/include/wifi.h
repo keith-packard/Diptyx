@@ -1,0 +1,88 @@
+#pragma once
+#include <stdint.h>
+#include <string>
+#include <vector>
+
+// Wi-Fi in station mode. The radio is started only while a Wi-Fi feature is in use and
+// stopped afterward, freeing its memory, so it costs nothing the rest of the time. To the
+// reader, the device stays connected from joining a network until disconnecting from it
+// (online()); a feature that needs the network calls join() to bring the radio up and
+// join the strongest network it knows, and stop() when done.
+namespace Wifi {
+    struct Network {
+        std::string ssid;
+        int rssi;      // dBm; about -40 is strong, -80 weak
+        int channel;
+        bool open;     // no password needed
+    };
+
+    enum class Result {
+        Connected,
+        WrongPassword,
+        NotFound,
+        Failed,
+    };
+
+    // Start the radio in station mode; this returns false if it cannot be started.
+    bool start();
+    // Stop the radio and release the driver's memory, disconnecting first if connected.
+    void stop();
+    bool running();
+    // Scan every channel, strongest networks first, starting the radio if needed.
+    std::vector<Network> scan();
+    // The same, without waiting: start the scan, then call scanResults until it returns
+    // true, with the networks found.
+    bool startScan();
+    bool scanResults(std::vector<Network> &networks);
+
+    // Join a network, starting the radio if needed, and wait for an address from DHCP.
+    // channel, when known from a scan, is where the network was seen.
+    Result connect(const std::string &ssid, const std::string &password, int channel = 0, int timeoutMs = 20000);
+    bool connected();
+    // The signal of the network joined, in dBm, or 0 when not connected.
+    int rssi();
+    // How strong a signal is, from 0 to 3, with the thresholds the Wi-Fi menu names:
+    // weak below -80 dBm, fair, good from -70, and strong from -60.
+    int signalLevel(int rssi);
+    std::string address();
+    // Set the clock by SNTP, from the NTP server DHCP offered (option 42), or else
+    // pool.ntp.org. This returns false if no server answered within the timeout; server
+    // names the one that did.
+    bool setClock(int timeoutMs, std::string &server);
+    // Set the clock no earlier than the last time it was set, as the clock does not survive
+    // the device turning off. Called at boot.
+    void restoreClock();
+    // The POSIX TZ rule of the time zone a network last gave by DHCP, as a rule (option
+    // 100) or a time zone database name in TIME_ZONES (option 101), or an empty string.
+    std::string networkTimeZone();
+
+    // Whether the reader has chosen to be connected, saved in NVS.
+    bool online();
+    void setOnline(bool online);
+    // The signal of the network last joined, in dBm: live while connected, else as it was
+    // when the radio last stopped.
+    int lastRssi();
+    // Bring the radio up and join the strongest known network in range (joinKnown), if
+    // online and not yet connected. network, when given, names the network joined, or the
+    // strongest one that failed.
+    Result join(int timeoutMs = 20000, std::string *network = nullptr);
+    // Join the strongest known network in range, trying the others in range when it fails,
+    // and save the one joined as the last. NotFound means no known network is in range.
+    Result joinKnown(std::string &network, int timeoutMs = 20000);
+
+    // The networks joined before, each with its password, most recently joined first:
+    // as many as the card holds, in /sdcard/book_data/wifi-networks.json, which the web
+    // server does not serve. NVS holds the last one too, for use without the card.
+    struct KnownNetwork {
+        std::string ssid, password;
+    };
+    std::vector<KnownNetwork> knownNetworks();
+    // The network last joined.
+    bool savedNetwork(std::string &ssid, std::string &password);
+    // The password saved for a network.
+    bool knownPassword(const std::string &ssid, std::string &password);
+    // Save a network as the one last joined.
+    void saveNetwork(const std::string &ssid, const std::string &password);
+    // Forget a network; forgetting the last one joined also leaves it (setOnline(false)).
+    void forgetNetwork(const std::string &ssid);
+}

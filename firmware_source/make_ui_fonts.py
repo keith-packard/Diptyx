@@ -11,11 +11,12 @@ the same code points.
 
 Generate the fonts in src/fonts:
 
-    make_ui_fonts.py --vera DIR --unifont DIR --font dejavu=DejaVuSans.ttf \
+    make_ui_fonts.py --vera DIR --unifont DIR --font dejavu-sans=DejaVuSans.ttf \
                      --font symbola=Symbola.ttf --font lato-black=Lato-Black.ttf
 
 where each --font names a source font used in ICONS, and --unifont is a directory
-holding unifont and unifont_upper .hex.gz files. To also build the complete Unifont for
+holding unifont and unifont_upper .hex.gz files. Each font is built only when its sources
+are given: --vera for the text fonts, --font for ui-icons.ttf, and --unifont for Unifont. To also build the complete Unifont for
 the SD card's fonts directory (unifont.otb and unifont_upper.otb), add --card DIR.
 
 Check that the fonts in src/fonts contain every character the firmware sources draw
@@ -42,19 +43,23 @@ ICON_FONT = "ui-icons.ttf"
 UNIFONT_BASE = "unifont-ui.otb"
 
 # Each icon lists its code point in ui-icons.ttf, its source font, its code point in that
-# font, and the degrees to rotate it counterclockwise. The arrow and chevrons come from
-# DejaVu Sans Bold, where ↩ and the medium angle bracket ornaments have the same stroke weight.
+# font, and the degrees to rotate it counterclockwise. The arrows and chevrons come from
+# DejaVu Sans, where they and the medium angle bracket ornaments have the same stroke weight.
 ICONS = [
-    (0x21A9, "dejavu", 0x21A9, 0),  # ↩ back
-    (0x276D, "dejavu", 0x276D, 0),  # ❭ opens a submenu; more actions to the right
-    (0x276C, "dejavu", 0x276C, 0),  # ❬ more actions to the left
-    (0x2303, "dejavu", 0x276C, -90),  # ⌃ scroll up, ❬ turned up
-    (0x2304, "dejavu", 0x276C, 90),   # ⌄ scroll down
-    (0x25BC, "dejavu", 0x25BC, 0),     # ▼ dropdown
-    (0x2764, "dejavu", 0x2764, 0),     # ❤ favorite
+    (0x21A9, "dejavu-sans", 0x21A9, 0),  # ↩ back
+    (0x276D, "dejavu-sans", 0x276D, 0),  # ❭ opens a submenu; more actions to the right
+    (0x276C, "dejavu-sans", 0x276C, 0),  # ❬ more actions to the left
+    (0x2303, "dejavu-sans", 0x276C, -90),  # ⌃ scroll up, ❬ turned up
+    (0x2304, "dejavu-sans", 0x276C, 90),   # ⌄ scroll down
+    (0x25BC, "dejavu-sans", 0x25BC, 0),     # ▼ dropdown
+    (0x2764, "dejavu-sans", 0x2764, 0),     # ❤ favorite
     (0x263C, "lato-black", 0x263C, 0),   # ☼ sunlight mode
     (0x26A1, "symbola", 0x26A1, 0),      # ⚡ charging, a solid bolt
     (0x1F50C, "symbola", 0x1F50C, 0),  # 🔌 connected, not charging
+    (0x2190, "dejavu-sans", 0x2190, 0),     # ← the keyboard's insertion point back
+    (0x2191, "dejavu-sans", 0x2191, 0),     # ↑
+    (0x2192, "dejavu-sans", 0x2192, 0),     # → the keyboard's insertion point forward
+    (0x2193, "dejavu-sans", 0x2193, 0),     # ↓
 ]
 ICON_SOURCES = ("DejaVu Sans (Bitstream Vera license, DejaVu changes public domain); Symbola 9.17 "
                 "(free for any use); Lato (SIL Open Font License 1.1)")
@@ -107,7 +112,7 @@ def build_icons(sources, output):
     order, glyphs, metrics, mapping = [".notdef"], {}, {}, {}
     glyphs[".notdef"] = TTGlyphPen(None).glyph()
     metrics[".notdef"] = (UNITS_PER_EM // 2, 0)
-    reference = fonts["dejavu"]["hhea"]
+    reference = fonts["dejavu-sans"]["hhea"]
     for target, key, source, degrees in ICONS:
         font = fonts[key]
         glyph_set = font.getGlyphSet()
@@ -140,8 +145,8 @@ def build_icons(sources, output):
     builder.setupCharacterMap(mapping)
     builder.setupGlyf(glyphs)
     builder.setupHorizontalMetrics(metrics)
-    ascent = round(reference.ascent * UNITS_PER_EM / fonts["dejavu"]["head"].unitsPerEm)
-    descent = round(reference.descent * UNITS_PER_EM / fonts["dejavu"]["head"].unitsPerEm)
+    ascent = round(reference.ascent * UNITS_PER_EM / fonts["dejavu-sans"]["head"].unitsPerEm)
+    descent = round(reference.descent * UNITS_PER_EM / fonts["dejavu-sans"]["head"].unitsPerEm)
     builder.setupHorizontalHeader(ascent=ascent, descent=descent)
     builder.setupNameTable({"familyName": "Diptyx Icons", "styleName": "Regular",
                             "copyright": "Glyphs from " + ICON_SOURCES})
@@ -250,9 +255,14 @@ def parse_ranges(text):
 
 
 def generate(args):
-    for name in TEXT_FONTS + BOOK_FONTS:
-        shutil.copyfile(os.path.join(args.vera, name), os.path.join(FONTS, name))
-    build_icons(dict(font.split("=", 1) for font in args.font), os.path.join(FONTS, ICON_FONT))
+    # Each font is built from the sources given for it, and the others are left as they are.
+    if args.vera:
+        for name in TEXT_FONTS + BOOK_FONTS:
+            shutil.copyfile(os.path.join(args.vera, name), os.path.join(FONTS, name))
+    if args.font:
+        build_icons(dict(font.split("=", 1) for font in args.font), os.path.join(FONTS, ICON_FONT))
+    if not args.unifont:
+        return check()
     # The Unifont subset covers what the text and icon fonts do not.
     covered = cmap(os.path.join(FONTS, TEXT_FONTS[0])) | cmap(os.path.join(FONTS, ICON_FONT))
     missing = set(used_codepoints()) - covered
@@ -269,8 +279,10 @@ def generate(args):
 
 def check():
     try:
+        # Unifont's bitmaps are the fallback for book text; what the interface draws itself
+        # should be in the outline text and icon fonts.
         covered = set()
-        for name in TEXT_FONTS + [ICON_FONT, UNIFONT_BASE]:
+        for name in TEXT_FONTS + [ICON_FONT]:
             path = os.path.join(FONTS, name)
             if os.path.exists(path):
                 covered |= cmap(path)
@@ -279,7 +291,7 @@ def check():
         return 0
     missing = {u: where for u, where in used_codepoints().items() if u not in covered}
     for u, where in sorted(missing.items()):
-        print(f"{where}: U+{u:04X} ({chr(u)}) is in no interface font; run make_ui_fonts.py")
+        print(f"{where}: U+{u:04X} ({chr(u)}) is in no interface text or icon font; add it to ICONS and run make_ui_fonts.py")
     return 1 if missing else 0
 
 
@@ -295,8 +307,10 @@ def main():
     if args.check:
         return check()
     needed = {source for _, source, _, _ in ICONS} - {font.split("=", 1)[0] for font in args.font}
-    if not (args.vera and args.unifont) or needed:
-        parser.error("generating needs --vera, --unifont, and --font for " + ", ".join(sorted(needed)))
+    if args.font and needed:
+        parser.error("building ui-icons.ttf needs --font for " + ", ".join(sorted(needed)))
+    if not (args.vera or args.font or args.unifont):
+        parser.error("give --vera, --font, or --unifont for the fonts to build")
     return generate(args)
 
 
