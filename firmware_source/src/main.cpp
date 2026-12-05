@@ -33,6 +33,7 @@
 #include "sdDiagnostics.h"
 #include "debugDump.h"
 #include "bookFontCache.h"
+#include "wifi.h"
 
 int64_t last_interaction_time = 0;
 #define POSITION_IDLE_US 3000000 // the reading position is saved after this long without a page turn
@@ -53,6 +54,8 @@ static volatile bool showRequested = false;
 // A chapter the host asked to open in the book being read ("chapter N", by its place in
 // the book's spine), or -1.
 static volatile int chapterRequested = -1;
+// A Wi-Fi scan the host asked for ("wifi scan"), which the main loop runs and logs.
+static volatile bool wifiScanRequested = false;
 // Presses the host queued with "press NAME" lines on the console port, counted by GPIO.
 // The main loop latches each as a press in turn.
 static volatile int injectedPresses[NUM_BUTTONS] = {0};
@@ -389,6 +392,11 @@ void main_task(void *param) {
         // With no button down, let the refresh in flight finish and the panels power down.
         bool anyButtonDown = false;
         for(int i=0;i<NUM_BUTTONS;i++) anyButtonDown |= device.buttonStates[button_pins[i]];
+        // The Wi-Fi menu lists the networks a scan finds when it answers.
+        if(device.state==Device::State::Menu) menuHandler->pollWifiScan();
+        // The Wi-Fi menu's clock is redrawn as the minute changes, waking for it.
+        if(device.state==Device::State::Menu && !anyButtonDown && menuHandler->tickClock() && !renderer->epd.displaysPoweredOn)
+            esp_sleep_enable_timer_wakeup((60 - time(nullptr) % 60) * 1000000ULL + 100000);
         if(!anyButtonDown) {
             renderer->epd.finishRefresh();
             if(readyOwed) {
@@ -421,7 +429,8 @@ void main_task(void *param) {
                 else esp_sleep_enable_timer_wakeup(POSITION_IDLE_US);
             }
         }
-        if(!gpio_get_level(GPIO_NUM_16) && !device.repeatUnfinished()) // if USB is not connected we go into light sleep, unless a repeat's end is yet to be seen
+        // Light sleep would drop the Wi-Fi connection while a feature has the radio up.
+        if(!gpio_get_level(GPIO_NUM_16) && !device.repeatUnfinished() && !Wifi::connected()) // if USB is not connected we go into light sleep, unless a repeat's end is yet to be seen
         {
             esp_light_sleep_start();
         }
@@ -457,6 +466,18 @@ void main_task(void *param) {
             bool reading = device.state==Device::State::Reading && reader->book;
             if(reading) reader->openChapter(chapter);
             ESP_LOGI(TAG, "chapter %d: %s", chapter, reading ? "opened" : "no book is open");
+            readyOwed = true;
+        }
+        if(wifiScanRequested)
+        {
+            wifiScanRequested = false;
+            bool connected = Wifi::connected();
+            auto networks = Wifi::scan();
+            for(const auto &network : networks)
+                ESP_LOGI(TAG, "wifi: %4d dBm  channel %2d  %s%s", network.rssi, network.channel,
+                         network.ssid.empty() ? "(hidden)" : network.ssid.c_str(), network.open ? "  (open)" : "");
+            ESP_LOGI(TAG, "wifi scan: %u networks", (unsigned)networks.size());
+            if(!connected) Wifi::stop();
             readyOwed = true;
         }
 
@@ -554,6 +575,7 @@ void main_task(void *param) {
                 debugStandbyMagic = DEBUG_STANDBY_MAGIC;
                 esp_sleep_enable_timer_wakeup(3 * 1000000ULL);
             }
+            Wifi::stop();
             renderer->deepSleep();
             esp_deep_sleep_start();
         }
@@ -784,9 +806,9 @@ static void printSdDiagnostics(void *param)
 }
 // Handle lines the host sends on the console port. "press NAME" queues a press, with NAME
 // one of pageleft, pageright, up, down, left, right, and middle (the joystick's center).
-// "show NAME" asks the main loop for a notice, and "chapter N" for a chapter of the book.
-// "panels off" stops driving the panels, so tests run without waiting for them, and
-// "panels on" drives them again.
+// "show NAME" asks the main loop for a notice, "chapter N" for a chapter of the book, and
+// "wifi scan" for a list of the networks in range. "panels off" stops driving the panels,
+// so tests run without waiting for them, and "panels on" drives them again.
 static void cdcReceived(int itf, cdcacm_event_t *event)
 {
     static char line[32];
@@ -819,6 +841,11 @@ static void cdcReceived(int itf, cdcacm_event_t *event)
             // For fast tests: the panels are left as they are until turned on again.
             EpdIf::panelsOff = line[8] == 'f';
             ESP_LOGI(TAG, "panels %s", EpdIf::panelsOff ? "off" : "on");
+            continue;
+        }
+        if(strcmp(line, "wifi scan") == 0)
+        {
+            wifiScanRequested = true;
             continue;
         }
         if(strncmp(line, "show ", 5) == 0)
@@ -942,6 +969,7 @@ extern "C" void app_main(void)
     ESP_LOGI(TAG, "USB initialization DONE");
     ESP_LOGI(TAG, "booting");
     ESP_ERROR_CHECK(nvs_flash_init());
+    Wifi::restoreClock(); // the clock is no earlier than when it was last set
 
 
     //start the app tasks

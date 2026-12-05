@@ -1,7 +1,7 @@
 #pragma once
 #include <stdint.h>
 
-// The engravings shown across both pages, embedded from src/images and named for their
+// The engravings shown across both pages, or on one, embedded from src/images and named for their
 // prints (see make_splash.py). Each page is 480 by 648 pixels, for Renderer::drawBitmap.
 extern const uint8_t conspicilla_left_bin[] asm("_binary_conspicilla_left_bin_start");
 extern const uint8_t conspicilla_right_bin[] asm("_binary_conspicilla_right_bin_start");

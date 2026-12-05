@@ -2,6 +2,8 @@
 #include <climits>
 #include <strings.h>
 #include "menuHandler.h"
+#include "wifi.h"
+#include <time.h>
 #include "htmlParser.h"
 #include "pageShowcase.h"
 #include "device.h"
@@ -216,6 +218,9 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
     settingsMenu->addChild(readSettingsMenu);
     settingsMenu->addChild(deviceSettingsMenu);
     settingsMenu->addChild(einkSettingsMenu);
+    wifiMenu = std::make_shared<MenuElement>(renderer, std::string("Wi-Fi"), std::string("Join a network"));
+    settingsMenu->addChild(wifiMenu);
+    updateWifiShortcut();
     layoutFontSelect();
     updateFontSize();
     readSettingsMenu->addChild(fontSizeBox);
@@ -251,6 +256,14 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
     deviceSettingsMenu->addChild(standbyTimeoutBox);
     deviceSettingsMenu->addChild(standbyScreenBox);
     deviceSettingsMenu->addChild(standbyShutdownBox);
+    std::vector<int> zones;
+    std::vector<std::string> zoneNames;
+    for (int i = 0; i < TIME_ZONE_COUNT; i++) {
+        zones.push_back(i);
+        zoneNames.push_back(TIME_ZONES[i].name);
+    }
+    deviceSettingsMenu->addChild(std::make_shared<ValueElement>(renderer, std::string("Time zone"), std::string("For the clock, which Wi-Fi sets; Automatic uses the network's"),
+                                                                zones, zoneNames, &(Device::getInstance().deviceSettings.timeZone)));
     deviceSettingsMenu->addChild(storeDataOnSDBox);
 
     einkSettingsMenu->addChild(displayRefreshBox);
@@ -281,6 +294,7 @@ static void movePicker(ValueElement &value, int step)
 
 void MenuHandler::upButtonAction() //all this type checking is kinda crazy, and should really be handled by the objects themselves
 {
+    if(textEntry) { finishTextEntry(textEntry->up()); return; }
     if (auto menu = std::static_pointer_cast<MenuElement>(currentElement)) {
         if(auto picker = openPicker(menu))
         {
@@ -335,6 +349,7 @@ void MenuHandler::upButtonAction() //all this type checking is kinda crazy, and 
 
 void MenuHandler::downButtonAction()
 {
+    if(textEntry) { finishTextEntry(textEntry->down()); return; }
     if (auto menu = std::static_pointer_cast<MenuElement>(currentElement)) {
         if(auto picker = openPicker(menu))
         {
@@ -401,6 +416,7 @@ void MenuHandler::doubleTapUpAction()
 
 void MenuHandler::middleButtonAction()
 {
+    if(textEntry) { finishTextEntry(textEntry->press()); return; }
     if(currentElement->getType()==UIElementType::Menu || currentElement->getType()==UIElementType::Folder)
     {    
         auto menu = std::static_pointer_cast<MenuElement>(currentElement);
@@ -410,6 +426,7 @@ void MenuHandler::middleButtonAction()
                 menu->children[menu->selectedChildIndex]->getType()==UIElementType::Folder)
             {        
                 //if(!this->buzzDisabled) Device::buzz();
+                if(menu->children[menu->selectedChildIndex]==wifiMenu) refreshWifiMenu();
                 this->currentElement = menu->children[menu->selectedChildIndex];
                 renderer->epd.forceRefresh();
                 drawMenu();
@@ -604,12 +621,274 @@ void MenuHandler::openBookSettings(Book *book)
 
 void MenuHandler::rightPageAction()
 {
+    if(textEntry) { finishTextEntry(textEntry->right()); return; }
     rightButtonAction();
 }
 
 void MenuHandler::leftPageAction()
 {
+    if(textEntry) { finishTextEntry(textEntry->left()); return; }
     leftButtonAction();
+}
+
+void MenuHandler::finishTextEntry(TextEntry::Outcome outcome)
+{
+    if(outcome == TextEntry::Outcome::Typing) return;
+    std::unique_ptr<TextEntry> entry = std::move(textEntry);
+    auto done = std::move(textEntryDone);
+    renderer->epd.forceRefresh();
+    // The notices that follow draw only the left page; take away the keyboard's right half.
+    if (entry->spread()) {
+        renderer->clearScreenBuffer(rightPageFrameBuffer);
+        renderer->epd.DisplayPicturePartial(false, rightPageFrameBuffer, 0, 0, EPD_HEIGHT, EPD_WIDTH);
+    }
+    if(outcome == TextEntry::Outcome::Done && done) done(entry->text());
+    else drawMenu();
+}
+
+// The clock line of the Wi-Fi status: what set the clock. The time itself is in the
+// right page's status bar.
+std::string MenuHandler::clockLine()
+{
+    if (!Device::getInstance().clockSet()) return "The clock is not set";
+    return wifiTimeServer.empty() ? "" : "Time set by " + wifiTimeServer;
+}
+
+// While a menu spread across both pages shows the time, redraw the right page as the
+// minute changes. This returns whether a menu shows the time, for the main loop to wake
+// for the next minute.
+bool MenuHandler::tickClock()
+{
+    if (!spread() || textEntry) return false;
+    std::string now = Device::getInstance().clockText();
+    if (now.empty()) return false;
+    if (now != shownClock) {
+        bool first = shownClock.empty();
+        shownClock = now;
+        if (!first) {
+            // The time changes only a few pixels, so its update leaves no full refresh owed;
+            // otherwise the pages would be cleared and redrawn when the panels power down
+            // after each minute.
+            bool owed = renderer->epd.idleRefreshPending;
+            renderMenu();
+            renderer->epd.deferFullRefresh = true;
+            renderer->epd.DisplayPicturePartial(false, rightPageFrameBuffer, 0, 0, EPD_HEIGHT, EPD_WIDTH);
+            renderer->epd.deferFullRefresh = false;
+            renderer->epd.idleRefreshPending = owed;
+        }
+    }
+    return true;
+}
+
+// A network's signal, in words a reader knows, with its strength.
+static std::string signalWords(int rssi)
+{
+    static const char *const WORDS[] = {"Weak", "Fair", "Good", "Strong"};
+    const char *words = WORDS[Wifi::signalLevel(rssi)];
+    return std::string(words) + " signal (" + std::to_string(rssi) + " dBm)";
+}
+
+// The Wi-Fi menu opens at once with its status and the saved network, and lists the
+// networks a scan finds when it answers (MenuHandler::pollWifiScan).
+void MenuHandler::refreshWifiMenu()
+{
+    wifiScanWasConnected = Wifi::connected();
+    wifiScanning = Wifi::startScan();
+    wifiNetworks.clear();
+    layoutWifiMenu();
+}
+
+void MenuHandler::pollWifiScan()
+{
+    if (!wifiScanning || !Wifi::scanResults(wifiNetworks)) return;
+    wifiScanning = false;
+    if (!wifiScanWasConnected) Wifi::stop();
+    layoutWifiMenu();
+    if (currentElement == wifiMenu && !textEntry) drawMenu();
+}
+
+void MenuHandler::layoutWifiMenu()
+{
+    std::string selected = wifiMenu->children.empty() ? "" : wifiMenu->children[wifiMenu->selectedChildIndex]->elementName;
+    std::vector<Wifi::KnownNetwork> known = Wifi::knownNetworks();
+    wifiMenu->children.clear();
+    wifiMenu->selectedChildIndex = 0;
+    wifiMenu->addChild(std::make_shared<ActionElement>(renderer, std::string("Status"), wifiStatus(), [this]() { drawMenu(); }, clockLine()));
+    for (const auto &network : wifiNetworks)
+    {
+        if (network.ssid.empty()) continue; // a hidden network
+        std::string description = signalWords(network.rssi) + (network.open ? ", open" : ", secured");
+        if (std::any_of(known.begin(), known.end(), [&](const Wifi::KnownNetwork &k) { return k.ssid == network.ssid; }))
+            description += ", saved";
+        std::string ssid = network.ssid;
+        bool open = network.open;
+        int channel = network.channel;
+        // A secured network leads to the keyboard for its password; an open one is joined at once.
+        auto item = std::make_shared<ActionElement>(renderer, ssid, description, [this, ssid, open, channel]() { joinNetwork(ssid, open, channel); });
+        item->leadsTo = !open;
+        wifiMenu->addChild(item);
+    }
+    if (wifiScanning)
+        wifiMenu->addChild(std::make_shared<ActionElement>(renderer, std::string("Looking for networks…"), std::string(), nullptr));
+    else if (wifiNetworks.empty())
+        wifiMenu->addChild(std::make_shared<ActionElement>(renderer, std::string("No networks found"), std::string("Look again"),
+                                                           [this]() { refreshWifiMenu(); drawMenu(); }));
+    // The networks joined before, most recent first, each forgotten by choosing it.
+    if (!known.empty())
+    {
+        auto savedMenu = std::make_shared<MenuElement>(renderer, std::string("Saved networks"),
+                                                       std::to_string(known.size()) + (known.size() == 1 ? " network" : " networks") +
+                                                           "; choose one to forget it");
+        for (size_t i = 0; i < known.size(); i++)
+        {
+            std::string ssid = known[i].ssid;
+            bool last = i == 0;
+            savedMenu->addChild(std::make_shared<ActionElement>(renderer, ssid,
+                                                                last ? "Joined last; forget it and its password" : "Forget it and its password",
+                                                                [this, ssid, last]() {
+                // Forgetting the network last joined leaves it, too.
+                if (last) Wifi::stop();
+                Wifi::forgetNetwork(ssid);
+                updateWifiShortcut();
+                refreshWifiMenu();
+                currentElement = wifiMenu;
+                drawMenu();
+            }));
+        }
+        wifiMenu->addChild(savedMenu);
+    }
+    // The selection stays on the item it was on, as the networks arrive.
+    for (size_t i = 0; i < wifiMenu->children.size(); i++)
+        if (wifiMenu->children[i]->elementName == selected) wifiMenu->selectedChildIndex = i;
+}
+
+// Join a network: an open one at once, else after asking for the password, starting from
+// the saved one for a known network, to use as it is or edit.
+void MenuHandler::joinNetwork(const std::string &ssid, bool open, int channel)
+{
+    std::string savedPassword;
+    if (open) connectTo(ssid, "", channel);
+    else
+    {
+        bool saved = Wifi::knownPassword(ssid, savedPassword);
+        textEntry = std::make_unique<TextEntry>(renderer, leftPageFrameBuffer, rightPageFrameBuffer, "Wi-Fi password",
+                                                saved ? "The saved password for " + ssid + " is below. Choose Done to use it, or edit it first."
+                                                      : "Type the password for " + ssid + ", then choose Done.",
+                                                saved ? savedPassword : "");
+        textEntryDone = [this, ssid, channel](const std::string &password) { connectTo(ssid, password, channel); };
+        textEntry->show();
+    }
+}
+
+// The Wi-Fi status: the network the reader is connected to, though the radio is off
+// until a feature needs it.
+std::string MenuHandler::wifiStatus()
+{
+    std::string ssid, password;
+    if (!Wifi::online() || !Wifi::savedNetwork(ssid, password)) return "Not connected";
+    return "Connected to " + ssid;
+}
+
+// Settings offers the known networks directly, after the Wi-Fi menu: "Disconnect from" the
+// one joined while online, else "Connect to" the strongest in range with its saved
+// password. Without a known network it is left out.
+void MenuHandler::updateWifiShortcut()
+{
+    std::shared_ptr<UIElement> item;
+    std::string ssid, password;
+    size_t known = Wifi::knownNetworks().size();
+    if (known && Wifi::savedNetwork(ssid, password)) {
+        if (Wifi::online())
+            item = std::make_shared<ActionElement>(renderer, "Disconnect from " + ssid, wifiStatus(), [this]() {
+                Wifi::setOnline(false);
+                Wifi::stop();
+                updateWifiShortcut();
+                drawMenu();
+            });
+        else if (known == 1)
+            item = std::make_shared<ActionElement>(renderer, "Connect to " + ssid, std::string("With its saved password"),
+                                                   [this]() { connectKnown(); });
+        else
+            item = std::make_shared<ActionElement>(renderer, std::string("Connect to Wi-Fi"),
+                                                   "The strongest in range of its " + std::to_string(known) + " saved networks",
+                                                   [this]() { connectKnown(); });
+        item->setParent(settingsMenu);
+    }
+    // The item replaces the one before it in place, so the selection stays on it.
+    auto &items = settingsMenu->children;
+    int index = std::find(items.begin(), items.end(), wifiMenu) - items.begin() + 1;
+    if (wifiShortcut && item) items[index] = item;
+    else if (wifiShortcut) {
+        items.erase(items.begin() + index);
+        if (settingsMenu->selectedChildIndex >= index) settingsMenu->selectedChildIndex = std::max(0, settingsMenu->selectedChildIndex - 1);
+    }
+    else if (item) {
+        items.insert(items.begin() + index, item);
+        if (settingsMenu->selectedChildIndex >= index) settingsMenu->selectedChildIndex++;
+    }
+    wifiShortcut = item;
+}
+
+// Connect and save the network, then report it.
+void MenuHandler::connectTo(const std::string &ssid, const std::string &password, int channel)
+{
+    Device::getInstance().notificationHandler->drawNotification("Connecting to " + ssid);
+    Wifi::Result result = Wifi::connect(ssid, password, channel);
+    if (result == Wifi::Result::Connected) Wifi::saveNetwork(ssid, password);
+    reportConnection(result, ssid);
+}
+
+// Join the strongest known network in range, then report it.
+void MenuHandler::connectKnown()
+{
+    Device::getInstance().notificationHandler->drawNotification("Connecting to Wi-Fi");
+    std::string ssid;
+    Wifi::Result result = Wifi::joinKnown(ssid);
+    reportConnection(result, ssid);
+}
+
+// Set the clock and say how joining went. The reader is then online, but nothing uses the
+// network yet, so the radio is stopped again.
+void MenuHandler::reportConnection(Wifi::Result result, const std::string &ssid)
+{
+    NotificationHandler *notices = Device::getInstance().notificationHandler;
+    std::string message;
+    switch (result)
+    {
+    case Wifi::Result::Connected:
+    {
+        Wifi::setOnline(true);
+        std::string server;
+        bool clock = Wifi::setClock(15000, server);
+        std::string address = Wifi::address();
+        message = "Connected to " + ssid + " as " + address + ".";
+        if (clock)
+        {
+            wifiTimeServer = server;
+            std::string now = Device::getInstance().clockText();
+            if (!now.empty()) message += " The time is " + now + ".";
+        }
+        else message += " No time server answered.";
+        break;
+    }
+    case Wifi::Result::WrongPassword:
+        message = "The password for " + ssid + " was not accepted.";
+        break;
+    case Wifi::Result::NotFound:
+        message = ssid.empty() ? "No saved network is in range." : ssid + " is out of range.";
+        break;
+    default:
+        message = "Could not connect to " + ssid + ".";
+        break;
+    }
+    Wifi::stop();
+    updateWifiShortcut();
+    // The menu shows the status, and the network joined as saved.
+    if (!wifiMenu->children.empty()) layoutWifiMenu();
+    notices->drawNotification(message);
+    vTaskDelay(pdMS_TO_TICKS(4000));
+    renderer->epd.forceRefresh();
+    drawMenu();
 }
 
 void MenuHandler::leftButtonAction()
@@ -877,6 +1156,9 @@ void MenuHandler::renderMenu()
 
 void MenuHandler::drawMenu()
 {   ESP_LOGI("MenuHandler", "Draw menu called");
+    // While the keyboard is open, it is what the menu shows; redraws (a change in USB
+    // power, say) draw it again rather than the menu under it.
+    if(textEntry) { textEntry->show(); return; }
     Device::getInstance().clearButtonLatches();
     Device::getInstance().setLatchTimeOut(100000);
     //this->displayIdleCallbackReturn = nullptr;
@@ -959,6 +1241,7 @@ void MenuHandler::drawMenuSelection()
 // every pixel so the faint ones are restored.
 void MenuHandler::redrawAfterRepeat()
 {
+    if (textEntry) { textEntry->cleanup(); return; }
     renderer->epd.cleanupPartial = true;
     if (openPicker(std::static_pointer_cast<MenuElement>(currentElement))) drawValuePartial();
     else drawMenu();

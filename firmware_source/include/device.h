@@ -22,6 +22,17 @@
 extern gpio_num_t button_pins[];
 #define NUM_BUTTONS 7
 
+// The time zones the clock can show, each with its POSIX TZ rule, which handles daylight
+// saving time, and the time zone database names it stands for, separated by spaces. The
+// first, Automatic, uses the zone the network last gave by DHCP.
+struct TimeZone {
+    const char *name;
+    const char *rule;
+    const char *names;
+};
+extern const TimeZone TIME_ZONES[];
+extern const int TIME_ZONE_COUNT;
+
 class Device {
 public:
     // Nested struct for global settings
@@ -51,6 +62,7 @@ public:
         int storeDataOnSD = 1;
         int smartImageDetect = 0;
         int standbyShutdown = 7;
+        int timeZone = 0;     // an index into TIME_ZONES; 0 is Automatic
         int sunlightFullRefresh = 0;
         int vcomLeft = 23;
         int vcomRight = 23;
@@ -199,6 +211,11 @@ public:
     // Hold back new presses for duration microseconds; they are latched when it ends. A
     // longer hold already in place is kept.
     void setLatchTimeOut(int duration);
+    // Whether the clock has been set, by NTP, or restored at boot from when it last was.
+    bool clockSet();
+    // The local time to the minute, such as "2:21 PM", in the time zone setting, or the
+    // network's; an empty string when the clock has not been set or no time zone is known.
+    std::string clockText();
     // Hold back presses for duration microseconds from now, ending any longer hold.
     void resetLatchTimeOut(int duration);
     void pollButtons();
