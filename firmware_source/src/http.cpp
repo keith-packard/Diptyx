@@ -1,0 +1,121 @@
+#include "http.h"
+#include <string.h>
+#include "esp_crt_bundle.h"
+#include "esp_heap_caps.h"
+#include "esp_http_client.h"
+#include "esp_log.h"
+#include "esp_wifi.h"
+#include "opds.h"
+#include <strings.h>
+
+static const char *TAG = "HTTP";
+static const size_t CHUNK = 8192; // bytes read at a time, in PSRAM
+static const int REDIRECTS = 10;
+
+// Response headers are seen only through the client's events; esp_http_client_get_header
+// reads the request's.
+struct Headers {
+    std::string type, location;
+};
+
+static esp_err_t onEvent(esp_http_client_event_t *event)
+{
+    if (event->event_id != HTTP_EVENT_ON_HEADER || !event->user_data) return ESP_OK;
+    Headers *headers = (Headers *)event->user_data;
+    if (strcasecmp(event->header_key, "Content-Type") == 0) headers->type = event->header_value;
+    else if (strcasecmp(event->header_key, "Location") == 0) headers->location = event->header_value;
+    return ESP_OK;
+}
+
+Http::Response Http::get(const std::string &url, const std::function<bool(const char *, size_t)> &sink, int timeoutMs,
+                         const Progress &progress)
+{
+    Response response;
+    response.url = url;
+    esp_http_client_config_t config = {};
+    config.url = url.c_str();
+    config.timeout_ms = timeoutMs;
+    config.crt_bundle_attach = esp_crt_bundle_attach;
+    config.user_agent = "Diptyx";
+    config.buffer_size = 4096;
+    config.buffer_size_tx = 2048;
+    Headers headers;
+    config.event_handler = onEvent;
+    config.user_data = &headers;
+    esp_http_client_handle_t client = esp_http_client_init(&config);
+    if (!client) {
+        response.error = "Out of memory";
+        return response;
+    }
+    char *buffer = (char *)heap_caps_malloc(CHUNK, MALLOC_CAP_SPIRAM);
+    // The radio's power saving sleeps between beacons, holding each burst of the transfer
+    // back; it is off while the request runs.
+    esp_wifi_set_ps(WIFI_PS_NONE);
+    // Each redirect is followed by hand, as the client follows them only in its
+    // non-streaming perform().
+    for (int hop = 0; buffer; hop++) {
+        headers = Headers();
+        esp_err_t err = esp_http_client_open(client, 0);
+        if (err != ESP_OK) {
+            response.error = std::string("Cannot connect: ") + esp_err_to_name(err);
+            break;
+        }
+        response.length = esp_http_client_fetch_headers(client);
+        response.status = esp_http_client_get_status_code(client);
+        bool redirect = response.status == 301 || response.status == 302 || response.status == 303 ||
+                        response.status == 307 || response.status == 308;
+        if (redirect && hop < REDIRECTS && !headers.location.empty()) {
+            // The body of a redirect is read and dropped, so the connection can be reused.
+            while (esp_http_client_read(client, buffer, CHUNK) > 0) {}
+            esp_http_client_close(client);
+            response.url = Opds::resolve(response.url, headers.location);
+            ESP_LOGI(TAG, "redirected to %s", response.url.c_str());
+            if (esp_http_client_set_url(client, response.url.c_str()) != ESP_OK) {
+                response.error = "Cannot follow the redirect";
+                break;
+            }
+            continue;
+        }
+        response.type = headers.type;
+        if (response.status < 200 || response.status >= 300) break;
+        while (true) {
+            int n = esp_http_client_read(client, buffer, CHUNK);
+            if (n < 0) {
+                response.error = "The connection failed";
+                break;
+            }
+            if (n == 0) {
+                if (!esp_http_client_is_complete_data_received(client) && response.length > 0)
+                    response.error = "The connection closed early";
+                break;
+            }
+            response.received += n;
+            if (progress) progress(response.received, response.length > 0 ? response.length : -1);
+            if (!sink(buffer, n)) {
+                response.error = "Stopped";
+                break;
+            }
+        }
+        break;
+    }
+    if (!buffer) response.error = "Out of memory";
+    esp_wifi_set_ps(WIFI_PS_MIN_MODEM);
+    free(buffer);
+    esp_http_client_close(client);
+    esp_http_client_cleanup(client);
+    ESP_LOGI(TAG, "%s: %d, %lld bytes%s%s", response.url.c_str(), response.status, (long long)response.received,
+             response.error.empty() ? "" : ", ", response.error.c_str());
+    return response;
+}
+
+Http::Response Http::getText(const std::string &url, std::string &text, size_t limit, const Progress &progress)
+{
+    text.clear();
+    Response response = get(url, [&](const char *data, size_t length) {
+        if (text.size() + length > limit) return false;
+        text.append(data, length);
+        return true;
+    }, 30000, progress);
+    if (response.error == "Stopped") response.error = "The response is too large";
+    return response;
+}
