@@ -14,7 +14,7 @@ namespace WebServer {
         bool removed;
     };
 
-    // Start the server, and announce it by mDNS as diptyx.local; the radio must be connected.
+    // Start the server, and announce it by mDNS (Wifi::hostname); the radio must be connected.
     bool start();
     void stop();
     bool running();

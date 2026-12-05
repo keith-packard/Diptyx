@@ -402,6 +402,12 @@ void main_task(void *param) {
             menuHandler->pollLibrarySearch();
             menuHandler->pollWifiScan();
         }
+        // The web transfer item names the device as it is announced.
+        if(Wifi::mdnsPoll() && device.state==Device::State::Menu)
+        {
+            menuHandler->updateWebTransferItem();
+            menuHandler->drawMenu();
+        }
         // The Wi-Fi menu's clock is redrawn as the minute changes, waking for it.
         if(device.state==Device::State::Menu && !anyButtonDown && menuHandler->tickClock() && !renderer->epd.displaysPoweredOn)
             esp_sleep_enable_timer_wakeup((60 - time(nullptr) % 60) * 1000000ULL + 100000);
