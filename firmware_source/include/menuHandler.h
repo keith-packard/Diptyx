@@ -129,6 +129,7 @@ class MenuHandler
         void showProgress(int64_t received, int64_t length);
         std::shared_ptr<UIElement> wifiShortcut; // Settings' connect or disconnect item
         void updateWifiShortcut();
+        void showExampleNetworks(bool on);
         std::shared_ptr<UIElement> webTransferItem;
         void updateWebTransferItem();
         void toggleWebTransfer();
