@@ -84,7 +84,8 @@ namespace Wifi {
     // setting it renames the device at once.
     std::string deviceName();
     void setDeviceName(const std::string &name);
-    // The password the web page asks for, saved in NVS; empty leaves it open.
+    // The password the web page asks for, and calibre's wireless connection answers with,
+    // saved in NVS; empty leaves both open.
     std::string accessPassword();
     void setAccessPassword(const std::string &password);
 

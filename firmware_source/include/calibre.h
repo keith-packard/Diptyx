@@ -1,0 +1,44 @@
+#pragma once
+#include <stdint.h>
+#include <string>
+#include <vector>
+
+// calibre's wireless device connection (calibre's "Connect to a wireless device", the
+// protocol of its smart device driver, which KOReader also speaks): the device finds calibre
+// by broadcast and connects to it, and calibre sends books to /sdcard/calibre, and lists,
+// fetches, and deletes any book on the card. The session runs in its own task; like the web
+// server's, it only records which books it changed, and the main loop updates the library.
+namespace Calibre {
+    struct Change {
+        std::string path; // under /sdcard
+        bool removed;
+    };
+
+    // A book in the device's library, as calibre is told of it.
+    struct CardBook {
+        std::string path; // under /sdcard
+        std::string title, author, sortAuthor;
+    };
+    // The books in the device's library, given by the main loop as the session starts and
+    // whenever the library changes; the session lists them to calibre with its own.
+    void publishCard(std::vector<CardBook> books);
+
+    // Find calibre on the network and connect to it, in the session's task; the radio must
+    // be connected. The session ends when calibre disconnects, or by stop().
+    bool start();
+    void stop();
+    // Looking for calibre, or connected to it.
+    bool running();
+    bool connected();
+    // A line about the session: where calibre is, what it is sending, or why it ended.
+    std::string status();
+    // Whether the status changed since the last call, for the menu.
+    bool statusChanged();
+    // The book files changed since the last call.
+    std::vector<Change> takeChanges();
+    // When calibre last asked for something other than a keepalive, in esp_timer
+    // microseconds, or when the session started.
+    int64_t lastActivity();
+    // The book that may not be replaced or deleted, as it is open.
+    void protect(const std::string &path);
+}

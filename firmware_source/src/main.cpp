@@ -1,3 +1,5 @@
+#include <map>
+#include <sys/stat.h>
 #include <stdio.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
@@ -36,6 +38,7 @@
 #include "wifi.h"
 #include "http.h"
 #include "webServer.h"
+#include "calibre.h"
 
 static const int64_t WEB_IDLE_US = 15 * 60 * 1000000LL; // the web server stops after this long without a request
 int64_t last_interaction_time = 0;
@@ -486,8 +489,8 @@ void main_task(void *param) {
         // the books it changed are taken into the library, unless the menu is showing the
         // library, whose items would be replaced under it; and it stops after a while
         // without a request. Its requests keep the device from standby. On USB power, where
-        // the radio costs nothing, it keeps the device from standby while it runs, however
-        // idle, and is not stopped for idling.
+        // the radio costs nothing, it and calibre's connection keep the device from standby
+        // while they run, however idle, and the web server is not stopped for idling.
         bool usbPower = gpio_get_level(GPIO_NUM_16);
         static std::vector<WebServer::Change> libraryChanges;
         if(WebServer::running())
@@ -502,17 +505,36 @@ void main_task(void *param) {
                 if(device.state==Device::State::Menu) menuHandler->drawMenu();
             }
         }
+        // calibre's connection runs beside everything else too: the books it sends or deletes
+        // are taken into the library alike, the menu shows how it goes, and its requests,
+        // but not its keepalives, keep the device from standby.
+        Calibre::protect(device.activeBookPath);
+        for(auto &change : Calibre::takeChanges()) libraryChanges.push_back({change.path, change.removed});
+        if(Calibre::running())
+            last_interaction_time = std::max(last_interaction_time, usbPower ? esp_timer_get_time() : Calibre::lastActivity());
+        if(Calibre::statusChanged())
+        {
+            if(!Calibre::running()) menuHandler->calibreEnded();
+            menuHandler->updateCalibreItem();
+            if(device.state==Device::State::Menu) menuHandler->drawMenu();
+        }
         if(!libraryChanges.empty() && !(device.state==Device::State::Menu && menuHandler->inLibrary()))
         {
-            for(auto &change : libraryChanges)
+            // Each book is taken as it is now: its last change counts, and one added that is
+            // gone again, replaced and then deleted, say, is removed rather than read.
+            std::map<std::string, bool> removed;
+            for(auto &change : libraryChanges) removed[change.path] = change.removed;
+            for(auto &[path, gone] : removed)
             {
-                if(change.removed) bookHandler->removeBook(change.path);
-                else bookHandler->addBook(change.path);
+                struct stat st;
+                if(gone || stat(path.c_str(), &st) != 0) bookHandler->removeBook(path);
+                else bookHandler->addBook(path);
             }
             libraryChanges.clear();
             bookHandler->organize();
             menuHandler->layoutLibraryMenu();
             if(WebServer::running()) WebServer::publishLibrary(menuHandler->libraryJson());
+            if(Calibre::running()) menuHandler->publishCardToCalibre();
             readyOwed = true;
         }
         if(fetchRequest[0])
@@ -647,6 +669,7 @@ void main_task(void *param) {
                 esp_sleep_enable_timer_wakeup(3 * 1000000ULL);
             }
             menuHandler->stopWebTransfer();
+            menuHandler->stopCalibre();
             Wifi::stop();
             renderer->deepSleep();
             esp_deep_sleep_start();
@@ -783,6 +806,7 @@ void main_task(void *param) {
         device.bookHandler->invalidateIndex(); // the computer may change the book data
         BookFontCache::closeFiles();
         menuHandler->stopWebTransfer(); // the computer takes the card
+        menuHandler->stopCalibre();
         device.notificationHandler->drawFileTransferNotification(true);
         renderer->epd.waitForRefresh();
 
