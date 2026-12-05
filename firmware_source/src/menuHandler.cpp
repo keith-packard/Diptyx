@@ -18,11 +18,18 @@
 #include "http.h"
 #include "opds.h"
 #include "mdns.h"
+#include "calibre.h"
 #include <sys/stat.h>
 #include <unistd.h>
 #include "cJSON.h"
 
 PageShowcase pageShowcase;
+
+// Stop the radio, unless the web server or calibre's connection still uses it.
+static void releaseRadio()
+{
+    if (!WebServer::running() && !Calibre::running()) Wifi::stop();
+}
 
 // An action that leads somewhere, such as to the manual, marked ❭.
 static std::shared_ptr<ActionElement> leading(std::shared_ptr<ActionElement> item)
@@ -222,6 +229,9 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
     mainMenu->addChild(fileTransferButton);
     webTransferItem = std::make_shared<ActionElement>(renderer, std::string(), std::string(), [this]() { toggleWebTransfer(); });
     mainMenu->addChild(webTransferItem);
+    calibreItem = std::make_shared<ActionElement>(renderer, std::string(), std::string(), [this]() { toggleCalibre(); });
+    mainMenu->addChild(calibreItem);
+    updateCalibreItem();
     librariesMenu = std::make_shared<MenuElement>(renderer, std::string("Network libraries"),
                                                   std::string("Download books from libraries online and on your network"));
     mainMenu->addChild(librariesMenu);
@@ -657,11 +667,11 @@ void MenuHandler::leftPageAction()
     if(textEntry) { finishTextEntry(textEntry->left()); return; }
     if(choiceBar) { choiceBar->left(); return; }
     // Leaving the libraries ends the search for them, and the radio, unless the web server
-    // uses it.
+    // or calibre uses it.
     if(currentElement == librariesMenu)
     {
         stopLibrarySearch();
-        if(!WebServer::running()) Wifi::stop();
+        releaseRadio();
     }
     // In the catalog, the back button returns to the feed before, until the first.
     if(currentElement == catalogMenu && !catalogHistory.empty())
@@ -794,6 +804,7 @@ void MenuHandler::layoutWifiMenu()
                 if (last)
                 {
                     stopWebTransfer();
+                    stopCalibre();
                     Wifi::stop();
                 }
                 Wifi::forgetNetwork(ssid);
@@ -822,14 +833,14 @@ void MenuHandler::layoutWifiMenu()
         };
         textEntry->show();
     })));
-    // The password the web page asks for.
+    // The password the web page asks for, and calibre's connection answers with.
     std::string password = Wifi::accessPassword();
     wifiMenu->addChild(leading(std::make_shared<ActionElement>(renderer, std::string("Password"),
                                                                password.empty() ? std::string("None: the web page is open to the network")
-                                                                                : "Asked for by the web page: " + password,
+                                                                                : "Asked for by the web page and Calibre: " + password,
                                                                [this, password]() {
         textEntry = std::make_unique<TextEntry>(renderer, leftPageFrameBuffer, rightPageFrameBuffer, "Password",
-                                                "Type a password for the web page, or clear it to leave it open, then choose Done.",
+                                                "Type a password for the web page and Calibre, or clear it to leave them open, then choose Done.",
                                                 password);
         textEntryDone = [this](const std::string &typed) {
             Wifi::setAccessPassword(typed);
@@ -1458,6 +1469,7 @@ void MenuHandler::updateWifiShortcut()
         if (Wifi::online())
             item = std::make_shared<ActionElement>(renderer, "Disconnect from " + ssid, wifiStatus(), [this]() {
                 stopWebTransfer();
+                stopCalibre();
                 Wifi::setOnline(false);
                 Wifi::stop();
                 updateWifiShortcut();
@@ -1521,7 +1533,7 @@ void MenuHandler::toggleWebTransfer()
             else WebServer::publishLibrary(libraryJson());
         }
         if (!message.empty()) {
-            Wifi::stop();
+            releaseRadio();
             notices->drawNotification(message);
             vTaskDelay(pdMS_TO_TICKS(3000));
         }
@@ -1535,8 +1547,71 @@ void MenuHandler::stopWebTransfer()
 {
     if (!WebServer::running()) return;
     WebServer::stop();
-    Wifi::stop();
+    releaseRadio();
     updateWebTransferItem();
+}
+
+// The main menu's item for calibre's wireless connection, after the web server's: what
+// starts it, or, while it runs, where calibre is or what it is sending; after a session,
+// why it ended.
+void MenuHandler::updateCalibreItem()
+{
+    std::string status = Calibre::status();
+    calibreItem->elementName = Calibre::running() ? "Disconnect from Calibre" : "Connect to Calibre";
+    calibreItem->elementDescription = status.empty() ? "Receive books from Calibre's wireless device connection" : status;
+}
+
+// Rejoin the network and look for calibre, or disconnect from it. The session runs until
+// calibre disconnects, until stopped here, or by standby.
+void MenuHandler::toggleCalibre()
+{
+    NotificationHandler *notices = Device::getInstance().notificationHandler;
+    if (Calibre::running()) stopCalibre();
+    else {
+        std::string ssid, password, message;
+        if (!Wifi::online() || !Wifi::savedNetwork(ssid, password))
+            message = "Connect to a Wi-Fi network first.";
+        else {
+            notices->drawNotification("Connecting to Wi-Fi");
+            Wifi::Result joined = Wifi::join(20000, &ssid);
+            if (joined == Wifi::Result::NotFound) message = "No saved network is in range.";
+            else if (joined != Wifi::Result::Connected) message = "Could not connect to " + ssid + ".";
+            else if (publishCardToCalibre(), !Calibre::start()) message = "The Calibre connection could not be started.";
+        }
+        if (!message.empty()) {
+            releaseRadio();
+            notices->drawNotification(message);
+            vTaskDelay(pdMS_TO_TICKS(3000));
+        }
+    }
+    updateCalibreItem();
+    renderer->epd.forceRefresh();
+    drawMenu();
+}
+
+// Calibre is told of every book in the library, to fetch or delete.
+void MenuHandler::publishCardToCalibre()
+{
+    std::vector<Calibre::CardBook> card;
+    for (Book *book : Device::getInstance().bookHandler->bookList)
+        // A book that could not be read has no author, only the library's label for it.
+        if (book) card.push_back({book->path, book->title, book->badParse ? std::string() : book->author,
+                                  book->badParse ? std::string() : book->sortAuthor});
+    Calibre::publishCard(std::move(card));
+}
+
+// When calibre ends the session, the radio stops, unless something else uses it.
+void MenuHandler::calibreEnded()
+{
+    if (currentElement != librariesMenu && currentElement != catalogMenu) releaseRadio();
+}
+
+void MenuHandler::stopCalibre()
+{
+    if (!Calibre::running()) return;
+    Calibre::stop();
+    releaseRadio();
+    updateCalibreItem();
 }
 
 // Connect and save the network, then report it.
@@ -1591,7 +1666,7 @@ void MenuHandler::reportConnection(Wifi::Result result, const std::string &ssid)
         message = "Could not connect to " + ssid + ".";
         break;
     }
-    Wifi::stop();
+    releaseRadio();
     updateWifiShortcut();
     // The menu shows the status, and the network joined as saved.
     if (!wifiMenu->children.empty()) layoutWifiMenu();

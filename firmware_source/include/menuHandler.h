@@ -133,6 +133,12 @@ class MenuHandler
         void updateWebTransferItem();
         void toggleWebTransfer();
         void stopWebTransfer();
+        std::shared_ptr<UIElement> calibreItem;
+        void updateCalibreItem();
+        void toggleCalibre();
+        void stopCalibre();
+        void calibreEnded();
+        void publishCardToCalibre();
         // Whether the menu shows the library or a folder in it, whose items the library's
         // changes would replace.
         bool inLibrary();
