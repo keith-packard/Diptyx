@@ -62,6 +62,8 @@ static volatile bool showRequested = false;
 static volatile int chapterRequested = -1;
 // A Wi-Fi scan the host asked for ("wifi scan"), which the main loop runs and logs.
 static volatile bool wifiScanRequested = false;
+// Example networks in the menus ("wifi examples on" or "off"), or -1.
+static volatile int exampleNetworksRequested = -1;
 static char fetchRequest[256]; // "fetch URL" on the console: get it over Wi-Fi and log how it went
 // Presses the host queued with "press NAME" lines on the console port, counted by GPIO.
 // The main loop latches each as a press in turn.
@@ -474,6 +476,15 @@ void main_task(void *param) {
         {
             showRequested = false;
             ESP_LOGI(TAG, "show %s: %s", showRequest, showNotice(showRequest) ? "shown" : "no such notice");
+            readyOwed = true;
+        }
+        if(exampleNetworksRequested >= 0)
+        {
+            bool on = exampleNetworksRequested;
+            exampleNetworksRequested = -1;
+            menuHandler->showExampleNetworks(on);
+            if(device.state==Device::State::Menu) menuHandler->drawMenu();
+            ESP_LOGI(TAG, "wifi examples %s", on ? "on" : "off");
             readyOwed = true;
         }
         if(chapterRequested >= 0)
@@ -904,7 +915,8 @@ static void printSdDiagnostics(void *param)
 // Handle lines the host sends on the console port. "press NAME" queues a press, with NAME
 // one of pageleft, pageright, up, down, left, right, and middle (the joystick's center).
 // "show NAME" asks the main loop for a notice, "chapter N" for a chapter of the book, and
-// "wifi scan" for a list of the networks in range. "panels off" stops driving the panels,
+// "wifi scan" for a list of the networks in range ("wifi examples on" shows example networks
+// in the menus instead, for pictures of them). "panels off" stops driving the panels,
 // so tests run without waiting for them, and "panels on" drives them again.
 static void cdcReceived(int itf, cdcacm_event_t *event)
 {
@@ -938,6 +950,11 @@ static void cdcReceived(int itf, cdcacm_event_t *event)
             // For fast tests: the panels are left as they are until turned on again.
             EpdIf::panelsOff = line[8] == 'f';
             ESP_LOGI(TAG, "panels %s", EpdIf::panelsOff ? "off" : "on");
+            continue;
+        }
+        if(strcmp(line, "wifi examples on") == 0 || strcmp(line, "wifi examples off") == 0)
+        {
+            exampleNetworksRequested = line[15] == 'n';
             continue;
         }
         if(strcmp(line, "wifi scan") == 0)

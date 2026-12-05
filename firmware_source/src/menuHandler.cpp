@@ -25,6 +25,40 @@
 
 PageShowcase pageShowcase;
 
+// Example networks the menus show in place of those the device sees and knows ("wifi
+// examples on" on the console), so pictures of the menus name no one's network. Only what
+// the menus show changes; joining still uses the saved networks.
+static bool exampleNetworks = false;
+static const Wifi::Network EXAMPLE_NETWORKS[] = {
+    {"Example Home", -46, 6, false},
+    {"Example Café", -58, 1, true},
+    {"Example Library", -67, 11, false},
+    {"Example Neighbor", -81, 6, false},
+};
+
+static std::vector<Wifi::KnownNetwork> knownNetworksShown()
+{
+    if (exampleNetworks) return {{"Example Home", ""}, {"Example Office", ""}};
+    return Wifi::knownNetworks();
+}
+
+static bool savedNetworkShown(std::string &ssid, std::string &password)
+{
+    if (exampleNetworks) {
+        ssid = "Example Home";
+        return true;
+    }
+    return Wifi::savedNetwork(ssid, password);
+}
+
+void MenuHandler::showExampleNetworks(bool on)
+{
+    exampleNetworks = on;
+    if (on && !wifiNetworks.empty()) wifiNetworks.assign(std::begin(EXAMPLE_NETWORKS), std::end(EXAMPLE_NETWORKS));
+    layoutWifiMenu();
+    updateWifiShortcut();
+}
+
 // Stop the radio, unless the web server or calibre's connection still uses it.
 static void releaseRadio()
 {
@@ -755,6 +789,7 @@ void MenuHandler::refreshWifiMenu()
 void MenuHandler::pollWifiScan()
 {
     if (!wifiScanning || !Wifi::scanResults(wifiNetworks)) return;
+    if (exampleNetworks) wifiNetworks.assign(std::begin(EXAMPLE_NETWORKS), std::end(EXAMPLE_NETWORKS));
     wifiScanning = false;
     if (!wifiScanWasConnected) Wifi::stop();
     layoutWifiMenu();
@@ -764,7 +799,7 @@ void MenuHandler::pollWifiScan()
 void MenuHandler::layoutWifiMenu()
 {
     std::string selected = wifiMenu->children.empty() ? "" : wifiMenu->children[wifiMenu->selectedChildIndex]->elementName;
-    std::vector<Wifi::KnownNetwork> known = Wifi::knownNetworks();
+    std::vector<Wifi::KnownNetwork> known = knownNetworksShown();
     wifiMenu->children.clear();
     wifiMenu->selectedChildIndex = 0;
     wifiMenu->addChild(std::make_shared<ActionElement>(renderer, std::string("Status"), wifiStatus(), [this]() { drawMenu(); }, clockLine()));
@@ -1453,7 +1488,7 @@ void MenuHandler::downloadBook(const Opds::Link &link, const std::string &title,
 std::string MenuHandler::wifiStatus()
 {
     std::string ssid, password;
-    if (!Wifi::online() || !Wifi::savedNetwork(ssid, password)) return "Not connected";
+    if (!Wifi::online() || !savedNetworkShown(ssid, password)) return "Not connected";
     return "Connected to " + ssid;
 }
 
@@ -1464,8 +1499,8 @@ void MenuHandler::updateWifiShortcut()
 {
     std::shared_ptr<UIElement> item;
     std::string ssid, password;
-    size_t known = Wifi::knownNetworks().size();
-    if (known && Wifi::savedNetwork(ssid, password)) {
+    size_t known = knownNetworksShown().size();
+    if (known && savedNetworkShown(ssid, password)) {
         if (Wifi::online())
             item = std::make_shared<ActionElement>(renderer, "Disconnect from " + ssid, wifiStatus(), [this]() {
                 stopWebTransfer();
