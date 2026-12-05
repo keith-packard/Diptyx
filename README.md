@@ -1,3 +1,52 @@
+# Diptyx, with fonts, style sheets, and Wi-Fi
+
+This is the `keithp` branch of a fork of the [Diptyx](https://www.diptyx.dev/) e-reader's
+firmware. It adds to upstream's firmware, and releases of it are made from this branch.
+
+## What it adds
+
+- **Fonts:** books and menus are set with FreeType, in TrueType and OpenType fonts copied to
+  the card's `fonts` folder, at any size, with the fonts' own hints. Vera Sans is built in,
+  and Unifont supplies characters a font lacks.
+- **Books laid out by their style sheets:** more of CSS (selectors, margins, indents,
+  alignment, lists, tables, small capitals, page breaks), the books' own embedded fonts,
+  progressive JPEGs, and images sized as their style sheets say.
+- **The interface:** menus sized from their text across both pages, faster partial updates
+  without unexpected flashes, held buttons that repeat, and engravings behind the notices.
+- **Wi-Fi:** transfer books with a web browser, download from online libraries (OPDS 1 and
+  2.0: Project Gutenberg and others, Calibre's content server, or any catalog by address),
+  and send and fetch books with Calibre's wireless device connection.
+- **Fixes:** damaged SD cards, large chapters, and many books that failed to open.
+
+The built-in manual (main menu, Device Manual) describes how to use all of it.
+[The interface, before and after](docs/interface/README.md) and
+[book pages, before and after](docs/books/README.md) show the differences.
+
+## Versions and installing
+
+Versions name the upstream release they are based on, then this firmware's release:
+`1.2.0+keithp1` is the first release based on upstream's 1.2.0. Releases are tagged
+`v1.2.0+keithp1` and so on, and their images are in [firmware_release](firmware_release/),
+flashed as upstream's are: the patch image at 0x10000 keeps your settings, and the full image
+at 0x0 resets them. The device's main menu shows the version under "Firmware version".
+
+## Branches
+
+The work is kept as a series of branches, each on the one before, so each can be offered
+upstream on its own:
+
+- `error-recovery`: crash fixes, submitted upstream as
+  [PR #34](https://github.com/MartijndenHoed/Diptyx/pull/34)
+- `metadata-fixes`: book titles, authors, and parsing
+- `fonts-and-ui`: FreeType text and the interface
+- `styles`: style sheets, book fonts, and images
+- `wifi`: Wi-Fi, the web transfer, network libraries, Calibre, and the manual
+- `keithp`: the newest series with this README, and the releases
+
+Problems with this firmware go to this repository's issues, rather than to upstream.
+
+## Upstream's README
+
 # Diptyx
 Here, technical documentation for the Diptyx E-reader will be provided, including schematics, diagrams and the firmware source. 
 For more information on the Diptyx project, see the [Diptyx website](https://www.diptyx.dev/)
