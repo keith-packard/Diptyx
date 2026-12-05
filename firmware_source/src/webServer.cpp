@@ -7,11 +7,15 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <algorithm>
+#include <map>
 #include <mutex>
 #include "esp_heap_caps.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
+#include "esp_random.h"
+#include "esp_rom_md5.h"
 #include "esp_timer.h"
+#include "mbedtls/sha256.h"
 #include "mdns.h"
 #include "wifi.h"
 
@@ -239,6 +243,167 @@ static void touch()
     lastRequestTime = esp_timer_get_time();
 }
 
+// HTTP Digest authentication (RFC 7616), when the device has a password (Wifi::
+// accessPassword): every request must carry it, under any user name. The password never
+// crosses the network; the browser answers a challenge, a nonce, with a hash of it and the
+// request, SHA-256 where it can, else MD5. What is transferred is not encrypted.
+static const char *REALM = "Diptyx";
+static const int64_t NONCE_LIFETIME_US = 10 * 60 * 1000000LL;
+struct Nonce {
+    std::string value;
+    int64_t issued = 0;
+    uint32_t highest = 0; // the highest request count seen with it
+    uint64_t seen = 0;    // which of the 64 counts up to the highest were seen, bit 0 the highest
+};
+static Nonce nonces[8]; // the challenges given most recently, in use by browsers
+static size_t nextNonce = 0;
+static std::string opaque; // chosen as the server starts
+
+static std::string randomHex(size_t bytes)
+{
+    std::string out;
+    for (size_t i = 0; i < bytes; i++) {
+        char digits[3];
+        snprintf(digits, sizeof digits, "%02x", (unsigned)(esp_random() & 0xff));
+        out += digits;
+    }
+    return out;
+}
+
+static std::string hashHex(bool sha256, const std::string &text)
+{
+    uint8_t digest[32];
+    size_t length = 16;
+    if (sha256) {
+        mbedtls_sha256((const unsigned char *)text.data(), text.size(), digest, 0);
+        length = 32;
+    }
+    else {
+        md5_context_t md5;
+        esp_rom_md5_init(&md5);
+        esp_rom_md5_update(&md5, text.data(), text.size());
+        esp_rom_md5_final(digest, &md5);
+    }
+    std::string out;
+    for (size_t i = 0; i < length; i++) {
+        char digits[3];
+        snprintf(digits, sizeof digits, "%02x", digest[i]);
+        out += digits;
+    }
+    return out;
+}
+
+// The parameters of a Digest Authorization header, by name, with quoted values unescaped.
+static std::map<std::string, std::string> digestParameters(const char *p)
+{
+    std::map<std::string, std::string> parameters;
+    while (*p) {
+        while (*p == ' ' || *p == ',') p++;
+        const char *equals = strchr(p, '=');
+        if (!equals) break;
+        std::string name(p, equals - p), value;
+        while (!name.empty() && name.back() == ' ') name.pop_back();
+        p = equals + 1;
+        if (*p == '"') {
+            for (p++; *p && *p != '"'; p++) {
+                if (*p == '\\' && p[1]) p++;
+                value += *p;
+            }
+            if (*p) p++;
+        }
+        else {
+            while (*p && *p != ',') value += *p++;
+            while (!value.empty() && value.back() == ' ') value.pop_back();
+        }
+        for (char &c : name) c = tolower((unsigned char)c);
+        parameters[name] = value;
+    }
+    return parameters;
+}
+
+// Compares in time that does not depend on where the texts differ.
+static bool sameText(const std::string &a, const std::string &b)
+{
+    unsigned char differ = a.size() != b.size();
+    for (size_t i = 0; i < a.size() && i < b.size(); i++) differ |= a[i] ^ b[i];
+    return !differ;
+}
+
+// Whether the request carries a right answer to a challenge given, counted once. A right
+// answer to an expired challenge is stale: the browser answers a new one without asking.
+static bool authorized(httpd_req_t *req, const std::string &password, bool &stale)
+{
+    stale = false;
+    size_t length = httpd_req_get_hdr_value_len(req, "Authorization");
+    if (!length) return false;
+    std::string header(length + 1, '\0');
+    if (httpd_req_get_hdr_value_str(req, "Authorization", &header[0], header.size()) != ESP_OK) return false;
+    header.resize(length);
+    if (strncasecmp(header.c_str(), "Digest ", 7) != 0) return false;
+    auto field = digestParameters(header.c_str() + 7);
+    const std::string &algorithm = field["algorithm"];
+    bool sha256 = strcasecmp(algorithm.c_str(), "SHA-256") == 0;
+    if (!sha256 && !algorithm.empty() && strcasecmp(algorithm.c_str(), "MD5") != 0) return false;
+    if (field["realm"] != REALM || field["qop"] != "auth" || field["opaque"] != opaque || field["uri"] != req->uri) return false;
+    std::string ha1 = hashHex(sha256, field["username"] + ":" + REALM + ":" + password);
+    std::string ha2 = hashHex(sha256, std::string(http_method_str((enum http_method)req->method)) + ":" + field["uri"]);
+    std::string response = field["response"];
+    for (char &c : response) c = tolower((unsigned char)c);
+    if (!sameText(response, hashHex(sha256, ha1 + ":" + field["nonce"] + ":" + field["nc"] + ":" + field["cnonce"] + ":auth:" + ha2)))
+        return false;
+    Nonce *nonce = nullptr;
+    for (Nonce &n : nonces)
+        if (!n.value.empty() && n.value == field["nonce"]) nonce = &n;
+    if (!nonce || esp_timer_get_time() - nonce->issued > NONCE_LIFETIME_US) {
+        stale = true;
+        return false;
+    }
+    // Each count is accepted once; browsers send requests in parallel, so counts may arrive
+    // out of order, within 64 of the highest.
+    uint32_t count = strtoul(field["nc"].c_str(), nullptr, 16);
+    if (count == 0) return false;
+    if (count > nonce->highest) {
+        uint32_t shift = count - nonce->highest;
+        nonce->seen = (shift >= 64 ? 0 : nonce->seen << shift) | 1;
+        nonce->highest = count;
+        return true;
+    }
+    uint32_t back = nonce->highest - count;
+    if (back >= 64 || (nonce->seen >> back & 1)) return false;
+    nonce->seen |= 1ULL << back;
+    return true;
+}
+
+// Challenge the browser with a new nonce, offering SHA-256 first, then MD5, which every
+// browser supports. A request with a body is answered before the body is read, and its
+// connection closed rather than read to the end (returning ESP_FAIL), so a refused upload
+// costs nothing; the browser sends it again with its answer.
+static esp_err_t askForPassword(httpd_req_t *req, bool stale)
+{
+    bool answered = httpd_req_get_hdr_value_len(req, "Authorization") > 0;
+    Nonce &nonce = nonces[nextNonce++ % (sizeof nonces / sizeof nonces[0])];
+    nonce = {randomHex(16), esp_timer_get_time(), 0, 0};
+    std::string common = std::string("realm=\"") + REALM + "\", qop=\"auth\", nonce=\"" + nonce.value + "\", opaque=\"" + opaque +
+                         "\"" + (stale ? ", stale=true" : "");
+    std::string sha256 = "Digest " + common + ", algorithm=SHA-256", md5 = "Digest " + common + ", algorithm=MD5";
+    httpd_resp_set_status(req, "401 Unauthorized");
+    httpd_resp_set_hdr(req, "WWW-Authenticate", sha256.c_str());
+    httpd_resp_set_hdr(req, "WWW-Authenticate", md5.c_str());
+    httpd_resp_set_type(req, "text/plain");
+    if (answered && !stale) vTaskDelay(pdMS_TO_TICKS(1000)); // each wrong answer costs a second
+    httpd_resp_sendstr(req, "This Diptyx asks for its password.");
+    return req->content_len ? ESP_FAIL : ESP_OK;
+}
+
+// Every handler is reached through this one, given the handler as its context.
+static esp_err_t guarded(httpd_req_t *req)
+{
+    std::string password = Wifi::accessPassword();
+    bool stale = false;
+    if (!password.empty() && !authorized(req, password, stale)) return askForPassword(req, stale);
+    return reinterpret_cast<esp_err_t (*)(httpd_req_t *)>(req->user_ctx)(req);
+}
+
 static esp_err_t getPage(httpd_req_t *req)
 {
     touch();
@@ -434,7 +599,12 @@ bool WebServer::start()
         {"/api/file", HTTP_DELETE, deleteFile, nullptr},
         {"/api/mkdir", HTTP_POST, makeFolder, nullptr},
     };
-    for (const httpd_uri_t &handler : handlers) httpd_register_uri_handler(server, &handler);
+    opaque = randomHex(16);
+    for (httpd_uri_t handler : handlers) {
+        handler.user_ctx = reinterpret_cast<void *>(handler.handler);
+        handler.handler = guarded;
+        httpd_register_uri_handler(server, &handler);
+    }
     if (Wifi::mdnsAcquire()) mdns_service_add(nullptr, "_http", "_tcp", 80, nullptr, 0);
     touch();
     ESP_LOGI(TAG, "Serving");

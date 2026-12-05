@@ -84,6 +84,9 @@ namespace Wifi {
     // setting it renames the device at once.
     std::string deviceName();
     void setDeviceName(const std::string &name);
+    // The password the web page asks for, saved in NVS; empty leaves it open.
+    std::string accessPassword();
+    void setAccessPassword(const std::string &password);
 
     // The networks joined before, each with its password, most recently joined first:
     // as many as the card holds, in /sdcard/book_data/wifi-networks.json, which the web
