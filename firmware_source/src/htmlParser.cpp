@@ -49,6 +49,34 @@ static std::string normalize_path(const std::string& path) {
     return normalized;
 }
 
+// Chapters are parsed without replacing entities (text is decoded as it is drawn), so a
+// path in an attribute, such as "J&amp;W.css", has its XML entities replaced here.
+static std::string attributePath(const char *value)
+{
+    std::string out;
+    for (const char *p = value; *p; p++) {
+        const char *semi = *p == '&' ? strchr(p, ';') : nullptr;
+        if (!semi || semi - p > 10) { out += *p; continue; }
+        std::string name(p + 1, semi - p - 1);
+        long code = -1;
+        if (name == "amp") code = '&';
+        else if (name == "lt") code = '<';
+        else if (name == "gt") code = '>';
+        else if (name == "quot") code = '"';
+        else if (name == "apos") code = '\'';
+        else if (name.size() > 1 && name[0] == '#')
+            code = name[1] == 'x' || name[1] == 'X' ? strtol(name.c_str() + 2, nullptr, 16) : strtol(name.c_str() + 1, nullptr, 10);
+        if (code <= 0 || code > 0x10FFFF) { out += *p; continue; }
+        // UTF-8
+        if (code < 0x80) out += (char)code;
+        else if (code < 0x800) { out += (char)(0xC0 | code >> 6); out += (char)(0x80 | (code & 0x3F)); }
+        else if (code < 0x10000) { out += (char)(0xE0 | code >> 12); out += (char)(0x80 | (code >> 6 & 0x3F)); out += (char)(0x80 | (code & 0x3F)); }
+        else { out += (char)(0xF0 | code >> 18); out += (char)(0x80 | (code >> 12 & 0x3F)); out += (char)(0x80 | (code >> 6 & 0x3F)); out += (char)(0x80 | (code & 0x3F)); }
+        p = semi;
+    }
+    return out;
+}
+
 // Resolve relative or absolute EPUB path
 std::string resolve_relative_path(const std::string& base_file,
                                   const std::string& relative,
@@ -123,7 +151,7 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
     const char *src = element.Attribute("src");
     if (src)
     {
-      std::string srcStr = std::string(src);
+      std::string srcStr = attributePath(src);
       if ( (srcStr.size() >= 4 && srcStr.compare(srcStr.size() - 4, 4, ".png") == 0) || (srcStr.size() >= 4 && srcStr.compare(srcStr.size() - 4, 4, ".jpg") == 0) || (srcStr.size() >= 5 && srcStr.compare(srcStr.size() - 5, 5, ".jpeg") == 0)){
         //src is an image
        
@@ -198,7 +226,7 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
     const char *src = element.Attribute("xlink:href");
     if (src)
     {
-      std::string srcStr = std::string(src);
+      std::string srcStr = attributePath(src);
 
       if ( (srcStr.size() >= 4 && srcStr.compare(srcStr.size() - 4, 4, ".jpg") == 0) || (srcStr.size() >= 5 && srcStr.compare(srcStr.size() - 5, 5, ".jpeg") == 0)) {
       // src ends with ".jpg"
@@ -347,7 +375,7 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
           const char *href = element.Attribute("href");
           if(href)
           {
-            std::string hrefStr(href);
+            std::string hrefStr = attributePath(href);
             if (hrefStr.size() >= 4 && hrefStr.compare(hrefStr.size() - 4, 4, ".css") == 0) {
                 // rel ends with ".css"
               ESP_LOGI(TAG, "css stylesheet found in chapter: %s", href);
