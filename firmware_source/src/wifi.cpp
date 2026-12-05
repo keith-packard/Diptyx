@@ -1,4 +1,5 @@
 #include "wifi.h"
+#include <ctype.h>
 #include <string.h>
 #include <sys/time.h>
 #include <time.h>
@@ -17,6 +18,7 @@
 #include "lwip/pbuf.h"
 #include "device.h"
 #include "mdns.h"
+#include "esp_timer.h"
 #include "cJSON.h"
 #include <stdio.h>
 #include <sys/stat.h>
@@ -29,6 +31,8 @@ static bool started = false;
 static bool isConnected = false;
 static bool sntpStarted = false;
 static int mdnsUsers = 0; // what uses mDNS (Wifi::mdnsAcquire)
+static std::string hostName = "diptyx"; // what mDNS answers to, with .local
+static int64_t nameCheckedAt = 0;
 static volatile bool scanning = false, scanFinished = false;
 static esp_netif_t *station = nullptr;
 static EventGroupHandle_t events = nullptr;
@@ -602,15 +606,102 @@ void Wifi::forgetNetwork(const std::string &ssid)
     writeNetworks(networks);
 }
 
+// A host name from the reader's name for the device: lowercase letters and digits, with a
+// hyphen for each run of anything else, as DNS names allow.
+static std::string hostNameFor(const std::string &name)
+{
+    std::string host;
+    for (unsigned char c : name) {
+        if (isalnum(c) && c < 0x80) host += (char)tolower(c);
+        else if (!host.empty() && host.back() != '-') host += '-';
+    }
+    while (!host.empty() && host.back() == '-') host.pop_back();
+    return host.substr(0, MDNS_NAME_BUF_LEN - 1);
+}
+
+static void claimHostName(const std::string &name, const std::string &instance)
+{
+    hostName = name;
+    mdns_hostname_set(name.c_str());
+    mdns_instance_name_set(instance.c_str());
+    nameCheckedAt = esp_timer_get_time();
+    ESP_LOGI(TAG, "Announced as %s.local (%s)", name.c_str(), instance.c_str());
+}
+
+// Whether another device answers to a name; a responder answers a query for its own name
+// within 120 ms (RFC 6762, section 6).
+static bool nameTaken(const std::string &name)
+{
+    esp_ip4_addr_t other = {};
+    return mdns_query_a(name.c_str(), 300, &other) == ESP_OK && other.addr != ip.addr;
+}
+
+// The device answers to the name the reader gave it, as given, or else to diptyx.local, or
+// diptyx-2, diptyx-3, and so on, the first no other device answers to. mDNS's own probing
+// is not relied on: ESP-IDF's settles a conflict by comparing addresses, as for two devices
+// probing at once, so it can share a name another device already holds.
+static void claimName()
+{
+    std::string given = Wifi::deviceName();
+    if (!hostNameFor(given).empty()) {
+        claimHostName(hostNameFor(given), given);
+        return;
+    }
+    std::string name = "diptyx";
+    for (int n = 2; nameTaken(name) && n < 100; n++) name = "diptyx-" + std::to_string(n);
+    claimHostName(name, name == "diptyx" ? "Diptyx e-reader" : "Diptyx e-reader (" + name.substr(7) + ")");
+}
+
 bool Wifi::mdnsAcquire()
 {
     if (mdnsUsers == 0) {
         if (mdns_init() != ESP_OK) return false;
-        mdns_hostname_set("diptyx");
-        mdns_instance_name_set("Diptyx e-reader");
+        claimName();
     }
     mdnsUsers++;
     return true;
+}
+
+// Notice when mDNS has renamed the device, checking once a second.
+bool Wifi::mdnsPoll()
+{
+    if (!mdnsUsers || esp_timer_get_time() - nameCheckedAt < 1000000) return false;
+    nameCheckedAt = esp_timer_get_time();
+    char name[MDNS_NAME_BUF_LEN];
+    if (mdns_hostname_get(name) != ESP_OK || hostName == name) return false;
+    ESP_LOGI(TAG, "%s.local is taken; mDNS renamed the device %s.local", hostName.c_str(), name);
+    hostName = name;
+    return true;
+}
+
+std::string Wifi::deviceName()
+{
+    nvs_handle_t nvs;
+    if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs) != ESP_OK) return "";
+    char buffer[MDNS_NAME_BUF_LEN];
+    size_t length = sizeof buffer;
+    std::string name = nvs_get_str(nvs, "name", buffer, &length) == ESP_OK ? buffer : "";
+    nvs_close(nvs);
+    return name;
+}
+
+void Wifi::setDeviceName(const std::string &name)
+{
+    nvs_handle_t nvs;
+    if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs) != ESP_OK) return;
+    if (hostNameFor(name).empty()) nvs_erase_key(nvs, "name");
+    else nvs_set_str(nvs, "name", name.substr(0, MDNS_NAME_BUF_LEN - 1).c_str());
+    nvs_commit(nvs);
+    nvs_close(nvs);
+    if (mdnsUsers) claimName();
+}
+
+// While mDNS runs, the name it answers to; otherwise the name it would claim.
+std::string Wifi::hostname()
+{
+    if (mdnsUsers) return hostName;
+    std::string given = hostNameFor(deviceName());
+    return given.empty() ? "diptyx" : given;
 }
 
 void Wifi::mdnsRelease()

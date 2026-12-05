@@ -74,6 +74,16 @@ namespace Wifi {
     // the search for libraries on the network.
     bool mdnsAcquire();
     void mdnsRelease();
+    // The device answers to the name the reader gave it, as a host name, or to diptyx.local;
+    // when another device has the name, mDNS renames this one (diptyx-2). Called by the main
+    // loop, this returns true when that happened, for what shows the name.
+    bool mdnsPoll();
+    // The name the device answers to, without .local.
+    std::string hostname();
+    // The name the reader gave the device, saved in NVS, or empty for the automatic one;
+    // setting it renames the device at once.
+    std::string deviceName();
+    void setDeviceName(const std::string &name);
 
     // The networks joined before, each with its password, most recently joined first:
     // as many as the card holds, in /sdcard/book_data/wifi-networks.json, which the web

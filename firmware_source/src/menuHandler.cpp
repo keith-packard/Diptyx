@@ -805,6 +805,23 @@ void MenuHandler::layoutWifiMenu()
         }
         wifiMenu->addChild(savedMenu);
     }
+    // The name the device answers to on the network, typed, or automatic when cleared.
+    std::string given = Wifi::deviceName();
+    wifiMenu->addChild(leading(std::make_shared<ActionElement>(renderer, std::string("Device name"),
+                                                       given.empty() ? "Automatic: " + Wifi::hostname() + ".local"
+                                                                     : given + ", as " + Wifi::hostname() + ".local",
+                                                       [this, given]() {
+        textEntry = std::make_unique<TextEntry>(renderer, leftPageFrameBuffer, rightPageFrameBuffer, "Device name",
+                                                "Type a name for the device on your network, or clear it to have one chosen, then choose Done.",
+                                                given);
+        textEntryDone = [this](const std::string &name) {
+            Wifi::setDeviceName(name);
+            updateWebTransferItem();
+            layoutWifiMenu();
+            drawMenu();
+        };
+        textEntry->show();
+    })));
     // The selection stays on the item it was on, as the networks arrive.
     for (size_t i = 0; i < wifiMenu->children.size(); i++)
         if (wifiMenu->children[i]->elementName == selected) wifiMenu->selectedChildIndex = i;
@@ -1459,7 +1476,7 @@ void MenuHandler::updateWebTransferItem()
 {
     if (WebServer::running()) {
         webTransferItem->elementName = "Stop transferring files over Wi-Fi";
-        webTransferItem->elementDescription = "Browse to http://diptyx.local/";
+        webTransferItem->elementDescription = "Browse to http://" + Wifi::hostname() + ".local/";
         webTransferItem->elementExtraDescription = "or http://" + Wifi::address() + "/";
     }
     else {
