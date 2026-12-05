@@ -1,6 +1,9 @@
 #pragma once
 #include <string>
+#include "opds.h"
+#include "choiceBar.h"
 #include "wifi.h"
+#include <deque>
 #include <list>
 #include <vector>
 #include <string.h>
@@ -71,10 +74,59 @@ class MenuHandler
         // Settings' Wi-Fi menu: the networks in range, from a scan each time it is opened.
         std::shared_ptr<MenuElement> wifiMenu;
         void refreshWifiMenu();
+        // An OPDS catalog: its name, its first feed, its search template when known, and a
+        // line about it; the login it asks for, if any, and the scheme it accepted the login
+        // by; and whether it was added by address, and saved, or is being added. Its record
+        // is kept by its key: a server found on the network by its host name, port, and
+        // path, which stay the same when its address changes; any other by its first feed.
+        struct Library {
+            std::string name, url, search, detail;
+            std::string user, password, scheme;
+            bool saved = false, adding = false;
+            std::string key;
+            const std::string &id() const { return key.empty() ? url : key; }
+            bool plainLogin = false; // it asked for its login by Basic over plain HTTP, readable on the network
+        };
+        void askForLogin(const std::string &url);
+        void pollLibrarySearch();
         void pollWifiScan();
         bool wifiScanning = false, wifiScanWasConnected = false;
         std::vector<Wifi::Network> wifiNetworks;
         void layoutWifiMenu();
+        std::shared_ptr<MenuElement> librariesMenu;
+        Library library; // the one browsed
+        struct LibrarySearch {
+            struct mdns_search_once_s *search;
+            const char *path; // the feed's path when the TXT record gives none
+            bool calibre;     // a search for calibre's content server
+        };
+        // The libraries always list calibre's content server: where the search found one,
+        // that the search goes on, or that it found none.
+        std::shared_ptr<UIElement> calibreLibrary;
+        bool calibreFound = false;
+        std::shared_ptr<UIElement> libraryItem(const Library &found);
+        std::vector<LibrarySearch> librarySearches;
+        std::vector<std::string> discovered; // the feeds of the libraries found
+        void openLibraries();
+        void addLibraryItem(const Library &found);
+        void stopLibrarySearch();
+        std::string catalogUrl;                  // the feed shown
+        // The feeds before it, for the back button, with the item that was selected in each.
+        std::vector<std::pair<std::string, int>> catalogHistory;
+        struct CachedFeed {
+            std::string url;
+            Opds::Feed feed;
+            int64_t fetchedAt;
+        };
+        std::deque<CachedFeed> catalogCache; // most recent first
+        std::shared_ptr<MenuElement> catalogMenu;
+        std::vector<std::shared_ptr<UIElement>> retiredCatalogItems;
+        void openCatalog(const std::string &url, bool forward = true, int selected = 0);
+        void downloadBook(const Opds::Link &link, const std::string &title, std::shared_ptr<ActionElement> item);
+        int64_t progressShownAt = 0;
+        std::unique_ptr<ChoiceBar> choiceBar; // a choice offered over the page, such as after a download
+        std::function<void(int)> choiceDone;
+        void showProgress(int64_t received, int64_t length);
         std::shared_ptr<UIElement> wifiShortcut; // Settings' connect or disconnect item
         void updateWifiShortcut();
         std::shared_ptr<UIElement> webTransferItem;

@@ -13,6 +13,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "mdns.h"
+#include "wifi.h"
 
 static const char *TAG = "WEB";
 // The page's icon, diptyx.dev's (www.diptyx.dev/images/logo_ico.png).
@@ -434,11 +435,7 @@ bool WebServer::start()
         {"/api/mkdir", HTTP_POST, makeFolder, nullptr},
     };
     for (const httpd_uri_t &handler : handlers) httpd_register_uri_handler(server, &handler);
-    if (mdns_init() == ESP_OK) {
-        mdns_hostname_set("diptyx");
-        mdns_instance_name_set("Diptyx e-reader");
-        mdns_service_add(nullptr, "_http", "_tcp", 80, nullptr, 0);
-    }
+    if (Wifi::mdnsAcquire()) mdns_service_add(nullptr, "_http", "_tcp", 80, nullptr, 0);
     touch();
     ESP_LOGI(TAG, "Serving");
     return true;
@@ -448,7 +445,8 @@ void WebServer::stop()
 {
     if (!server) return;
     httpd_stop(server);
-    mdns_free();
+    mdns_service_remove("_http", "_tcp");
+    Wifi::mdnsRelease();
     server = nullptr;
     ESP_LOGI(TAG, "Stopped");
 }

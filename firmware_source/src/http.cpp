@@ -15,7 +15,7 @@ static const int REDIRECTS = 10;
 // Response headers are seen only through the client's events; esp_http_client_get_header
 // reads the request's.
 struct Headers {
-    std::string type, location;
+    std::string type, location, authenticate;
 };
 
 static esp_err_t onEvent(esp_http_client_event_t *event)
@@ -24,11 +24,13 @@ static esp_err_t onEvent(esp_http_client_event_t *event)
     Headers *headers = (Headers *)event->user_data;
     if (strcasecmp(event->header_key, "Content-Type") == 0) headers->type = event->header_value;
     else if (strcasecmp(event->header_key, "Location") == 0) headers->location = event->header_value;
+    else if (strcasecmp(event->header_key, "WWW-Authenticate") == 0 && headers->authenticate.empty())
+        headers->authenticate = event->header_value;
     return ESP_OK;
 }
 
 Http::Response Http::get(const std::string &url, const std::function<bool(const char *, size_t)> &sink, int timeoutMs,
-                         const Progress &progress)
+                         const Progress &progress, const Credentials *credentials)
 {
     Response response;
     response.url = url;
@@ -51,8 +53,9 @@ Http::Response Http::get(const std::string &url, const std::function<bool(const 
     // The radio's power saving sleeps between beacons, holding each burst of the transfer
     // back; it is off while the request runs.
     esp_wifi_set_ps(WIFI_PS_NONE);
-    // Each redirect is followed by hand, as the client follows them only in its
-    // non-streaming perform().
+    // Each redirect, and a server's request for the login, is followed by hand, as the
+    // client follows them only in its non-streaming perform().
+    bool authorized = false;
     for (int hop = 0; buffer; hop++) {
         headers = Headers();
         esp_err_t err = esp_http_client_open(client, 0);
@@ -74,6 +77,27 @@ Http::Response Http::get(const std::string &url, const std::function<bool(const 
                 response.error = "Cannot follow the redirect";
                 break;
             }
+            continue;
+        }
+        if (response.status == 401) {
+            const std::string &challenge = headers.authenticate;
+            response.scheme = strncasecmp(challenge.c_str(), "Digest", 6) == 0 ? "Digest"
+                            : strncasecmp(challenge.c_str(), "Basic", 5) == 0 ? "Basic" : "";
+        }
+        if (response.status == 401 && credentials && !authorized && response.scheme == "Basic" &&
+            strncasecmp(response.url.c_str(), "http:", 5) == 0 && !credentials->scheme.empty() && credentials->scheme != "Basic") {
+            response.error = "It asks for the password unencrypted, which it did not before, so it was not sent";
+            break;
+        }
+        if (response.status == 401 && credentials && !authorized) {
+            // The challenge the server gave, Basic or Digest, chooses how the login is sent;
+            // the client reads it only before the body is read.
+            esp_http_client_set_username(client, credentials->user.c_str());
+            esp_http_client_set_password(client, credentials->password.c_str());
+            esp_http_client_add_auth(client);
+            while (esp_http_client_read(client, buffer, CHUNK) > 0) {}
+            esp_http_client_close(client);
+            authorized = true;
             continue;
         }
         response.type = headers.type;
@@ -108,14 +132,15 @@ Http::Response Http::get(const std::string &url, const std::function<bool(const 
     return response;
 }
 
-Http::Response Http::getText(const std::string &url, std::string &text, size_t limit, const Progress &progress)
+Http::Response Http::getText(const std::string &url, std::string &text, size_t limit, const Progress &progress,
+                             const Credentials *credentials)
 {
     text.clear();
     Response response = get(url, [&](const char *data, size_t length) {
         if (text.size() + length > limit) return false;
         text.append(data, length);
         return true;
-    }, 30000, progress);
+    }, 30000, progress, credentials);
     if (response.error == "Stopped") response.error = "The response is too large";
     return response;
 }

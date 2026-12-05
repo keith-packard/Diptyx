@@ -70,6 +70,11 @@ namespace Wifi {
     // and save the one joined as the last. NotFound means no known network is in range.
     Result joinKnown(std::string &network, int timeoutMs = 20000);
 
+    // mDNS, started while anything uses it: the web server, which announces the device, and
+    // the search for libraries on the network.
+    bool mdnsAcquire();
+    void mdnsRelease();
+
     // The networks joined before, each with its password, most recently joined first:
     // as many as the card holds, in /sdcard/book_data/wifi-networks.json, which the web
     // server does not serve. NVS holds the last one too, for use without the card.
