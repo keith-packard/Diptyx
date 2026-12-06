@@ -353,6 +353,10 @@ int ContentParser::imageLeft(const Style &style, int width)
     return std::max(0, left);
 }
 
+// Place an image at the size imageSize gives it, which is the size it is decoded at, and
+// draw it if the page is drawn. Whether it fits is known before it is decoded: one that flows
+// over to the next page is decoded there (parseOverflowedImage), not here as well. Decoding it
+// here first cost a second a page turn on the device, wherever a drawn page ended with an image.
 void ContentParser::parseImage(Image& image, Style& style,bool draw)
 {
     updateMetrics();
@@ -361,24 +365,13 @@ void ContentParser::parseImage(Image& image, Style& style,bool draw)
     ESP_LOGI(TAG, "Image height: %d",image.imageHeight);
     ESP_LOGI(TAG, "Image width: %d",image.imageWidth);
     imageSize(image, style);
-    if(draw)
-    {
-        if (image.cover) image.decodeToPage(style.width, style.height);
-        else image.decodeAndScale(style.width,style.height);
-        image.floydSteinbergDither();
-    }
-    else
-    {
-        image.imageWidth = style.width;
-        image.imageHeight = style.height;
-    }
 
-    int w = image.imageWidth;
-    int h = image.imageHeight;
+    int w = style.width;
+    int h = style.height;
     int x = imageLeft(style, w);
 
-    ESP_LOGI(TAG, "Final image height: %d",image.imageHeight);
-    ESP_LOGI(TAG, "Final image width: %d",image.imageWidth);
+    ESP_LOGI(TAG, "Final image height: %d",h);
+    ESP_LOGI(TAG, "Final image width: %d",w);
 
     int y= (currentLine*fontHeight)+pageSpacing;
     // A cover fills its page, margins and all: this one if nothing is on it yet, or the next.
@@ -386,13 +379,24 @@ void ContentParser::parseImage(Image& image, Style& style,bool draw)
     currentLine += h/fontHeight+1;
     if(linesUsed()>maxLines+2 && y!=0 )
     {
+        image.imageWidth = w; // the size the next page places it at
+        image.imageHeight = h;
         this->imageOverflowBuffer = &image;
         ESP_LOGI(TAG, "Image flows over, dumping it to the next page..",image.imageWidth);
         return;
     }
     if(draw)
     {
+        // The decoders scale from the image's own size, which prepare() left in it.
+        if (image.cover) image.decodeToPage(style.width, style.height);
+        else image.decodeAndScale(style.width,style.height);
+        image.floydSteinbergDither();
         renderer->drawImage(image,x,y);
+    }
+    else
+    {
+        image.imageWidth = w;
+        image.imageHeight = h;
     }
 }
 
