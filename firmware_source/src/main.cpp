@@ -358,6 +358,14 @@ void main_task(void *param) {
         else if(device.state==Device::State::Reading) //or boot into reading
         {
             Book *book = bookHandler->findBookByPath(device.activeBookPath);
+            // As when a book is opened from the menu: page counts made under other settings or
+            // another layout version (a firmware update raises it), or missing, are made again,
+            // or the book would open with pages that no longer match its text.
+            if(!book->matchesRenderSettings(book->getCurrentRenderSettings()) || book->chapterPageCounts.empty())
+            {
+                notificationHandler->drawIndexingNotification(book->title,0);
+                bookHandler->reindexBook(book);
+            }
             if(reader->init(book,renderer))
             {
                 reader->openPage();
