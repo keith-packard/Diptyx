@@ -516,6 +516,14 @@ void main_task(void *param) {
                 if(device.state==Device::State::Menu) menuHandler->drawMenu();
             }
         }
+        // What the web server is doing shows under its menu item.
+        std::string webActivity;
+        if(WebServer::takeActivity(webActivity))
+        {
+            menuHandler->webActivity = webActivity;
+            menuHandler->updateWebTransferItem();
+            if(device.state==Device::State::Menu) menuHandler->drawMenu();
+        }
         // calibre's connection runs beside everything else too: the books it sends or deletes
         // are taken into the library alike, the menu shows how it goes, and its requests,
         // but not its keepalives, keep the device from standby.

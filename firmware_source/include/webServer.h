@@ -22,6 +22,9 @@ namespace WebServer {
     int64_t lastRequest();
     // The book files changed since the last call.
     std::vector<Change> takeChanges();
+    // What the server last did or is doing ("Receiving NAME", "Sent NAME", ...), when that
+    // changed since the last call; empty once the server has stopped.
+    bool takeActivity(std::string &activity);
     // The library, as JSON, for the page; the main loop gives it whenever it changes.
     void publishLibrary(std::string json);
     // The book that may not be replaced or deleted, as it is open, or last read.

@@ -49,12 +49,13 @@ td { padding: .3em .4em; border-bottom: 1px solid #ddd; vertical-align: top; } t
 a { color: #0645ad; text-decoration: none; } button { font: inherit; } .by { color: #555; font-size: .9em; }
 summary { padding: .3em 0; cursor: pointer; } details > table { margin: 0 0 .5em 1.2em; width: calc(100% - 1.2em); }
 #drop { border: 2px dashed #999; padding: 1.2em; text-align: center; margin: 1em 0; }
-#drop.over { background: #eef; } #status { min-height: 1.4em; color: #555; }
+#drop.over { background: #eef; } #status { min-height: 1.4em; } #bar { width: 100%; max-width: 48em; }
 </style></head><body>
 <h1>Diptyx</h1>
 <nav><button id="libraryTab" class="on">Library</button> <button id="filesTab">Files</button></nav>
 <div id="drop">Drop books or fonts here to send them to <span id="target">the card</span> (fonts go in the fonts folder), or <input type="file" id="files" multiple></div>
 <div id="status"></div>
+<progress id="bar" max="1" value="0" hidden></progress>
 <section id="libraryView">
 <p><label>Sort by <select id="sort"><option value="author">Author</option><option value="folder">Folder</option><option value="title">Title</option></select></label></p>
 <div id="groups"></div>
@@ -140,22 +141,44 @@ document.addEventListener("click", async ev => {
 // The Diptyx reads fonts from the card's fonts folder, not its subfolders, when it starts,
 // so fonts always go there.
 const FONT = /\.(ttf|otf|otb|pfb|pfa)$/i;
+// Each file is sent with XMLHttpRequest, as fetch cannot report how much it has sent.
+function put(url, body, sent) {
+  return new Promise(resolve => {
+    const x = new XMLHttpRequest();
+    x.open("PUT", url);
+    x.upload.onprogress = ev => sent(ev.loaded);
+    x.onload = () => resolve({ok: x.status >= 200 && x.status < 300, text: x.responseText});
+    x.onerror = () => resolve({ok: false, text: "The connection to the Diptyx was lost."});
+    x.send(body);
+  });
+}
+let sending = false;
 async function upload(files) {
-  let fonts = 0, folderMade = false;
-  for (const f of files) {
+  if (sending || !files.length) return;
+  sending = true; $("files").disabled = true;
+  const bar = $("bar"), total = files.reduce((n, f) => n + f.size, 0) || 1;
+  bar.value = 0; bar.hidden = false;
+  let fonts = 0, folderMade = false, done = 0, failed = "";
+  for (const [i, f] of files.entries()) {
     const font = FONT.test(f.name), to = font ? "/fonts" : dir;
     if (to != dir && !folderMade) {
       await fetch("/api/mkdir?path=" + encodeURIComponent(to), {method: "POST"}); // refused when it exists
       folderMade = true;
     }
-    $("status").textContent = "Sending " + f.name + " (" + size(f.size) + ")…";
-    const r = await fetch("/api/file?path=" + encodeURIComponent(join(to, f.name)), {method: "PUT", body: f});
-    if (!r.ok) { $("status").textContent = f.name + ": " + await r.text(); return; }
+    $("status").textContent = "Sending " + f.name + " (" + size(f.size) + ")" +
+      (files.length > 1 ? ", " + (i + 1) + " of " + files.length : "") + "…";
+    const r = await put("/api/file?path=" + encodeURIComponent(join(to, f.name)), f, n => bar.value = (done + n) / total);
+    if (!r.ok) { failed = f.name + ": " + r.text; break; }
+    done += f.size; bar.value = done / total;
     if (font) fonts++;
   }
-  let sent = "Sent " + files.length + (files.length == 1 ? " file" : " files");
-  if (fonts) sent += ". The Diptyx finds new fonts in the fonts folder when it next starts.";
-  $("status").textContent = sent;
+  bar.hidden = true; sending = false; $("files").disabled = false; $("files").value = "";
+  if (failed) $("status").textContent = failed;
+  else {
+    let sent = "Sent " + files.length + (files.length == 1 ? " file" : " files");
+    if (fonts) sent += ". The Diptyx finds new fonts in the fonts folder when it next starts.";
+    $("status").textContent = sent;
+  }
   refresh();
 }
 $("files").onchange = () => upload([...$("files").files]);
@@ -181,6 +204,17 @@ static bool isBook(const std::string &path)
     std::string extension = path.substr(dot + 1);
     for (char &c : extension) c = tolower((unsigned char)c);
     return extension == "epub" || extension == "cbz" || extension == "txt";
+}
+
+// What the server is doing, for the menu: the latest file it began or finished, by name.
+static std::string activity;
+static bool activityChanged = false;
+
+static void noteActivity(const char *what, const std::string &path)
+{
+    std::lock_guard<std::mutex> guard(lock);
+    activity = std::string(what) + " " + path.substr(path.find_last_of('/') + 1);
+    activityChanged = true;
 }
 
 static void recordChange(const std::string &path, bool removed)
@@ -497,6 +531,7 @@ static esp_err_t getFile(httpd_req_t *req)
     char *buffer = (char *)heap_caps_malloc(CHUNK, MALLOC_CAP_SPIRAM);
     if (!buffer) { fclose(file); return fail(req, "500 Internal Server Error", "Out of memory"); }
     httpd_resp_set_type(req, "application/octet-stream");
+    noteActivity("Sending", path);
     // The file is saved under its own name, given in UTF-8, percent-encoded (RFC 6266).
     std::string disposition = "attachment; filename*=UTF-8''";
     for (unsigned char c : path.substr(path.find_last_of('/') + 1)) {
@@ -513,6 +548,7 @@ static esp_err_t getFile(httpd_req_t *req)
     fclose(file);
     free(buffer);
     if (result == ESP_OK) result = httpd_resp_send_chunk(req, nullptr, 0);
+    noteActivity(result == ESP_OK ? "Sent" : "Could not send", path);
     return result;
 }
 
@@ -526,6 +562,7 @@ static esp_err_t putFile(httpd_req_t *req)
     if (path == ROOT) return fail(req, "400 Bad Request", "No file name given");
     if (isProtected(path)) return fail(req, "409 Conflict", "That book is open on the Diptyx");
     std::string partial = path + ".part";
+    noteActivity("Receiving", path);
     FILE *file = fopen(partial.c_str(), "wb");
     if (!file) return fail(req, "500 Internal Server Error", std::string("Cannot create the file: ") + strerror(errno));
     char *buffer = (char *)heap_caps_malloc(CHUNK, MALLOC_CAP_SPIRAM);
@@ -544,6 +581,7 @@ static esp_err_t putFile(httpd_req_t *req)
     if (!ok) {
         remove(partial.c_str());
         ESP_LOGW(TAG, "Upload of %s failed", path.c_str());
+        noteActivity("Could not receive", path);
         return fail(req, "500 Internal Server Error", "The upload did not complete; the card may be full");
     }
     struct stat st;
@@ -554,6 +592,7 @@ static esp_err_t putFile(httpd_req_t *req)
         return fail(req, "500 Internal Server Error", std::string("Cannot rename the file: ") + strerror(errno));
     }
     ESP_LOGI(TAG, "Received %s (%u bytes)%s", path.c_str(), (unsigned)req->content_len, replaced ? ", replacing it" : "");
+    noteActivity("Received", path);
     recordChange(path, false);
     return httpd_resp_sendstr(req, "OK");
 }
@@ -572,6 +611,7 @@ static esp_err_t deleteFile(httpd_req_t *req)
     }
     else if (remove(path.c_str()) != 0) return fail(req, "500 Internal Server Error", std::string("Cannot delete the file: ") + strerror(errno));
     ESP_LOGI(TAG, "Deleted %s", path.c_str());
+    noteActivity("Deleted", path);
     recordChange(path, true);
     return httpd_resp_sendstr(req, "OK");
 }
@@ -630,6 +670,9 @@ void WebServer::stop()
     mdns_service_remove("_http", "_tcp");
     Wifi::mdnsRelease();
     server = nullptr;
+    std::lock_guard<std::mutex> guard(lock);
+    activity.clear();
+    activityChanged = true;
     ESP_LOGI(TAG, "Stopped");
 }
 
@@ -649,6 +692,15 @@ std::vector<WebServer::Change> WebServer::takeChanges()
     std::vector<Change> taken;
     taken.swap(changes);
     return taken;
+}
+
+bool WebServer::takeActivity(std::string &text)
+{
+    std::lock_guard<std::mutex> guard(lock);
+    if (!activityChanged) return false;
+    activityChanged = false;
+    text = activity;
+    return true;
 }
 
 void WebServer::publishLibrary(std::string json)

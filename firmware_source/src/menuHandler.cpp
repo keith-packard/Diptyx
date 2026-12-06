@@ -1538,9 +1538,11 @@ void MenuHandler::updateWifiShortcut()
 void MenuHandler::updateWebTransferItem()
 {
     if (WebServer::running()) {
+        // What the server last did takes the address's line, so a transfer from a browser or
+        // the diptyx tool shows on the device as it goes.
         webTransferItem->elementName = "Stop transferring files over Wi-Fi";
         webTransferItem->elementDescription = "Browse to http://" + Wifi::hostname() + ".local/";
-        webTransferItem->elementExtraDescription = "or http://" + Wifi::address() + "/";
+        webTransferItem->elementExtraDescription = !webActivity.empty() ? webActivity : "or http://" + Wifi::address() + "/";
     }
     else {
         webTransferItem->elementName = "Transfer files over Wi-Fi";

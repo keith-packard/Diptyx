@@ -39,6 +39,8 @@ class MenuHandler
         std::shared_ptr<ValueElement> familyPicker(const std::string &name, const std::string &description, int *setting);
         void updateFontSize();
         void updateFontSelect();
+        // What the web server last did, shown under its menu item.
+        std::string webActivity;
         void updateFont();
         
         bool spread() const;
