@@ -18,5 +18,11 @@ the history of the firmware's branches.
   takes the fonts out of the installers' LZX cabinets in the browser and writes them under
   their own names.
 
+- `fonts/hyphenation.zip` holds hyphenation patterns for 81 languages, from TeX's hyph-utf8
+  at a pinned commit (`tools/hyph-utf8.json`, each file checked against its git blob hash),
+  converted by `tools/hyphenation.py` into one `.hyph` file a language, with an `index.txt`
+  mapping language tags to files and each language's license; it installs into the card's
+  `hyphenation` folder. The firmware has US and British English built in.
+
 A change to the collections is committed here and pushed; the page sees it once
 raw.githubusercontent.com's cache expires, within about five minutes.

@@ -163,6 +163,503 @@
      ]
     }
    ]
+  },
+  {
+   "id": "hyphenation",
+   "title": "Hyphenation",
+   "description": "Patterns for breaking words at the ends of lines in 81 languages, from TeX's hyph-utf8; US and British English are built in. They go in the card's hyphenation folder.",
+   "file": "hyphenation.zip",
+   "size": 1493193,
+   "sha256": "838ee2b9e29a1f5da7d025c65a4d1ef1dd07ee3e83a6c64d9246dfd20d32d09c",
+   "unit": "languages",
+   "families": [
+    {
+     "title": "af",
+     "files": [
+      "af.hyph"
+     ]
+    },
+    {
+     "title": "as",
+     "files": [
+      "as.hyph"
+     ]
+    },
+    {
+     "title": "be",
+     "files": [
+      "be.hyph"
+     ]
+    },
+    {
+     "title": "bg",
+     "files": [
+      "bg.hyph"
+     ]
+    },
+    {
+     "title": "bn",
+     "files": [
+      "bn.hyph"
+     ]
+    },
+    {
+     "title": "ca",
+     "files": [
+      "ca.hyph"
+     ]
+    },
+    {
+     "title": "cop",
+     "files": [
+      "cop.hyph"
+     ]
+    },
+    {
+     "title": "cs",
+     "files": [
+      "cs.hyph"
+     ]
+    },
+    {
+     "title": "cu",
+     "files": [
+      "cu.hyph"
+     ]
+    },
+    {
+     "title": "cy",
+     "files": [
+      "cy.hyph"
+     ]
+    },
+    {
+     "title": "da",
+     "files": [
+      "da.hyph"
+     ]
+    },
+    {
+     "title": "de-1901",
+     "files": [
+      "de-1901.hyph"
+     ]
+    },
+    {
+     "title": "de-1996",
+     "files": [
+      "de-1996.hyph"
+     ]
+    },
+    {
+     "title": "de-ch-1901",
+     "files": [
+      "de-ch-1901.hyph"
+     ]
+    },
+    {
+     "title": "el-monoton",
+     "files": [
+      "el-monoton.hyph"
+     ]
+    },
+    {
+     "title": "el-polyton",
+     "files": [
+      "el-polyton.hyph"
+     ]
+    },
+    {
+     "title": "en-gb",
+     "files": [
+      "en-gb.hyph"
+     ]
+    },
+    {
+     "title": "en-us",
+     "files": [
+      "en-us.hyph"
+     ]
+    },
+    {
+     "title": "eo",
+     "files": [
+      "eo.hyph"
+     ]
+    },
+    {
+     "title": "es",
+     "files": [
+      "es.hyph"
+     ]
+    },
+    {
+     "title": "et",
+     "files": [
+      "et.hyph"
+     ]
+    },
+    {
+     "title": "eu",
+     "files": [
+      "eu.hyph"
+     ]
+    },
+    {
+     "title": "fi",
+     "files": [
+      "fi.hyph"
+     ]
+    },
+    {
+     "title": "fi-x-school",
+     "files": [
+      "fi-x-school.hyph"
+     ]
+    },
+    {
+     "title": "fr",
+     "files": [
+      "fr.hyph"
+     ]
+    },
+    {
+     "title": "fur",
+     "files": [
+      "fur.hyph"
+     ]
+    },
+    {
+     "title": "ga",
+     "files": [
+      "ga.hyph"
+     ]
+    },
+    {
+     "title": "gl",
+     "files": [
+      "gl.hyph"
+     ]
+    },
+    {
+     "title": "grc",
+     "files": [
+      "grc.hyph"
+     ]
+    },
+    {
+     "title": "gu",
+     "files": [
+      "gu.hyph"
+     ]
+    },
+    {
+     "title": "hi",
+     "files": [
+      "hi.hyph"
+     ]
+    },
+    {
+     "title": "hr",
+     "files": [
+      "hr.hyph"
+     ]
+    },
+    {
+     "title": "hsb",
+     "files": [
+      "hsb.hyph"
+     ]
+    },
+    {
+     "title": "hu",
+     "files": [
+      "hu.hyph"
+     ]
+    },
+    {
+     "title": "hy",
+     "files": [
+      "hy.hyph"
+     ]
+    },
+    {
+     "title": "ia",
+     "files": [
+      "ia.hyph"
+     ]
+    },
+    {
+     "title": "id",
+     "files": [
+      "id.hyph"
+     ]
+    },
+    {
+     "title": "is",
+     "files": [
+      "is.hyph"
+     ]
+    },
+    {
+     "title": "it",
+     "files": [
+      "it.hyph"
+     ]
+    },
+    {
+     "title": "ka",
+     "files": [
+      "ka.hyph"
+     ]
+    },
+    {
+     "title": "kk",
+     "files": [
+      "kk.hyph"
+     ]
+    },
+    {
+     "title": "kmr",
+     "files": [
+      "kmr.hyph"
+     ]
+    },
+    {
+     "title": "kn",
+     "files": [
+      "kn.hyph"
+     ]
+    },
+    {
+     "title": "la",
+     "files": [
+      "la.hyph"
+     ]
+    },
+    {
+     "title": "la-x-classic",
+     "files": [
+      "la-x-classic.hyph"
+     ]
+    },
+    {
+     "title": "la-x-liturgic",
+     "files": [
+      "la-x-liturgic.hyph"
+     ]
+    },
+    {
+     "title": "lt",
+     "files": [
+      "lt.hyph"
+     ]
+    },
+    {
+     "title": "lv",
+     "files": [
+      "lv.hyph"
+     ]
+    },
+    {
+     "title": "mk",
+     "files": [
+      "mk.hyph"
+     ]
+    },
+    {
+     "title": "ml",
+     "files": [
+      "ml.hyph"
+     ]
+    },
+    {
+     "title": "mn-cyrl",
+     "files": [
+      "mn-cyrl.hyph"
+     ]
+    },
+    {
+     "title": "mr",
+     "files": [
+      "mr.hyph"
+     ]
+    },
+    {
+     "title": "mul-ethi",
+     "files": [
+      "mul-ethi.hyph"
+     ]
+    },
+    {
+     "title": "nb",
+     "files": [
+      "nb.hyph"
+     ]
+    },
+    {
+     "title": "nl",
+     "files": [
+      "nl.hyph"
+     ]
+    },
+    {
+     "title": "nn",
+     "files": [
+      "nn.hyph"
+     ]
+    },
+    {
+     "title": "oc",
+     "files": [
+      "oc.hyph"
+     ]
+    },
+    {
+     "title": "or",
+     "files": [
+      "or.hyph"
+     ]
+    },
+    {
+     "title": "pa",
+     "files": [
+      "pa.hyph"
+     ]
+    },
+    {
+     "title": "pi",
+     "files": [
+      "pi.hyph"
+     ]
+    },
+    {
+     "title": "pl",
+     "files": [
+      "pl.hyph"
+     ]
+    },
+    {
+     "title": "pms",
+     "files": [
+      "pms.hyph"
+     ]
+    },
+    {
+     "title": "pt",
+     "files": [
+      "pt.hyph"
+     ]
+    },
+    {
+     "title": "rm",
+     "files": [
+      "rm.hyph"
+     ]
+    },
+    {
+     "title": "ro",
+     "files": [
+      "ro.hyph"
+     ]
+    },
+    {
+     "title": "ru",
+     "files": [
+      "ru.hyph"
+     ]
+    },
+    {
+     "title": "sa",
+     "files": [
+      "sa.hyph"
+     ]
+    },
+    {
+     "title": "sh-cyrl",
+     "files": [
+      "sh-cyrl.hyph"
+     ]
+    },
+    {
+     "title": "sh-latn",
+     "files": [
+      "sh-latn.hyph"
+     ]
+    },
+    {
+     "title": "sk",
+     "files": [
+      "sk.hyph"
+     ]
+    },
+    {
+     "title": "sl",
+     "files": [
+      "sl.hyph"
+     ]
+    },
+    {
+     "title": "sq",
+     "files": [
+      "sq.hyph"
+     ]
+    },
+    {
+     "title": "sr-cyrl",
+     "files": [
+      "sr-cyrl.hyph"
+     ]
+    },
+    {
+     "title": "sv",
+     "files": [
+      "sv.hyph"
+     ]
+    },
+    {
+     "title": "ta",
+     "files": [
+      "ta.hyph"
+     ]
+    },
+    {
+     "title": "te",
+     "files": [
+      "te.hyph"
+     ]
+    },
+    {
+     "title": "th",
+     "files": [
+      "th.hyph"
+     ]
+    },
+    {
+     "title": "tk",
+     "files": [
+      "tk.hyph"
+     ]
+    },
+    {
+     "title": "tr",
+     "files": [
+      "tr.hyph"
+     ]
+    },
+    {
+     "title": "uk",
+     "files": [
+      "uk.hyph"
+     ]
+    },
+    {
+     "title": "zh-latn-pinyin",
+     "files": [
+      "zh-latn-pinyin.hyph"
+     ]
+    }
+   ]
   }
  ],
  "microsoft": {

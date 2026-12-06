@@ -4,7 +4,9 @@
     tools/build-fonts.py --firmware PATH/TO/Diptyx [--cache DIR]
 
 Writes fonts/COLLECTION.zip for each collection below, each holding fonts/ (the fonts, for
-the card's fonts folder) and fonts/licenses/, and fonts/index.json describing them. Every
+the card's fonts folder) and fonts/licenses/, and fonts/hyphenation.zip, holding hyphenation/
+(the patterns of TeX's hyph-utf8 for 81 languages, for the card's hyphenation folder; see
+hyphenation.py), and fonts/index.json describing them. A zip's folders are the card's. Every
 source is downloaded from a pinned address and checked against its SHA-256, so the zips are
 the same each time (their files carry a fixed date).
 
@@ -224,6 +226,13 @@ class Pack:
         if font:
             self.fonts.append(name)
 
+    def add_path(self, path, data):
+        """A file at its own path on the card."""
+        info = zipfile.ZipInfo(path, FIXED_DATE)
+        info.compress_type = zipfile.ZIP_DEFLATED
+        info.external_attr = 0o644 << 16
+        self.zip.writestr(info, data)
+
     def close(self):
         self.zip.close()
 
@@ -296,6 +305,30 @@ def main():
             "families": families,
         })
         print(f"{collection['id']}: {len(pack.fonts)} fonts, {len(data) / 1048576:.1f} MB", file=sys.stderr)
+
+    # Hyphenation: every language of hyph-utf8, as hyphenation.py converts it.
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("hyphenation", os.path.join(os.path.dirname(os.path.abspath(__file__)), "hyphenation.py"))
+    hyphenation = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hyphenation)
+    path = os.path.join(args.out, "hyphenation.zip")
+    pack = Pack(path)
+    langs = hyphenation.languages()
+    for lang in langs:
+        hyph, lic = hyphenation.convert(fetcher, lang)
+        pack.add_path(f"hyphenation/{lang}.hyph", hyph)
+        pack.add_path(f"hyphenation/licenses/{lang}.txt", lic)
+    pack.add_path("hyphenation/index.txt", hyphenation.index(langs))
+    pack.close()
+    data = open(path, "rb").read()
+    index["collections"].append({
+        "id": "hyphenation", "title": "Hyphenation",
+        "description": ("Patterns for breaking words at the ends of lines in 81 languages, from TeX's hyph-utf8; "
+                        "US and British English are built in. They go in the card's hyphenation folder."),
+        "file": os.path.basename(path), "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+        "unit": "languages", "families": [{"title": lang, "files": [f"{lang}.hyph"]} for lang in langs],
+    })
+    print(f"hyphenation: {len(langs)} languages, {len(data) / 1048576:.1f} MB", file=sys.stderr)
 
     folder = os.path.join(args.out, "microsoft")
     os.makedirs(folder, exist_ok=True)
