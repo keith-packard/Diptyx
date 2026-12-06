@@ -35,6 +35,12 @@ from Chrome or Edge, and its [fonts page](https://keith-packard.github.io/Diptyx
 installs collections of free fonts onto the card. The device's main menu shows the version
 under "Firmware version".
 
+On Linux, the `diptyx` command in [host](host/) does the same from a terminal, and more:
+`diptyx flash` installs a release keeping the settings, `diptyx backup` and `restore` save
+and write back the settings, `diptyx cp` copies books and fonts to and from the card over
+Wi-Fi, `diptyx install` installs the font collections (from the computer's own font
+packages where it has them), and `diptyx capture` saves the screens as an image.
+
 ## Branches
 
 The work is kept as a series of branches, each on the one before, so each can be offered

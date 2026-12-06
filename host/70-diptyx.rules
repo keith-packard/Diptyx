@@ -1,0 +1,6 @@
+# Diptyx e-reader: let the user logged in at the seat open its serial ports, and keep
+# ModemManager from probing them. 303a:4003 is the firmware's console; 303a:1001 is the
+# ESP32-S3's ROM bootloader, where firmware is written (shared by every ESP32-S3 board).
+# Named to sort before 73-seat-late.rules, which applies the uaccess tag.
+SUBSYSTEM=="tty", ATTRS{idVendor}=="303a", ATTRS{idProduct}=="4003|1001", \
+	TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"

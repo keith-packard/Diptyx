@@ -1,0 +1,727 @@
+{
+ "collections": [
+  {
+   "id": "standins",
+   "title": "Book fonts",
+   "description": "Free fonts for the ones books ask for most: Times, Arial, Helvetica, Courier, Georgia, Palatino, Century Schoolbook, Bookman, Garamond, Baskerville, Futura, and Verdana, with the same widths where they exist.",
+   "file": "standins.zip",
+   "size": 8816102,
+   "sha256": "18d2dbd4672ef6d8d5c5614045be249dfa7049b7b5c0c67a9fa0c15632f801bd",
+   "families": [
+    {
+     "title": "Liberation Serif, Sans, and Mono (for Times New Roman, Arial, and Courier New)",
+     "files": [
+      "LiberationSerif-Regular.ttf",
+      "LiberationSerif-Bold.ttf",
+      "LiberationSerif-Italic.ttf",
+      "LiberationSerif-BoldItalic.ttf",
+      "LiberationSans-Regular.ttf",
+      "LiberationSans-Bold.ttf",
+      "LiberationSans-Italic.ttf",
+      "LiberationSans-BoldItalic.ttf",
+      "LiberationMono-Regular.ttf",
+      "LiberationMono-Bold.ttf",
+      "LiberationMono-Italic.ttf",
+      "LiberationMono-BoldItalic.ttf"
+     ]
+    },
+    {
+     "title": "URW base 35 (for Times, Helvetica, Courier, Palatino, Century Schoolbook, Bookman, Avant Garde, and Zapf Chancery)",
+     "files": [
+      "NimbusRoman-Regular.otf",
+      "NimbusRoman-Bold.otf",
+      "NimbusRoman-Italic.otf",
+      "NimbusRoman-BoldItalic.otf",
+      "NimbusSans-Regular.otf",
+      "NimbusSans-Bold.otf",
+      "NimbusSans-Italic.otf",
+      "NimbusSans-BoldItalic.otf",
+      "NimbusMonoPS-Regular.otf",
+      "NimbusMonoPS-Bold.otf",
+      "NimbusMonoPS-Italic.otf",
+      "NimbusMonoPS-BoldItalic.otf",
+      "P052-Roman.otf",
+      "P052-Bold.otf",
+      "P052-Italic.otf",
+      "P052-BoldItalic.otf",
+      "C059-Roman.otf",
+      "C059-Bold.otf",
+      "C059-Italic.otf",
+      "C059-BdIta.otf",
+      "URWBookman-Light.otf",
+      "URWBookman-Demi.otf",
+      "URWBookman-LightItalic.otf",
+      "URWBookman-DemiItalic.otf",
+      "URWGothic-Book.otf",
+      "URWGothic-Demi.otf",
+      "URWGothic-BookOblique.otf",
+      "URWGothic-DemiOblique.otf",
+      "Z003-MediumItalic.otf"
+     ]
+    },
+    {
+     "title": "DejaVu Sans (for Verdana and Tahoma)",
+     "files": [
+      "DejaVuSans.ttf",
+      "DejaVuSans-Bold.ttf"
+     ]
+    },
+    {
+     "title": "DejaVu Sans, oblique",
+     "files": [
+      "DejaVuSans-Oblique.ttf",
+      "DejaVuSans-BoldOblique.ttf"
+     ]
+    },
+    {
+     "title": "Gelasio (for Georgia)",
+     "files": [
+      "Gelasio-Regular.ttf",
+      "Gelasio-Bold.ttf",
+      "Gelasio-Italic.ttf",
+      "Gelasio-BoldItalic.ttf"
+     ]
+    },
+    {
+     "title": "EB Garamond (for Garamond)",
+     "files": [
+      "EBGaramond12-Regular.otf",
+      "EBGaramond12-Bold.otf",
+      "EBGaramond12-Italic.otf"
+     ]
+    },
+    {
+     "title": "Libre Baskerville (for Baskerville)",
+     "files": [
+      "LibreBaskerville-Regular.ttf",
+      "LibreBaskerville-Bold.ttf",
+      "LibreBaskerville-Italic.ttf",
+      "LibreBaskerville-BoldItalic.ttf"
+     ]
+    },
+    {
+     "title": "Jost (for Futura)",
+     "files": [
+      "Jost-400-Book.ttf",
+      "Jost-700-Bold.ttf",
+      "Jost-400-BookItalic.ttf",
+      "Jost-700-BoldItalic.ttf"
+     ]
+    },
+    {
+     "title": "Charis SIL",
+     "files": [
+      "CharisSIL-Regular.ttf",
+      "CharisSIL-Bold.ttf",
+      "CharisSIL-Italic.ttf",
+      "CharisSIL-BoldItalic.ttf"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "reading",
+   "title": "Reading fonts",
+   "description": "Literata, designed for reading on screens, and Atkinson Hyperlegible, designed for readers with low vision.",
+   "file": "reading.zip",
+   "size": 660455,
+   "sha256": "e40ac3947a42666ce5bf2d9511508a4207eb7f18cd694ded50aa87c280fc1241",
+   "families": [
+    {
+     "title": "Literata",
+     "files": [
+      "Literata-Regular.ttf",
+      "Literata-Bold.ttf",
+      "Literata-Italic.ttf",
+      "Literata-BoldItalic.ttf"
+     ]
+    },
+    {
+     "title": "Atkinson Hyperlegible",
+     "files": [
+      "AtkinsonHyperlegible-Regular.otf",
+      "AtkinsonHyperlegible-Bold.otf",
+      "AtkinsonHyperlegible-Italic.otf",
+      "AtkinsonHyperlegible-BoldItalic.otf"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "unifont",
+   "title": "Every alphabet (Unifont)",
+   "description": "GNU Unifont 18.0.02 in full, a bitmap font covering nearly all of Unicode, used for characters a book's font lacks.",
+   "file": "unifont.zip",
+   "size": 2204496,
+   "sha256": "e8d68187f152221464a162f8fb59f1b426e6f4e79d0e03b6be59358c91d46168",
+   "families": [
+    {
+     "title": "Unifont",
+     "files": [
+      "unifont.otb",
+      "unifont_upper.otb"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "hyphenation",
+   "title": "Hyphenation",
+   "description": "Patterns for breaking words at the ends of lines in 81 languages, from TeX's hyph-utf8; US and British English are built in. They go in the card's hyphenation folder.",
+   "file": "hyphenation.zip",
+   "size": 1493193,
+   "sha256": "838ee2b9e29a1f5da7d025c65a4d1ef1dd07ee3e83a6c64d9246dfd20d32d09c",
+   "unit": "languages",
+   "families": [
+    {
+     "title": "af",
+     "files": [
+      "af.hyph"
+     ]
+    },
+    {
+     "title": "as",
+     "files": [
+      "as.hyph"
+     ]
+    },
+    {
+     "title": "be",
+     "files": [
+      "be.hyph"
+     ]
+    },
+    {
+     "title": "bg",
+     "files": [
+      "bg.hyph"
+     ]
+    },
+    {
+     "title": "bn",
+     "files": [
+      "bn.hyph"
+     ]
+    },
+    {
+     "title": "ca",
+     "files": [
+      "ca.hyph"
+     ]
+    },
+    {
+     "title": "cop",
+     "files": [
+      "cop.hyph"
+     ]
+    },
+    {
+     "title": "cs",
+     "files": [
+      "cs.hyph"
+     ]
+    },
+    {
+     "title": "cu",
+     "files": [
+      "cu.hyph"
+     ]
+    },
+    {
+     "title": "cy",
+     "files": [
+      "cy.hyph"
+     ]
+    },
+    {
+     "title": "da",
+     "files": [
+      "da.hyph"
+     ]
+    },
+    {
+     "title": "de-1901",
+     "files": [
+      "de-1901.hyph"
+     ]
+    },
+    {
+     "title": "de-1996",
+     "files": [
+      "de-1996.hyph"
+     ]
+    },
+    {
+     "title": "de-ch-1901",
+     "files": [
+      "de-ch-1901.hyph"
+     ]
+    },
+    {
+     "title": "el-monoton",
+     "files": [
+      "el-monoton.hyph"
+     ]
+    },
+    {
+     "title": "el-polyton",
+     "files": [
+      "el-polyton.hyph"
+     ]
+    },
+    {
+     "title": "en-gb",
+     "files": [
+      "en-gb.hyph"
+     ]
+    },
+    {
+     "title": "en-us",
+     "files": [
+      "en-us.hyph"
+     ]
+    },
+    {
+     "title": "eo",
+     "files": [
+      "eo.hyph"
+     ]
+    },
+    {
+     "title": "es",
+     "files": [
+      "es.hyph"
+     ]
+    },
+    {
+     "title": "et",
+     "files": [
+      "et.hyph"
+     ]
+    },
+    {
+     "title": "eu",
+     "files": [
+      "eu.hyph"
+     ]
+    },
+    {
+     "title": "fi",
+     "files": [
+      "fi.hyph"
+     ]
+    },
+    {
+     "title": "fi-x-school",
+     "files": [
+      "fi-x-school.hyph"
+     ]
+    },
+    {
+     "title": "fr",
+     "files": [
+      "fr.hyph"
+     ]
+    },
+    {
+     "title": "fur",
+     "files": [
+      "fur.hyph"
+     ]
+    },
+    {
+     "title": "ga",
+     "files": [
+      "ga.hyph"
+     ]
+    },
+    {
+     "title": "gl",
+     "files": [
+      "gl.hyph"
+     ]
+    },
+    {
+     "title": "grc",
+     "files": [
+      "grc.hyph"
+     ]
+    },
+    {
+     "title": "gu",
+     "files": [
+      "gu.hyph"
+     ]
+    },
+    {
+     "title": "hi",
+     "files": [
+      "hi.hyph"
+     ]
+    },
+    {
+     "title": "hr",
+     "files": [
+      "hr.hyph"
+     ]
+    },
+    {
+     "title": "hsb",
+     "files": [
+      "hsb.hyph"
+     ]
+    },
+    {
+     "title": "hu",
+     "files": [
+      "hu.hyph"
+     ]
+    },
+    {
+     "title": "hy",
+     "files": [
+      "hy.hyph"
+     ]
+    },
+    {
+     "title": "ia",
+     "files": [
+      "ia.hyph"
+     ]
+    },
+    {
+     "title": "id",
+     "files": [
+      "id.hyph"
+     ]
+    },
+    {
+     "title": "is",
+     "files": [
+      "is.hyph"
+     ]
+    },
+    {
+     "title": "it",
+     "files": [
+      "it.hyph"
+     ]
+    },
+    {
+     "title": "ka",
+     "files": [
+      "ka.hyph"
+     ]
+    },
+    {
+     "title": "kk",
+     "files": [
+      "kk.hyph"
+     ]
+    },
+    {
+     "title": "kmr",
+     "files": [
+      "kmr.hyph"
+     ]
+    },
+    {
+     "title": "kn",
+     "files": [
+      "kn.hyph"
+     ]
+    },
+    {
+     "title": "la",
+     "files": [
+      "la.hyph"
+     ]
+    },
+    {
+     "title": "la-x-classic",
+     "files": [
+      "la-x-classic.hyph"
+     ]
+    },
+    {
+     "title": "la-x-liturgic",
+     "files": [
+      "la-x-liturgic.hyph"
+     ]
+    },
+    {
+     "title": "lt",
+     "files": [
+      "lt.hyph"
+     ]
+    },
+    {
+     "title": "lv",
+     "files": [
+      "lv.hyph"
+     ]
+    },
+    {
+     "title": "mk",
+     "files": [
+      "mk.hyph"
+     ]
+    },
+    {
+     "title": "ml",
+     "files": [
+      "ml.hyph"
+     ]
+    },
+    {
+     "title": "mn-cyrl",
+     "files": [
+      "mn-cyrl.hyph"
+     ]
+    },
+    {
+     "title": "mr",
+     "files": [
+      "mr.hyph"
+     ]
+    },
+    {
+     "title": "mul-ethi",
+     "files": [
+      "mul-ethi.hyph"
+     ]
+    },
+    {
+     "title": "nb",
+     "files": [
+      "nb.hyph"
+     ]
+    },
+    {
+     "title": "nl",
+     "files": [
+      "nl.hyph"
+     ]
+    },
+    {
+     "title": "nn",
+     "files": [
+      "nn.hyph"
+     ]
+    },
+    {
+     "title": "oc",
+     "files": [
+      "oc.hyph"
+     ]
+    },
+    {
+     "title": "or",
+     "files": [
+      "or.hyph"
+     ]
+    },
+    {
+     "title": "pa",
+     "files": [
+      "pa.hyph"
+     ]
+    },
+    {
+     "title": "pi",
+     "files": [
+      "pi.hyph"
+     ]
+    },
+    {
+     "title": "pl",
+     "files": [
+      "pl.hyph"
+     ]
+    },
+    {
+     "title": "pms",
+     "files": [
+      "pms.hyph"
+     ]
+    },
+    {
+     "title": "pt",
+     "files": [
+      "pt.hyph"
+     ]
+    },
+    {
+     "title": "rm",
+     "files": [
+      "rm.hyph"
+     ]
+    },
+    {
+     "title": "ro",
+     "files": [
+      "ro.hyph"
+     ]
+    },
+    {
+     "title": "ru",
+     "files": [
+      "ru.hyph"
+     ]
+    },
+    {
+     "title": "sa",
+     "files": [
+      "sa.hyph"
+     ]
+    },
+    {
+     "title": "sh-cyrl",
+     "files": [
+      "sh-cyrl.hyph"
+     ]
+    },
+    {
+     "title": "sh-latn",
+     "files": [
+      "sh-latn.hyph"
+     ]
+    },
+    {
+     "title": "sk",
+     "files": [
+      "sk.hyph"
+     ]
+    },
+    {
+     "title": "sl",
+     "files": [
+      "sl.hyph"
+     ]
+    },
+    {
+     "title": "sq",
+     "files": [
+      "sq.hyph"
+     ]
+    },
+    {
+     "title": "sr-cyrl",
+     "files": [
+      "sr-cyrl.hyph"
+     ]
+    },
+    {
+     "title": "sv",
+     "files": [
+      "sv.hyph"
+     ]
+    },
+    {
+     "title": "ta",
+     "files": [
+      "ta.hyph"
+     ]
+    },
+    {
+     "title": "te",
+     "files": [
+      "te.hyph"
+     ]
+    },
+    {
+     "title": "th",
+     "files": [
+      "th.hyph"
+     ]
+    },
+    {
+     "title": "tk",
+     "files": [
+      "tk.hyph"
+     ]
+    },
+    {
+     "title": "tr",
+     "files": [
+      "tr.hyph"
+     ]
+    },
+    {
+     "title": "uk",
+     "files": [
+      "uk.hyph"
+     ]
+    },
+    {
+     "title": "zh-latn-pinyin",
+     "files": [
+      "zh-latn-pinyin.hyph"
+     ]
+    }
+   ]
+  }
+ ],
+ "microsoft": {
+  "title": "Microsoft core fonts for the web",
+  "description": "Georgia, Verdana, Times New Roman, Arial, Courier New, Trebuchet MS, Andale Mono, Comic Sans MS, Impact, and Webdings, extracted in your browser from Microsoft's original installers once you accept their license.",
+  "installers": [
+   {
+    "file": "andale32.exe",
+    "size": 198384,
+    "sha256": "0524fe42951adc3a7eb870e32f0920313c71f170c859b5f770d82b4ee111e970"
+   },
+   {
+    "file": "arial32.exe",
+    "size": 554208,
+    "sha256": "85297a4d146e9c87ac6f74822734bdee5f4b2a722d7eaa584b7f2cbf76f478f6"
+   },
+   {
+    "file": "arialb32.exe",
+    "size": 168176,
+    "sha256": "a425f0ffb6a1a5ede5b979ed6177f4f4f4fdef6ae7c302a7b7720ef332fec0a8"
+   },
+   {
+    "file": "comic32.exe",
+    "size": 246008,
+    "sha256": "9c6df3feefde26d4e41d4a4fe5db2a89f9123a772594d7f59afd062625cd204e"
+   },
+   {
+    "file": "courie32.exe",
+    "size": 646368,
+    "sha256": "bb511d861655dde879ae552eb86b134d6fae67cb58502e6ff73ec5d9151f3384"
+   },
+   {
+    "file": "georgi32.exe",
+    "size": 392440,
+    "sha256": "2c2c7dcda6606ea5cf08918fb7cd3f3359e9e84338dc690013f20cd42e930301"
+   },
+   {
+    "file": "impact32.exe",
+    "size": 173288,
+    "sha256": "6061ef3b7401d9642f5dfdb5f2b376aa14663f6275e60a51207ad4facf2fccfb"
+   },
+   {
+    "file": "times32.exe",
+    "size": 661728,
+    "sha256": "db56595ec6ef5d3de5c24994f001f03b2a13e37cee27bc25c58f6f43e8f807ab"
+   },
+   {
+    "file": "trebuc32.exe",
+    "size": 357200,
+    "sha256": "5a690d9bb8510be1b8b4fe49f1f2319651fe51bbe54775ddddd8ef0bd07fdac9"
+   },
+   {
+    "file": "verdan32.exe",
+    "size": 351992,
+    "sha256": "c1cb61255e363166794e47664e2f21af8e3a26cb6346eb8d2ae2fa85dd5aad96"
+   },
+   {
+    "file": "webdin32.exe",
+    "size": 185072,
+    "sha256": "64595b5abc1080fba8610c5c34fab5863408e806aafe84653ca8575bed17d75a"
+   }
+  ],
+  "eula": "microsoft/EULA.txt"
+ }
+}

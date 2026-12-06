@@ -1,0 +1,139 @@
+# SPDX-License-Identifier: MIT
+"""Developer commands: diptyx dev COMMAND [ARGUMENTS]
+
+  flash       write a firmware build or an image to flash, or read flash
+  press NAME...
+              press buttons in turn, a second apart: pageleft, pageright, up, down,
+              left, right, or middle (the joystick pressed in)
+  screen      print what the screen shows: a menu's items, marking the selected one,
+              or the book and page
+  standby     enter standby, waking three seconds later
+  bootloader  reboot into the ROM bootloader
+  sd-record   print the SD card mount record the firmware keeps
+
+The firmware takes most of these as line coding (baud rate) changes on its USB serial
+port, and button presses and questions as lines sent to it. Commands that print are
+answered from the main loop, so they wait while it is busy, as while a book is indexed.
+"""
+
+import argparse
+import json
+import os
+import sys
+
+from . import console, rom
+
+BUILD = ".pio/build/esp32-s3-devkitm-1"  # PlatformIO's build folder, within firmware_source
+
+
+def port_argument(ap):
+    ap.add_argument("--port", default=None, help="the device's serial port (default: found by its USB ID)")
+
+
+def touch_main(name, summary):
+    def main(argv=None):
+        ap = argparse.ArgumentParser(prog=f"diptyx dev {name}", description=summary)
+        port_argument(ap)
+        if name == "press":
+            ap.add_argument("buttons", nargs="+", metavar="NAME", choices=console.BUTTONS,
+                            help=", ".join(console.BUTTONS))
+            ap.add_argument("--interval", type=float, default=1.0, help="seconds between presses (default 1)")
+        args = ap.parse_args(argv)
+        port = console.require_port(args.port)
+        if name == "press":
+            console.press(port, args.buttons, args.interval)
+            return 0
+        if name == "sd-record":
+            # The record has no end marker, and the log goes on around it: keep its lines.
+            out = console.send(port, console.RATES[name], 3)
+            lines = [l for l in out.decode("utf-8", "replace").splitlines() if f" {console.SD_TAG}: " in l]
+            print("\n".join(lines))
+            return 0 if lines else 1
+        console.send(port, console.RATES[name])
+        return 0
+    return main
+
+
+def screen_main(argv=None):
+    ap = argparse.ArgumentParser(prog="diptyx dev screen", description="Print what the Diptyx's screen shows.")
+    port_argument(ap)
+    ap.add_argument("--json", action="store_true", help="print the firmware's JSON as it came")
+    ap.add_argument("--all", action="store_true", help="list a menu's items off the screen too")
+    args = ap.parse_args(argv)
+    shown = console.screen(console.require_port(args.port))
+    if shown is None:
+        sys.exit("the Diptyx did not answer; it may be busy, or its firmware may predate the screen command")
+    if args.json:
+        print(json.dumps(shown, ensure_ascii=False))
+    else:
+        print("\n".join(console.describe_screen(shown, args.all)))
+    return 0
+
+
+def flash_main(argv=None):
+    ap = argparse.ArgumentParser(
+        prog="diptyx dev flash",
+        description="Write a firmware build to the Diptyx: its app (firmware.bin at 0x10000), or with "
+                    "--full the whole flash (merged.bin at 0x0, resetting the settings). The build is "
+                    f"found in {BUILD}, under the current folder or its firmware_source, or in --build.")
+    ap.add_argument("--build", metavar="DIR", default=os.environ.get("DIPTYX_BUILD"),
+                    help="the PlatformIO build folder (default $DIPTYX_BUILD, else found as above)")
+    ap.add_argument("--full", action="store_true", help="write merged.bin at 0x0 (resets settings)")
+    ap.add_argument("--image", help="write this image instead of the build's")
+    ap.add_argument("--address", default=None,
+                    help="flash address for --image (default 0x10000, or 0x0 with --full)")
+    ap.add_argument("--no-reset", action="store_true", help="stay in the ROM bootloader afterward")
+    ap.add_argument("--restart-only", action="store_true",
+                    help="write nothing; restart from the ROM bootloader into the firmware")
+    ap.add_argument("--read", nargs=3, metavar=("ADDRESS", "SIZE", "FILE"),
+                    help="read flash into FILE instead of writing")
+    args = ap.parse_args(argv)
+
+    if args.restart_only:
+        rom.restart_into_flash()
+        ok = rom.wait_for(rom.firmware_running, 30)
+        print("the Diptyx is", "running its firmware" if ok else "still in its ROM bootloader")
+        return 0 if ok else 1
+
+    image = address = None
+    if args.image:
+        image, address = args.image, args.address or ("0x0" if args.full else "0x10000")
+    elif not args.read:
+        build = args.build or next((b for b in (BUILD, os.path.join("firmware_source", BUILD))
+                                    if os.path.isdir(b)), None)
+        if not build:
+            ap.error("no build found: give --build DIR, or run this in firmware_source")
+        image, address = (os.path.join(build, "merged.bin"), "0x0") if args.full else \
+                         (os.path.join(build, "firmware.bin"), "0x10000")
+        if not os.path.exists(image):
+            sys.exit(f"{image} does not exist; build the firmware first")
+
+    rom.enter_bootloader()
+    rc = rom.run_esptool("read_flash", *args.read, verbose=True) if args.read else \
+        rom.run_esptool("write_flash", address, image, verbose=True)
+    if rc or args.no_reset:
+        return rc
+    rom.restart()
+    print("the Diptyx is running its firmware")
+    return 0
+
+
+COMMANDS = {
+    "flash": flash_main,
+    "press": touch_main("press", "Press the Diptyx's buttons in turn, as its console takes them."),
+    "screen": screen_main,
+    "standby": touch_main("standby", "Put the Diptyx in standby, waking three seconds later (600 bps)."),
+    "bootloader": touch_main("bootloader", "Reboot the Diptyx into its ROM bootloader (1200 bps)."),
+    "sd-record": touch_main("sd-record", "Print the SD card mount record the firmware keeps (2400 bps)."),
+}
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__.rstrip())
+        return 0 if argv else 2
+    if argv[0] not in COMMANDS:
+        print(f"diptyx dev: no command {argv[0]!r}\n\n{__doc__.rstrip()}", file=sys.stderr)
+        return 2
+    return COMMANDS[argv[0]](argv[1:])

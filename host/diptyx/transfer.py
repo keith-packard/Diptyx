@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: MIT
+"""Open the Diptyx's card as a USB drive, or give it back.
+
+  diptyx transfer            switch the device to USB drive mode and say where the card is
+  diptyx transfer --eject    end drive mode; the device then restarts and reads the card
+
+In drive mode the card is an ordinary USB disk, vendor "Diptyx", model "E-reader", with one
+FAT32 partition; mount it as any other. Eject it rather than unplugging, so writes reach the
+card; the device restarts itself, finding new books and fonts.
+"""
+
+import argparse
+import os
+import subprocess
+import sys
+import time
+
+from . import console
+
+MODE_TIMEOUT = 30  # seconds for the disk to appear or go
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="diptyx transfer", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--eject", action="store_true", help="end drive mode and return the card to the device")
+    args = ap.parse_args(argv)
+
+    disk = console.find_disk()
+    if args.eject:
+        if not disk:
+            sys.exit("the Diptyx's card is not open as a drive")
+        # eject matches the node to a drive; a node mirrored outside /dev needs -F
+        if subprocess.call(["eject", "-s", disk], stderr=subprocess.DEVNULL) != 0 and \
+           subprocess.call(["eject", "-F", "-s", disk]) != 0:
+            sys.exit(f"could not eject {disk}")
+        print("card returned; the Diptyx restarts")
+        return 0
+
+    if disk:
+        where = console.mount_point(disk + "1")
+        print(f"the card is already open as {disk}1" + (f", mounted on {where}" if where else ""))
+        return 0
+    port = console.require_port()
+    state = console.status(port)
+    if state and state.get("usb") == "question":
+        sys.exit(console.QUESTION + "\n(or page right, which opens the card as a drive)")
+    console.send(port, console.RATES["transfer"])
+    deadline = time.monotonic() + MODE_TIMEOUT
+    # The disk appears first, then its partition, which is what is mounted.
+    while not ((disk := console.find_disk()) and os.path.exists(disk + "1")):
+        if time.monotonic() > deadline:
+            sys.exit("the card did not appear; the device may be busy, or waiting at its USB question")
+        time.sleep(0.5)
+    time.sleep(2)  # a desktop mounts it as it appears
+    where = console.mount_point(disk + "1")
+    print(f"the card is open as {disk}1" + (f", mounted on {where}" if where else "") +
+          "; end with: diptyx transfer --eject")
+    return 0

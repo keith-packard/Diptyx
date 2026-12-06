@@ -1,0 +1,291 @@
+# SPDX-License-Identifier: MIT
+"""The Diptyx firmware's console: finding the device, and the commands it takes.
+
+The firmware takes commands as line coding (baud rate) changes on the CDC port (RATES);
+the rate is set, then set back to 115200. It also reads lines sent on the port: "press
+NAME" queues a button press. The 38400 bps screen dump arrives as FBDUMP lines, which
+pages() turns into the two pages' rows.
+"""
+
+import os
+import struct
+import sys
+import time
+import zlib
+
+import serial
+
+VENDOR = 0x303a  # Espressif; the firmware is 303a:4003, the ROM bootloader 303a:1001
+
+
+def find_port():
+    """The Diptyx's serial port: $DIPTYX_PORT, else the first Espressif USB serial port."""
+    if os.environ.get("DIPTYX_PORT"):
+        return os.environ["DIPTYX_PORT"]
+    from serial.tools import list_ports
+    for info in list_ports.comports():
+        if info.vid == VENDOR:
+            return info.device
+    return None
+
+
+def require_port(port=None):
+    """The port given, else the one found, else exit saying no Diptyx is attached."""
+    port = port or find_port()
+    if not port:
+        sys.exit("no Diptyx found on USB: connect it and turn it on")
+    return port
+
+
+def find_disk():
+    """The block device of the card in USB drive mode, found by the vendor and model the
+    firmware reports ("Diptyx", "E-reader"), or None. It is looked for in /dev, and beside
+    $DIPTYX_PORT when that names a port outside /dev."""
+    import glob
+    roots = ["/dev"]
+    if os.environ.get("DIPTYX_PORT"):
+        roots.append(os.path.dirname(os.environ["DIPTYX_PORT"]))
+    for block in sorted(glob.glob("/sys/block/sd*")):
+        try:
+            vendor = open(f"{block}/device/vendor").read().strip()
+            model = open(f"{block}/device/model").read().strip()
+            size = int(open(f"{block}/size").read())
+        except OSError:
+            continue
+        if vendor == "Diptyx" and model == "E-reader" and size > 0:
+            name = os.path.basename(block)
+            for root in roots:
+                if os.path.exists(os.path.join(root, name)):
+                    return os.path.join(root, name)
+    return None
+
+
+def mount_point(device):
+    """Where a block device is mounted, or None."""
+    try:
+        for line in open("/proc/mounts"):
+            fields = line.split()
+            if fields[0] == device or os.path.realpath(fields[0]) == os.path.realpath(device):
+                return fields[1].replace("\\040", " ")
+    except OSError:
+        pass
+    return None
+
+
+SD_TAG = "SD_DIAG"  # the SD mount record's log tag (src/sdDiagnostics.cpp)
+RATES = {"bootloader": 1200, "standby": 600, "sd-record": 2400, "transfer": 4800, "screens": 38400}
+BUTTONS = ["pageleft", "pageright", "up", "down", "left", "right", "middle"]
+
+# a page as Renderer::drawPixel stores it: 480 by 648 portrait, one bit per pixel
+WIDTH, HEIGHT = 480, 648
+
+
+def send(port, rate, listen=0.0, until=None):
+    """Change the line coding to rate and back, returning what the device prints."""
+    s = serial.Serial()
+    s.port = port
+    s.baudrate = 115200
+    s.timeout = 0.2
+    s.open()
+    s.read(1 << 20)  # discard the log so far
+    s.baudrate = rate
+    time.sleep(0.1)
+    out = b""
+    try:
+        s.baudrate = 115200
+        deadline = time.monotonic() + listen
+        while time.monotonic() < deadline and not (until and until in out):
+            out += s.read(65536)
+    except (OSError, serial.SerialException):
+        pass  # the device reset or left the bus, as bootloader and standby do
+    finally:
+        try:
+            s.close()
+        except (OSError, serial.SerialException):
+            pass
+    return out
+
+
+def png(path, rows):
+    raw = b"".join(b"\x00" + bytes(row) for row in rows)
+    chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n"
+                + chunk(b"IHDR", struct.pack(">IIBBBBB", len(rows[0]), len(rows), 8, 0, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+
+
+def pages(log):
+    """Decode the FBDUMP lines' pages, returning {"L": rows, "R": rows} for those present."""
+    size = WIDTH * HEIGHT // 8
+    bufs = {"L": bytearray(size), "R": bytearray(size)}
+    seen = set()
+    for line in log.decode("ascii", "replace").splitlines():
+        p = line.split()
+        if len(p) == 4 and p[0] == "FBDUMP" and p[1] in bufs:
+            offset, data = int(p[2]), bytes.fromhex(p[3])
+            bufs[p[1]][offset:offset + len(data)] = data
+            seen.add(p[1])
+    out = {}
+    for name in sorted(seen):
+        buf = bufs[name]
+        rows = []
+        for y in range(HEIGHT):
+            row = bytearray(WIDTH)
+            for x in range(WIDTH):
+                fx = WIDTH - 1 - x
+                row[x] = 0 if buf[y // 8 + fx * (HEIGHT // 8)] & (1 << (7 - y % 8)) else 255
+            rows.append(row)
+        out[name] = rows
+    return out
+
+
+def screens(log, prefix):
+    """Write the FBDUMP lines' left and right pages as prefix-L.png and prefix-R.png."""
+    found = pages(log)
+    for name, rows in found.items():
+        png(f"{prefix}-{name}.png", rows)
+        print(f"{prefix}-{name}.png")
+    return bool(found)
+
+
+def send_line(port, line):
+    """Send one console line to the firmware."""
+    s = serial.Serial()
+    s.port, s.baudrate, s.timeout = port, 115200, 0.2
+    s.open()
+    time.sleep(0.3)  # a line sent as the port opens can be lost
+    try:
+        s.write(f"{line}\n".encode())
+        s.flush()
+    finally:
+        s.close()
+
+
+QUESTION = ("the Diptyx is asking whether to charge or connect: answer it on the device "
+            "(page left charges), or with: diptyx dev press pageleft")
+
+
+def status(port, timeout=2.0):
+    """The firmware's answer to "status" as a dictionary (phase, state, usb, web, calibre,
+    version), or None from firmware without the command or a device that does not answer."""
+    try:
+        s = serial.Serial()
+        s.port, s.baudrate, s.timeout = port, 115200, 0.2
+        s.open()
+    except (OSError, serial.SerialException):
+        return None
+    try:
+        time.sleep(0.3)
+        s.read(1 << 20)  # the log so far
+        for attempt in range(2):  # the first line after opening is sometimes lost
+            s.write(b"status\n")
+            s.flush()
+            out = b""
+            deadline = time.monotonic() + timeout / 2
+            while time.monotonic() < deadline:
+                out += s.read(4096)
+                for line in out.decode("utf-8", "replace").splitlines():
+                    if line.startswith("status: "):
+                        return dict(f.split("=", 1) for f in line[8:].split() if "=" in f)
+    except (OSError, serial.SerialException):
+        pass
+    finally:
+        s.close()
+    return None
+
+
+def screen(port, timeout=15.0):
+    """What the screen shows, from the firmware's "screen" line, as a dictionary: mode (menu,
+    reading, book menu, transfer, manual, question, or starting), with a menu's title,
+    selected index, and items, or a book's title and page. None if nothing answers."""
+    import json
+    try:
+        s = serial.Serial()
+        s.port, s.baudrate, s.timeout = port, 115200, 0.2
+        s.open()
+    except (OSError, serial.SerialException):
+        return None
+    try:
+        time.sleep(0.3)
+        s.read(1 << 20)  # the log so far
+        deadline = time.monotonic() + timeout
+        sent = 0
+        out = b""
+        while time.monotonic() < deadline:
+            if sent < 2 and time.monotonic() > deadline - timeout + sent * 1.5:
+                s.write(b"screen\n")  # again once: the first line after opening is sometimes lost
+                s.flush()
+                sent += 1
+            out += s.read(65536)
+            for line in out.decode("utf-8", "replace").splitlines():
+                if line.startswith("screen: {") and line.endswith("}"):
+                    return json.loads(line[8:])
+    except (OSError, serial.SerialException, ValueError):
+        pass
+    finally:
+        s.close()
+    return None
+
+
+def describe_screen(shown, everything=False):
+    """The screen as lines of text, the selected item marked with >: a menu's items on the
+    screen, or with everything all of them."""
+    mode = shown.get("mode")
+    if mode == "menu":
+        lines = [f"menu: {shown.get('title')}"]
+        first, end = (shown.get("shown") or [-1, -1])[:2]
+        for i, item in enumerate(shown.get("items", [])):
+            mark = ">" if i == shown.get("selected") else " "
+            text = item.get("name", "")
+            if item.get("choices") and item.get("kind") == "choice":
+                text = " / ".join(item["choices"])
+            if "value" in item:
+                text += f": {item['value']}" + (" (open)" if item.get("open") else "")
+            details = " | ".join(item[k] for k in ("description", "extra") if item.get(k))
+            on = first < 0 or first <= i < end
+            if on or everything:
+                lines.append(f"{mark} {i:2} {text}" + (f"  -- {details}" if details else "") + ("" if on else "  (not shown)"))
+                if item.get("open") and item.get("choices"):
+                    for j, choice in enumerate(item["choices"]):
+                        lines.append(f"      {'*' if j == item.get('choice') else ' '} {j:2} {choice}")
+        count = len(shown.get("items", []))
+        if not everything and first >= 0 and (first > 0 or end < count):
+            lines.append(f"   ({first} before and {max(0, count - end)} after these; --all lists them)")
+        return lines
+    if mode in ("reading", "book menu"):
+        lines = [f"{mode}: {shown.get('book')}, page {shown.get('page')} of {shown.get('pages')}"]
+        for i, item in enumerate(shown.get("items", [])):
+            lines.append(f"{'>' if i == shown.get('selected') else ' '} {i:2} {item}")
+        if shown.get("listLength"):
+            lines.append(f"  list: {shown.get('listSelected')} of {shown.get('listLength')}")
+        return lines
+    return [str(mode)]
+
+
+def press(port, buttons, interval):
+    """Press buttons in turn, interval seconds apart, as the firmware's console takes them,
+    resending a press until the firmware says it queued it: the first line after the port
+    opens, or while the firmware is starting, can be lost."""
+    s = serial.Serial()
+    s.port = port
+    s.baudrate = 115200
+    s.timeout = 0.2
+    s.open()
+    time.sleep(0.3)
+    try:
+        for i, button in enumerate(buttons):
+            if i:
+                time.sleep(interval)
+            for attempt in range(5):
+                s.read(1 << 20)
+                s.write(f"press {button}\n".encode())
+                s.flush()
+                out = b""
+                deadline = time.monotonic() + 1.0
+                while time.monotonic() < deadline and f"press {button}: queued".encode() not in out:
+                    out += s.read(4096)
+                if f"press {button}: queued".encode() in out:
+                    break
+    finally:
+        s.close()

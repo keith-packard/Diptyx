@@ -1,0 +1,193 @@
+# SPDX-License-Identifier: MIT
+"""Copy files to and from the Diptyx's card over Wi-Fi, list it, and delete from it.
+
+  diptyx cp [-r] SOURCE... TARGET   copy files; -r, folders too
+  diptyx ls [PATH]                  list a folder of the card
+  diptyx rm PATH...                 delete files, or empty folders, from the card
+
+Paths on the card are written as scp writes remote ones, [HOST]:PATH, with PATH from the
+card's root: ":books/a.epub", or "diptyx-2.local:books/a.epub" for another device. An empty
+HOST is the Diptyx at $DIPTYX_HOST, else diptyx.local. ls and rm take card paths with or
+without the colon. As with scp, cp copies into TARGET when it is a folder (or ends in /),
+and otherwise gives a single SOURCE that name; without -r, a folder is reported and skipped.
+
+Fonts (.ttf, .otf, .otb, .pfb, .pfa) copied to the card always go to its fonts folder, and
+hyphenation patterns (.hyph) to its hyphenation folder, whatever TARGET says, as the Diptyx
+reads them only there; it adds new fonts a few seconds after they arrive, while it shows its
+menus, and uses new hyphenation from the next book it opens. (diptyx install installs whole
+collections of either.)
+
+These use the device's web transfer: choose "Transfer files over Wi-Fi" in its main menu
+first. The firmware's own data (book_data) is out of reach, as is the open book.
+"""
+
+import argparse
+import os
+import re
+import sys
+
+from . import web
+
+FONTS = (".ttf", ".otf", ".otb", ".pfb", ".pfa")
+# The folders the Diptyx reads files of a kind from, by their extensions.
+ROUTES = {FONTS: "/fonts", (".hyph",): "/hyphenation"}
+REMOTE = re.compile(r"^([^/:]*):(.*)$")
+
+
+def remote(spec):
+    """(host, card path) for [HOST]:PATH, else None for a local path. A local file whose name
+    holds a colon is written ./NAME, as with scp."""
+    m = REMOTE.match(spec)
+    return (m.group(1) or None, web.card_path(m.group(2))) if m else None
+
+
+def parser(name, summary):
+    ap = argparse.ArgumentParser(prog=f"diptyx {name}", description=summary + "\n\n" + __doc__.split("\n\n", 1)[1],
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    web.add_arguments(ap)
+    return ap
+
+
+def device_for(args, host):
+    if host:
+        args.host = host
+    return web.Device(args)
+
+
+def size(n):
+    return f"{n} B" if n < 1024 else f"{n / 1024:.0f} KB" if n < 1 << 20 else f"{n / (1 << 20):.1f} MB"
+
+
+def push(device, sources, target, recursive, folder_named):
+    """Copy local files and folders to the card; folder_named says TARGET ended in /."""
+    into = folder_named or target == "/" or len(sources) > 1 or device.list(target) is not None
+    copies = []  # (local file, card path)
+    failed = 0
+    for source in sources:
+        name = os.path.basename(os.path.normpath(source))
+        if os.path.isdir(source):
+            if not recursive:
+                print(f"{source}: a folder (use -r to copy it)", file=sys.stderr)
+                failed += 1
+                continue
+            base = target.rstrip("/") + "/" + name if into else target
+            for root, dirs, files in os.walk(source):
+                dirs.sort()
+                rel = os.path.relpath(root, source).replace(os.sep, "/")
+                folder = base if rel == "." else base.rstrip("/") + "/" + rel
+                copies += [(os.path.join(root, f), folder.rstrip("/") + "/" + f)
+                           for f in sorted(files) if not f.startswith(".")]
+        elif os.path.isfile(source):
+            copies.append((source, target.rstrip("/") + "/" + name if into else target))
+        else:
+            print(f"{source}: no such file", file=sys.stderr)
+            failed += 1
+    made, fonts = set(), 0
+    for local, path in copies:
+        for extensions, folder in ROUTES.items():
+            if local.lower().endswith(extensions):
+                path = folder + "/" + os.path.basename(path)
+        folder = os.path.dirname(path)
+        if folder != "/" and folder not in made:
+            device.mkdir(folder)
+            made.add(folder)
+        print(f"{local} -> :{path} ({size(os.path.getsize(local))})", flush=True)
+        with open(local, "rb") as f:
+            error = device.put(path, f)
+        if error:
+            print(f"  {error}", file=sys.stderr)
+            failed += 1
+        elif path.startswith("/fonts/"):
+            fonts += 1
+    if fonts:
+        print("The Diptyx adds the new fonts a few seconds after they arrive, while it shows its menus.")
+    return failed
+
+
+def pull_one(device, path, local, recursive):
+    """Copy a card file to the local path, or with recursive a card folder to that folder."""
+    entries = device.list(path)
+    if entries is not None:
+        if not recursive:
+            print(f":{path}: a folder (use -r to copy it)", file=sys.stderr)
+            return 1
+        os.makedirs(local, exist_ok=True)
+        return sum(pull_one(device, path.rstrip("/") + "/" + e["name"], os.path.join(local, e["name"]), True)
+                   for e in entries)
+    print(f":{path} -> {local}", flush=True)
+    partial = local + ".part"
+    with open(partial, "wb") as out:
+        error = device.get(path, out)
+    if error:
+        os.remove(partial)
+        print(f"  {error}", file=sys.stderr)
+        return 1
+    os.replace(partial, local)
+    return 0
+
+
+def pull(device, paths, target, recursive):
+    """Copy card files and folders to the local target."""
+    into = os.path.isdir(target) or target.endswith(os.sep) or len(paths) > 1
+    if into:
+        os.makedirs(target, exist_ok=True)
+    return sum(pull_one(device, p, os.path.join(target, os.path.basename(p.rstrip("/")) or "card") if into else target,
+                        recursive) for p in paths)
+
+
+def cp_main(argv=None):
+    ap = parser("cp", "Copy files, or with -r folders, to or from the Diptyx's card.")
+    ap.add_argument("-r", "--recursive", action="store_true", help="copy folders and everything in them")
+    ap.add_argument("sources", nargs="+", metavar="SOURCE")
+    ap.add_argument("target", metavar="TARGET")
+    args = ap.parse_args(argv)
+    sources = [remote(s) for s in args.sources]
+    target = remote(args.target)
+    if target and not any(sources):
+        device = device_for(args, target[0])
+        failed = push(device, args.sources, target[1], args.recursive, args.target.endswith("/"))
+    elif not target and all(sources):
+        hosts = {host for host, _ in sources}
+        if len(hosts) > 1:
+            ap.error("copy from one device at a time")
+        device = device_for(args, hosts.pop())
+        failed = pull(device, [path for _, path in sources], args.target, args.recursive)
+    else:
+        ap.error("copy either local files to the card (TARGET is :PATH) or card files here (each SOURCE is :PATH)")
+    return 1 if failed else 0
+
+
+def card_arg(args, spec):
+    """A card path given to ls or rm, with or without [HOST]:."""
+    r = remote(spec)
+    if r and r[0]:
+        args.host = r[0]
+    return r[1] if r else web.card_path(spec)
+
+
+def ls_main(argv=None):
+    ap = parser("ls", "List a folder of the Diptyx's card.")
+    ap.add_argument("path", nargs="?", default="/", metavar="PATH")
+    args = ap.parse_args(argv)
+    path = card_arg(args, args.path)
+    entries = web.Device(args).list(path)
+    if entries is None:
+        sys.exit(f"{args.path}: no such folder on the card")
+    for entry in sorted(entries, key=lambda e: (not e["dir"], e["name"].lower())):
+        print(f"{'':>9}  {entry['name']}/" if entry["dir"] else f"{size(entry['size']):>9}  {entry['name']}")
+    return 0
+
+
+def rm_main(argv=None):
+    ap = parser("rm", "Delete files, or empty folders, from the Diptyx's card.")
+    ap.add_argument("paths", nargs="+", metavar="PATH")
+    args = ap.parse_args(argv)
+    paths = [card_arg(args, p) for p in args.paths]
+    device = web.Device(args)
+    failed = 0
+    for spec, path in zip(args.paths, paths):
+        error = device.delete(path)
+        if error:
+            print(f"{spec}: {error}", file=sys.stderr)
+            failed += 1
+    return 1 if failed else 0

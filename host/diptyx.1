@@ -1,0 +1,317 @@
+.\" SPDX-License-Identifier: MIT
+.TH DIPTYX 1 2026-12-06 "diptyx 1.2.0+keithp2" "User Commands"
+.SH NAME
+diptyx \- work with a Diptyx e-reader
+.SH SYNOPSIS
+.B diptyx
+.I command
+.RI [ arguments ]
+.br
+.B diptyx
+.BR \-h " | " \-\-version
+.SH DESCRIPTION
+.B diptyx
+installs firmware on a Diptyx dual-screen e-paper e-reader, saves and restores its
+settings, copies files to and from its SD card, installs font and hyphenation collections
+on the card, and captures what its screens show.
+It works with the firmware from
+.UR https://github.com/keith-packard/Diptyx
+.UE
+(the
+.B keithp
+branch), which takes commands on its USB serial port.
+.PP
+Some commands reach the Diptyx over USB, and some over Wi-Fi, through the web transfer
+the Diptyx runs when \(lqTransfer files over Wi-Fi\(rq is chosen in its main menu.
+Each command takes
+.B \-h
+for a summary of its options.
+.SS USB
+Over USB, the Diptyx is found by Espressif's USB vendor ID, 303a: its firmware's console is
+303a:4003, and the ESP32-S3's ROM bootloader, where firmware is written, is 303a:1001.
+.PP
+When USB is plugged in, the Diptyx asks whether to charge or connect.
+The USB commands need it charging (answered with the left page button); they say so when
+it is still asking.
+.SS Wi-Fi
+Over Wi-Fi, the Diptyx is found as
+.B diptyx.local
+(or another name chosen in its Wi-Fi menu), asking mDNS directly when the system cannot
+resolve
+.B .local
+names.
+If its web page has a password, it is asked for unless given.
+Paths on the card are written as
+.BR scp (1)
+writes remote ones,
+.RI [ host ] : path ,
+with
+.I path
+from the card's top:
+.B :books/a.epub
+is on the Diptyx at
+.BR diptyx.local ,
+and
+.B diptyx\-2.local:books/a.epub
+on another.
+.SH COMMANDS
+.TP
+.B status
+Show the firmware's version and what the Diptyx is doing: whether it is starting or
+running, the menu or book shown, whether it is charging, asking about USB, or acting as a
+drive, and whether its web transfer and Calibre connection are running.
+.TP
+.BR flash " [" \-\-full "] [" \-\-reset\-settings "] [" \fIfile\fR ]
+Install firmware, keeping the settings.
+Without
+.IR file ,
+the newest release image in
+.I /usr/share/diptyx/firmware
+(or
+.BR $DIPTYX_FIRMWARE )
+is installed: its patch image, which replaces only the program, or with
+.B \-\-full
+its full image.
+Releases are published at
+.UR https://github.com/keith-packard/Diptyx/tree/keithp/firmware_release
+.UE .
+Given a
+.IR file ,
+which must be a release image, either a full image
+.RI ( diptyx_firmware_ VERSION .bin )
+or a patch
+.RI ( diptyx_firmware_ VERSION _patch.bin ),
+which it is comes from the image itself.
+A full image rewrites the whole flash, including the built-in manual, which resets the
+settings, so they are saved first and written back after, unless
+.B \-\-reset\-settings
+is given; a copy is kept in
+.IR ~/.cache/diptyx .
+The Diptyx shows a notice while it is written, then restarts.
+.B \-\-list
+lists the release images found there.
+.IP
+Firmware that does not take this tool's commands, such as upstream's, cannot be sent to
+the ROM bootloader from here: turn the Diptyx off, hold the joystick pressed in while
+plugging in USB, and run
+.B diptyx flash
+again.
+.TP
+.BI backup " file"
+Save the Diptyx's settings to
+.IR file :
+the reader's and device's settings, the last Wi-Fi network joined, the web page's
+password, and the SD card's mount record.
+.TP
+.BI restore " file"
+Write settings saved by
+.B backup
+back.
+Settings saved under other firmware may lose those the installed firmware does not know.
+.TP
+.BR transfer " [" \-\-eject ]
+Switch the Diptyx to USB drive mode, in which its card is an ordinary USB disk (vendor
+\(lqDiptyx\(rq, model \(lqE-reader\(rq, one FAT32 partition), and say which device it is,
+and where it is mounted if the desktop mounted it.
+.B \-\-eject
+ends drive mode; the Diptyx then restarts and finds new books and fonts.
+Eject the card this way, or with the desktop, rather than unplugging, so that every write
+reaches it.
+.TP
+.BR cp " [" \-r "] \fIsource\fR... \fItarget\fR"
+Copy files to the card (when
+.I target
+is a card path) or from it (when each
+.I source
+is), over Wi-Fi.
+As with
+.BR scp (1),
+files are copied into
+.I target
+when it is a folder or ends in
+.BR / ,
+and a single
+.I source
+otherwise takes its name; folders are copied only with
+.BR \-r .
+Fonts
+.RB ( .ttf ", " .otf ", " .otb ", " .pfb ", " .pfa )
+always go to the card's
+.B fonts
+folder, and hyphenation patterns
+.RB ( .hyph )
+to its
+.B hyphenation
+folder, as the Diptyx reads them only there.
+It adds new fonts a few seconds after they arrive, while it shows its menus.
+.TP
+.BR ls " [" \fIpath\fR ]
+List a folder of the card, its top by default, over Wi-Fi.
+.TP
+.BI rm " path" ...
+Delete files, or empty folders, from the card over Wi-Fi.
+The firmware's own records, and the book open on the Diptyx, cannot be deleted.
+.TP
+.BR install " [" \-\-list "] [" \-\-offline "] [" "\-\-drive \fIdir\fR" "] \fIcollection\fR..."
+Install font and hyphenation collections on the card, over Wi-Fi, or with
+.B \-\-drive
+into the card mounted at
+.I dir
+by
+.BR "diptyx transfer" .
+.B \-\-list
+lists the collections:
+.B standins
+(free fonts for those books ask for most, with the same widths where they exist),
+.B reading
+(Literata and Atkinson Hyperlegible),
+.B unifont
+(GNU Unifont, for characters a book's font lacks),
+.B hyphenation
+(patterns for 81 languages), and
+.B microsoft
+(Microsoft's core fonts for the web, unpacked here from Microsoft's own installers, which
+needs
+.B \-\-accept\-microsoft\-eula
+after reading their license agreement, and
+.BR bsdtar (1)
+or
+.BR cabextract (1)).
+Fonts this computer has installed under
+.I /usr/share/fonts
+are copied from there, with their packages' copyright files; the rest are downloaded from
+the repository's
+.B font\-collections
+branch
+.RB ( \-\-source
+names another place).
+With
+.BR \-\-offline ,
+nothing is downloaded, and fonts not installed here are left out.
+.TP
+.BR capture " [" \-\-scale "\fIn\fR] [" \-\-pages "] [" \-\-photo "] \fIname\fR"
+Save what the screens show as
+.IR name .png ,
+the two pages side by side as they sit in the Diptyx.
+.B \-\-scale
+enlarges by a whole factor,
+.B \-\-pages
+also writes each page alone, and
+.B \-\-photo
+also sets the pages into a photograph of the Diptyx from diptyx.dev, fetched once into
+.I ~/.cache/diptyx
+(it needs Pillow).
+.B \-i
+.RI [ dir ]
+captures numbered spreads into
+.I dir
+each time Enter is pressed.
+.TP
+.BR log " [" \-\-seconds \fIn\fR]
+Print the firmware's log as it runs, reconnecting when the Diptyx restarts.
+.TP
+.BI dev " command"
+Commands for firmware development:
+.B dev flash
+writes a firmware build (by default from
+.I .pio/build/esp32\-s3\-devkitm\-1
+under the current folder or its
+.IR firmware_source ,
+or
+.BR \-\-build ),
+or with
+.B \-\-read
+reads flash;
+.B dev press
+.IR button ...
+presses buttons
+.RB ( pageleft ", " pageright ", " up ", " down ", " left ", " right ", " middle );
+.B dev screen
+prints what the screen shows, as text or with
+.B \-\-json
+as the firmware gives it;
+.BR "dev standby" ,
+.BR "dev bootloader" ,
+and
+.B dev sd\-record
+put the Diptyx in standby for three seconds, reboot it into its ROM bootloader, and print
+its SD card mount record.
+.SH OPTIONS
+.TP
+.BR \-\-port " \fIport\fR"
+The serial port, for
+.BR status ,
+.BR capture ,
+.BR log ,
+and the
+.B dev
+commands that take it.
+.TP
+.BR \-\-host " \fIhost\fR"
+The Diptyx's name or address, for the Wi-Fi commands.
+.TP
+.BR \-\-password " \fIpassword\fR"
+The web page's password, for the Wi-Fi commands.
+.SH ENVIRONMENT
+.TP
+.B DIPTYX_PORT
+The serial port, in place of finding it by its USB ID.
+.TP
+.B DIPTYX_HOST
+The Diptyx's name or address for the Wi-Fi commands (default
+.BR diptyx.local ).
+.TP
+.B DIPTYX_PASSWORD
+The web page's password.
+.TP
+.B DIPTYX_FIRMWARE
+The folder of firmware images
+.B diptyx flash
+installs from (default
+.IR /usr/share/diptyx/firmware ).
+.TP
+.B DIPTYX_BUILD
+The PlatformIO build folder for
+.BR "diptyx dev flash" .
+.SH FILES
+.TP
+.I /usr/share/diptyx/firmware
+Firmware release images for
+.BR "diptyx flash" ,
+when any are installed there.
+.TP
+.I /usr/lib/udev/rules.d/70\-diptyx.rules
+Gives the user logged in at the seat access to the Diptyx's serial ports.
+.TP
+.I ~/.cache/diptyx
+Settings saved around full installs, and the photograph for
+.BR "capture \-\-photo" .
+.SH EXIT STATUS
+0 when the command succeeded, 1 when it failed (with a message saying why), and 2 for
+a command or options not understood.
+.SH EXAMPLES
+Install a firmware release, then check it:
+.PP
+.RS
+.nf
+diptyx flash diptyx_firmware_1.2.0+keithp1_patch.bin
+diptyx status
+.fi
+.RE
+.PP
+Copy a folder of books to the card over Wi-Fi, and the book fonts:
+.PP
+.RS
+.nf
+diptyx cp \-r ~/books/Pratchett :
+diptyx install standins
+.fi
+.RE
+.SH SEE ALSO
+.BR esptool (1),
+.BR scp (1)
+.PP
+The Diptyx's built-in manual, and
+.UR https://keith\-packard.github.io/Diptyx/
+.UE ,
+which installs firmware and fonts from a browser.

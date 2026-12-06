@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "diptyx"
+dynamic = ["version"]
+description = "Work with a Diptyx e-reader: firmware, settings, files, fonts, and screens"
+readme = "README.md"
+license = {text = "MIT"}
+authors = [{name = "Keith Packard", email = "keithp@keithp.com"}]
+requires-python = ">=3.9"
+dependencies = ["pyserial", "esptool>=4.5", "requests"]
+
+[project.optional-dependencies]
+photo = ["Pillow"]
+
+[project.urls]
+Homepage = "https://github.com/keith-packard/Diptyx"
+
+[project.scripts]
+diptyx = "diptyx.cli:main"
+
+[tool.setuptools]
+packages = ["diptyx"]
+
+[tool.setuptools.package-data]
+diptyx = ["collections.json"]
+
+[tool.setuptools.dynamic]
+version = {attr = "diptyx.__version__"}
