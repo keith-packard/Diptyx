@@ -14,6 +14,8 @@
 #include "Epub.h"
 #include "bookFontCache.h"
 #include "device.h"
+#include "hyphenator.h"
+#include "styleHandler.h"
 
 static const char *TAG = "EPUB";
 
@@ -238,6 +240,10 @@ bool EpubParser::parse_content_opf(std::string &content_opf_file)
     }
   }
   
+  // The book's language, for hyphenation; its first dc:language.
+  auto languages = dublinCore(package, "language");
+  m_language = !languages.empty() && languages[0]->GetText() ? Hyphenator::languageId(languages[0]->GetText()) : -1;
+
   auto creators = dublinCore(package, "creator");
 
   if (creators.empty())
@@ -700,6 +706,7 @@ bool EpubParser::load(Book *activeBook)
 {
   ESP_LOGE(TAG, "loading EPUB: %s", m_path.c_str());
   Device::getInstance().renderer->fontHandler.useBook(m_path);
+  Hyphenator::forget(); // the patterns of the books before; this one's load as its text needs them
   ESP_LOGI(TAG, "memory: %u internal, %u PSRAM free, largest block %u",
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
            (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
@@ -799,6 +806,7 @@ bool EpubParser::renderPageToBuffers(int pageNumber, unsigned char *leftScreenBu
         Device::getInstance().renderer->clearScreenBuffer(leftScreenBuffer);
         Device::getInstance().renderer->clearScreenBuffer(rightScreenBuffer);
         HtmlParser *parser = nullptr;
+        Style::bookLanguage = m_language;
         parser = new HtmlParser(html, strlen(html), currentChapterPath,currentPageInChapter,this,leftScreenBuffer,rightScreenBuffer);
         parser->parseInPlace = true; // html is freed after parsing
         parser->cachedImages = activeBook->cachedImages;
@@ -824,6 +832,7 @@ bool EpubParser::renderPreview(int chapter, int element, int offset, unsigned ch
   char *html = reinterpret_cast<char *>(get_item_contents(chapterPath));
   if (!html) return false;
   Device::getInstance().renderer->clearScreenBuffer(buffer);
+  Style::bookLanguage = m_language;
   HtmlParser parser(html, strlen(html), chapterPath, 0, this, buffer, nullptr);
   parser.previewElement = element;
   parser.previewOffset = offset;
@@ -864,6 +873,7 @@ bool EpubParser::indexChapters()
         {
             HtmlParser *parser = nullptr;
             ESP_LOGI(TAG, "render Chapter: %s", currentChapterPath.c_str());
+            Style::bookLanguage = m_language;
             parser = new HtmlParser(html, strlen(html), currentChapterPath,-2,this,nullptr,nullptr);
             parser->parseInPlace = true; // html is freed after parsing
             parser->zip = &(this->zip);

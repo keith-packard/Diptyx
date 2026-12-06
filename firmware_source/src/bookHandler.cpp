@@ -238,6 +238,7 @@ std::string Book::toJSON() const {
     cJSON_AddNumberToObject(r, "statusHeight", renderSettings.statusHeight);
     cJSON_AddNumberToObject(r, "layout", renderSettings.layout);
     cJSON_AddNumberToObject(r, "fontUsage", renderSettings.fontUsage);
+    cJSON_AddNumberToObject(r, "hyphenation", renderSettings.hyphenation);
     cJSON_AddStringToObject(r, "fontName", renderSettings.fontFamily.c_str());
     cJSON_AddItemToObject(root, "renderSettings", r);
 
@@ -381,6 +382,7 @@ Book *Book::fromJSON(const std::string &json) {
         cJSON *sh = cJSON_GetObjectItem(jrender, "statusHeight");
         cJSON *jl = cJSON_GetObjectItem(jrender, "layout");
         cJSON *ju = cJSON_GetObjectItem(jrender, "fontUsage");
+        cJSON *jh = cJSON_GetObjectItem(jrender, "hyphenation");
         cJSON *fp = cJSON_GetObjectItem(jrender, "fontPoints");
         cJSON *fn = cJSON_GetObjectItem(jrender, "fontName");
         if (cJSON_IsNumber(jf)) book->renderSettings.fontSize = jf->valueint;
@@ -393,6 +395,7 @@ Book *Book::fromJSON(const std::string &json) {
         if (cJSON_IsNumber(sh)) book->renderSettings.statusHeight = sh->valueint;
         if (cJSON_IsNumber(jl)) book->renderSettings.layout = jl->valueint;
         if (cJSON_IsNumber(ju)) book->renderSettings.fontUsage = ju->valueint;
+        if (cJSON_IsNumber(jh)) book->renderSettings.hyphenation = jh->valueint;
         if (cJSON_IsNumber(fp)) book->renderSettings.fontPoints = fp->valueint;
         if (cJSON_IsString(fn)) book->renderSettings.fontFamily = fn->valuestring;
     }
@@ -414,6 +417,7 @@ bool Book::matchesRenderSettings(const RenderSettings &current) const {
            renderSettings.statusHeight == current.statusHeight &&
            renderSettings.layout == current.layout &&
            renderSettings.fontUsage == current.fontUsage &&
+           renderSettings.hyphenation == current.hyphenation &&
            renderSettings.fontPoints == current.fontPoints &&
            renderSettings.fontFamily == current.fontFamily;
 }
@@ -433,6 +437,7 @@ Book::RenderSettings Book::getCurrentRenderSettings() {
             dev.renderer->statusHeight(),
             LAYOUT_VERSION,
             dev.renderSettings.fontUsage,
+            dev.renderSettings.hyphenation,
         };
     return currentRS;
 }

@@ -36,6 +36,7 @@ private:
   std::string m_sortAuthor; // likewise
   // the author
   std::string m_author;
+  int m_language = -1; // dc:language, as a Hyphenator::languageId, which its chapters' text takes
   // the cover image
   std::string m_cover_image_item;
   // the ncx file

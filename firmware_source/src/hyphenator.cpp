@@ -1,0 +1,333 @@
+#include "hyphenator.h"
+#include <stdio.h>
+#include <string.h>
+#include <algorithm>
+#include <map>
+#include <memory>
+#include "esp_log.h"
+#include "esp_heap_caps.h"
+
+static const char *TAG = "Hyphenator";
+static const char *FOLDER = "/sdcard/hyphenation";
+
+// US and British English, built in.
+extern const uint8_t en_us_hyph_start[] asm("_binary_en_us_hyph_start");
+extern const uint8_t en_us_hyph_end[] asm("_binary_en_us_hyph_end");
+extern const uint8_t en_gb_hyph_start[] asm("_binary_en_gb_hyph_start");
+extern const uint8_t en_gb_hyph_end[] asm("_binary_en_gb_hyph_end");
+
+static std::vector<std::string> tags;                         // by language id
+static std::map<int, std::unique_ptr<Hyphenator>> loaded;    // nullptr where there is none
+static std::map<std::string, std::string> cardIndex;         // index.txt: tag to file
+static bool cardIndexRead = false;
+
+int Hyphenator::languageId(const std::string &tag)
+{
+    std::string normal;
+    for (char c : tag) {
+        if (c == '_') c = '-';
+        if (c == ' ' || c == '\t') continue;
+        normal += (char)tolower((unsigned char)c);
+    }
+    if (normal.empty()) return -1;
+    for (size_t i = 0; i < tags.size(); i++)
+        if (tags[i] == normal) return (int)i;
+    tags.push_back(normal);
+    return (int)tags.size() - 1;
+}
+
+void Hyphenator::forget()
+{
+    loaded.clear();
+    cardIndex.clear();
+    cardIndexRead = false;
+}
+
+static void readCardIndex()
+{
+    if (cardIndexRead) return;
+    cardIndexRead = true;
+    FILE *f = fopen((std::string(FOLDER) + "/index.txt").c_str(), "r");
+    if (!f) return;
+    char line[128], tag[64], file[64];
+    while (fgets(line, sizeof line, f))
+        if (sscanf(line, "%63s %63s", tag, file) == 2) cardIndex[tag] = file;
+    fclose(f);
+}
+
+// A .hyph file being read, from the card a few KB at a time or from flash, so the patterns go
+// into the table as they are read, with no copy of the file alongside.
+struct Hyphenator::Source {
+    FILE *file = nullptr;
+    const char *memory = nullptr;
+    size_t size = 0, at = 0;
+    char buffer[4096];
+    size_t length = 0, next = 0;
+    int get()
+    {
+        if (memory) return at < size ? (unsigned char)memory[at++] : -1;
+        if (next == length) {
+            length = file ? fread(buffer, 1, sizeof buffer, file) : 0;
+            next = 0;
+            if (!length) return -1;
+        }
+        return (unsigned char)buffer[next++];
+    }
+    // The next whitespace-separated word, skipping comments from "#" to the line's end.
+    bool word(std::string &out)
+    {
+        out.clear();
+        int c;
+        do {
+            c = get();
+            if (c == '#')
+                while (c != '\n' && c >= 0) c = get();
+        } while (c == ' ' || c == '\t' || c == '\n' || c == '\r');
+        while (c >= 0 && c != ' ' && c != '\t' && c != '\n' && c != '\r') {
+            out += (char)c;
+            c = get();
+        }
+        return !out.empty();
+    }
+};
+
+const Hyphenator *Hyphenator::forLanguage(int id)
+{
+    if (id < 0 || id >= (int)tags.size()) return nullptr;
+    auto found = loaded.find(id);
+    if (found != loaded.end()) return found->second.get();
+    readCardIndex();
+    // The tag as given, then without its last subtag, and so on: "en-gb-oxendict", "en-gb", "en".
+    std::unique_ptr<Hyphenator> hyphenator;
+    std::string tag = tags[id];
+    while (!tag.empty() && !hyphenator) {
+        auto file = cardIndex.find(tag);
+        if (file != cardIndex.end()) {
+            Source source;
+            source.file = fopen((std::string(FOLDER) + "/" + file->second + ".hyph").c_str(), "rb");
+            auto candidate = std::make_unique<Hyphenator>();
+            bool parsed = source.file && candidate->parse(source);
+            if (source.file) fclose(source.file);
+            if (parsed) {
+                ESP_LOGI(TAG, "%s: %s.hyph from the card, %u patterns in %u bytes", tags[id].c_str(),
+                         file->second.c_str(), (unsigned)candidate->count, (unsigned)candidate->table.size());
+                hyphenator = std::move(candidate);
+                break;
+            }
+        }
+        const uint8_t *start = nullptr, *end = nullptr;
+        if (tag == "en-gb") start = en_gb_hyph_start, end = en_gb_hyph_end;
+        else if (tag == "en-us" || tag == "en") start = en_us_hyph_start, end = en_us_hyph_end;
+        if (start) {
+            Source source;
+            source.memory = (const char *)start;
+            source.size = end - start;
+            auto candidate = std::make_unique<Hyphenator>();
+            if (candidate->parse(source)) {
+                ESP_LOGI(TAG, "%s: built-in %s, %u patterns in %u bytes", tags[id].c_str(), tag == "en-gb" ? "en-gb" : "en-us",
+                         (unsigned)candidate->count, (unsigned)candidate->table.size());
+                hyphenator = std::move(candidate);
+                break;
+            }
+        }
+        size_t dash = tag.find_last_of('-');
+        tag = dash == std::string::npos ? std::string() : tag.substr(0, dash);
+    }
+    if (!hyphenator) ESP_LOGI(TAG, "%s: no hyphenation patterns", tags[id].c_str());
+    const Hyphenator *result = hyphenator.get();
+    loaded[id] = std::move(hyphenator);
+    return result;
+}
+
+// The UTF-8 bytes of a code point.
+static void appendUtf8(std::string &out, int c)
+{
+    if (c < 0x80) out += (char)c;
+    else if (c < 0x800) { out += (char)(0xC0 | (c >> 6)); out += (char)(0x80 | (c & 0x3F)); }
+    else if (c < 0x10000) { out += (char)(0xE0 | (c >> 12)); out += (char)(0x80 | ((c >> 6) & 0x3F)); out += (char)(0x80 | (c & 0x3F)); }
+    else { out += (char)(0xF0 | (c >> 18)); out += (char)(0x80 | ((c >> 12) & 0x3F)); out += (char)(0x80 | ((c >> 6) & 0x3F)); out += (char)(0x80 | (c & 0x3F)); }
+}
+
+// The code points in UTF-8 bytes.
+static int codePoints(const char *bytes, size_t length)
+{
+    int n = 0;
+    for (size_t i = 0; i < length; i++) n += ((unsigned char)bytes[i] & 0xC0) != 0x80;
+    return n;
+}
+
+// Order letters as the file sorts them: by bytes, a prefix first.
+static int compareLetters(const char *a, size_t aLength, const char *b, size_t bLength)
+{
+    int order = memcmp(a, b, std::min(aLength, bLength));
+    return order ? order : aLength < bLength ? -1 : aLength > bLength;
+}
+
+// A .hyph file: "left N", "right N", and "table N" (the packed table's size) before
+// "patterns"; then the patterns, sorted by their letters' bytes, until "exceptions", then the
+// exception words. Lines beginning "#" are comments.
+bool Hyphenator::parse(Source &source)
+{
+    enum { HEADER, PATTERNS, EXCEPTIONS } section = HEADER;
+    std::string word, value, previous;
+    std::vector<uint8_t> digits;
+    while (source.word(word)) {
+        if (section == HEADER) {
+            if (word == "patterns") section = PATTERNS;
+            else if ((word == "left" || word == "right" || word == "table") && source.word(value)) {
+                size_t n = strtoul(value.c_str(), nullptr, 10);
+                if (word == "table") {
+                    // A language that would not fit, with room to spare for the book, is not
+                    // hyphenated, rather than risk the book.
+                    size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+                    if (largest < n + 256 * 1024) {
+                        ESP_LOGW(TAG, "Not enough memory for %u bytes of patterns (largest block %u)", (unsigned)n, (unsigned)largest);
+                        return false;
+                    }
+                    table.reserve(n);
+                    blocks.reserve(n / 64 + 1);
+                } else (word == "left" ? left : right) = std::max<int>(1, n);
+            }
+            continue;
+        }
+        if (word == "exceptions") {
+            section = EXCEPTIONS;
+            continue;
+        }
+        if (section == PATTERNS) {
+            // letters with digits between them: "a1b" is letters "ab", digits 0 1 0
+            std::string letters;
+            digits.assign(1, 0);
+            for (size_t i = 0; i < word.size(); i++) {
+                unsigned char c = word[i];
+                if (c >= '0' && c <= '9') digits.back() = c - '0';
+                else {
+                    letters += (char)c;
+                    // a letter's continuation bytes join it; the gap after it gets a digit
+                    while (i + 1 < word.size() && ((unsigned char)word[i + 1] & 0xC0) == 0x80) letters += word[++i];
+                    digits.push_back(0);
+                }
+            }
+            if (letters.empty() || letters.size() > 255) continue;
+            // The search relies on the file's order, which hyphenation.py writes.
+            if (count && compareLetters(previous.data(), previous.size(), letters.data(), letters.size()) >= 0) {
+                ESP_LOGE(TAG, "The patterns are not sorted at \"%s\"; rebuild the file with hyphenation.py", word.c_str());
+                return false;
+            }
+            if (count % 16 == 0) blocks.push_back(table.size());
+            table += (char)letters.size();
+            table += letters;
+            for (size_t k = 0; k < digits.size(); k += 2)
+                table += (char)(digits[k] | (k + 1 < digits.size() ? digits[k + 1] << 4 : 0));
+            longest = std::max(longest, (int)digits.size() - 1);
+            previous = letters;
+            count++;
+        } else {
+            // "as-so-ciate": the letters, then 1 at each gap a "-" marks
+            std::string letters, marks;
+            for (size_t i = 0; i < word.size(); i++) {
+                if (word[i] == '-') {
+                    if (!marks.empty()) marks.back() = 1;
+                    continue;
+                }
+                letters += word[i];
+                if (((unsigned char)word[i] & 0xC0) != 0x80) marks += (char)0;
+            }
+            exceptions.push_back(letters + '\0' + marks);
+        }
+    }
+    return count > 0;
+}
+
+const uint8_t *Hyphenator::find(const char *key, size_t length) const
+{
+    const char *base = table.data();
+    // The last block whose first pattern does not come after key, then along it.
+    size_t low = 0, high = blocks.size();
+    while (low < high) {
+        size_t middle = (low + high) / 2;
+        const char *entry = base + blocks[middle];
+        if (compareLetters(entry + 1, (unsigned char)entry[0], key, length) <= 0) low = middle + 1;
+        else high = middle;
+    }
+    if (low == 0) return nullptr;
+    size_t at = blocks[low - 1], stop = low < blocks.size() ? blocks[low] : table.size();
+    while (at < stop) {
+        size_t letters = (unsigned char)base[at];
+        int order = compareLetters(base + at + 1, letters, key, length);
+        if (order == 0) return (const uint8_t *)base + at + 1 + letters;
+        if (order > 0) return nullptr;
+        at += 1 + letters + (codePoints(base + at + 1, letters) + 2) / 2;
+    }
+    return nullptr;
+}
+
+void Hyphenator::breaks(const int *word, int n, std::vector<bool> &out) const
+{
+    out.assign(n + 1, false);
+    if (n < left + right) return;
+    std::string letters;
+    for (int i = 0; i < n; i++) appendUtf8(letters, word[i]);
+    // An exception gives the word's breaks outright.
+    for (const std::string &exception : exceptions) {
+        size_t length = strlen(exception.c_str());
+        if (length != letters.size() || memcmp(exception.data(), letters.data(), length) != 0) continue;
+        const char *marks = exception.data() + length + 1;
+        for (int p = 1; p < n && p < (int)(exception.size() - length - 1); p++)
+            out[p] = marks[p - 1] && p >= left && n - p >= right;
+        return;
+    }
+    // Every pattern found in ".word." raises the digits in the gaps it spans; a break may come
+    // where the highest digit is odd.
+    std::vector<int> s;
+    s.reserve(n + 2);
+    s.push_back('.');
+    s.insert(s.end(), word, word + n);
+    s.push_back('.');
+    std::vector<uint8_t> points(s.size() + 1, 0);
+    std::string key;
+    for (size_t i = 0; i < s.size(); i++) {
+        key.clear();
+        for (size_t j = i; j < s.size() && (int)(j - i) < longest; j++) {
+            appendUtf8(key, s[j]);
+            const uint8_t *digits = find(key.data(), key.size());
+            if (!digits) continue;
+            for (size_t k = 0; k <= j - i + 1; k++)
+                points[i + k] = std::max<uint8_t>(points[i + k], (digits[k >> 1] >> ((k & 1) * 4)) & 15);
+        }
+    }
+    // A break before letter p is the gap between s[p] and s[p + 1].
+    for (int p = left; p <= n - right; p++) out[p] = points[p + 1] & 1;
+}
+
+bool hyphenLetter(int c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           (c >= 0xC0 && c <= 0x24F && c != 0xD7 && c != 0xF7) ||  // Latin-1 and Latin Extended
+           (c >= 0x300 && c <= 0x36F) ||                           // combining marks
+           (c >= 0x370 && c <= 0x58F && c != 0x37E && c != 0x387) || // Greek, Cyrillic, Armenian
+           (c >= 0x900 && c <= 0xDFF) ||                           // the Indic scripts
+           (c >= 0xE00 && c <= 0xE7F) ||                           // Thai
+           (c >= 0x10A0 && c <= 0x10FF) ||                         // Georgian
+           (c >= 0x1200 && c <= 0x139F) ||                         // Ethiopic
+           (c >= 0x1E00 && c <= 0x1FFF);                           // Latin Extended Additional, Greek Extended
+    // An apostrophe ends a run of letters, as in TeX, so "didn't" is not broken as "did-n't".
+}
+
+int hyphenLower(int c)
+{
+    if (c >= 'A' && c <= 'Z') return c + 32;
+    if (c >= 0xC0 && c <= 0xDE && c != 0xD7) return c + 32;
+    if (c >= 0x100 && c <= 0x17F && c != 0x130 && c != 0x138 && c != 0x149 && c != 0x178 && c != 0x17F) {
+        // Latin Extended-A pairs its letters, uppercase first: even, except 0x139 to 0x148 and
+        // 0x179 to 0x17E, which start odd
+        bool oddFirst = (c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17E);
+        return (c & 1) == (oddFirst ? 1 : 0) ? c + 1 : c;
+    }
+    if (c == 0x178) return 0xFF;
+    if (c >= 0x391 && c <= 0x3AB && c != 0x3A2) return c + 32;
+    if (c >= 0x410 && c <= 0x42F) return c + 32;
+    if (c >= 0x400 && c <= 0x40F) return c + 80;
+    if (c >= 0x460 && c <= 0x4FF && !(c >= 0x482 && c <= 0x489)) return (c & 1) ? c : c + 1;
+    return c;
+}

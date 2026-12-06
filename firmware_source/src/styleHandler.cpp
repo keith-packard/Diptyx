@@ -42,10 +42,13 @@ bool cssLength(const std::string &value, int emPixels, int base, int &pixels)
     return true;
 }
 
+int Style::bookLanguage = -1;
+
 Style::Style()
 {
     pixels = Device::getInstance().renderer->fontHandler.currentFont.pixels;
     bold = Device::getInstance().renderSettings.fontBold;
+    language = bookLanguage;
 }
 
 Style::Style(const Style *parent)
@@ -70,6 +73,8 @@ Style::Style(const Style *parent)
     right = parent->right;
     rise = parent->rise;
     paragraph = parent->paragraph;
+    hyphens = parent->hyphens;
+    language = parent->language;
     width = parent->width;
     height = parent->height;
     parentPixels = parent->pixels;
@@ -238,6 +243,12 @@ void Style::apply(const StyleMap &declarations, bool block)
             else if (value == "justify") align = JUSTIFIED;
         } else if (property == "text-indent") {
             if (cssLength(value, pixels, lineWidth, length)) indent = length;
+        } else if (property == "hyphens" || property == "-webkit-hyphens" || property == "-epub-hyphens" ||
+                   property == "-moz-hyphens" || property == "-ms-hyphens") {
+            hyphens = value == "none" ? HYPHENS_NONE : value == "auto" ? HYPHENS_AUTO : HYPHENS_MANUAL;
+        } else if (property == "adobe-hyphenate") {
+            // Adobe's own property, in older EPUBs: none, or auto (also "explicit", manual)
+            hyphens = value == "none" ? HYPHENS_NONE : value == "auto" ? HYPHENS_AUTO : HYPHENS_MANUAL;
         } else if (property == "white-space") {
             whiteSpace = value == "pre" || value == "pre-wrap" ? WHITE_SPACE_PRE : value == "pre-line" ? WHITE_SPACE_PRE_LINE : WHITE_SPACE_NORMAL;
         } else if (property == "vertical-align") {

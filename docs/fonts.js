@@ -62,9 +62,10 @@ async function connect() {
 async function openDrive() {
   try {
     const folder = await window.showDirectoryPicker({ id: "diptyx", mode: "readwrite" });
-    let isCard = folder.name.toLowerCase() === "fonts";
+    // The card itself, as fonts and hyphenation go in folders at its top.
+    let isCard = false;
     for await (const name of folder.keys()) if (name === "book_data") isCard = true;
-    if (!isCard && !confirm(`"${folder.name}" has no book_data folder, so it may not be the Diptyx's card. Put the fonts in its fonts folder anyway?`)) return;
+    if (!isCard && !confirm(`"${folder.name}" has no book_data folder, so it may not be the Diptyx's card (choose the DIPTYX drive itself, not a folder in it). Install into it anyway?`)) return;
     card = folder;
     status(`Opened ${folder.name}.`);
     log(`Opened ${folder.name}`);
@@ -77,15 +78,23 @@ async function openDrive() {
 async function install() {
   $("install").disabled = true;
   try {
-    const fonts = card.name.toLowerCase() === "fonts" ? card : await card.getDirectoryHandle("fonts", { create: true });
-    const folders = { "fonts": fonts, "fonts/licenses": await fonts.getDirectoryHandle("licenses", { create: true }) };
+    // Each collection's folders are the card's: fonts, hyphenation, and their licenses.
+    const folders = new Map();
+    const open = async (path) => {
+      if (!folders.has(path)) {
+        let handle = card;
+        for (const part of path.split("/")) handle = await handle.getDirectoryHandle(part, { create: true });
+        folders.set(path, handle);
+      }
+      return folders.get(path);
+    };
     const write = async (folder, name, data) => {
-      const out = await (await folders[folder].getFileHandle(name, { create: true })).createWritable();
+      const out = await (await (await open(folder)).getFileHandle(name, { create: true })).createWritable();
       await out.write(data);
       await out.close();
     };
     const written = await installFonts(collections.chosen(), collections.index, write, { base: FONTS, status, progress, log });
-    status(`Wrote ${written} fonts to the fonts folder. Eject the DIPTYX drive, and the Diptyx restarts with them.`, "done");
+    status(`Wrote ${written} files to the card. Eject the DIPTYX drive, and the Diptyx restarts with them.`, "done");
   } catch (error) {
     status(error.message, "error");
   } finally {

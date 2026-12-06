@@ -1,4 +1,5 @@
 #include "contentParser.h"
+#include "hyphenator.h"
 #include "esp_log.h"
 #include <stdio.h>
 #include <math.h>
@@ -156,6 +157,9 @@ ContentParser::Character ContentParser::character(int index, const Style &style,
     }
     wordStart = space;
     c.index = index;
+    // A soft hyphen is a place a word may break, not drawn unless a line ends there, when a
+    // hyphen is set in its place.
+    if (index == 0x00AD) c.advance = 0;
     c.width = measure(c);
     return c;
 }
@@ -168,6 +172,7 @@ int ContentParser::characterWidth(const Character &c) const
 
 int ContentParser::measure(const Character &c) const
 {
+    if (c.index == 0x00AD) return 0; // a soft hyphen
     if (c.index == 0x2003) return c.style.pixels; // an em space
     return renderer->fontHandler.textWidth(c.index == 0x00A0 ? ' ' : c.index, c.style);
 }
@@ -510,6 +515,29 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
         bool hangs = !startsWord && closingPunctuation(index);
         if(index != ' ' && lineHasText && !hangs && lineBufferWidth + (startsWord ? wordWidth : width) > lineWidth)
         {
+            // A word that does not fit may be hyphenated: its first part and a hyphen end this
+            // line, and the rest begins the next as a word of its own.
+            int split = startsWord ? hyphenation(c, word, lineWidth - lineBufferWidth, style, family) : 0;
+            if(split > 0)
+            {
+                wordCount++;
+                addCharacter(c);
+                for(int k = 0; k < split - 1; k++) addCharacter(word[k]);
+                bool hyphenStart = false;
+                addCharacter(character('-', style, hyphenStart, family));
+                finishLine(draw, style.align, true);
+                textBlockIndex += split;
+                wordStart = false;
+                if(linesUsed()>=maxLines)
+                {
+                    this->finishPage();
+                    flushToOVerflowBuffer(textBlock,textBlockIndex);
+                    return;
+                }
+                startLine(style, false);
+                lineWidth = EPD_HEIGHT - 2 * horizontalMargin() - lineLeft - lineRight;
+                continue;
+            }
             // A word begun in an earlier text node ("<a>Sheet</a>s") moves to the next line
             // whole, rather than breaking where this node begins.
             std::vector<Character> carried;
@@ -542,6 +570,57 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
         wordStart = capitalize;
         textBlockIndex++;
     }
+}
+
+// Where a word that does not fit may break: after a soft hyphen, and, where hyphenation is on,
+// within each run of its letters where its language's patterns allow, leaving at least the
+// language's fewest letters each side. The setting decides: Off never breaks; Always uses the
+// patterns unless the book's CSS says hyphens: none; Book's choice uses them only for
+// hyphens: auto. Soft hyphens break wherever CSS allows (anything but none). Returns the
+// characters, counting first, before the latest break whose part and hyphen fit room.
+int ContentParser::hyphenation(const Character &first, const std::vector<Character> &rest, int room, const Style &style, int family)
+{
+    int setting = Device::getInstance().renderSettings.hyphenation;
+    if (setting == HYPHENATE_OFF || style.hyphens == HYPHENS_NONE) return 0;
+    bool patterns = setting == HYPHENATE_ALWAYS || style.hyphens == HYPHENS_AUTO;
+    int n = 1 + (int)rest.size();
+    if (n < 2) return 0;
+    auto at = [&](int i) -> const Character & { return i == 0 ? first : rest[i - 1]; };
+    // Breaks before character b, for b from 1 to n - 1.
+    std::vector<bool> can(n, false);
+    for (int b = 1; b < n; b++) can[b] = at(b - 1).index == 0x00AD;
+    const Hyphenator *hyphenator = patterns ? Hyphenator::forLanguage(style.language) : nullptr;
+    if (hyphenator) {
+        // Each run of letters, soft hyphens skipped, is hyphenated on its own.
+        int i = 0;
+        std::vector<int> positions; // the character each letter of the run is
+        while (i < n) {
+            letters.clear();
+            positions.clear();
+            while (i < n && (hyphenLetter(at(i).index) || at(i).index == 0x00AD)) {
+                if (at(i).index != 0x00AD) {
+                    letters.push_back(hyphenLower(at(i).index));
+                    positions.push_back(i);
+                }
+                i++;
+            }
+            if ((int)letters.size() >= hyphenator->left + hyphenator->right) {
+                hyphenator->breaks(letters.data(), letters.size(), letterBreaks);
+                for (size_t p = 1; p < letters.size(); p++)
+                    if (letterBreaks[p]) can[positions[p]] = true;
+            }
+            if (letters.empty()) i++;
+        }
+    }
+    bool hyphenStart = false;
+    int hyphen = characterWidth(character('-', style, hyphenStart, family));
+    int best = 0, width = 0;
+    for (int b = 1; b < n; b++) {
+        width += characterWidth(at(b - 1));
+        if (width + hyphen > room) break;
+        if (can[b]) best = b;
+    }
+    return best;
 }
 
 void ContentParser::flushToOVerflowBuffer(std::vector<int> textBlock,int textBlockIndex)

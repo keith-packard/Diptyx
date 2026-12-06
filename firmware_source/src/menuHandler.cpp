@@ -113,6 +113,10 @@ MenuHandler::MenuHandler(Renderer *renderer)
 
     auto fontUsageBox = std::make_shared<ValueElement>(renderer, std::string("User specified font used for"),std::string("Text in your font rather than the book's"),
     std::vector<int> {0,1,2}, std::vector<std::string> {std::string("All"),std::string("Body"),std::string("None")},&(Device::getInstance().renderSettings.fontUsage));
+    // Always hyphenates by the language's patterns unless the book's CSS says not to, which
+    // departs from CSS's default (only the soft hyphens a book holds) for evener justified text.
+    auto hyphenationBox = std::make_shared<ValueElement>(renderer, std::string("Hyphenation"),std::string("Words broken at the ends of lines"),
+    std::vector<int> {HYPHENATE_ALWAYS,HYPHENATE_BOOK,HYPHENATE_OFF}, std::vector<std::string> {std::string("Always"),std::string("Book's choice"),std::string("Off")},&(Device::getInstance().renderSettings.hyphenation));
 
     auto showPagePercentageBox = std::make_shared<ValueElement>(renderer, std::string("Reading progress percentage/pages"),std::string("Show current page as a number or percentage"),
     std::vector<int> {1,0}, std::vector<std::string> {std::string("Percentage"),std::string("Number")},&(Device::getInstance().deviceSettings.showPagePercentage));
@@ -210,6 +214,7 @@ MenuHandler::MenuHandler(Renderer *renderer)
         Device::getInstance().renderSettings.paragraphSpacing = 0;
         Device::getInstance().renderSettings.paragraphIndent = -1;
         Device::getInstance().renderSettings.fontUsage = 1;
+        Device::getInstance().renderSettings.hyphenation = HYPHENATE_ALWAYS;
         Device::getInstance().renderSettings.marginsVertical = 4 * SPACING_ONE;
         Device::getInstance().renderSettings.marginsHorizontal = 4 * SPACING_ONE;
         Device::getInstance().renderSettings.fontPoints = 16;
@@ -306,6 +311,7 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
     deviceSettingsMenu->addChild(batteryVoltageBox);
     readSettingsMenu->addChild(textBoldBox);
     readSettingsMenu->addChild(fontUsageBox);
+    readSettingsMenu->addChild(hyphenationBox);
     readSettingsMenu->addChild(showPagePercentageBox);
     readSettingsMenu->addChild(restoreBookSettingsButton);
     deviceSettingsMenu->addChild(buzzerBox);

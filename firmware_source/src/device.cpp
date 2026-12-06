@@ -103,6 +103,7 @@ void Device::saveSettings() {
     cJSON_AddNumberToObject(render, "fontSize", renderSettings.fontSize);
     cJSON_AddNumberToObject(render, "fontBold", renderSettings.fontBold);
     cJSON_AddNumberToObject(render, "fontUsage", renderSettings.fontUsage);
+    cJSON_AddNumberToObject(render, "hyphenation", renderSettings.hyphenation);
     cJSON_AddNumberToObject(render, "fontPoints", renderSettings.fontPoints);
     cJSON_AddNumberToObject(render, "lineSpacing", spacingToJSON(renderSettings.lineSpacing));
     cJSON_AddNumberToObject(render, "paragraphSpacing", spacingToJSON(renderSettings.paragraphSpacing));
@@ -191,6 +192,8 @@ void Device::loadSettings() {
                     renderSettings.fontBold = j->valueint;
                 if ((j = cJSON_GetObjectItem(render, "fontUsage")) && cJSON_IsNumber(j))
                     renderSettings.fontUsage = j->valueint;
+                if ((j = cJSON_GetObjectItem(render, "hyphenation")) && cJSON_IsNumber(j))
+                    renderSettings.hyphenation = j->valueint;
                 if ((j = cJSON_GetObjectItem(render, "fontPoints")) && cJSON_IsNumber(j))
                     renderSettings.fontPoints = j->valueint;
                 if (spacing && (j = cJSON_GetObjectItem(render, "lineSpacing")) && cJSON_IsNumber(j))

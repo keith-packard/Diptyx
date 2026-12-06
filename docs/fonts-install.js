@@ -1,5 +1,6 @@
-// Font collections for the Diptyx: a list to choose them from, and installing the chosen ones
-// through a function that writes each file. fonts.html writes to the card opened as a drive;
+// Font and hyphenation collections for the Diptyx: a list to choose them from, and installing
+// the chosen ones through a function that writes each file. A collection's zip holds the card's
+// own folders: fonts/ and fonts/licenses/, or hyphenation/ and hyphenation/licenses/. fonts.html writes to the card opened as a drive;
 // the Diptyx's own web page imports this module from the site and writes over Wi-Fi.
 //
 // The collections are zips built by tools/build-fonts.py and listed in fonts/index.json,
@@ -74,8 +75,8 @@ export async function chooser(container, { base = FONTS, onChange = () => {} } =
   container.replaceChildren();
   const boxes = [];
   for (const c of index.collections) {
-    const count = c.families.reduce((n, f) => n + f.files.length, 0);
-    const { row, box } = checkbox(`${c.title} (${count} fonts, ${megabytes(c.size)})`, c.description, false, onChange);
+    const count = c.unit ? c.families.length : c.families.reduce((n, f) => n + f.files.length, 0);
+    const { row, box } = checkbox(`${c.title} (${count} ${c.unit || "fonts"}, ${megabytes(c.size)})`, c.description, false, onChange);
     const link = document.createElement("a");
     link.href = `${base}${c.file}`;
     link.textContent = "Download the zip";
@@ -112,9 +113,10 @@ export async function chooser(container, { base = FONTS, onChange = () => {} } =
   return { index, chosen };
 }
 
-// Install the picks: write(folder, name, data) stores each file, folder being "fonts" or
-// "fonts/licenses". status(text), progress(fraction), and log(text) report how it goes.
-// Returns the number of fonts written.
+// Install the picks: write(folder, name, data) stores each file, folder being its folder on the
+// card ("fonts", "fonts/licenses", "hyphenation", ...). status(text), progress(fraction), and
+// log(text) report how it goes. Returns the number of files written outside licenses folders:
+// fonts, and hyphenation languages.
 export async function install(picks, index, write, { base = FONTS, status = () => {}, progress = () => {}, log = () => {} } = {}) {
   let written = 0;
   for (const [n, pick] of picks.entries()) {
@@ -135,14 +137,12 @@ export async function install(picks, index, write, { base = FONTS, status = () =
     }
     status(`Downloading ${pick.title}…`);
     for (const file of await readZip(await fetchBytes(`${base}${pick.file}`))) {
-      const [top, sub, name] = file.name.split("/");
-      if (top !== "fonts") continue;
-      if (name) await write("fonts/licenses", name, file.data);
-      else {
-        status(`Writing ${sub}…`);
-        await write("fonts", sub, file.data);
-        written++;
-      }
+      const slash = file.name.lastIndexOf("/");
+      const folder = file.name.slice(0, slash), name = file.name.slice(slash + 1);
+      if (slash < 0 || folder.startsWith("/") || folder.split("/").includes("..")) continue;
+      if (!folder.endsWith("licenses")) status(`Writing ${name}…`);
+      await write(folder, name, file.data);
+      if (!folder.endsWith("licenses") && name !== "index.txt") written++;
       log(file.name);
     }
   }

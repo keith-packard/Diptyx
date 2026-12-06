@@ -81,6 +81,11 @@ private:
     Character character(int index, const Style &style, bool &wordStart, int family) const;
     int measure(const Character &c) const;
     std::vector<Character> word; // parseTextBlock's characters of the word being laid out, after its first
+    // How many of a word's characters (first, then rest) end a line when it is hyphenated to
+    // fit room, with a hyphen after them; 0 when it may not be broken so.
+    int hyphenation(const Character &first, const std::vector<Character> &rest, int room, const Style &style, int family);
+    std::vector<int> letters;          // hyphenation's scratch: a run of a word's letters, lowercase
+    std::vector<bool> letterBreaks;    // and where the run may break
     void addCharacter(const Character &c);
     int characterWidth(const Character &c) const;
     int pendingSpace = 0;   // space to leave before the next line

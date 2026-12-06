@@ -13,6 +13,8 @@ firmware. It adds to upstream's firmware, and releases of it are made from this 
   progressive JPEGs, and images sized as their style sheets say.
 - **The interface:** menus sized from their text across both pages, faster partial updates
   without unexpected flashes, held buttons that repeat, and engravings behind the notices.
+- **Hyphenation:** words break at the ends of lines by TeX's patterns, in the book's language:
+  English is built in, and 80 more languages install onto the card.
 - **Wi-Fi:** transfer books with a web browser, download from online libraries (OPDS 1 and
   2.0: Project Gutenberg and others, Calibre's content server, or any catalog by address),
   and send and fetch books with Calibre's wireless device connection.

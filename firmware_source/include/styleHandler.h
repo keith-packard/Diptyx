@@ -6,6 +6,8 @@
 enum TextAlign { LEFT_ALIGN, CENTERED, RIGHT_ALIGN, JUSTIFIED };
 enum WhiteSpace { WHITE_SPACE_NORMAL, WHITE_SPACE_PRE, WHITE_SPACE_PRE_LINE };
 enum TextTransform { TRANSFORM_NONE, TRANSFORM_UPPERCASE, TRANSFORM_LOWERCASE, TRANSFORM_CAPITALIZE };
+// CSS's hyphens: none, manual (only soft hyphens break words; CSS's initial value), or auto.
+enum Hyphens { HYPHENS_NONE, HYPHENS_MANUAL, HYPHENS_AUTO };
 enum Display { DISPLAY_DEFAULT, DISPLAY_INLINE, DISPLAY_BLOCK, DISPLAY_NONE };
 enum ListStyle { LIST_DISC, LIST_CIRCLE, LIST_SQUARE, LIST_DECIMAL, LIST_LOWER_ALPHA, LIST_UPPER_ALPHA,
                  LIST_LOWER_ROMAN, LIST_UPPER_ROMAN, LIST_NONE };
@@ -30,6 +32,8 @@ public:
     int right = 0;
     int rise = 0;        // the baseline's height above the line's (vertical-align)
     bool paragraph = false; // inside a <p>, where the paragraph settings apply
+    int hyphens = HYPHENS_MANUAL; // where words may break at the ends of lines
+    int language = -1;   // the text's language (a Hyphenator::languageId), from lang or xml:lang
 
     // These properties are not inherited.
     int marginTop = 0;
@@ -55,6 +59,9 @@ public:
 
     // This returns the space at each side of the page's text, which the reader sets in points.
     static int pageMargin();
+
+    // The book's language (dc:language, a Hyphenator::languageId), which its root style takes.
+    static int bookLanguage;
 
 private:
     int parentPixels = 0; // the parent's font size, which em and % font sizes are relative to

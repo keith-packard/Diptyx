@@ -6,6 +6,7 @@
 #include <string.h>
 #include "device.h"
 #include "esp_heap_caps.h"
+#include "hyphenator.h"
 
 //This code is a heavily modified version of Atomic 14's Epub reader
 static const char *TAG = "HTML Parser";
@@ -165,6 +166,10 @@ Style HtmlParser::elementStyle(const tinyxml2::XMLElement &element, bool &block)
   }
   if (block) style.paragraph = tag == "p";
   style.apply(declarations, block);
+  // The element's language, for hyphenation, which its descendants inherit.
+  const char *lang = element.Attribute("xml:lang");
+  if (!lang) lang = element.Attribute("lang");
+  if (lang && *lang) style.language = Hyphenator::languageId(lang);
   return style;
 }
 

@@ -33,6 +33,11 @@ struct TimeZone {
 extern const TimeZone TIME_ZONES[];
 extern const int TIME_ZONE_COUNT;
 
+// Where words are broken at the ends of lines (RenderSettings::hyphenation): always, by the
+// language's patterns unless the book's CSS says hyphens: none; as the book's CSS says, which
+// by CSS's default breaks words only at the soft hyphens a book holds; or never.
+enum Hyphenate { HYPHENATE_ALWAYS, HYPHENATE_BOOK, HYPHENATE_OFF };
+
 class Device {
 public:
     // Nested struct for global settings
@@ -47,6 +52,7 @@ public:
         int paragraphSpacing = 0; // lines added after each paragraph
         int paragraphIndent = -1; // first-line indent of each paragraph in em, or negative to follow the book
         int fontUsage = 1; // the text set in the reader's font, rather than the book's (FontHandler::Usage)
+        int hyphenation = 0; // HYPHENATE_ALWAYS, HYPHENATE_BOOK (the book's hyphens), or HYPHENATE_OFF
     };
 
     struct DeviceSettings {

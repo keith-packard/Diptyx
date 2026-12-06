@@ -54,7 +54,7 @@ summary { padding: .3em 0; cursor: pointer; } details > table { margin: 0 0 .5em
 .muted { color: #555; font-size: .9em; } .pick pre { max-height: 15em; overflow: auto; white-space: pre-wrap; font-size: .8em; }
 </style></head><body>
 <h1>Diptyx</h1>
-<nav><button id="libraryTab" class="on">Library</button> <button id="filesTab">Files</button> <button id="fontsTab">Fonts</button></nav>
+<nav><button id="libraryTab" class="on">Library</button> <button id="filesTab">Files</button> <button id="fontsTab">Fonts and hyphenation</button></nav>
 <div id="drop">Drop books or fonts here to send them to <span id="target">the card</span> (fonts go in the fonts folder), or <input type="file" id="files" multiple></div>
 <div id="status"></div>
 <progress id="bar" max="1" value="0" hidden></progress>
@@ -68,9 +68,11 @@ summary { padding: .3em 0; cursor: pointer; } details > table { margin: 0 0 .5em
 <table id="list"></table>
 </section>
 <section id="fontsView" hidden>
-<p>Install collections of free fonts on the card. This browser downloads them from the Diptyx's
-site, so it needs the internet, and sends them to the card's fonts folder; the Diptyx adds them a
-few seconds after they arrive, while it shows its menus.</p>
+<p>Install collections of free fonts, and hyphenation for 81 languages (US and British English
+are built in), on the card. This browser downloads them from the Diptyx's site, so it needs the
+internet, and sends them to the card's fonts and hyphenation folders. The Diptyx adds new fonts a
+few seconds after they arrive, while it shows its menus, and uses new hyphenation from the next
+book it opens.</p>
 <div id="collections"><p class="muted">Loading the collections…</p></div>
 <p><button id="installFonts" disabled>Install the fonts</button></p>
 </section>
@@ -223,15 +225,19 @@ $("installFonts").onclick = async () => {
   const bar = $("bar"); bar.value = 0; bar.hidden = false;
   const made = new Set();
   const write = async (folder, name, data) => {
-    for (const d of ["/fonts", "/" + folder])
+    // each folder of the path, from the top: /hyphenation, then /hyphenation/licenses
+    const parts = folder.split("/");
+    for (let i = 1; i <= parts.length; i++) {
+      const d = "/" + parts.slice(0, i).join("/");
       if (!made.has(d)) { await fetch("/api/mkdir?path=" + encodeURIComponent(d), {method: "POST"}); made.add(d); } // refused when it exists
+    }
     const r = await put("/api/file?path=" + encodeURIComponent("/" + folder + "/" + name), data, () => {});
     if (!r.ok) throw new Error(name + ": " + r.text);
   };
   try {
     const n = await fontKit.install(collections.chosen(), collections.index, write,
       {status: t => $("status").textContent = t, progress: f => bar.value = f});
-    $("status").textContent = "Sent " + n + " fonts. The Diptyx adds them a few seconds after they arrive, while it shows its menus.";
+    $("status").textContent = "Sent " + n + " files. The Diptyx adds new fonts a few seconds after they arrive, while it shows its menus, and uses new hyphenation from the next book it opens.";
   } catch (e) {
     $("status").textContent = e.message;
   } finally {
