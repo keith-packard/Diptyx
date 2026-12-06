@@ -28,8 +28,7 @@
 
 static const char *TAG = "CALIBRE";
 static const char *ROOT = "/sdcard";                             // calibre's paths, lpaths, are within it
-static const char *BOOKS = "/sdcard/calibre";                    // where calibre's books go
-static const char *FOLDER = "calibre/";                          // the same, as the start of an lpath
+static const char *FOLDER = "calibre/";                          // where calibre's books once went, as an lpath's start
 static const char *RECORDS = "/sdcard/book_data/calibre.json";   // what calibre knows of them
 static const int BROADCAST_PORTS[] = {54982, 48123, 39001, 44044, 59678};
 static const size_t MAX_MESSAGE = 2 * 1024 * 1024;  // longer messages end the session
@@ -423,11 +422,13 @@ static double number(const cJSON *object, const char *key)
 // complete. A book that cannot be taken is refused before its data is sent.
 static bool receiveBook(Session &session, Records &records, cJSON *arguments)
 {
-    // calibre's books go in their own folder; calibre is told their path (the reply's
-    // lpath, which it records), and gives it from then on.
+    // calibre's books go where its save template puts them, from the card's top, as calibre
+    // puts them on the card connected over USB ("Connect to folder"), so a book lands in the
+    // same place either way. calibre is told the path (the reply's lpath, which it records),
+    // and gives it from then on. (Books sent before went in a calibre folder, and keep their
+    // paths there.)
     const char *given = cJSON_GetStringValue(cJSON_GetObjectItem(arguments, "lpath"));
     std::string within = given ? given : "";
-    if (strncasecmp(within.c_str(), FOLDER, strlen(FOLDER)) != 0) within = FOLDER + within;
     const char *lpath = within.c_str();
     cJSON *metadata = cJSON_GetObjectItem(arguments, "metadata");
     uint64_t length = (uint64_t)number(arguments, "length");
@@ -761,7 +762,6 @@ static void sessionTask(void *)
         setStatus("Connecting to Calibre on " + host);
         if (sock >= 0 && connect(sock, (sockaddr *)&calibre, sizeof calibre) == 0) {
             ESP_LOGI(TAG, "Connected to %s:%d", address, ntohs(calibre.sin_port));
-            mkdir(BOOKS, 0777);
             linked = true;
             Session session(sock);
             converse(session, host);
