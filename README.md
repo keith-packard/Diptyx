@@ -43,16 +43,14 @@ packages where it has them), and `diptyx capture` saves the screens as an image.
 
 ## Branches
 
-The work is kept as a series of branches, each on the one before, so each can be offered
-upstream on its own:
-
+- `keithp`: the releases, each tagged (`v1.2.0+keithp1`), and the web pages GitHub Pages
+  publishes from its `docs/`; it changes only when a release is made
+- `next`, and other branches: work not yet released, rebased as it goes, and folded into
+  a readable series on `keithp` at the next release
 - `error-recovery`: crash fixes, submitted upstream as
-  [PR #34](https://github.com/MartijndenHoed/Diptyx/pull/34)
-- `metadata-fixes`: book titles, authors, and parsing
-- `fonts-and-ui`: FreeType text and the interface
-- `styles`: style sheets, book fonts, and images
-- `wifi`: Wi-Fi, the web transfer, network libraries, Calibre, and the manual
-- `keithp`: the newest series with this README, and the releases
+  [PR #34](https://github.com/MartijndenHoed/Diptyx/pull/34); `keithp` merges it
+- `font-collections`: the font and hyphenation collections the fonts page installs
+- `debian`: packaging of the `diptyx` tool in `host/`, in progress
 
 Problems with this firmware go to this repository's issues, rather than to upstream.
 
