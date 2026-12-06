@@ -39,6 +39,8 @@
 #include "http.h"
 #include "webServer.h"
 #include "calibre.h"
+#include "esp_app_desc.h"
+#include "cJSON.h"
 
 static const int64_t WEB_IDLE_US = 15 * 60 * 1000000LL; // the web server stops after this long without a request
 static const int64_t FONT_QUIET_US = 3 * 1000000LL; // fonts sent over Wi-Fi are indexed after this long without a request
@@ -66,6 +68,25 @@ static volatile bool wifiScanRequested = false;
 // Example networks in the menus ("wifi examples on" or "off"), or -1.
 static volatile int exampleNetworksRequested = -1;
 static char fetchRequest[256]; // "fetch URL" on the console: get it over Wi-Fi and log how it went
+// Whether the main loop has started, for "status": before it, the device is starting up, or
+// asking at boot whether to charge or connect.
+static volatile bool mainLoopRunning = false;
+// What a host about to rewrite or read the flash is doing ("notice install", "backup", or
+// "restore"), drawn before the 1200 bps touch reboots into the ROM bootloader. E-paper keeps
+// it on the screen while the flash is worked on, until the firmware starts again.
+static const struct { const char *name; const char *text; } rebootNotices[] = {
+    {"install", "Installing firmware from a computer. Keep the Diptyx connected; it restarts when done."},
+    {"backup", "Saving the settings to a computer. The Diptyx restarts when done."},
+    {"restore", "Restoring settings from a computer. The Diptyx restarts when done."},
+};
+static volatile int rebootNotice = -1;            // the notice asked for, or -1
+static volatile bool rebootNoticeRequested = false; // the reboot task waits for it to be drawn
+static volatile bool rebootNoticeShown = false;
+static void serveRebootNotice();
+// What is on the screen, asked for with "screen": the main loop prints it, as it owns the
+// menus; before the main loop runs, the console task answers itself.
+static volatile bool screenRequested = false;
+static void printScreen();
 // Presses the host queued with "press NAME" lines on the console port, counted by GPIO.
 // The main loop latches each as a press in turn.
 static volatile int injectedPresses[NUM_BUTTONS] = {0};
@@ -281,6 +302,7 @@ void main_task(void *param) {
         while(device.usb_state==Device::usbState::Query)
         {
             vTaskDelay(10);
+            serveRebootNotice();
             if(!gpio_get_level(GPIO_NUM_16)) device.usb_state=Device::usbState::Unconnected; // unplugged
             else if(!gpio_get_level(PAGE_LEFT_BUTTON) || takeInjectedPress(PAGE_LEFT_BUTTON)) device.usb_state=Device::usbState::Charging;
             else if(!gpio_get_level(PAGE_RIGHT_BUTTON) || takeInjectedPress(PAGE_RIGHT_BUTTON)) device.usb_state=Device::usbState::FileTransfer;
@@ -377,6 +399,7 @@ void main_task(void *param) {
     deadlineArgs.callback = transferStuck;
     deadlineArgs.name = "transferDeadline";
     esp_timer_create(&deadlineArgs, &transferDeadline);
+    mainLoopRunning = true;
     while(1) //this is the main interaction loop
     {
         // Record when the last actions finished, for key repeat. Once an action has finished
@@ -472,6 +495,12 @@ void main_task(void *param) {
         {
             debugDumpRequested = false;
             dumpDisplayedScreens();
+        }
+        serveRebootNotice();
+        if(screenRequested)
+        {
+            screenRequested = false;
+            printScreen();
         }
         if(showRequested)
         {
@@ -910,11 +939,32 @@ void main_task(void *param) {
     vTaskDelete(NULL);  
 }
 
+// Draw the notice the reboot task asked for, from the task that drives the panels.
+static void serveRebootNotice()
+{
+    if(!rebootNoticeRequested) return;
+    rebootNoticeRequested = false;
+    Device &device = Device::getInstance();
+    device.notificationHandler->drawNotification(rebootNotices[rebootNotice].text);
+    device.renderer->epd.waitForRefresh();
+    ESP_LOGI(TAG, "reboot notice: %s", rebootNotices[rebootNotice].name);
+    rebootNoticeShown = true;
+}
+
 // Reboot into the ROM bootloader when the host sets 1200 baud (the Arduino "1200 bps
 // touch"), so new firmware can be flashed without holding the joystick while plugging in.
+// A notice the host named is drawn first, if the main loop or the boot question draws it
+// within a few seconds; the reboot does not wait longer, so a busy or wedged firmware is
+// still reached.
 static void rebootToBootloader(void *param)
 {
     vTaskDelay(pdMS_TO_TICKS(100)); // let TinyUSB finish the host's control transfer
+    if(rebootNotice >= 0)
+    {
+        rebootNoticeShown = false;
+        rebootNoticeRequested = true;
+        for(int i = 0; i < 40 && !rebootNoticeShown; i++) vTaskDelay(pdMS_TO_TICKS(100));
+    }
     // Hand the USB PHY back to the USB-Serial/JTAG controller, which the ROM bootloader uses.
     CLEAR_PERI_REG_MASK(RTC_CNTL_USB_CONF_REG, RTC_CNTL_SW_HW_USB_PHY_SEL | RTC_CNTL_SW_USB_PHY_SEL | RTC_CNTL_USB_PAD_ENABLE);
     // Startup disabled the USB-Serial/JTAG pad and clock, since no console uses it, and only
@@ -933,6 +983,63 @@ static void rebootToBootloader(void *param)
 static void printSdDiagnostics(void *param)
 {
     sdDiagPrint();
+    vTaskDelete(NULL);
+}
+
+// Print what the screen shows as one line of JSON, "screen: {...}", for a host navigating
+// without looking: a menu's items (MenuHandler::screenJson), the book and page being read,
+// or the in-book menu and the position in its chapter or bookmark list.
+static void printScreen()
+{
+    Device &device = Device::getInstance();
+    std::string json;
+    if(device.state == Device::State::Menu) json = device.menuHandler->screenJson();
+    else if(device.state == Device::State::Reading && device.reader->book)
+    {
+        Book *book = device.reader->book;
+        cJSON *root = cJSON_CreateObject();
+        bool inMenu = device.reader->state == Reader::State::BookMarkMenu && device.reader->bookMarkMenuHandler;
+        cJSON_AddStringToObject(root, "mode", inMenu ? "book menu" : "reading");
+        cJSON_AddStringToObject(root, "book", book->title.c_str());
+        cJSON_AddNumberToObject(root, "page", book->currentPage + 1);
+        cJSON_AddNumberToObject(root, "pages", book->totalPageCount);
+        if(inMenu)
+        {
+            BookMarkMenuHandler *menu = device.reader->bookMarkMenuHandler;
+            cJSON *items = cJSON_AddArrayToObject(root, "items");
+            for(auto &element : menu->menuElements) cJSON_AddItemToArray(items, cJSON_CreateString(element.text.c_str()));
+            cJSON_AddNumberToObject(root, "selected", menu->currentMenuElementIndex);
+            cJSON_AddNumberToObject(root, "listSelected", menu->currentVerticalElementIndex);
+            cJSON_AddNumberToObject(root, "listLength", menu->maxVerticalElements);
+        }
+        char *text = cJSON_PrintUnformatted(root);
+        json = text ? text : "{}";
+        cJSON_free(text);
+        cJSON_Delete(root);
+    }
+    else json = device.state == Device::State::USB_FileTransfer ? "{\"mode\":\"transfer\"}" : "{\"mode\":\"manual\"}";
+    printf("screen: %s\n", json.c_str());
+}
+
+static void printEarlyScreen(void *param)
+{
+    printf("screen: {\"mode\":\"%s\"}\n", Device::getInstance().usb_state == Device::usbState::Query ? "question" : "starting");
+    vTaskDelete(NULL);
+}
+
+// Answer "status" with one line a host can read: whether the main loop runs, the state, the
+// USB state ("question" while asking whether to charge or connect), the web server and
+// calibre's connection, and the firmware's version. It is answered outside the main loop, so
+// a host learns why the main loop does not answer other commands.
+static void printStatus(void *param)
+{
+    Device &device = Device::getInstance();
+    static const char *const states[] = {"reading", "menu", "transfer", "manual"};
+    static const char *const usb[] = {"none", "question", "charging", "transfer"};
+    printf("status: phase=%s state=%s usb=%s web=%s calibre=%s version=%s\n",
+           mainLoopRunning ? "running" : "starting", states[(int)device.state], usb[(int)device.usb_state],
+           WebServer::running() ? "on" : "off", Calibre::running() ? "on" : "off",
+           esp_app_get_description()->version);
     vTaskDelete(NULL);
 }
 // Handle lines the host sends on the console port. "press NAME" queues a press, with NAME
@@ -966,6 +1073,24 @@ static void cdcReceived(int itf, cdcacm_event_t *event)
         if(strncmp(line, "chapter ", 8) == 0)
         {
             chapterRequested = atoi(line + 8);
+            continue;
+        }
+        if(strcmp(line, "screen") == 0)
+        {
+            if(mainLoopRunning && Device::getInstance().usb_state != Device::usbState::Query) screenRequested = true;
+            else xTaskCreate(printEarlyScreen, "printScreen", 3072, NULL, 5, NULL);
+            continue;
+        }
+        if(strcmp(line, "status") == 0)
+        {
+            xTaskCreate(printStatus, "printStatus", 4096, NULL, 5, NULL);
+            continue;
+        }
+        if(strncmp(line, "notice ", 7) == 0)
+        {
+            rebootNotice = -1;
+            for(int n = 0; n < (int)(sizeof rebootNotices / sizeof rebootNotices[0]); n++)
+                if(strcmp(line + 7, rebootNotices[n].name) == 0) rebootNotice = n;
             continue;
         }
         if(strcmp(line, "panels off") == 0 || strcmp(line, "panels on") == 0)

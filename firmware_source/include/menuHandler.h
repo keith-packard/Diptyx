@@ -40,6 +40,9 @@ class MenuHandler
         void fillFamilyPicker(ValueElement &picker);
         void updateFontSize();
         void updateFontSelect();
+        // The menu shown, as one line of JSON for the console's "screen": its title, which
+        // item is selected and which are drawn, and each item's text and value.
+        std::string screenJson();
         // What the web server last did, shown under its menu item.
         std::string webActivity;
         // Offer the families again, after the fonts were indexed anew.

@@ -2133,3 +2133,60 @@ void MenuHandler::drawValuePartial()
     if(Device::getInstance().buttonLatchedStates[ARROW_DOWN_BUTTON]) {downButtonAction(); return;}
     if(Device::getInstance().buttonLatchedStates[ARROW_UP_BUTTON]) {upButtonAction(); return;}
 }
+// The menu shown, for a host navigating it without looking: {"mode":"menu","title":...,
+// "selected":N,"shown":[first,end],"items":[{"kind":..., "name":..., "description":...,
+// "extra":..., "value":..., "open":true}, ...]}. Kinds are menu, value, book, folder, action,
+// and choice (a row of choices, such as the library's Sort by, listed as "choices").
+std::string MenuHandler::screenJson()
+{
+    static const char *const kinds[] = {"menu", "value", "book", "folder", "action", "choice", "action", "choice", "other"};
+    auto menu = std::static_pointer_cast<MenuElement>(currentElement);
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddStringToObject(root, "mode", "menu");
+    cJSON_AddStringToObject(root, "title", menu->elementName.c_str());
+    cJSON_AddNumberToObject(root, "selected", menu->selectedChildIndex);
+    cJSON *shown = cJSON_AddArrayToObject(root, "shown");
+    cJSON_AddItemToArray(shown, cJSON_CreateNumber(menu->pageStart));
+    cJSON_AddItemToArray(shown, cJSON_CreateNumber(menu->pageEnd));
+    cJSON *items = cJSON_AddArrayToObject(root, "items");
+    for (auto &child : menu->children) {
+        cJSON *item = cJSON_CreateObject();
+        UIElementType type = child->getType();
+        cJSON_AddStringToObject(item, "kind", kinds[std::min((int)type, 8)]);
+        cJSON_AddStringToObject(item, "name", child->elementName.c_str());
+        if (!child->elementDescription.empty()) cJSON_AddStringToObject(item, "description", child->elementDescription.c_str());
+        if (!child->elementExtraDescription.empty()) cJSON_AddStringToObject(item, "extra", child->elementExtraDescription.c_str());
+        if (type == UIElementType::Value) {
+            auto value = std::static_pointer_cast<ValueElement>(child);
+            if (value->selectedValueIndex >= 0 && value->selectedValueIndex < (int)value->valueDescriptions.size())
+                cJSON_AddStringToObject(item, "value", value->valueDescriptions[value->selectedValueIndex].c_str());
+            if (value->selected) {
+                // An open picker lists its choices, so a host can move straight to one.
+                cJSON_AddBoolToObject(item, "open", true);
+                cJSON *choices = cJSON_AddArrayToObject(item, "choices");
+                for (auto &choice : value->valueDescriptions) cJSON_AddItemToArray(choices, cJSON_CreateString(choice.c_str()));
+                cJSON_AddNumberToObject(item, "choice", value->selectedValueIndex);
+            }
+        }
+        else if (type == UIElementType::HorizontalMenu) {
+            auto row = std::static_pointer_cast<HorizontalMenuElement>(child);
+            cJSON *choices = cJSON_AddArrayToObject(item, "choices");
+            for (auto &choice : row->children) {
+                std::string text = choice->elementName;
+                if (choice->getType() == UIElementType::DropdownSub) {
+                    auto dropdown = std::static_pointer_cast<DropdownElement>(choice);
+                    for (size_t i = 0; i < dropdown->values.size(); i++)
+                        if (dropdown->valueAdress && dropdown->values[i] == *dropdown->valueAdress && i < dropdown->valueDescriptions.size())
+                            text += ": " + dropdown->valueDescriptions[i];
+                }
+                cJSON_AddItemToArray(choices, cJSON_CreateString(text.c_str()));
+            }
+        }
+        cJSON_AddItemToArray(items, item);
+    }
+    char *text = cJSON_PrintUnformatted(root);
+    std::string json = text ? text : "{}";
+    cJSON_free(text);
+    cJSON_Delete(root);
+    return json;
+}
