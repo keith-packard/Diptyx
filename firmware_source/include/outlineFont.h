@@ -1,10 +1,12 @@
 #pragma once
 #include <stdint.h>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 struct FT_FaceRec_;
+struct FT_SizeRec_;
 
 // A TrueType, OpenType, or Type 1 font rendered by FreeType as monochrome glyphs at one
 // pixel size. Glyphs are hinted by the font's own instructions when it has them, and by
@@ -37,8 +39,8 @@ public:
     bool openStream(const std::string &path);
     // Close the handles streamed faces read through; they are opened again as needed.
     static void closeStreamFiles();
-    // Open another face on the font data that source holds. The source must stay open
-    // meanwhile.
+    // Open the font that source holds at another size. The two share one FreeType face, and
+    // so its tables, each with its own size; the face stays open until both are closed.
     bool openShared(const OutlineFont &source);
     bool isScalable() const;
     // This returns a bitmap-only font's strike sizes, in pixels per em.
@@ -74,10 +76,15 @@ public:
 private:
     void clearCache();
     int outlineAdvance(int codepoint);
+    void activate();
     FT_FaceRec_ *face = nullptr;
+    // This font's size on the face. A face serves several fonts, each at its own size, made
+    // current (activate) before anything that depends on it.
+    FT_SizeRec_ *size = nullptr;
+    bool ownSize = false;          // a size added to a shared face, rather than the face's own
     const uint8_t *data = nullptr; // the font data the face reads, wherever it is
     size_t dataSize = 0;
-    void *stream = nullptr;      // the FreeType stream of a face opened by openStream
+    std::shared_ptr<void> stream;  // the FreeType stream of a face opened by openStream
     std::string streamPath;
     int pixels = 0;
     std::unordered_map<int, Glyph> cache;

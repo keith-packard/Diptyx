@@ -9,6 +9,7 @@
 #include FT_ADVANCES_H
 #include FT_DRIVER_H
 #include FT_MODULE_H
+#include FT_SIZES_H
 #include FT_TRUETYPE_TABLES_H
 #include <algorithm>
 #include <sys/stat.h>
@@ -76,7 +77,10 @@ bool OutlineFont::openFile(const std::string &path)
 {
     close();
     if (!library()) return false;
-    if (FT_New_Face(library(), path.c_str(), 0, &face) == 0) return true;
+    if (FT_New_Face(library(), path.c_str(), 0, &face) == 0) {
+        size = face->size;
+        return true;
+    }
     ESP_LOGE(TAG, "Could not open %s", path.c_str());
     face = nullptr;
     return false;
@@ -90,6 +94,7 @@ bool OutlineFont::openMemory(const uint8_t *data, size_t size)
     {
         this->data = data;
         dataSize = size;
+        this->size = face->size;
         return true;
     }
     ESP_LOGE(TAG, "Could not open an embedded font");
@@ -176,15 +181,39 @@ bool OutlineFont::openStream(const std::string &path)
         delete source;
         return false;
     }
-    stream = source;
+    size = face->size;
+    stream = std::shared_ptr<void>(source, [](void *p) { delete static_cast<StreamSource *>(p); });
     streamPath = path;
     return true;
 }
 
+// Each size of a font once opened a face of its own, parsing the font's tables again: about
+// 27 KB a size, kept for every size any book had used, which over a library took megabytes
+// of PSRAM. A size added to the source's face shares its tables, and the face is referenced,
+// so it stays open, with the stream it reads, however the two are closed.
 bool OutlineFont::openShared(const OutlineFont &source)
 {
-    if (!source.streamPath.empty()) return openStream(source.streamPath);
-    return source.data && openMemory(source.data, source.dataSize);
+    close();
+    if (!source.face || FT_Reference_Face(source.face) != 0) return false;
+    face = source.face;
+    if (FT_New_Size(face, &size) != 0) {
+        FT_Done_Face(face);
+        face = nullptr;
+        size = nullptr;
+        return false;
+    }
+    ownSize = true;
+    stream = source.stream;
+    streamPath = source.streamPath;
+    data = source.data;
+    dataSize = source.dataSize;
+    return true;
+}
+
+// Make this font's size the face's current one.
+void OutlineFont::activate()
+{
+    if (face && size && face->size != size) FT_Activate_Size(size);
 }
 
 bool OutlineFont::isScalable() const
@@ -202,11 +231,17 @@ std::vector<int> OutlineFont::strikeSizes() const
 void OutlineFont::close()
 {
     clearCache();
-    if (face) FT_Done_Face(face);
+    if (face) {
+        // A shared face's own size may be current; another font's is then made current
+        // when it is next used.
+        if (ownSize) FT_Done_Size(size);
+        FT_Done_Face(face); // a shared face closes when its last font does
+    }
     face = nullptr;
+    size = nullptr;
+    ownSize = false;
     indexes.clear();
-    delete static_cast<StreamSource *>(stream);
-    stream = nullptr;
+    stream.reset();
     streamPath.clear();
     data = nullptr;
     dataSize = 0;
@@ -225,6 +260,7 @@ bool OutlineFont::setPixelSize(int size)
     if (!face) return false;
     if (size == pixels) return true;
     clearCache();
+    activate();
     if (FT_IS_SCALABLE(face))
     {
         if (FT_Set_Pixel_Sizes(face, 0, size) != 0) return false;
@@ -269,6 +305,7 @@ bool OutlineFont::hasGlyph(int codepoint)
 int OutlineFont::outlineAdvance(int codepoint)
 {
     FT_Fixed linear = 0;
+    activate();
     if (FT_Get_Advance(face, glyphIndex(codepoint), FT_LOAD_NO_HINTING, &linear) != 0) return 0;
     return (linear + 0x8000) >> 16;
 }
@@ -296,6 +333,7 @@ const OutlineFont::Glyph &OutlineFont::glyph(int codepoint)
     if (!face) return glyph;
     // The target mode lets FreeType choose the font's hints, or the auto-hinter for a
     // TrueType font without hinting instructions.
+    activate();
     if (FT_Load_Glyph(face, glyphIndex(codepoint), FT_LOAD_RENDER | FT_LOAD_TARGET_MONO) != 0)
         return glyph;
     FT_GlyphSlot slot = face->glyph;

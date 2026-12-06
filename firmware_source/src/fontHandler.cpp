@@ -453,12 +453,16 @@ const FontHandler::fontFamily *FontHandler::familyAt(int index) const
 
 // Each card family a book sets text in is read whole into PSRAM. Families kept for every
 // book would fill PSRAM, so a book's faces, from the card and from the book, are released
-// when another book is opened, along with the files the book's own faces read from.
+// when another book is opened, along with the files the book's own faces read from. So are
+// the book font's faces at the other sizes the book's styles asked for: kept for every book,
+// they grew with each new size across a library.
 void FontHandler::useBook(const std::string &book)
 {
     forgetTextFace();
     if (book == currentBook) return;
     familyFaces.clear();
+    scaledFaces.clear();
+    mono.scaled.clear();
     embeddedFamilies.clear();
     BookFontCache::closeFiles();
     currentBook = book;
