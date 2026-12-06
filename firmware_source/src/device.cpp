@@ -281,6 +281,24 @@ void Device::applyMenuFont()
     renderer->fontHandler.setUiFamily(families[deviceSettings.menuFont].name);
 }
 
+bool Device::rescanFonts()
+{
+    FontHandler &fonts = renderer->fontHandler;
+    auto name = [&fonts](int family) {
+        return family >= 0 && family < (int)fonts.families.size() ? fonts.families[family].name : std::string();
+    };
+    std::string book = name(renderSettings.fontFamily), menu = name(deviceSettings.menuFont);
+    fonts.indexFonts();
+    // A family that is gone falls back to Vera Sans, as at startup.
+    renderSettings.fontFamily = fonts.familyIndex(book);
+    deviceSettings.menuFont = fonts.familyIndex(menu);
+    bool bookKept = name(renderSettings.fontFamily) == book, menuKept = name(deviceSettings.menuFont) == menu;
+    applyMenuFont();
+    loadFont();
+    if (!bookKept || !menuKept) saveSettings();
+    return !menuKept;
+}
+
 void Device::loadFont()
 {
     // Load the saved size, or the family's nearest one. Sizes are pixels per em, and bitmap

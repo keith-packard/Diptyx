@@ -1891,17 +1891,37 @@ void MenuHandler::updateSettingsValues() {
 // index. The book font and menu font settings both use it.
 std::shared_ptr<ValueElement> MenuHandler::familyPicker(const std::string &name, const std::string &description, int *setting)
 {
-    std::vector<std::string> fontNames;
-    std::vector<int> fontIDs;
-    for(int i=0;i<(int)renderer->fontHandler.families.size();i++)
-    {
-        fontNames.push_back(renderer->fontHandler.families[i].label);
-        fontIDs.push_back(i);
-    }
-    auto picker = std::make_shared<ValueElement>(renderer, name, description, fontIDs, fontNames, setting);
+    auto picker = std::make_shared<ValueElement>(renderer, name, description, std::vector<int>(), std::vector<std::string>(), setting);
+    fillFamilyPicker(*picker);
     picker->infinitescrolling = true;
     picker->picker = true;
     return picker;
+}
+
+void MenuHandler::fillFamilyPicker(ValueElement &picker)
+{
+    picker.values.clear();
+    picker.valueDescriptions.clear();
+    for(int i=0;i<(int)renderer->fontHandler.families.size();i++)
+    {
+        picker.valueDescriptions.push_back(renderer->fontHandler.families[i].label);
+        picker.values.push_back(i);
+    }
+    picker.selectedValueIndex = 0;
+    picker.ReadValue();
+}
+
+void MenuHandler::refillFontPickers()
+{
+    fillFamilyPicker(*fontSelectBox);
+    fillFamilyPicker(*menuFontBox);
+    updateFontSize();
+    updateMenuSize();
+}
+
+bool MenuHandler::showingFontPickers() const
+{
+    return currentElement == readSettingsMenu || currentElement == deviceSettingsMenu;
 }
 
 void MenuHandler::layoutFontSelect()

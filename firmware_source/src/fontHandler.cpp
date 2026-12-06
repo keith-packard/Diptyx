@@ -587,6 +587,9 @@ bool FontHandler::checkCharExist(int index, bool bold, bool italic)
 void FontHandler::indexFonts() {
     forgetTextFace();
     families.clear();
+    // Indexing again, after fonts arrive while the device runs, replaces the card's fallbacks,
+    // which come before the built-in ones in the chain.
+    fallbacks.erase(fallbacks.begin(), fallbacks.end() - embeddedFallbacks);
 
     fontFamily uniFont;
     uniFont.name = "UniFont";
@@ -628,11 +631,13 @@ void FontHandler::indexFonts() {
 
     // A file named like an interface font replaces it.
     for (auto &uiFontEntry : uiFonts) {
-        if (std::find(outlineFiles.begin(), outlineFiles.end(), uiFontEntry.fileName) == outlineFiles.end()) continue;
-        uiFontEntry.overridePath = std::string(fontsDir) + "/" + uiFontEntry.fileName;
+        bool onCard = std::find(outlineFiles.begin(), outlineFiles.end(), uiFontEntry.fileName) != outlineFiles.end();
+        std::string path = onCard ? std::string(fontsDir) + "/" + uiFontEntry.fileName : std::string();
+        if (path == uiFontEntry.overridePath) continue;
+        uiFontEntry.overridePath = path;
         uiFontEntry.sizes.clear();
         uiFontEntry.base.reset();
-        ESP_LOGI(TAG, "Interface font from %s", uiFontEntry.overridePath.c_str());
+        if (onCard) ESP_LOGI(TAG, "Interface font from %s", path.c_str());
     }
 
     // The menu shows families without their foundry, unless that makes two names the same

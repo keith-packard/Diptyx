@@ -41,6 +41,7 @@
 #include "calibre.h"
 
 static const int64_t WEB_IDLE_US = 15 * 60 * 1000000LL; // the web server stops after this long without a request
+static const int64_t FONT_QUIET_US = 3 * 1000000LL; // fonts sent over Wi-Fi are indexed after this long without a request
 int64_t last_interaction_time = 0;
 #define POSITION_IDLE_US 3000000 // the reading position is saved after this long without a page turn
 int displayTimeOut = 10; //time in seconds before shutting down screens (in menus)
@@ -523,6 +524,20 @@ void main_task(void *param) {
             menuHandler->webActivity = webActivity;
             menuHandler->updateWebTransferItem();
             if(device.state==Device::State::Menu) menuHandler->drawMenu();
+        }
+        // Fonts sent or deleted over Wi-Fi are indexed once uploads have paused for a few
+        // seconds, while the menu shows and none of its font pickers is open, so nothing
+        // laid out or drawn changes its fonts underneath.
+        static bool fontsOwed = false;
+        if(WebServer::takeFontsChanged()) fontsOwed = true;
+        if(fontsOwed && device.state==Device::State::Menu && !menuHandler->showingFontPickers() &&
+           (!WebServer::running() || esp_timer_get_time() - WebServer::lastRequest() > FONT_QUIET_US))
+        {
+            fontsOwed = false;
+            ESP_LOGI(TAG, "Indexing the fonts again");
+            bool menuFontChanged = device.rescanFonts();
+            menuHandler->refillFontPickers();
+            if(menuFontChanged) menuHandler->drawMenu();
         }
         // calibre's connection runs beside everything else too: the books it sends or deletes
         // are taken into the library alike, the menu shows how it goes, and its requests,

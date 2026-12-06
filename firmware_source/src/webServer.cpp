@@ -41,7 +41,7 @@ static const char PAGE[] = R"html(<!doctype html>
 <link rel="icon" type="image/png" href="/favicon.png">
 <style>
 body { font: 16px/1.4 system-ui, sans-serif; margin: 1em; color: #111; background: #fff; }
-#filesView, #drop, #status { max-width: 48em; }
+#filesView, #fontsView, #drop, #status { max-width: 48em; }
 #groups { column-width: 20em; column-gap: 2em; } #groups details { break-inside: avoid; }
 h1 { font-size: 1.4em; margin-bottom: .3em; } nav button { font: inherit; padding: .2em .8em; }
 nav button.on { font-weight: bold; } table { width: 100%; border-collapse: collapse; }
@@ -50,9 +50,11 @@ a { color: #0645ad; text-decoration: none; } button { font: inherit; } .by { col
 summary { padding: .3em 0; cursor: pointer; } details > table { margin: 0 0 .5em 1.2em; width: calc(100% - 1.2em); }
 #drop { border: 2px dashed #999; padding: 1.2em; text-align: center; margin: 1em 0; }
 #drop.over { background: #eef; } #status { min-height: 1.4em; } #bar { width: 100%; max-width: 48em; }
+.pick { display: flex; gap: .6em; margin: .6em 0; cursor: pointer; } .pick strong, .pick .muted { display: block; }
+.muted { color: #555; font-size: .9em; } .pick pre { max-height: 15em; overflow: auto; white-space: pre-wrap; font-size: .8em; }
 </style></head><body>
 <h1>Diptyx</h1>
-<nav><button id="libraryTab" class="on">Library</button> <button id="filesTab">Files</button></nav>
+<nav><button id="libraryTab" class="on">Library</button> <button id="filesTab">Files</button> <button id="fontsTab">Fonts</button></nav>
 <div id="drop">Drop books or fonts here to send them to <span id="target">the card</span> (fonts go in the fonts folder), or <input type="file" id="files" multiple></div>
 <div id="status"></div>
 <progress id="bar" max="1" value="0" hidden></progress>
@@ -64,6 +66,13 @@ summary { padding: .3em 0; cursor: pointer; } details > table { margin: 0 0 .5em
 <div id="path"></div>
 <p><button id="mkdir">New folder</button></p>
 <table id="list"></table>
+</section>
+<section id="fontsView" hidden>
+<p>Install collections of free fonts on the card. This browser downloads them from the Diptyx's
+site, so it needs the internet, and sends them to the card's fonts folder; the Diptyx adds them a
+few seconds after they arrive, while it shows its menus.</p>
+<div id="collections"><p class="muted">Loading the collections…</p></div>
+<p><button id="installFonts" disabled>Install the fonts</button></p>
 </section>
 <script>
 let dir = "/", library = null;
@@ -117,13 +126,19 @@ async function showFiles(d) {
     return "<tr><td>" + name + '</td><td class="size">' + (e.dir ? "" : size(e.size)) + "</td><td>" + deleteButton(p) + "</td></tr>";
   }).join("");
 }
-function tab(files) {
-  $("filesView").hidden = !files; $("libraryView").hidden = files;
-  $("filesTab").classList.toggle("on", files); $("libraryTab").classList.toggle("on", !files);
-  if (files) showFiles(dir); else { $("target").textContent = dir == "/" ? "the card" : dir; loadLibrary(); }
+function tab(name) {
+  for (const t of ["library", "files", "fonts"]) {
+    $(t + "View").hidden = t != name;
+    $(t + "Tab").classList.toggle("on", t == name);
+  }
+  $("drop").hidden = name == "fonts";
+  if (name == "files") showFiles(dir);
+  else if (name == "fonts") showFonts();
+  else { $("target").textContent = dir == "/" ? "the card" : dir; loadLibrary(); }
 }
-$("libraryTab").onclick = () => tab(false);
-$("filesTab").onclick = () => tab(true);
+$("libraryTab").onclick = () => tab("library");
+$("filesTab").onclick = () => tab("files");
+$("fontsTab").onclick = () => tab("fonts");
 $("sort").onchange = showLibrary;
 // The library changes on the Diptyx a moment after a file arrives or goes.
 function refresh() { if ($("filesView").hidden) setTimeout(loadLibrary, 1500); else showFiles(dir); }
@@ -138,8 +153,8 @@ document.addEventListener("click", async ev => {
     refresh();
   }
 });
-// The Diptyx reads fonts from the card's fonts folder, not its subfolders, when it starts,
-// so fonts always go there.
+// The Diptyx reads fonts from the card's fonts folder, not its subfolders, so fonts always
+// go there; it indexes them a few seconds after they arrive, while it shows its menu.
 const FONT = /\.(ttf|otf|otb|pfb|pfa)$/i;
 // Each file is sent with XMLHttpRequest, as fetch cannot report how much it has sent.
 function put(url, body, sent) {
@@ -176,7 +191,7 @@ async function upload(files) {
   if (failed) $("status").textContent = failed;
   else {
     let sent = "Sent " + files.length + (files.length == 1 ? " file" : " files");
-    if (fonts) sent += ". The Diptyx finds new fonts in the fonts folder when it next starts.";
+    if (fonts) sent += ". The Diptyx adds the new fonts a few seconds after they arrive, while it shows its menu.";
     $("status").textContent = sent;
   }
   refresh();
@@ -186,6 +201,43 @@ const drop = $("drop");
 drop.ondragover = ev => { ev.preventDefault(); drop.classList.add("over"); };
 drop.ondragleave = () => drop.classList.remove("over");
 drop.ondrop = ev => { ev.preventDefault(); drop.classList.remove("over"); upload([...ev.dataTransfer.files]); };
+// The font collections: listed and unpacked by fonts-install.js from the Diptyx's site (or the
+// copy given as ?site=URL), which this page imports when the Fonts tab first opens, and sent
+// to the card as any upload is.
+const SITE = new URLSearchParams(location.search).get("site") || "https://keith-packard.github.io/Diptyx/";
+let fontKit = null, collections = null;
+function fontsChosen() { $("installFonts").disabled = sending || !collections || !collections.chosen().length; }
+async function showFonts() {
+  if (collections) return;
+  try {
+    fontKit = await import(SITE + "fonts-install.js");
+    collections = await fontKit.chooser($("collections"), {onChange: fontsChosen});
+  } catch (e) {
+    $("collections").innerHTML = '<p class="muted">The collections could not be loaded from ' + esc(SITE) +
+      " (" + esc(e.message) + "); this browser needs the internet to fetch them.</p>";
+  }
+}
+$("installFonts").onclick = async () => {
+  if (sending) return;
+  sending = true; $("installFonts").disabled = true; $("files").disabled = true;
+  const bar = $("bar"); bar.value = 0; bar.hidden = false;
+  const made = new Set();
+  const write = async (folder, name, data) => {
+    for (const d of ["/fonts", "/" + folder])
+      if (!made.has(d)) { await fetch("/api/mkdir?path=" + encodeURIComponent(d), {method: "POST"}); made.add(d); } // refused when it exists
+    const r = await put("/api/file?path=" + encodeURIComponent("/" + folder + "/" + name), data, () => {});
+    if (!r.ok) throw new Error(name + ": " + r.text);
+  };
+  try {
+    const n = await fontKit.install(collections.chosen(), collections.index, write,
+      {status: t => $("status").textContent = t, progress: f => bar.value = f});
+    $("status").textContent = "Sent " + n + " fonts. The Diptyx adds them a few seconds after they arrive, while it shows its menus.";
+  } catch (e) {
+    $("status").textContent = e.message;
+  } finally {
+    bar.hidden = true; sending = false; $("files").disabled = false; fontsChosen();
+  }
+};
 $("mkdir").onclick = async () => {
   const name = prompt("Folder name");
   if (!name) return;
@@ -206,6 +258,20 @@ static bool isBook(const std::string &path)
     return extension == "epub" || extension == "cbz" || extension == "txt";
 }
 
+// A font in the card's fonts folder itself, where the firmware looks for them.
+static bool isFont(const std::string &path)
+{
+    static const std::string folder = std::string(ROOT) + "/fonts/";
+    if (strncasecmp(path.c_str(), folder.c_str(), folder.size()) != 0 || path.find('/', folder.size()) != std::string::npos) return false;
+    size_t dot = path.find_last_of('.');
+    if (dot == std::string::npos) return false;
+    std::string extension = path.substr(dot + 1);
+    for (char &c : extension) c = tolower((unsigned char)c);
+    return extension == "ttf" || extension == "otf" || extension == "otb" || extension == "pfb" || extension == "pfa";
+}
+
+static bool fontsChanged = false;
+
 // What the server is doing, for the menu: the latest file it began or finished, by name.
 static std::string activity;
 static bool activityChanged = false;
@@ -219,6 +285,10 @@ static void noteActivity(const char *what, const std::string &path)
 
 static void recordChange(const std::string &path, bool removed)
 {
+    if (isFont(path)) {
+        std::lock_guard<std::mutex> guard(lock);
+        fontsChanged = true;
+    }
     if (!isBook(path)) return;
     std::lock_guard<std::mutex> guard(lock);
     changes.push_back({path, removed});
@@ -701,6 +771,14 @@ bool WebServer::takeActivity(std::string &text)
     activityChanged = false;
     text = activity;
     return true;
+}
+
+bool WebServer::takeFontsChanged()
+{
+    std::lock_guard<std::mutex> guard(lock);
+    bool changed = fontsChanged;
+    fontsChanged = false;
+    return changed;
 }
 
 void WebServer::publishLibrary(std::string json)

@@ -37,10 +37,15 @@ class MenuHandler
         void updateSettingsValues();
         void layoutFontSelect();
         std::shared_ptr<ValueElement> familyPicker(const std::string &name, const std::string &description, int *setting);
+        void fillFamilyPicker(ValueElement &picker);
         void updateFontSize();
         void updateFontSelect();
         // What the web server last did, shown under its menu item.
         std::string webActivity;
+        // Offer the families again, after the fonts were indexed anew.
+        void refillFontPickers();
+        // Whether a menu holding the font pickers is open, so the fonts must not change.
+        bool showingFontPickers() const;
         void updateFont();
         
         bool spread() const;

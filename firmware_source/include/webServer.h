@@ -22,6 +22,8 @@ namespace WebServer {
     int64_t lastRequest();
     // The book files changed since the last call.
     std::vector<Change> takeChanges();
+    // Whether fonts were added to or deleted from the card's fonts folder since the last call.
+    bool takeFontsChanged();
     // What the server last did or is doing ("Receiving NAME", "Sent NAME", ...), when that
     // changed since the last call; empty once the server has stopped.
     bool takeActivity(std::string &activity);

@@ -244,6 +244,9 @@ public:
     void loadFont();
     // Set interface text in the menuFont setting's family.
     void applyMenuFont();
+    // Index the card's fonts again, after fonts arrived or went while the device ran, keeping
+    // the book and menu fonts by family name. Returns whether the menu font changed.
+    bool rescanFonts();
     void initADC();
     float getBatteryVoltage();
     int getBatteryPercentage();
