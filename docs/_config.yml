@@ -1,0 +1,5 @@
+# GitHub Pages publishes this folder with Jekyll. The HTML pages have no front matter, so
+# they are served as they are; the Markdown (interface/ and books/) is rendered, each
+# folder's README.md as its index.
+title: Diptyx
+theme: jekyll-theme-primer

@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Diptyx Fonts</title>
+  <meta name="description" content="Install free fonts, and Microsoft's core fonts for the web, on a Diptyx e-reader's SD card from Chrome or Edge.">
+  <link rel="stylesheet" href="flasher.css">
+  <script type="module" src="fonts.js"></script>
+</head>
+<body>
+<main>
+  <p class="muted"><a href="./">Firmware</a> · Fonts</p>
+  <h1>Fonts for the Diptyx</h1>
+  <p class="lede">
+    Puts fonts on a Diptyx's SD card, in its <code>fonts</code> folder, where Book settings and
+    the menus find them. Books that ask for fonts like these are then set in them. It runs in
+    this page, in Chrome or Edge on a computer, with this fork's firmware (1.2.0+keithp1 or later).
+  </p>
+
+  <p id="unsupported" class="warning" hidden>
+    This browser cannot write to a drive. Use Chrome or Edge on Windows, macOS, Linux, or
+    ChromeOS; Firefox does not offer it. The collections can still be downloaded below and
+    copied to the card's fonts folder by hand, over USB or the Diptyx's Wi-Fi page.
+  </p>
+
+  <section>
+    <h2>1. Choose the fonts</h2>
+    <div id="collections"><p class="muted">Loading the collections…</p></div>
+  </section>
+
+  <section>
+    <h2>2. Open the Diptyx's card</h2>
+    <p>
+      Connect the Diptyx with a USB cable. Choose "Connect" to switch it to USB drive mode (pick
+      the Diptyx in the list), or put it in drive mode yourself: answer the question shown when
+      the cable is connected, or choose "Transfer files over USB" in its main menu. Then choose
+      "Open the drive" and pick the drive named DIPTYX.
+    </p>
+    <div class="buttons">
+      <button id="connect">Connect</button>
+      <button id="open">Open the drive</button>
+      <button id="install" disabled>Install the fonts</button>
+    </div>
+    <div id="progress" hidden><div id="bar"></div></div>
+    <p id="status" class="status"></p>
+    <details>
+      <summary>Messages</summary>
+      <pre id="log"></pre>
+    </details>
+  </section>
+
+  <section>
+    <h2>3. Eject the drive</h2>
+    <p>
+      When the fonts are written, eject the DIPTYX drive as your computer asks for any USB
+      drive. The Diptyx then restarts and finds the new fonts; the first start after adding
+      fonts takes longer while it indexes them.
+    </p>
+  </section>
+
+  <footer>
+    <p class="muted">
+      Each collection's fonts keep their licenses, which are written beside them in
+      <code>fonts/licenses</code>. The free fonts come from Debian, their projects, and GNU
+      Unifont, as <a href="https://github.com/keith-packard/Diptyx/blob/font-collections/tools/build-fonts.py">build-fonts.py</a>
+      lists. Microsoft's fonts are never repackaged here: this page serves Microsoft's original
+      installers unchanged, with their license, and takes the fonts out of them in your browser.
+    </p>
+  </footer>
+</main>
+</body>
+</html>
