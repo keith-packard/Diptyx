@@ -1,5 +1,6 @@
 #include <cmath>
 #include "fontHandler.h"
+#include "bookFontCache.h"
 #include "device.h"
 #include "notificationHandler.h"
 #include "esp_log.h"
@@ -11,6 +12,9 @@
 #include <strings.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <map>
+#include <sstream>
+#include "esp_app_desc.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -140,9 +144,9 @@ static const struct { const char *fileName; const uint8_t *start, *end; } builti
     {"unifont-ui.otb", unifont_ui_otb_start, unifont_ui_otb_end}, // UniFont as an interface font
 };
 
-// Open a book font: a font on the card, read as glyphs need it, so a font of any size can be
-// used and none takes PSRAM (laying out a book reads only advances, and drawn glyphs are
-// cached); or a built-in font in place.
+// Open a book font: a font on the card, or one of the book's own fonts in the cache, read
+// as glyphs need it, so a font of any size can be used and none takes PSRAM (laying out a
+// book reads only advances, and drawn glyphs are cached); or a built-in font in place.
 static bool openFontPath(OutlineFont &font, const std::string &path)
 {
     if (path.rfind(BUILTIN, 0) != 0) return font.openStream(path);
@@ -167,6 +171,7 @@ void FontHandler::addBuiltinFamily()
     if (onCard) return; // the card's copy takes precedence
     fontFamily fam;
     fam.name = BUILTIN_FAMILY;
+    fam.fontClass = OutlineFont::SANS_SERIF;
     fam.stylePaths[0] = std::string(BUILTIN) + "Vera.ttf";
     fam.stylePaths[1] = std::string(BUILTIN) + "VeraBd.ttf";
     fam.stylePaths[2] = std::string(BUILTIN) + "VeraIt.ttf";
@@ -331,19 +336,19 @@ OutlineFont *FontHandler::sizedFace(OutlineFont &base, std::map<std::pair<int, i
     return face->isOpen() ? face.get() : nullptr;
 }
 
-OutlineFont *FontHandler::monoFace(bool bold, bool italic, bool &realBold, bool &realItalic)
+OutlineFont *FontHandler::setFace(Faces &faces, bool bold, bool italic, bool &realBold, bool &realItalic)
 {
     int wanted = bold + 2 * italic;
     // Try the exact style, then the italic face, then the bold one, then the regular one.
     for (int style : {wanted, wanted & 2, wanted & 1, 0})
     {
-        if (monoPaths[style].empty()) continue;
-        if (!monoStyles[style])
+        if (faces.paths[style].empty()) continue;
+        if (!faces.styles[style])
         {
-            monoStyles[style] = std::make_unique<OutlineFont>();
-            OutlineFont &face = *monoStyles[style];
+            faces.styles[style] = std::make_unique<OutlineFont>();
+            OutlineFont &face = *faces.styles[style];
             int pixels = currentFont.pixels;
-            if (openFontPath(face, monoPaths[style]) && !face.isScalable())
+            if (openFontPath(face, faces.paths[style]) && !face.isScalable())
             {
                 int nearest = 0; // a bitmap font at its strike nearest the book's size
                 for (int strike : face.strikeSizes())
@@ -352,15 +357,15 @@ OutlineFont *FontHandler::monoFace(bool bold, bool italic, bool &realBold, bool 
             }
             if (!face.isOpen() || !face.setPixelSize(pixels))
             {
-                ESP_LOGE(TAG, "Could not load %s", monoPaths[style].c_str());
-                monoPaths[style].clear();
-                monoStyles[style].reset();
+                ESP_LOGE(TAG, "Could not load %s", faces.paths[style].c_str());
+                faces.paths[style].clear();
+                faces.styles[style].reset();
                 continue;
             }
         }
         realBold = style & 1;
         realItalic = style & 2;
-        return monoStyles[style].get();
+        return faces.styles[style].get();
     }
     return nullptr;
 }
@@ -380,13 +385,21 @@ OutlineFont &FontHandler::textFace(const TextStyle &text, bool &realBold, bool &
 
 OutlineFont &FontHandler::chooseTextFace(const TextStyle &text, bool &realBold, bool &realItalic, int &drawScale)
 {
-    OutlineFont *base = text.mono ? monoFace(text.bold, text.italic, realBold, realItalic) : nullptr;
-    bool mono = base != nullptr;
+    // Text in a family other than the book font's uses the monospace faces, or that family's.
+    Faces *faces = nullptr;
+    if (text.family == MONO_FAMILY) faces = &mono;
+    else if (text.family >= 0 && text.family != bookFamily && familyAt(text.family)) {
+        faces = &familyFaces[text.family];
+        if (faces->paths[0].empty())
+            for (int style = 0; style < 4; style++) faces->paths[style] = familyAt(text.family)->stylePaths[style];
+    }
+    OutlineFont *base = faces ? setFace(*faces, text.bold, text.italic, realBold, realItalic) : nullptr;
+    if (!base) faces = nullptr;
     if (!base) base = &outlineFace(text.bold, text.italic, realBold, realItalic);
     drawScale = 1;
     int pixels = text.pixels > 0 ? text.pixels : currentFont.pixels;
     if (pixels == currentFont.pixels) return *base;
-    OutlineFont *sized = sizedFace(*base, mono ? monoScaled : scaledFaces, realBold + 2 * realItalic, pixels);
+    OutlineFont *sized = sizedFace(*base, faces ? faces->scaled : scaledFaces, realBold + 2 * realItalic, pixels);
     if (sized) return *sized;
     // A bitmap font without a strike near the size draws larger text scaled up.
     drawScale = std::max(1, (pixels + currentFont.pixels / 2) / currentFont.pixels);
@@ -399,6 +412,88 @@ bool FontHandler::hasTextGlyph(int index, const TextStyle &style)
     bool realBold, realItalic;
     int drawScale;
     return textFace(style, realBold, realItalic, drawScale).hasGlyph(index);
+}
+
+int FontHandler::genericFamily(int fontClass)
+{
+    if (fontClass == OutlineFont::MONOSPACE) return MONO_FAMILY;
+    if (bookFamily >= 0 && bookFamily < (int)families.size() && families[bookFamily].fontClass == fontClass) return BOOK_FAMILY;
+    if (fontClass == OutlineFont::SANS_SERIF) {
+        int sans = familyIndex(""); // Vera Sans, built in or the card's copy
+        return sans == bookFamily ? BOOK_FAMILY : sans;
+    }
+    // Use Vera Serif if the card has it, else the first serif family.
+    int chosen = findFamily("Bitstream Vera Serif");
+    for (int i = 0; chosen < 0 && i < (int)families.size(); i++)
+        if (families[i].fontClass == fontClass && !families[i].stylePaths[0].empty()) chosen = i;
+    return chosen < 0 || chosen == bookFamily ? BOOK_FAMILY : chosen;
+}
+
+int FontHandler::runFamily(int fontClass, int named, int bodyClass, int usage)
+{
+    if (usage == USE_ALL) return fontClass == OutlineFont::MONOSPACE ? MONO_FAMILY : BOOK_FAMILY;
+    if (usage == USE_BODY) {
+        // Text of the body's kind is in the reader's font, and text of another kind in a face
+        // of its own kind, so code and a sans serif heading in a serif book stand out.
+        int body = bodyClass;
+        if (body == NO_CLASS && bookFamily >= 0 && bookFamily < (int)families.size()) body = families[bookFamily].fontClass;
+        if (fontClass == NO_CLASS || fontClass == body) return BOOK_FAMILY;
+        return genericFamily(fontClass);
+    }
+    if (named >= 0) return named == bookFamily ? BOOK_FAMILY : named;
+    return fontClass == NO_CLASS ? BOOK_FAMILY : genericFamily(fontClass);
+}
+
+const FontHandler::fontFamily *FontHandler::familyAt(int index) const
+{
+    if (index >= 0 && index < (int)families.size()) return &families[index];
+    if (index >= EMBEDDED_FAMILY && index - EMBEDDED_FAMILY < (int)embeddedFamilies.size()) return &embeddedFamilies[index - EMBEDDED_FAMILY];
+    return nullptr;
+}
+
+// Each card family a book sets text in is read whole into PSRAM. Families kept for every
+// book would fill PSRAM, so a book's faces, from the card and from the book, are released
+// when another book is opened, along with the files the book's own faces read from.
+void FontHandler::useBook(const std::string &book)
+{
+    forgetTextFace();
+    if (book == currentBook) return;
+    familyFaces.clear();
+    embeddedFamilies.clear();
+    BookFontCache::closeFiles();
+    currentBook = book;
+}
+
+void FontHandler::addEmbeddedFace(const std::string &book, const std::string &family, bool bold, bool italic,
+                                  const std::string &path, int fontClass)
+{
+    useBook(book);
+    auto known = std::find_if(embeddedFamilies.begin(), embeddedFamilies.end(),
+                              [&](const fontFamily &f) { return strcasecmp(f.fontName.c_str(), family.c_str()) == 0; });
+    if (known == embeddedFamilies.end()) {
+        fontFamily fam;
+        fam.name = fam.label = fam.fontName = family;
+        fam.fontClass = fontClass;
+        embeddedFamilies.push_back(fam);
+        known = embeddedFamilies.end() - 1;
+    }
+    int style = bold + 2 * italic;
+    if (known->stylePaths[style] == path) return;
+    known->stylePaths[style] = path;
+    if (style == 0 || known->stylePaths[0].empty()) known->stylePaths[0] = path;
+    // A face replacing another in this family's slots is opened again when next used.
+    familyFaces.erase(EMBEDDED_FAMILY + (int)(known - embeddedFamilies.begin()));
+    ESP_LOGI(TAG, "The book's font %s: %s%s%s", path.c_str(), family.c_str(), bold ? " bold" : "", italic ? " italic" : "");
+}
+
+int FontHandler::findFamily(const std::string &name)
+{
+    for (int i = 0; i < (int)embeddedFamilies.size(); i++)
+        if (strcasecmp(embeddedFamilies[i].fontName.c_str(), name.c_str()) == 0) return EMBEDDED_FAMILY + i;
+    for (int i = 0; i < (int)families.size(); i++)
+        if (strcasecmp(families[i].name.c_str(), name.c_str()) == 0 || strcasecmp(families[i].label.c_str(), name.c_str()) == 0 ||
+            strcasecmp(families[i].fontName.c_str(), name.c_str()) == 0) return i;
+    return -1;
 }
 
 int FontHandler::fallbackScale(int pixels) const
@@ -441,24 +536,24 @@ void FontHandler::textMetrics(const TextStyle &style, int &ascender, int &descen
 void FontHandler::findMonoFonts(const std::vector<std::string> &fileNames)
 {
     static const char *const suffixes[4] = {"", "-bold", "-italic", "-bolditalic"};
-    for (auto &path : monoPaths) path.clear();
+    for (auto &path : mono.paths) path.clear();
     for (int style = 0; style < 4; style++)
         for (const char *ext : {".ttf", ".otf"})
         {
             std::string name = std::string("monospace") + suffixes[style] + ext;
             for (const auto &fileName : fileNames)
-                if (strcasecmp(fileName.c_str(), name.c_str()) == 0) monoPaths[style] = "/sdcard/fonts/" + fileName;
+                if (strcasecmp(fileName.c_str(), name.c_str()) == 0) mono.paths[style] = "/sdcard/fonts/" + fileName;
         }
-    if (!monoPaths[0].empty())
+    if (!mono.paths[0].empty())
     {
-        ESP_LOGI(TAG, "Monospace font from %s", monoPaths[0].c_str());
+        ESP_LOGI(TAG, "Monospace font from %s", mono.paths[0].c_str());
         return;
     }
-    for (auto &path : monoPaths) path.clear();
-    monoPaths[0] = std::string(BUILTIN) + "VeraMono.ttf";
-    monoPaths[1] = std::string(BUILTIN) + "VeraMoBd.ttf";
-    monoPaths[2] = std::string(BUILTIN) + "VeraMoIt.ttf";
-    monoPaths[3] = std::string(BUILTIN) + "VeraMoBI.ttf";
+    for (auto &path : mono.paths) path.clear();
+    mono.paths[0] = std::string(BUILTIN) + "VeraMono.ttf";
+    mono.paths[1] = std::string(BUILTIN) + "VeraMoBd.ttf";
+    mono.paths[2] = std::string(BUILTIN) + "VeraMoIt.ttf";
+    mono.paths[3] = std::string(BUILTIN) + "VeraMoBI.ttf";
 }
 
 int FontHandler::getFontCharWidth(int index, bool bold, bool italic, int size)
@@ -492,6 +587,7 @@ void FontHandler::indexFonts() {
     fontFamily uniFont;
     uniFont.name = "UniFont";
     uniFont.strikes = {UNIFONT_PIXELS};
+    uniFont.fontClass = OutlineFont::SANS_SERIF;
     families.push_back(uniFont);
 
 
@@ -555,9 +651,99 @@ void FontHandler::indexFonts() {
 // bold and italic text. A face whose family has no regular one is
 // listed on its own, with its style in the name. Unifont instead joins the fallback
 // chain, ahead of the built-in subsets.
+// The font index records what describing each font file found, so boot opens only fonts
+// that are new or changed. Its first line names its format and the firmware that wrote it.
+// Then each file has a line of tab-separated fields: its name, size, and time, whether it
+// describes as a font, and, if so, its family, style, bold, italic, setsText, class, and
+// strikes. Boot writes it beside the book data when anything changed.
+#define FONT_INDEX_MAGIC "DIPTYX-FONTS 1"
+
+struct FontIndexEntry {
+    long size = 0;
+    long long mtime = 0;
+    bool usable = false;
+    std::string family, style;
+    bool bold = false, italic = false, setsText = false;
+    int fontClass = OutlineFont::SERIF;
+    std::vector<int> strikes;
+};
+
+static std::string fontIndexPath()
+{
+    return std::string(Device::getInstance().deviceSettings.storeDataOnSD ? "/sdcard/book_data" : "/littlefs/books") + "/fonts.idx";
+}
+
+static std::map<std::string, FontIndexEntry> readFontIndex()
+{
+    std::map<std::string, FontIndexEntry> index;
+    FILE *f = fopen(fontIndexPath().c_str(), "r");
+    if (!f) return index;
+    char firmware[9];
+    esp_app_get_elf_sha256(firmware, sizeof(firmware));
+    std::string header = std::string(FONT_INDEX_MAGIC " ") + firmware + "\n";
+    char line[512];
+    if (!fgets(line, sizeof line, f) || header != line) {
+        fclose(f);
+        return index;
+    }
+    while (fgets(line, sizeof line, f)) {
+        std::vector<std::string> fields;
+        std::stringstream in(std::string(line).substr(0, strcspn(line, "\n")));
+        std::string field;
+        while (std::getline(in, field, '\t')) fields.push_back(field);
+        if (fields.size() < 4) continue;
+        FontIndexEntry entry;
+        entry.size = atol(fields[1].c_str());
+        entry.mtime = atoll(fields[2].c_str());
+        entry.usable = fields[3] == "1";
+        if (entry.usable) {
+            if (fields.size() < 10) continue;
+            entry.family = fields[4];
+            entry.style = fields[5];
+            entry.bold = fields[6] == "1";
+            entry.italic = fields[7] == "1";
+            entry.setsText = fields[8] == "1";
+            entry.fontClass = atoi(fields[9].c_str());
+            if (fields.size() > 10) {
+                std::stringstream strikes(fields[10]);
+                std::string strike;
+                while (std::getline(strikes, strike, ',')) if (!strike.empty()) entry.strikes.push_back(atoi(strike.c_str()));
+            }
+        }
+        index[fields[0]] = entry;
+    }
+    fclose(f);
+    return index;
+}
+
+static void writeFontIndex(const std::map<std::string, FontIndexEntry> &index)
+{
+    std::string path = fontIndexPath(), temp = path + ".tmp";
+    FILE *f = fopen(temp.c_str(), "w");
+    if (!f) return;
+    char firmware[9];
+    esp_app_get_elf_sha256(firmware, sizeof(firmware));
+    bool ok = fprintf(f, FONT_INDEX_MAGIC " %s\n", firmware) > 0;
+    for (const auto &[name, entry] : index) {
+        std::string strikes;
+        for (int strike : entry.strikes) strikes += (strikes.empty() ? "" : ",") + std::to_string(strike);
+        ok = ok && fprintf(f, "%s\t%ld\t%lld\t%d\t%s\t%s\t%d\t%d\t%d\t%d\t%s\n", name.c_str(), entry.size, entry.mtime,
+                           entry.usable, entry.family.c_str(), entry.style.c_str(), entry.bold, entry.italic, entry.setsText,
+                           entry.fontClass, strikes.c_str()) > 0;
+    }
+    ok = fclose(f) == 0 && ok;
+    if (ok) {
+        unlink(path.c_str());
+        ok = rename(temp.c_str(), path.c_str()) == 0;
+    }
+    if (!ok) unlink(temp.c_str());
+    ESP_LOGI(TAG, "Wrote the font index: %d files", (int)index.size());
+}
+
 void FontHandler::indexOutlineFonts(const std::vector<std::string> &fileNames) {
-    struct Face { std::string path, family, style; bool bold, italic, setsText; std::vector<int> strikes; };
+    struct Face { std::string path, family, style; bool bold, italic, setsText; std::vector<int> strikes; int fontClass; };
     std::vector<Face> faces;
+    std::map<std::string, FontIndexEntry> cached = readFontIndex(), index;
     int done = 0;
     for (const auto &fileName : fileNames) {
         // Fonts are the first tenth of the boot splash's progress.
@@ -565,10 +751,30 @@ void FontHandler::indexOutlineFonts(const std::vector<std::string> &fileNames) {
             Device::getInstance().notificationHandler->drawSplashProgress(10 * done++ / std::max<size_t>(1, fileNames.size()));
         Face face;
         face.path = "/sdcard/fonts/" + fileName;
-        if (!OutlineFont::describe(face.path, face.family, face.style, face.bold, face.italic, face.setsText, face.strikes)) {
+        struct stat st;
+        if (stat(face.path.c_str(), &st) != 0) continue;
+        FontIndexEntry entry;
+        auto known = cached.find(fileName);
+        if (known != cached.end() && known->second.size == (long)st.st_size && known->second.mtime == (long long)st.st_mtime) {
+            entry = known->second;
+        } else {
+            entry.size = st.st_size;
+            entry.mtime = st.st_mtime;
+            entry.usable = OutlineFont::describe(face.path, entry.family, entry.style, entry.bold, entry.italic,
+                                                 entry.setsText, entry.strikes, entry.fontClass);
+        }
+        index[fileName] = entry;
+        if (!entry.usable) {
             ESP_LOGW(TAG, "Not a usable font: %s", face.path.c_str());
             continue;
         }
+        face.family = entry.family;
+        face.style = entry.style;
+        face.bold = entry.bold;
+        face.italic = entry.italic;
+        face.setsText = entry.setsText;
+        face.strikes = entry.strikes;
+        face.fontClass = entry.fontClass;
         if (face.family.rfind("Unifont", 0) == 0) {
             if (fallbacks.empty()) openEmbeddedFallbacks();
             auto fallback = std::make_unique<OutlineFont>();
@@ -585,6 +791,12 @@ void FontHandler::indexOutlineFonts(const std::vector<std::string> &fileNames) {
         }
         faces.push_back(face);
     }
+    bool changed = index.size() != cached.size();
+    for (const auto &[name, entry] : index) {
+        auto known = cached.find(name);
+        changed |= known == cached.end() || known->second.size != entry.size || known->second.mtime != entry.mtime;
+    }
+    if (changed) writeFontIndex(index);
     for (const auto &face : faces) {
         int style = face.bold + 2 * face.italic;
         bool hasRegular = std::any_of(faces.begin(), faces.end(), [&](const Face &other) {
@@ -598,24 +810,30 @@ void FontHandler::indexOutlineFonts(const std::vector<std::string> &fileNames) {
             continue;
         }
         fam.stylePaths[0] = face.path;
+        fam.stylePaths[style] = face.path; // a face without its regular one serves its own style too
+        fam.fontName = face.family;
         if (style == 0) {
             for (const auto &other : faces)
                 if (other.family == face.family) fam.stylePaths[other.bold + 2 * other.italic] = other.path;
         }
         fam.strikes = face.strikes;
+        fam.fontClass = face.fontClass;
         std::sort(fam.strikes.begin(), fam.strikes.end());
         families.push_back(fam);
-        printf("Indexed font: %s (%s)\n", fam.name.c_str(), face.path.c_str());
+        static const char *const classes[] = {"serif", "sans serif", "monospace"};
+        printf("Indexed font: %s (%s), %s\n", fam.name.c_str(), face.path.c_str(), classes[fam.fontClass]);
     }
 }
 
 void FontHandler::loadFont(int family, int pixels) {
     forgetTextFace();
     scaledFaces.clear();
-    monoScaled.clear();
+    mono.scaled.clear();
+    familyFaces.clear();
     outline.close();
     for (auto &style : outlineStyles) style.reset();
-    for (auto &style : monoStyles) style.reset();
+    for (auto &style : mono.styles) style.reset();
+    bookFamily = -1;
     uniFontEnabled = true;
     currentFont = font();
     currentFont.family = "UniFont";
@@ -630,6 +848,7 @@ void FontHandler::loadFont(int family, int pixels) {
         return;
     }
     uniFontEnabled = false;
+    bookFamily = family;
     currentFont.family = fam.name;
     for (int style = 0; style < 4; style++) currentFont.stylePaths[style] = fam.stylePaths[style];
     currentFont.pixels = pixels;

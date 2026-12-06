@@ -1,14 +1,18 @@
+#include "mbedtls/sha1.h"
+#include <strings.h>
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <esp_log.h>
 #include "esp_timer.h"
+#include "esp_heap_caps.h"
 #include <map>
 #include <strings.h>
 #include "tinyxml2.h"
 #include "ZipFile.h"
 #include <algorithm>
 #include "Epub.h"
+#include "bookFontCache.h"
 #include "device.h"
 
 static const char *TAG = "EPUB";
@@ -200,6 +204,20 @@ bool EpubParser::parse_content_opf(std::string &content_opf_file)
     m_title = std::string(m_path);
   }
   else m_title = titleText;
+
+  // Find the identifiers that key obfuscated fonts: the one the package names unique (or
+  // else the first), and the first urn:uuid one.
+  m_uniqueIdentifier.clear();
+  m_uuid.clear();
+  const char *uniqueId = package->Attribute("unique-identifier");
+  for (auto identifier : dublinCore(package, "identifier"))
+  {
+    const char *text = identifier->GetText(), *id = identifier->Attribute("id");
+    if (!text) continue;
+    if (m_uniqueIdentifier.empty() || (uniqueId && id && strcmp(id, uniqueId) == 0)) m_uniqueIdentifier = text;
+    if (strncasecmp(text, "urn:uuid:", 9) == 0 && m_uuid.empty()) m_uuid = text + 9;
+  }
+  m_encryptionRead = false;
 
   // Find the title as the book says it sorts. That is the EPUB 2 file-as attribute, an
   // EPUB 3 file-as meta refining the title, or Calibre's title_sort.
@@ -681,6 +699,10 @@ bool EpubParser::content_encrypted()
 bool EpubParser::load(Book *activeBook)
 {
   ESP_LOGE(TAG, "loading EPUB: %s", m_path.c_str());
+  Device::getInstance().renderer->fontHandler.useBook(m_path);
+  ESP_LOGI(TAG, "memory: %u internal, %u PSRAM free, largest block %u",
+           (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+           (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
   this->activeBook = activeBook;
   ESP_LOGE(TAG, "loading EPUB: %s", m_path.c_str());
   std::string content_opf_file;
@@ -917,6 +939,106 @@ const std::string &EpubParser::get_cover_image_item()
   return m_cover_image_item;
 }
 
+
+// Fonts are obfuscated by XORing their first bytes with a key from the book's identifiers.
+// The IDPF scheme XORs the first 1040 bytes with the SHA-1 of the unique identifier less
+// white space, and Adobe's XORs the first 1024 bytes with the 16 bytes of the uuid. Any
+// other algorithm is encryption, which the reader cannot undo.
+bool EpubParser::font_obfuscation(const std::string &path, size_t &length, std::vector<uint8_t> &key)
+{
+  if (!m_encryptionRead)
+  {
+    m_encryptionRead = true;
+    m_obfuscated.clear();
+    size_t xmlSize = 0;
+    // Most books have no encryption.xml; look before reading, which logs a missing file.
+    char *xml = zip.has_file("META-INF/encryption.xml")
+                    ? (char *)zip.read_file_to_memory("META-INF/encryption.xml", &xmlSize) : nullptr;
+    if (xml)
+    {
+      tinyxml2::XMLDocument doc;
+      if (doc.Parse(xml, xmlSize) == tinyxml2::XML_SUCCESS && doc.RootElement())
+        for (auto data = doc.RootElement()->FirstChildElement(); data; data = data->NextSiblingElement())
+        {
+          auto method = data->FirstChildElementIgnoreNamespace("EncryptionMethod");
+          auto cipher = data->FirstChildElementIgnoreNamespace("CipherData");
+          auto reference = cipher ? cipher->FirstChildElementIgnoreNamespace("CipherReference") : nullptr;
+          const char *algorithm = method ? method->Attribute("Algorithm") : nullptr;
+          const char *uri = reference ? reference->Attribute("URI") : nullptr;
+          if (algorithm && uri) m_obfuscated.push_back({normalise_path(uri), algorithm});
+        }
+      free(xml);
+    }
+  }
+  length = 0;
+  key.clear();
+  for (const auto &[obfuscated, algorithm] : m_obfuscated)
+  {
+    if (obfuscated != path) continue;
+    if (algorithm == "http://www.idpf.org/2008/embedding")
+    {
+      std::string id;
+      for (char c : m_uniqueIdentifier) if (c != ' ' && c != '\t' && c != '\r' && c != '\n') id += c;
+      key.resize(20);
+      mbedtls_sha1((const unsigned char *)id.data(), id.size(), key.data());
+      length = 1040;
+      return true;
+    }
+    if (algorithm == "http://ns.adobe.com/pdf/enc#RC")
+    {
+      std::string hex;
+      for (char c : m_uuid) if (isxdigit((unsigned char)c)) hex += c;
+      if (hex.size() < 32) return false;
+      for (int i = 0; i < 16; i++) key.push_back(strtol(hex.substr(2 * i, 2).c_str(), nullptr, 16));
+      length = 1024;
+      return true;
+    }
+    ESP_LOGW(TAG, "%s is encrypted (%s), not merely obfuscated", path.c_str(), algorithm.c_str());
+    return false;
+  }
+  return true;
+}
+
+std::string EpubParser::cache_font(const std::string &item_href, int &fontClass)
+{
+  std::string path = normalise_path(item_href);
+  auto known = m_cachedFonts.find(path);
+  if (known != m_cachedFonts.end())
+  {
+    fontClass = known->second.second;
+    return known->second.first;
+  }
+  std::string cached;
+  uint32_t crc;
+  size_t size, length;
+  std::vector<uint8_t> key;
+  fontClass = 0;
+  if (!zip.file_info(path.c_str(), crc, size)) ESP_LOGW(TAG, "The book has no font %s", path.c_str()); // CSS falls back to the next family
+  else if (font_obfuscation(path, length, key))
+  {
+    // The cache key is the font's CRC-32 and size from the zip directory, so books sharing a
+    // font share its cache file. An obfuscated font's key also names its obfuscation key.
+    char name[32];
+    int n = snprintf(name, sizeof(name), "%08lx%08lx", (unsigned long)crc, (unsigned long)size);
+    if (length) snprintf(name + n, sizeof(name) - n, "-%08lx", (unsigned long)mz_crc32(MZ_CRC32_INIT, key.data(), key.size()));
+    cached = BookFontCache::find(name, fontClass);
+    if (cached.empty())
+      cached = BookFontCache::add(name, size, [&](FILE *file) {
+        std::vector<uint8_t> piece;
+        return zip.extract_to(path.c_str(), [&](size_t offset, const uint8_t *data, size_t count) {
+          if (offset < length)
+          {
+            piece.assign(data, data + count);
+            for (size_t i = 0; i < count && offset + i < length; i++) piece[i] ^= key[(offset + i) % key.size()];
+            data = piece.data();
+          }
+          return fwrite(data, 1, count, file) == count;
+        });
+      }, fontClass);
+  }
+  m_cachedFonts[path] = {cached, fontClass};
+  return cached;
+}
 
 uint8_t *EpubParser::get_item_contents(const std::string &item_href, size_t *size)
 {

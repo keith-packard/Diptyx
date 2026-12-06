@@ -1,6 +1,7 @@
 #pragma once
 #include <vector>
 #include <string>
+#include <functional>
 #define MINIZ_NO_ZLIB_COMPATIBLE_NAMES
 #include "miniz_custom.h"
 
@@ -19,6 +20,11 @@ public:
   std::vector<std::string> get_file_list();
   // Whether the zip file holds a file of this name.
   bool has_file(const char *filename);
+  // Find a file's CRC-32 and uncompressed size, from the zip directory.
+  bool file_info(const char *filename, uint32_t &crc, size_t &size);
+  // Decompress a file in pieces, handing write each piece and its offset in the file.
+  // This returns false when the file is not found or write returns false.
+  bool extract_to(const char *filename, const std::function<bool(size_t, const uint8_t *, size_t)> &write);
   // Return the uncompressed sizes of files in the zip file, with 0 for any not found.
   std::vector<size_t> file_sizes(const std::vector<std::string> &filenames);
 };

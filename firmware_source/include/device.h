@@ -35,6 +35,7 @@ public:
         int lineSpacing = 0; // lines added between lines
         int paragraphSpacing = 0; // lines added after each paragraph
         int paragraphIndent = -1; // first-line indent of each paragraph in em, or negative to follow the book
+        int fontUsage = 1; // the text set in the reader's font, rather than the book's (FontHandler::Usage)
     };
 
     struct DeviceSettings {

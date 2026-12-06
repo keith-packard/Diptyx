@@ -23,7 +23,8 @@ SDCard::SDCard(const char *mount_point,
     // Mount options
     esp_vfs_fat_sdmmc_mount_config_t mount_config = {
         .format_if_mount_failed = false,
-        .max_files = 5,
+        // a book, the two files book fonts read through, and the book data being saved
+        .max_files = 8,
         .allocation_unit_size = 16 * 1024};
 
     ESP_LOGI(TAG, "Initializing SD card using SDMMC 1-bit mode");

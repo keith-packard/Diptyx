@@ -17,7 +17,9 @@ public:
     int pixels = 0;      // the font size, in pixels per em
     int bold = 0;
     int italic = 0;
-    bool mono = false;   // set in the monospace family
+    int fontClass = -1;  // the generic family its font-family asks for (an OutlineFont::Class), or -1
+    int namedFamily = -1; // the book's or card's family its font-family names, or -1
+    int bodyClass = -1;  // the book body's fontClass, which the reader's font stands for
     bool smallCaps = false;
     int transform = TRANSFORM_NONE;
     int whiteSpace = WHITE_SPACE_NORMAL;
@@ -33,6 +35,8 @@ public:
     int marginTop = 0;
     int marginBottom = 0;
     int display = DISPLAY_DEFAULT;
+    bool breakBefore = false; // begins a new page (page-break-before, break-before)
+    bool breakAfter = false;  // what follows begins a new page
     int width = 0;
     int height = 0;
     bool widthSet = false;

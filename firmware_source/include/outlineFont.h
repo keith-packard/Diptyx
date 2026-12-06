@@ -35,6 +35,8 @@ public:
     // Open a font file read as glyphs need it, through handles shared by every face opened
     // this way, so they hold at most two files open.
     bool openStream(const std::string &path);
+    // Close the handles streamed faces read through; they are opened again as needed.
+    static void closeStreamFiles();
     // Open another face on the font data that source holds. The source must stay open
     // meanwhile.
     bool openShared(const OutlineFont &source);
@@ -57,12 +59,17 @@ public:
     int descender = 0;   // negative, below the baseline
     int lineHeight = 0;
 
-    // Read a font file's family and style without opening it for rendering; setsText says
-    // whether its Unicode character map has characters beyond the symbol and icon blocks,
-    // as text fonts do and icon fonts do not, and strikes lists the pixel sizes of a
-    // bitmap-only font (empty for a scalable one)
+    // A font's kind, as CSS's generic families name them.
+    enum Class { SERIF, SANS_SERIF, MONOSPACE };
+
+    // Read a font file's family and style without opening it for rendering. setsText says
+    // whether its Unicode character map has characters beyond the symbol and icon blocks, as
+    // text fonts do and icon fonts do not. strikes lists the pixel sizes of a bitmap-only
+    // font (empty for a scalable one). fontClass is its Class: monospace when a space, an i,
+    // and an M are as wide, otherwise serif or sans serif by the font's own classification,
+    // the shape of its capital I, or its name.
     static bool describe(const std::string &path, std::string &family, std::string &style,
-                         bool &bold, bool &italic, bool &setsText, std::vector<int> &strikes);
+                         bool &bold, bool &italic, bool &setsText, std::vector<int> &strikes, int &fontClass);
 
 private:
     void clearCache();

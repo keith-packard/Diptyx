@@ -192,3 +192,25 @@ std::vector<size_t> ZipFile::file_sizes(const std::vector<std::string> &filename
   }
   return sizes;
 }
+
+bool ZipFile::file_info(const char *filename, uint32_t &crc, size_t &size)
+{
+  mz_uint32 index;
+  mz_zip_archive_file_stat file_stat;
+  if (!locate(m_zip_archive, filename, index) || !mz_zip_reader_file_stat(&m_zip_archive, index, &file_stat))
+    return false;
+  crc = file_stat.m_crc32;
+  size = file_stat.m_uncomp_size;
+  return true;
+}
+
+bool ZipFile::extract_to(const char *filename, const std::function<bool(size_t, const uint8_t *, size_t)> &write)
+{
+  mz_uint32 index;
+  if (!locate(m_zip_archive, filename, index)) return false;
+  auto callback = [](void *opaque, mz_uint64 offset, const void *data, size_t n) -> size_t {
+    auto &write = *static_cast<const std::function<bool(size_t, const uint8_t *, size_t)> *>(opaque);
+    return write(offset, static_cast<const uint8_t *>(data), n) ? n : 0;
+  };
+  return mz_zip_reader_extract_to_callback(&m_zip_archive, index, callback, (void *)&write, 0);
+}

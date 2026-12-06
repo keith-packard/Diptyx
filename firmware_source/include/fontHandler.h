@@ -4,6 +4,7 @@
 #include <vector>
 #include <memory>
 #include <map>
+#include <functional>
 #include "outlineFont.h"
 
 extern "C" {
@@ -40,6 +41,8 @@ public:
         std::string label;          // as the menu shows it
         std::string stylePaths[4];  // its faces, indexed by bold + 2 * italic; none for Unifont
         std::vector<int> strikes;   // a bitmap family's sizes in pixels, ascending; empty if scalable
+        int fontClass = OutlineFont::SERIF; // serif, sans serif, or monospace (OutlineFont::Class)
+        std::string fontName;       // the fonts' own family name, which CSS names it by
         // This returns the sizes the family offers, as pixels per em and tenths of a point.
         std::vector<std::pair<int, int>> sizes() const;
         // This returns the offered size nearest pixels, in pixels.
@@ -76,9 +79,11 @@ public:
 
     // A TextStyle says how a character of book text is set: in a family (the book's, the
     // monospace one, or another), in a style, at a size in pixels per em.
+    static const int BOOK_FAMILY = -1, MONO_FAMILY = -2;
     struct TextStyle {
         int pixels = 0;
-        bool bold = false, italic = false, mono = false;
+        bool bold = false, italic = false;
+        int family = BOOK_FAMILY; // an index into families, BOOK_FAMILY, or MONO_FAMILY
         bool operator==(const TextStyle &) const = default;
     };
     // This returns the face setting text in a style: an outline face at its real size, or a
@@ -96,8 +101,39 @@ public:
     int textWidth(int index, const TextStyle &style);
     // This returns the line metrics of text in a style, in pixels. The descender is negative.
     void textMetrics(const TextStyle &style, int &ascender, int &descender, int &lineHeight);
-    // Unifont's scale for a character it supplies in text of a size
+    // Usage says how much of a book is set in the reader's font ("User specified font used
+    // for"). USE_ALL sets all of it but monospaced text. USE_BODY sets its body text, with text
+    // of other kinds in faces of those kinds. USE_NONE sets none of it, following the book's CSS.
+    enum Usage { USE_ALL, USE_BODY, USE_NONE };
+    static const int NO_CLASS = -1; // text whose CSS names no generic family
+    // This returns the family for text whose CSS asks for fontClass (an OutlineFont::Class,
+    // or NO_CLASS) and names a family the card or the book has (named, or -1), in a book whose
+    // body text is of bodyClass. The result is BOOK_FAMILY, MONO_FAMILY, or a family index.
+    int runFamily(int fontClass, int named, int bodyClass, int usage);
+    // This returns the family set for a generic family. Monospace is always the monospace
+    // faces (the card's, or Vera Sans Mono). Otherwise it is the book font if that is of the
+    // class, else Vera Sans for sans serif, or for serif Vera Serif if the card has it, else
+    // the first serif family.
+    int genericFamily(int fontClass);
+    // This returns the family a CSS font-family name names, ignoring case, or -1. The book's
+    // own font of that name comes before the card's.
+    int findFamily(const std::string &name);
+    // A book's own fonts (@font-face), read from the book font cache while it is read, are
+    // families numbered from EMBEDDED_FAMILY, which the font menu does not list.
+    static const int EMBEDDED_FAMILY = 10000;
+    std::vector<fontFamily> embeddedFamilies;
+    // Record the book being read. Another book's faces are released; those this one loads
+    // are kept.
+    void useBook(const std::string &book);
+    // Add a face of the book's, named family in its CSS, from the cached font at path, of
+    // class fontClass. A different book replaces the last one's fonts.
+    void addEmbeddedFace(const std::string &book, const std::string &family, bool bold, bool italic,
+                         const std::string &path, int fontClass);
+    // This returns the family numbered index, the card's or the book's, or nullptr.
+    const fontFamily *familyAt(int index) const;
+    // This returns Unifont's scale for a character it supplies in text of a size.
     int fallbackScale(int pixels) const;
+
     // This returns the advance of a character in a style at a size factor, in pixels,
     // including the pixel a synthesized bold adds.
     int getFontCharWidth(int index, bool bold = false, bool italic = false, int size = 1);
@@ -144,12 +180,18 @@ private:
     OutlineFont *uiFont(UiFont &font, int pixels);
     std::unique_ptr<OutlineFont> outlineStyles[4]; // bold, italic, and bold italic faces, opened when first used
     std::map<std::pair<int, int>, std::unique_ptr<OutlineFont>> scaledFaces; // by style and pixel size
-    // the monospace faces, by style: the card's or the built-in ones, opened at the book's
-    // size when first used, and at other sizes as text asks for them
-    std::string monoPaths[4];
-    std::unique_ptr<OutlineFont> monoStyles[4];
-    std::map<std::pair<int, int>, std::unique_ptr<OutlineFont>> monoScaled;
-    OutlineFont *monoFace(bool bold, bool italic, bool &realBold, bool &realItalic);
+    // Faces holds a family's faces other than the book font's, by style. They are opened at
+    // the book's size when first used, and at other sizes as text asks for them.
+    struct Faces {
+        std::string paths[4];
+        std::unique_ptr<OutlineFont> styles[4];
+        std::map<std::pair<int, int>, std::unique_ptr<OutlineFont>> scaled;
+    };
+    Faces mono;                           // the card's monospace faces or the built-in ones
+    std::map<int, Faces> familyFaces;     // other families text is set in, by index
+    int bookFamily = -1;                  // the book font's index in families
+    std::string currentBook;              // the book familyFaces and the embedded fonts were loaded for
+    OutlineFont *setFace(Faces &faces, bool bold, bool italic, bool &realBold, bool &realItalic);
     void findMonoFonts(const std::vector<std::string> &fileNames);
     // This returns base at another pixel size, from sized, keyed by style and size. It
     // returns nullptr when base has no such size.

@@ -86,6 +86,15 @@ void ContentParser::startLine(const Style &style, bool firstLine)
     lineBufferWidth = lineIndent;
 }
 
+static bool closingPunctuation(int c)
+{
+    switch (c) {
+    case ',': case '.': case ';': case ':': case '!': case '?': case ')': case ']': case '}':
+    case '\'': case '"': case 0x2019: case 0x201D: case 0x2026: case 0x00BB: case 0x203A:
+        return true;
+    }
+    return false;
+}
 
 // Case mapping for the scripts books mostly use: Latin, Greek, and Cyrillic.
 static bool isLower(int c)
@@ -124,11 +133,18 @@ static int toLower(int c)
 // capitals.
 ContentParser::Character ContentParser::character(int index, const Style &style, bool &wordStart) const
 {
+    int family = renderer->fontHandler.runFamily(style.fontClass, style.namedFamily, style.bodyClass,
+                                                 Device::getInstance().renderSettings.fontUsage);
+    return character(index, style, wordStart, family);
+}
+
+ContentParser::Character ContentParser::character(int index, const Style &style, bool &wordStart, int family) const
+{
     Character c;
     c.style.pixels = style.pixels;
     c.style.bold = style.bold;
     c.style.italic = style.italic;
-    c.style.mono = style.mono;
+    c.style.family = family;
     c.rise = style.rise;
     bool space = index == ' ' || index == 0x00A0;
     if (style.transform == TRANSFORM_UPPERCASE) index = toUpper(index);
@@ -410,7 +426,10 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
     int lineWidth = EPD_HEIGHT - 2 * horizontalMargin() - lineLeft - lineRight;
     bool wordStart = line.empty() || line.back().index == ' ';
     int textBlockIndex = 0;
-    // Each word's characters are made and measured once, when its width is found, then added.
+    // The block's characters share its style, so its family is worked out once, and each
+    // word's characters are made and measured once, when its width is found, then added.
+    int family = renderer->fontHandler.runFamily(style.fontClass, style.namedFamily, style.bodyClass,
+                                                 Device::getInstance().renderSettings.fontUsage);
     std::vector<Character> &word = this->word; // kept between blocks, so it is rarely allocated
     word.clear();
     int wordFrom = 0; // the text block index of word's first character
@@ -452,7 +471,7 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
             c = word[textBlockIndex - wordFrom];
             capitalize = index == ' ' || index == 0x00A0;
         }
-        else c = character(index, style, capitalize);
+        else c = character(index, style, capitalize, family);
         int width = characterWidth(c);
         // A word that does not fit on this line starts the next one. A word too long for
         // any line is broken where it reaches the margin.
@@ -464,21 +483,41 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
             wordFrom = textBlockIndex + 1;
             for(int i = textBlockIndex + 1; i < textBlockSize && textBlock[i] != ' ' && textBlock[i] != '\n'; i++)
             {
-                word.push_back(character(textBlock[i], style, nextWordStart));
+                word.push_back(character(textBlock[i], style, nextWordStart, family));
                 wordWidth += characterWidth(word.back());
             }
         }
-        if(index != ' ' && lineHasText && lineBufferWidth + (startsWord ? wordWidth : width) > lineWidth)
+        // Punctuation closing a word that ended a line hangs into the margin rather than
+        // beginning the next line alone. The word may have come in an earlier text node.
+        bool hangs = !startsWord && closingPunctuation(index);
+        if(index != ' ' && lineHasText && !hangs && lineBufferWidth + (startsWord ? wordWidth : width) > lineWidth)
         {
+            // A word begun in an earlier text node ("<a>Sheet</a>s") moves to the next line
+            // whole, rather than breaking where this node begins.
+            std::vector<Character> carried;
+            if(!startsWord)
+            {
+                size_t start = line.size();
+                while(start > 0 && line[start - 1].index != ' ') start--;
+                if(start > 0 && start < line.size())
+                {
+                    carried.assign(line.begin() + start, line.end());
+                    for(const Character &c : carried) lineBufferWidth -= characterWidth(c);
+                    line.resize(start);
+                }
+            }
             finishLine(draw, style.align, true);
             if(linesUsed()>=maxLines)
             {
+                // The word carried begins the next page.
                 this->finishPage();
+                for(const Character &c : carried) addCharacter(c);
                 flushToOVerflowBuffer(textBlock,textBlockIndex);
                 return;
             }
             startLine(style, false);
             lineWidth = EPD_HEIGHT - 2 * horizontalMargin() - lineLeft - lineRight;
+            for(const Character &c : carried) addCharacter(c);
         }
         if(startsWord) wordCount++;
         addCharacter(c);
