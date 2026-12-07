@@ -1,10 +1,11 @@
 # The Diptyx interface, before and after
 
 These are the Diptyx's two screens as the firmware drew them, side by side, before and
-after the work on the `fonts-and-ui` branch. **Before** is firmware 1.1.2's interface: the
-upstream code, with only the fixes for book metadata and the developer tooling needed to
-capture its screens. **After** is the `fonts-and-ui` branch. Both were captured on the same
-device, with the same SD card and settings, by pressing its buttons and reading back its
+in this fork's release 1.2.0+keithp2. **Before** is upstream's firmware 1.2.0, with only
+the fixes for book metadata and the developer tooling needed to capture its screens, and
+its default book settings, Espy Sans at 12 pixels. **After** is release `v1.2.0+keithp2`.
+Both were captured on the same device, with the same SD card, by pressing its buttons and
+reading back its
 screens over USB, through commands the firmware takes on its USB console for testing; the
 notices were drawn on request by the same means, rather than by entering their modes.
 Select a spread to see it at full size.
@@ -13,9 +14,9 @@ Select a spread to see it at full size.
 
 ### Starting up
 
-<a href="fonts-and-ui/splash.png"><img src="fonts-and-ui/splash-photo.jpg" alt="Starting up" width="100%"></a>
+<a href="keithp/splash.png"><img src="keithp/splash-photo.jpg" alt="Starting up" width="100%"></a>
 
-*The screens as the firmware draws them, set into a photograph of the Diptyx from [diptyx.dev](https://www.diptyx.dev/); select it for [the screens alone](fonts-and-ui/splash.png), pixel for pixel.*
+*The screens as the firmware draws them, set into a photograph of the Diptyx from [diptyx.dev](https://www.diptyx.dev/); select it for [the screens alone](keithp/splash.png), pixel for pixel.*
 
 The panels showed whatever they last held until the menu or book appeared, about 30
 seconds after power on. Now, as soon as the card is mounted, the printing shop of
@@ -27,7 +28,7 @@ and the firmware version in a white band. The library itself loads from an index
 
 <table>
 <tr><th>Before</th><th>After</th></tr>
-<tr><td width="50%"><a href="original/usb-question.png"><img src="original/usb-question.png" alt="Charge or connect before" width="100%"></a></td><td width="50%"><a href="fonts-and-ui/usb-question.png"><img src="fonts-and-ui/usb-question.png" alt="Charge or connect after" width="100%"></a></td></tr>
+<tr><td width="50%"><a href="upstream/usb-question.png"><img src="upstream/usb-question.png" alt="Charge or connect before" width="100%"></a></td><td width="50%"><a href="keithp/usb-question.png"><img src="keithp/usb-question.png" alt="Charge or connect after" width="100%"></a></td></tr>
 </table>
 
 Asked when USB power arrives, and at power on with a cable connected, before the
@@ -40,7 +41,7 @@ them.
 
 <table>
 <tr><th>Before</th><th>After</th></tr>
-<tr><td width="50%"><a href="original/transfer.png"><img src="original/transfer.png" alt="Connected to a computer before" width="100%"></a></td><td width="50%"><a href="fonts-and-ui/transfer.png"><img src="fonts-and-ui/transfer.png" alt="Connected to a computer after" width="100%"></a></td></tr>
+<tr><td width="50%"><a href="upstream/transfer.png"><img src="upstream/transfer.png" alt="Connected to a computer before" width="100%"></a></td><td width="50%"><a href="keithp/transfer.png"><img src="keithp/transfer.png" alt="Connected to a computer after" width="100%"></a></td></tr>
 </table>
 
 The card is the drive DIPTYX on the computer. Before, file transfer from the USB
@@ -55,21 +56,22 @@ connector.
 
 <table>
 <tr><th>Before</th><th>After</th></tr>
-<tr><td width="50%"><a href="original/main-menu.png"><img src="original/main-menu.png" alt="Main menu before" width="100%"></a></td><td width="50%"><a href="fonts-and-ui/main-menu.png"><img src="fonts-and-ui/main-menu.png" alt="Main menu after" width="100%"></a></td></tr>
+<tr><td width="50%"><a href="upstream/main-menu.png"><img src="upstream/main-menu.png" alt="Main menu before" width="100%"></a></td><td width="50%"><a href="keithp/main-menu.png"><img src="keithp/main-menu.png" alt="Main menu after" width="100%"></a></td></tr>
 </table>
 
-The interface is set in outline fonts through FreeType, here Frutiger at 9 points; it
-is Vera Sans unless another family is chosen in Device settings. Each item is a line for
+The interface is set in outline fonts through FreeType, here Vera Sans at 9 points,
+unless another family is chosen in Device settings. Each item is a line for
 its name and one for its description, with a rule between items, so the slots are sized
-from the text rather than from a fixed 80-pixel grid. Settings and Transfer files come
-after the library, and the rarely needed manual and firmware version come last. The right
-page counts the menu's items and shows the battery.
+from the text rather than from a fixed 80-pixel grid. Notes, Settings, file transfer over
+USB and Wi-Fi, Calibre, and the network libraries come after the library, and the rarely
+needed manual and firmware version come last. The right page counts the menu's items and
+shows the clock, the Wi-Fi signal, and the battery.
 
 ### Library
 
 <table>
 <tr><th>Before</th><th>After</th></tr>
-<tr><td width="50%"><a href="original/library.png"><img src="original/library.png" alt="Library before" width="100%"></a></td><td width="50%"><a href="fonts-and-ui/library.png"><img src="fonts-and-ui/library.png" alt="Library after" width="100%"></a></td></tr>
+<tr><td width="50%"><a href="upstream/library.png"><img src="upstream/library.png" alt="Library before" width="100%"></a></td><td width="50%"><a href="keithp/library.png"><img src="keithp/library.png" alt="Library after" width="100%"></a></td></tr>
 </table>
 
 Menus spread across both pages: items fill the left page, then continue on the right
@@ -82,7 +84,7 @@ name beginning in lowercase after all the capitals.
 
 <table>
 <tr><th>Before</th><th>After</th></tr>
-<tr><td width="50%"><a href="original/folder.png"><img src="original/folder.png" alt="A folder of books before" width="100%"></a></td><td width="50%"><a href="fonts-and-ui/folder.png"><img src="fonts-and-ui/folder.png" alt="A folder of books after" width="100%"></a></td></tr>
+<tr><td width="50%"><a href="upstream/folder.png"><img src="upstream/folder.png" alt="A folder of books before" width="100%"></a></td><td width="50%"><a href="keithp/folder.png"><img src="keithp/folder.png" alt="A folder of books after" width="100%"></a></td></tr>
 </table>
 
 Books are listed by title, ignoring a leading "The", "A", or "An" and case, or by the
@@ -95,7 +97,7 @@ than "?%".
 
 <table>
 <tr><th>Before</th><th>After</th></tr>
-<tr><td width="50%"><a href="original/loading-book.png"><img src="original/loading-book.png" alt="Loading a book before" width="100%"></a></td><td width="50%"><a href="fonts-and-ui/loading-book.png"><img src="fonts-and-ui/loading-book.png" alt="Loading a book after" width="100%"></a></td></tr>
+<tr><td width="50%"><a href="upstream/loading-book.png"><img src="upstream/loading-book.png" alt="Loading a book before" width="100%"></a></td><td width="50%"><a href="keithp/loading-book.png"><img src="keithp/loading-book.png" alt="Loading a book after" width="100%"></a></td></tr>
 </table>
 
 A book new to the device is read for its title and author, over the engraver's
@@ -107,7 +109,7 @@ opening a book use the same engraving.
 
 <table>
 <tr><th>Before</th><th>After</th></tr>
-<tr><td width="50%"><a href="original/indexing.png"><img src="original/indexing.png" alt="Indexing a book before" width="100%"></a></td><td width="50%"><a href="fonts-and-ui/indexing.png"><img src="fonts-and-ui/indexing.png" alt="Indexing a book after" width="100%"></a></td></tr>
+<tr><td width="50%"><a href="upstream/indexing.png"><img src="upstream/indexing.png" alt="Indexing a book before" width="100%"></a></td><td width="50%"><a href="keithp/indexing.png"><img src="keithp/indexing.png" alt="Indexing a book after" width="100%"></a></td></tr>
 </table>
 
 The progress bar sits in the white band, counting each chapter's size rather than
@@ -117,7 +119,7 @@ the number of chapters, and is redrawn without waiting for the panel.
 
 <table>
 <tr><th>Before</th><th>After</th></tr>
-<tr><td width="50%"><a href="original/opening.png"><img src="original/opening.png" alt="Opening an indexed book before" width="100%"></a></td><td width="50%"><a href="fonts-and-ui/opening.png"><img src="fonts-and-ui/opening.png" alt="Opening an indexed book after" width="100%"></a></td></tr>
+<tr><td width="50%"><a href="upstream/opening.png"><img src="upstream/opening.png" alt="Opening an indexed book before" width="100%"></a></td><td width="50%"><a href="keithp/opening.png"><img src="keithp/opening.png" alt="Opening an indexed book after" width="100%"></a></td></tr>
 </table>
 
 The same engraving, for a book already indexed.
@@ -128,7 +130,7 @@ The same engraving, for a book already indexed.
 
 <table>
 <tr><th>Before</th><th>After</th></tr>
-<tr><td width="50%"><a href="original/reading.png"><img src="original/reading.png" alt="A book page before" width="100%"></a></td><td width="50%"><a href="fonts-and-ui/reading.png"><img src="fonts-and-ui/reading.png" alt="A book page after" width="100%"></a></td></tr>
+<tr><td width="50%"><a href="upstream/reading.png"><img src="upstream/reading.png" alt="A book page before" width="100%"></a></td><td width="50%"><a href="keithp/reading.png"><img src="keithp/reading.png" alt="A book page after" width="100%"></a></td></tr>
 </table>
 
 Text is rendered by FreeType from the book font, with the font's own hints, placed by
@@ -143,7 +145,7 @@ differently.
 
 <table>
 <tr><th>Before</th><th>After</th></tr>
-<tr><td width="50%"><a href="original/in-book-menu.png"><img src="original/in-book-menu.png" alt="The in-book menu before" width="100%"></a></td><td width="50%"><a href="fonts-and-ui/in-book-menu.png"><img src="fonts-and-ui/in-book-menu.png" alt="The in-book menu after" width="100%"></a></td></tr>
+<tr><td width="50%"><a href="upstream/in-book-menu.png"><img src="upstream/in-book-menu.png" alt="The in-book menu before" width="100%"></a></td><td width="50%"><a href="keithp/in-book-menu.png"><img src="keithp/in-book-menu.png" alt="The in-book menu after" width="100%"></a></td></tr>
 </table>
 
 The in-book menu is a bar of actions in the book's font, each as wide as its label,
@@ -157,16 +159,17 @@ and leaving returns to the book.
 
 <table>
 <tr><th>Before</th><th>After</th></tr>
-<tr><td width="50%"><a href="original/settings.png"><img src="original/settings.png" alt="Settings before" width="100%"></a></td><td width="50%"><a href="fonts-and-ui/settings.png"><img src="fonts-and-ui/settings.png" alt="Settings after" width="100%"></a></td></tr>
+<tr><td width="50%"><a href="upstream/settings.png"><img src="upstream/settings.png" alt="Settings before" width="100%"></a></td><td width="50%"><a href="keithp/settings.png"><img src="keithp/settings.png" alt="Settings after" width="100%"></a></td></tr>
 </table>
 
-The same three entries, laid out like every other menu.
+Book, device, and E-ink settings, as before, laid out like every other menu, with
+Wi-Fi and Bluetooth added.
 
 ### Book settings
 
 <table>
 <tr><th>Before</th><th>After</th></tr>
-<tr><td width="50%"><a href="original/book-settings.png"><img src="original/book-settings.png" alt="Book settings before" width="100%"></a></td><td width="50%"><a href="fonts-and-ui/book-settings.png"><img src="fonts-and-ui/book-settings.png" alt="Book settings after" width="100%"></a></td></tr>
+<tr><td width="50%"><a href="upstream/book-settings.png"><img src="upstream/book-settings.png" alt="Book settings before" width="100%"></a></td><td width="50%"><a href="keithp/book-settings.png"><img src="keithp/book-settings.png" alt="Book settings after" width="100%"></a></td></tr>
 </table>
 
 Book fonts are TrueType, OpenType, Type 1, and bitmap-only OpenType files in
@@ -174,18 +177,20 @@ Book fonts are TrueType, OpenType, Type 1, and bitmap-only OpenType files in
 built in, so there is always a scalable font. Outline fonts are offered at every point
 size from 6 to 24 points, then every other size to 72, at the panels' 138 dots per inch;
 bitmap fonts at their strikes. Before, sizes were bitmap strikes in pixels, scaled by
-whole pixels for larger text, and an unknown font fell back to UniFont, as here.
+whole pixels for larger text.
 
-Line spacing is a fraction of the line, so it scales with the font. Paragraph spacing and
-paragraph indent are new. The margins are in points, the same at both sides and above and
-below, since they keep text clear of the bezels, which do not change with the font. All
-ten settings fit on one page, and the right page shows a sample in the chosen settings.
+Line height, paragraph spacing, and paragraph indent start at "As book", setting them as
+the book's style sheet does; line height scales the book's line heights, while a chosen
+spacing or indent replaces the book's. The margins are in points, the same at both sides and above and
+below, since they keep text clear of the bezels, which do not change with the font.
+Hyphenation breaks words at the ends of lines by the patterns for the book's language. The
+right page shows a sample in the chosen settings.
 
 ### Device settings
 
 <table>
 <tr><th>Before</th><th>After</th></tr>
-<tr><td width="50%"><a href="original/device-settings.png"><img src="original/device-settings.png" alt="Device settings before" width="100%"></a></td><td width="50%"><a href="fonts-and-ui/device-settings.png"><img src="fonts-and-ui/device-settings.png" alt="Device settings after" width="100%"></a></td></tr>
+<tr><td width="50%"><a href="upstream/device-settings.png"><img src="upstream/device-settings.png" alt="Device settings before" width="100%"></a></td><td width="50%"><a href="keithp/device-settings.png"><img src="keithp/device-settings.png" alt="Device settings after" width="100%"></a></td></tr>
 </table>
 
 The menu font and its size are chosen here, from the same pickers as the book's font
@@ -197,7 +202,7 @@ and skips entries, so scrolling keeps up with the button.
 
 <table>
 <tr><th>Before</th><th>After</th></tr>
-<tr><td width="50%" align="center"><i>none</i></td><td width="50%"><a href="fonts-and-ui/transfer-uncabled.png"><img src="fonts-and-ui/transfer-uncabled.png" alt="Waiting for a cable after" width="100%"></a></td></tr>
+<tr><td width="50%" align="center"><i>none</i></td><td width="50%"><a href="keithp/transfer-uncabled.png"><img src="keithp/transfer-uncabled.png" alt="Waiting for a cable after" width="100%"></a></td></tr>
 </table>
 
 "Transfer files" chosen from the menu without a cable asks for one, with Exit above
@@ -210,7 +215,7 @@ did not.
 
 <table>
 <tr><th>Before</th><th>After</th></tr>
-<tr><td width="50%"><a href="original/standby.png"><img src="original/standby.png" alt="Standby before" width="100%"></a></td><td width="50%"><a href="fonts-and-ui/standby.png"><img src="fonts-and-ui/standby.png" alt="Standby after" width="100%"></a></td></tr>
+<tr><td width="50%"><a href="upstream/standby.png"><img src="upstream/standby.png" alt="Standby before" width="100%"></a></td><td width="50%"><a href="keithp/standby.png"><img src="keithp/standby.png" alt="Standby after" width="100%"></a></td></tr>
 </table>
 
 Standby keeps the cover of the book being read on the left page, with the message in a
@@ -220,7 +225,7 @@ white band across its bottom rather than in a black box in its corner.
 
 <table>
 <tr><th>Before</th><th>After</th></tr>
-<tr><td width="50%"><a href="original/power-off.png"><img src="original/power-off.png" alt="Powered off before" width="100%"></a></td><td width="50%"><a href="fonts-and-ui/power-off.png"><img src="fonts-and-ui/power-off.png" alt="Powered off after" width="100%"></a></td></tr>
+<tr><td width="50%"><a href="upstream/power-off.png"><img src="upstream/power-off.png" alt="Powered off before" width="100%"></a></td><td width="50%"><a href="keithp/power-off.png"><img src="keithp/power-off.png" alt="Powered off after" width="100%"></a></td></tr>
 </table>
 
 Two more of Luyken's trades, the engraver and the bookbinder, with "Powered off" on
@@ -233,7 +238,7 @@ black box said "POWER OFF" in the corner of the standby cover.
 
 <table>
 <tr><th>Before</th><th>After</th></tr>
-<tr><td width="50%"><a href="original/error.png"><img src="original/error.png" alt="A book that cannot be read before" width="100%"></a></td><td width="50%"><a href="fonts-and-ui/error.png"><img src="fonts-and-ui/error.png" alt="A book that cannot be read after" width="100%"></a></td></tr>
+<tr><td width="50%"><a href="upstream/error.png"><img src="upstream/error.png" alt="A book that cannot be read before" width="100%"></a></td><td width="50%"><a href="keithp/error.png"><img src="keithp/error.png" alt="A book that cannot be read after" width="100%"></a></td></tr>
 </table>
 
 Errors sit across the middle of the left page, over two of Jan Luyken's etchings of
@@ -243,13 +248,75 @@ trades, the papermaker and the printer.
 
 <table>
 <tr><th>Before</th><th>After</th></tr>
-<tr><td width="50%"><a href="original/sd-error.png"><img src="original/sd-error.png" alt="A card that cannot be read before" width="100%"></a></td><td width="50%"><a href="fonts-and-ui/sd-error.png"><img src="fonts-and-ui/sd-error.png" alt="A card that cannot be read after" width="100%"></a></td></tr>
+<tr><td width="50%"><a href="upstream/sd-error.png"><img src="upstream/sd-error.png" alt="A card that cannot be read before" width="100%"></a></td><td width="50%"><a href="keithp/sd-error.png"><img src="keithp/sd-error.png" alt="A card that cannot be read after" width="100%"></a></td></tr>
 </table>
+
+## Networks, keyboards, and notes
+
+### Wi-Fi
+
+<table>
+<tr><th>Before</th><th>After</th></tr>
+<tr><td width="50%" align="center"><i>none</i></td><td width="50%"><a href="keithp/wifi.png"><img src="keithp/wifi.png" alt="Wi-Fi after" width="100%"></a></td></tr>
+</table>
+
+Networks in range, with their signal, security, and whether they are saved; the
+device's name on the network, and the password the web page and Calibre ask for. These are
+the example networks shown for pictures (`wifi examples on` on the console), not real
+ones.
+
+### Bluetooth
+
+<table>
+<tr><th>Before</th><th>After</th></tr>
+<tr><td width="50%" align="center"><i>none</i></td><td width="50%"><a href="keithp/bluetooth.png"><img src="keithp/bluetooth.png" alt="Bluetooth after" width="100%"></a></td></tr>
+</table>
+
+Bluetooth keyboards and page-turn remotes, found, paired, and forgotten here. A
+paired device reconnects when it wakes, and a keyboard drives the whole interface: arrows
+and Enter for the buttons, Escape to go back, and typing in text boxes.
+
+### Notes
+
+<table>
+<tr><th>Before</th><th>After</th></tr>
+<tr><td width="50%" align="center"><i>none</i></td><td width="50%"><a href="keithp/notes.png"><img src="keithp/notes.png" alt="Notes after" width="100%"></a></td></tr>
+</table>
+
+Notes are EPUBs in the card's `notes` folder, newest first, so they are also books
+in the library.
+
+### Writing a note
+
+<table>
+<tr><th>Before</th><th>After</th></tr>
+<tr><td width="50%" align="center"><i>none</i></td><td width="50%"><a href="keithp/note.png"><img src="keithp/note.png" alt="Writing a note after" width="100%"></a></td></tr>
+</table>
+
+Without a Bluetooth keyboard, the on-screen keyboard appears below the text.
+Text is set in the book font and size; headings are sized in ems as books' are, and words
+can be bold, italic, larger, smaller, or in another font.
+
+### The note editor's menus
+
+<table>
+<tr><th>Before</th><th>After</th></tr>
+<tr><td width="50%" align="center"><i>none</i></td><td width="50%"><a href="keithp/note-menu.png"><img src="keithp/note-menu.png" alt="The note editor's menus after" width="100%"></a></td></tr>
+</table>
+
+Tapping Alt (or the soft keyboard's Menu key) opens File, Edit, and Format on the
+right page, out of the way of the text, with underlined letters to choose items from the
+keyboard and each item's shortcut. The line under the text names the paragraph's style and
+the font, size, and alignment being typed.
 
 
 ## Making these
 
 The firmware takes a few commands on its USB console for testing: `press NAME` presses a
 button, `show NAME` draws a notice, and a 38400 bps line coding change dumps the screens as
-they were last sent to the panels. Before is the first commit to have them, "Add developer
-tooling over the USB console"; after is the branch's last code commit.
+they were last sent to the panels. Before is upstream's 1.2.0 with the commit that added
+them, "tools: Drive and inspect the device over the USB console", and the metadata fixes
+and build pin beneath it; after is release `v1.2.0+keithp2`, whose `screen` command lets
+`tools/ux-tour` choose menu items by name. Upstream's book settings were reset with its own
+"Restore book settings", then its font size set to 12 pixels: at the default 11, for which
+Espy Sans has no strike, it would not open the books.
