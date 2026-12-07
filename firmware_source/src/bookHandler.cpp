@@ -232,7 +232,7 @@ std::string Book::toJSON() const {
     cJSON_AddNumberToObject(r, "marginsHorizontal", spacingToJSON(renderSettings.marginsHorizontal));
     cJSON_AddNumberToObject(r, "marginsVertical", spacingToJSON(renderSettings.marginsVertical));
     cJSON_AddNumberToObject(r, "fontPoints", renderSettings.fontPoints);
-    cJSON_AddNumberToObject(r, "lineSpacing", spacingToJSON(renderSettings.lineSpacing));
+    cJSON_AddNumberToObject(r, "lineHeight", spacingToJSON(renderSettings.lineHeight));
     cJSON_AddNumberToObject(r, "paragraphSpace", spacingToJSON(renderSettings.paragraphSpacing));
     cJSON_AddNumberToObject(r, "paragraphIndent", spacingToJSON(renderSettings.paragraphIndent));
     cJSON_AddNumberToObject(r, "statusHeight", renderSettings.statusHeight);
@@ -376,7 +376,7 @@ Book *Book::fromJSON(const std::string &json) {
         bool spacing = cJSON_IsNumber(su) && su->valueint == SPACING_UNITS; // else older units: repaginate
         cJSON *mh = cJSON_GetObjectItem(jrender, "marginsHorizontal");
         cJSON *mv = cJSON_GetObjectItem(jrender, "marginsVertical");
-        cJSON *ls = cJSON_GetObjectItem(jrender, "lineSpacing");
+        cJSON *ls = cJSON_GetObjectItem(jrender, "lineHeight");
         cJSON *ps = cJSON_GetObjectItem(jrender, "paragraphSpace");
         cJSON *pi = cJSON_GetObjectItem(jrender, "paragraphIndent");
         cJSON *sh = cJSON_GetObjectItem(jrender, "statusHeight");
@@ -389,7 +389,7 @@ Book *Book::fromJSON(const std::string &json) {
         if (cJSON_IsNumber(jb)) book->renderSettings.fontBold = jb->valueint;
         if (spacing && cJSON_IsNumber(mh)) book->renderSettings.marginsHorizontal = spacingFromJSON(mh->valuedouble);
         if (spacing && cJSON_IsNumber(mv)) book->renderSettings.marginsVertical = spacingFromJSON(mv->valuedouble);
-        if (spacing && cJSON_IsNumber(ls)) book->renderSettings.lineSpacing = spacingFromJSON(ls->valuedouble);
+        if (spacing && cJSON_IsNumber(ls)) book->renderSettings.lineHeight = spacingFromJSON(ls->valuedouble);
         if (spacing && cJSON_IsNumber(ps)) book->renderSettings.paragraphSpacing = spacingFromJSON(ps->valuedouble);
         if (spacing && cJSON_IsNumber(pi)) book->renderSettings.paragraphIndent = spacingFromJSON(pi->valuedouble);
         if (cJSON_IsNumber(sh)) book->renderSettings.statusHeight = sh->valueint;
@@ -411,7 +411,7 @@ bool Book::matchesRenderSettings(const RenderSettings &current) const {
            renderSettings.fontBold == current.fontBold &&
            renderSettings.marginsHorizontal == current.marginsHorizontal &&
            renderSettings.marginsVertical == current.marginsVertical &&
-           renderSettings.lineSpacing == current.lineSpacing &&
+           renderSettings.lineHeight == current.lineHeight &&
            renderSettings.paragraphSpacing == current.paragraphSpacing &&
            renderSettings.paragraphIndent == current.paragraphIndent &&
            renderSettings.statusHeight == current.statusHeight &&
@@ -431,7 +431,7 @@ Book::RenderSettings Book::getCurrentRenderSettings() {
             dev.renderSettings.marginsVertical,
             dev.renderer->fontHandler.families[dev.renderSettings.fontFamily].name,
             dev.renderSettings.fontPoints,
-            dev.renderSettings.lineSpacing,
+            dev.renderSettings.lineHeight,
             dev.renderSettings.paragraphSpacing,
             dev.renderSettings.paragraphIndent,
             dev.renderer->statusHeight(),

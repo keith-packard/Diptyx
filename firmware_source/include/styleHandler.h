@@ -31,6 +31,11 @@ public:
     int left = 0;        // the block's distance from the page's text margins
     int right = 0;
     int rise = 0;        // the baseline's height above the line's (vertical-align)
+    // CSS line-height: a number, inherited as a factor on each element's font size (8 fraction
+    // bits, when lineHeightPixels is 0), or a length or percentage, inherited as computed, in
+    // pixels; lineHeightPixels is -1 for normal, the font's own line height.
+    int lineHeightFactor = 0;
+    int lineHeightPixels = -1;
     bool paragraph = false; // inside a <p>, where the paragraph settings apply
     int hyphens = HYPHENS_MANUAL; // where words may break at the ends of lines
     int language = -1;   // the text's language (a Hyphenator::languageId), from lang or xml:lang

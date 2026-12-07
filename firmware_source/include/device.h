@@ -48,7 +48,7 @@ public:
         int fontBold = 0;
         int fontFamily = 0;
         int fontPoints = 0; // the font's size in pixels per em
-        int lineSpacing = 0; // lines added between lines
+        int lineHeight = 1 << 8; // a factor on books' line heights (8 fraction bits); 1, as the book sets them
         int paragraphSpacing = -1; // space between paragraphs in lines, or negative to follow the book
         int paragraphIndent = -1; // first-line indent of each paragraph in em, or negative to follow the book
         int fontUsage = 1; // the text set in the reader's font, rather than the book's (FontHandler::Usage)

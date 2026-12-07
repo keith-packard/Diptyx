@@ -72,6 +72,8 @@ Style::Style(const Style *parent)
     left = parent->left;
     right = parent->right;
     rise = parent->rise;
+    lineHeightFactor = parent->lineHeightFactor;
+    lineHeightPixels = parent->lineHeightPixels;
     paragraph = parent->paragraph;
     hyphens = parent->hyphens;
     language = parent->language;
@@ -243,6 +245,18 @@ void Style::apply(const StyleMap &declarations, bool block)
             else if (value == "justify") align = JUSTIFIED;
         } else if (property == "text-indent") {
             if (cssLength(value, pixels, lineWidth, length)) indent = length;
+        } else if (property == "line-height") {
+            char *end = nullptr;
+            double number = strtod(value.c_str(), &end);
+            if (value == "normal") {
+                lineHeightFactor = 0;
+                lineHeightPixels = -1;
+            } else if (end != value.c_str() && trim(end).empty()) {
+                if (number >= 0) { lineHeightFactor = (int)lround(number * SPACING_ONE); lineHeightPixels = 0; }
+            } else if (cssLength(value, pixels, pixels, length) && length >= 0) {
+                lineHeightPixels = length;
+                lineHeightFactor = 0;
+            }
         } else if (property == "hyphens" || property == "-webkit-hyphens" || property == "-epub-hyphens" ||
                    property == "-moz-hyphens" || property == "-ms-hyphens") {
             hyphens = value == "none" ? HYPHENS_NONE : value == "auto" ? HYPHENS_AUTO : HYPHENS_MANUAL;

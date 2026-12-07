@@ -101,8 +101,8 @@ MenuHandler::MenuHandler(Renderer *renderer)
     auto batteryVoltageBox = std::make_shared<ValueElement>(renderer, std::string("Battery indicator"),std::string("Show or hide battery indicator"),
     std::vector<int> {0,1}, std::vector<std::string> {std::string("Hidden"),std::string("Shown")},&(Device::getInstance().deviceSettings.displayBattery));
 
-    auto lineSpaceBox = std::make_shared<ValueElement>(renderer, std::string("Line spacing"),std::string("additional spacing between lines"),
-    std::vector<int> {0,SPACING_ONE/16,SPACING_ONE/8,SPACING_ONE/4,SPACING_ONE/2,SPACING_ONE}, std::vector<std::string> {std::string("None"),std::string("1/16 line"),std::string("1/8 line"),std::string("1/4 line"),std::string("1/2 line"),std::string("1 line")},&(Device::getInstance().renderSettings.lineSpacing));
+    auto lineSpaceBox = std::make_shared<ValueElement>(renderer, std::string("Line height"),std::string("height of lines, as the book sets them or scaled"),
+    std::vector<int> {LINE_HEIGHTS[0],LINE_HEIGHTS[1],LINE_HEIGHTS[2],LINE_HEIGHTS[3],LINE_HEIGHTS[4],LINE_HEIGHTS[5],LINE_HEIGHTS[6]}, std::vector<std::string> {std::string("90%"),std::string("As book"),std::string("110%"),std::string("125%"),std::string("150%"),std::string("175%"),std::string("200%")},&(Device::getInstance().renderSettings.lineHeight));
 
     auto paragraphSpacingBox = std::make_shared<ValueElement>(renderer, std::string("Paragraph spacing"),std::string("space between paragraphs"),
     std::vector<int> {-1,0,SPACING_ONE/4,SPACING_ONE/2,3*SPACING_ONE/4,SPACING_ONE}, std::vector<std::string> {std::string("As book"),std::string("None"),std::string("1/4 line"),std::string("1/2 line"),std::string("3/4 line"),std::string("1 line")},&(Device::getInstance().renderSettings.paragraphSpacing));
@@ -212,7 +212,7 @@ MenuHandler::MenuHandler(Renderer *renderer)
     "Restore the default book settings",
     []() {
         Device::getInstance().renderSettings.fontBold = false;
-        Device::getInstance().renderSettings.lineSpacing = 0;
+        Device::getInstance().renderSettings.lineHeight = SPACING_ONE;
         Device::getInstance().renderSettings.paragraphSpacing = -1;
         Device::getInstance().renderSettings.paragraphIndent = -1;
         Device::getInstance().renderSettings.fontUsage = 1;

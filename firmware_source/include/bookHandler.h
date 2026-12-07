@@ -32,7 +32,7 @@ public:
         int marginsVertical = 1;
         std::string fontFamily = "";
         int fontPoints = 0;
-        int lineSpacing = 0;
+        int lineHeight = 1 << 8;
         int paragraphSpacing = -1;
         int paragraphIndent = -1;
         int statusHeight = 0; // pixels below the text for the status line, which the book font's size sets
@@ -42,7 +42,7 @@ public:
     };
     // The page layout's version. It is raised when the firmware lays books out differently,
     // so books are paginated again.
-    static const int LAYOUT_VERSION = 14;
+    static const int LAYOUT_VERSION = 15;
 
     struct BookMark {
         int pageIndex = 0;

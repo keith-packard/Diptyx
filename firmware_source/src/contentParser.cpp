@@ -41,8 +41,10 @@ static int verticalMargin()
 
 void ContentParser::updateMetrics()
 {
+    // A page is counted in lines of the book font, at the chosen line height; a line set
+    // taller or shorter than that moves those after it.
     fontHeight = renderer->fontHandler.currentFont.lineHeight;
-    fontHeight += spacingOf(Device::getInstance().renderSettings.lineSpacing, fontHeight);
+    fontHeight = std::max(1, spacingRounded(Device::getInstance().renderSettings.lineHeight, fontHeight));
     // The top margin is counted in pageSpacing. The bottom one is above the status line
     // (page number and battery).
     maxLines = (EPD_WIDTH - verticalMargin() - renderer->statusHeight())/fontHeight;
@@ -147,6 +149,8 @@ ContentParser::Character ContentParser::character(int index, const Style &style,
     c.style.italic = style.italic;
     c.style.family = family;
     c.rise = style.rise;
+    if (style.lineHeightPixels == 0) c.lineHeight = spacingRounded(style.lineHeightFactor, style.pixels);
+    else c.lineHeight = style.lineHeightPixels;
     bool space = index == ' ' || index == 0x00A0;
     if (style.transform == TRANSFORM_UPPERCASE) index = toUpper(index);
     else if (style.transform == TRANSFORM_LOWERCASE) index = toLower(index);
@@ -181,11 +185,16 @@ void ContentParser::addCharacter(const Character &c)
 {
     int ascender, descender, height;
     renderer->fontHandler.textMetrics(c.style, ascender, descender, height);
-    height += spacingOf(Device::getInstance().renderSettings.lineSpacing, height);
-    // Raised and lowered text (superscripts, subscripts) may reach into the line spacing,
-    // so the lines of a paragraph with footnote marks stay evenly spaced.
-    lineHeight = std::max(lineHeight, height);
-    lineDescent = std::max(lineDescent, -descender);
+    // As CSS sets a line: the text's line height (the book's, else its font's), less the
+    // height of its glyphs, is leading, half above them and half below; the reader's line
+    // height scales it. Raised and lowered text (superscripts, subscripts) is measured at the
+    // baseline, so it may reach into the leading and the lines of a paragraph with footnote
+    // marks stay evenly spaced.
+    int used = spacingRounded(Device::getInstance().renderSettings.lineHeight, c.lineHeight >= 0 ? c.lineHeight : height);
+    int leading = used - (ascender - descender);
+    lineAscent = std::max(lineAscent, ascender + leading / 2);
+    lineDescent = std::max(lineDescent, -descender + leading - leading / 2);
+    lineHeight = std::max(0, lineAscent + lineDescent);
     line.push_back(c);
     lineBufferWidth += characterWidth(c);
     if (c.index != ' ') lineHasText = true;
@@ -198,7 +207,7 @@ void ContentParser::finishLine(bool draw, int align, bool wrapped)
     int width = lineBufferWidth;
     size_t end = line.size();
     while (end > 0 && line[end - 1].index == ' ') width -= characterWidth(line[--end]);
-    // Text taller than the book's makes the line taller.
+    // A line taller or shorter than one of the book font moves the lines after it.
     if (!line.empty()) pageSpacing += lineHeight - fontHeight;
     if(draw && end > 0)
     {
@@ -236,6 +245,7 @@ void ContentParser::finishLine(bool draw, int align, bool wrapped)
     lineBufferWidth=0;
     lineIndent=0;
     lineHeight = 0;
+    lineAscent = 0;
     lineDescent = 0;
     lineHasText = false;
     lineOnlyMarker = false;

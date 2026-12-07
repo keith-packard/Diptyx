@@ -23,6 +23,7 @@ public:
         int rise; // its baseline's height above the line's
         int advance = -1; // for a tab, the space it leaves; otherwise -1, for the glyph's
         int width = -1;   // the glyph's advance, measured when the character is made
+        int lineHeight = -1; // its CSS line-height in pixels, or -1 for its font's own
     };
 
     ContentParser(Renderer* renderer);
@@ -95,6 +96,7 @@ private:
     int lineLeft = 0, lineRight = 0; // the line's block margins
     bool lineHasText = false; // the line has more than spaces
     bool lineOnlyMarker = false; // the line holds just a list item's marker
-    int lineHeight = 0;     // the height the line's tallest text needs, with line spacing
-    int lineDescent = 0;    // its deepest descent below the baseline, positive
+    int lineHeight = 0;     // the line's height: the most any text needs above the baseline and below
+    int lineAscent = 0;     // the most any text needs above the baseline, with half its leading
+    int lineDescent = 0;    // the most any text needs below the baseline, with half its leading
 };
