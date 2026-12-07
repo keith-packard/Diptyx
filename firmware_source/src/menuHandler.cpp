@@ -517,19 +517,9 @@ void MenuHandler::middleButtonAction()
             }
             else if(menu->children[menu->selectedChildIndex]->getType()==UIElementType::Book)
             {
+                // Center opens a book, as it opens everything else; Right marks favorites.
                 auto bookElement = std::static_pointer_cast<BookElement>(menu->children[menu->selectedChildIndex]);
-                bookElement->book->favorite = !bookElement->book->favorite;
-                //bookElement->elementExtraDescription = (bookElement->book->favorite?std::string("❤"):std::string("")); //book descriptions auto update
-                Device::getInstance().bookHandler->saveBook(bookElement->book); //store the updated book
-                
-                
-                //if(!libraryMenu->selectedChildIndex==0) Device::getInstance().bookHandler->refreshFavorites(); //update the favorites vector
-                // auto favoriteListElement = std::static_pointer_cast<FavoritesFolderElement>(libraryMenu->children[0]);
-                // favoriteListElement->initChildren(); //and update the UI element
-                // if(favoriteListElement->selectedChildIndex>=favoriteListElement->children.size()) favoriteListElement->selectedChildIndex = favoriteListElement->children.size()-1;
-                
-                favoriteBooksFolder->initChildren();
-                drawMenu();
+                if(bookElement->book) openBook(bookElement->book);
             }
             else if(menu->children[menu->selectedChildIndex]->getType()==UIElementType::Value)
             {
@@ -631,13 +621,14 @@ void MenuHandler::rightButtonAction()
     }
     else if(menu->children[menu->selectedChildIndex]->getType()==UIElementType::Book)
     {
-            //if(!this->buzzDisabled) Device::buzz();
-            auto bookElement = std::static_pointer_cast<BookElement>(menu->children[menu->selectedChildIndex]);
-            Book *book = bookElement->book;
-            if(!book) return; //this only happens when there is no recent book, which only happens on a fresh boot
-
-            openBook(book);
-            //if(!this->buzzDisabled) Device::buzz();
+        // Right marks a book as a favorite, or removes the mark; Center opens it.
+        auto bookElement = std::static_pointer_cast<BookElement>(menu->children[menu->selectedChildIndex]);
+        Book *book = bookElement->book;
+        if(!book) return; // there is no recent book on a fresh boot
+        book->favorite = !book->favorite;
+        Device::getInstance().bookHandler->saveBook(book);
+        favoriteBooksFolder->initChildren();
+        drawMenu();
     }
     else if(menu->children[menu->selectedChildIndex]->getType()==UIElementType::HorizontalMenu)
     {
