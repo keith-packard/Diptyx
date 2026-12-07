@@ -54,6 +54,8 @@ DEBS = {
                    "6d2f5abe9b397ddd0009dd007389fd335bd5254d6361d5eeb435f5b8e653d34f"),
     "charis": (f"{DEBIAN}/fonts-sil-charis/fonts-sil-charis_6.200-1_all.deb",
                "32dfad16433ca969f37b8ed0cda053b8493c50bab3310d973d2d89724902f45e"),
+    "vera": ("https://deb.debian.org/debian/pool/main/t/ttf-bitstream-vera/ttf-bitstream-vera_1.10-11_all.deb",
+             "83b93d840399322bb190bb2207f529648aaba4e90dc5c6629217584805c48473"),
     "atkinson": (f"{DEBIAN}/fonts-atkinson-hyperlegible/fonts-atkinson-hyperlegible_0.0%7egit20210430.1cb3116-5_all.deb",
                  "0e989ef6afa6ffb8e2c6ad4f13e2746ac401b10c216ede2bfc321534f011c61c"),
 }
@@ -125,8 +127,9 @@ COLLECTIONS = [
     {
         "id": "reading",
         "title": "Reading fonts",
-        "description": "Literata, designed for reading on screens, and Atkinson Hyperlegible, "
-                       "designed for readers with low vision.",
+        "description": "Literata, designed for reading on screens, Atkinson Hyperlegible, "
+                       "designed for readers with low vision, and Bitstream Vera Serif, which "
+                       "the firmware also builds in, for older firmware.",
         "families": [
             ("Literata",
              github("literata", "fonts/ttf",
@@ -135,6 +138,9 @@ COLLECTIONS = [
              deb("atkinson", "/usr/share/fonts/opentype/atkinson-hyperlegible",
                  [f"AtkinsonHyperlegible-{s}.otf" for s in ("Regular", "Bold", "Italic", "BoldItalic")],
                  "atkinson-hyperlegible")),
+            ("Bitstream Vera Serif",
+             deb("vera", "/usr/share/fonts/truetype/ttf-bitstream-vera",
+                 ["VeraSe.ttf", "VeraSeBd.ttf"], "bitstream-vera")),
         ],
     },
     {
