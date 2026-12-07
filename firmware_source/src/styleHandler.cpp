@@ -325,6 +325,8 @@ void Style::apply(const StyleMap &declarations, bool block)
     }
 
     if (!block) return;
+    autoLeft = margin[3] == "auto";
+    autoRight = margin[1] == "auto";
     // Add up a block's margins and padding. The vertical ones collapse with its neighbors'
     // as the content parser spaces blocks.
     int sides[4] = {0, 0, 0, 0};

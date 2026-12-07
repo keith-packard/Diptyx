@@ -333,8 +333,10 @@ bool ContentParser::parseRule(const Style &style, bool draw)
 // Set the size to draw an image at in style's width and height. The size is its CSS width
 // and height, or its own, with a missing one following its proportions. Then, keeping its
 // proportions, it is no larger than max-width and max-height, the text column, and the
-// page. A cover, or an image at least the panel's size, fills the panel, margins and all,
-// keeping its proportions in the gray of its edges.
+// page. The book's cover fills the panel, margins and all, keeping its proportions in the
+// gray of its edges. Other images stay within the text, however large: a large image is
+// usually a scan at a high resolution, such as Standard Ebooks' illustrations, and filling
+// the panel would cover the status line.
 void ContentParser::imageSize(Image &image, Style &style)
 {
     double w = style.widthSet ? style.width : image.imageWidth;
@@ -347,8 +349,7 @@ void ContentParser::imageSize(Image &image, Style &style)
         style.width = style.height = 0;
         return;
     }
-    if (image.cover || (w >= EPD_HEIGHT && h >= EPD_WIDTH)) {
-        image.cover = true;
+    if (image.cover) {
         style.width = EPD_HEIGHT;
         style.height = EPD_WIDTH;
         return;
@@ -369,7 +370,10 @@ int ContentParser::imageLeft(const Style &style, int width)
     if (width >= EPD_HEIGHT) return 0;
     int left = horizontalMargin() + style.left;
     int room = EPD_HEIGHT - left - horizontalMargin() - style.right;
-    if (style.align == CENTERED) left += (room - width) / 2;
+    // Auto margins place a block image, as CSS does; otherwise the text's alignment does.
+    if (style.autoLeft && style.autoRight) left += (room - width) / 2;
+    else if (style.autoLeft) left += room - width;
+    else if (style.align == CENTERED) left += (room - width) / 2;
     else if (style.align == RIGHT_ALIGN) left += room - width;
     return std::max(0, left);
 }
@@ -387,6 +391,23 @@ void ContentParser::parseImage(Image& image, Style& style,bool draw)
     ESP_LOGI(TAG, "Image width: %d",image.imageWidth);
     imageSize(image, style);
 
+    int y= (currentLine*fontHeight)+pageSpacing;
+    // A cover fills its page, margins and all: this one if nothing is on it yet, or the next.
+    if (image.cover && style.width >= EPD_HEIGHT && currentLine == 0) y = 0;
+    // An image that would reach the status line shrinks to fit the rest of the page if it
+    // keeps two thirds of its size, so a figure after a chapter's heading stays with it
+    // rather than leaving the heading alone on its page; CSS has no property for this, but
+    // a reader's pages are small. Otherwise it goes to the next page, unless it begins
+    // this one, where imageSize has already made it fit.
+    int bottom = EPD_WIDTH - renderer->statusHeight();
+    if (!image.cover && currentLine > 0 && y + style.height > bottom) {
+        int room = bottom - y;
+        if (room * 3 >= style.height * 2) {
+            style.width = std::max(1, (int)((int64_t)style.width * room / style.height));
+            style.height = room;
+        }
+    }
+
     int w = style.width;
     int h = style.height;
     int x = imageLeft(style, w);
@@ -394,11 +415,10 @@ void ContentParser::parseImage(Image& image, Style& style,bool draw)
     ESP_LOGI(TAG, "Final image height: %d",h);
     ESP_LOGI(TAG, "Final image width: %d",w);
 
-    int y= (currentLine*fontHeight)+pageSpacing;
-    // A cover fills its page, margins and all: this one if nothing is on it yet, or the next.
-    if (image.cover && w >= EPD_HEIGHT && currentLine == 0) y = 0;
+    bool overflows = !image.cover && currentLine > 0 && y + h > bottom;
+    if (image.cover && y != 0) overflows = true;
     currentLine += h/fontHeight+1;
-    if(linesUsed()>maxLines+2 && y!=0 )
+    if(overflows)
     {
         image.imageWidth = w; // the size the next page places it at
         image.imageHeight = h;

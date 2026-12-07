@@ -52,6 +52,8 @@ public:
     bool heightSet = false;
     int maxWidth = 0;    // max-width and max-height, in pixels, or 0
     int maxHeight = 0;
+    bool autoLeft = false;  // margin-left and margin-right are auto: a block image between
+    bool autoRight = false; // them is centered, or set against the other side
 
     // The root style has the book's font and size, before the book's CSS.
     Style();

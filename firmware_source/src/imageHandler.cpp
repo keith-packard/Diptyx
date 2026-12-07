@@ -4,9 +4,143 @@
 #include "freertos/task.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <memory>
+#include <new>
 #include "stb_image.h"
 
 static const char *TAG = "Image";
+
+// Resampling. Images are resized by a Lanczos filter of three lobes, widened by the
+// reduction when shrinking so that every source pixel contributes (as Pillow and
+// ImageMagick resize), in linear light, where averaging light is what the eye sees from
+// afar; averaging sRGB values darkens fine light detail and lightens fine dark lines. It
+// is separable, done a row at a time and then a column at a time, and each output pixel
+// keeps its taps' weights, worked out once per axis in 14-bit fixed point.
+namespace {
+
+constexpr int WEIGHT_BITS = 14;
+constexpr int LINEAR_MAX = 32767;
+
+struct Taps {
+    int span = 0;              // taps per output pixel, the most any needs
+    std::vector<int> first;    // the first source pixel of each output pixel's taps
+    std::vector<int> count;    // and how many it has, fewer at the edges
+    std::vector<int16_t> weight; // span weights per output pixel, summing to 1 << WEIGHT_BITS
+};
+
+double lanczos3(double x)
+{
+    x = fabs(x);
+    if (x < 1e-9) return 1;
+    if (x >= 3) return 0;
+    double px = M_PI * x;
+    return 3 * sin(px) * sin(px / 3) / (px * px);
+}
+
+Taps lanczosTaps(int source, int target)
+{
+    Taps taps;
+    double scale = (double)source / target, widen = std::max(scale, 1.0), support = 3 * widen;
+    taps.span = std::min(source, (int)ceil(support) * 2 + 1);
+    taps.first.resize(target);
+    taps.count.resize(target);
+    taps.weight.assign((size_t)target * taps.span, 0);
+    std::vector<double> w(taps.span);
+    for (int i = 0; i < target; i++) {
+        double center = (i + 0.5) * scale;
+        int lo = std::max(0, (int)floor(center - support));
+        int hi = std::min(source, (int)ceil(center + support));
+        if (hi - lo > taps.span) {
+            // Keep the span centered on the pixel when rounding gives one tap too many.
+            lo = std::max(0, std::min(lo + (hi - lo - taps.span + 1) / 2, source - taps.span));
+            hi = lo + taps.span;
+        }
+        double total = 0;
+        for (int j = lo; j < hi; j++) total += w[j - lo] = lanczos3((j + 0.5 - center) / widen);
+        int16_t *out = &taps.weight[(size_t)i * taps.span];
+        int sum = 0, largest = 0;
+        for (int j = lo; j < hi; j++) {
+            out[j - lo] = (int16_t)lround(w[j - lo] / total * (1 << WEIGHT_BITS));
+            sum += out[j - lo];
+            if (out[j - lo] > out[largest]) largest = j - lo;
+        }
+        // Rounding must not change the sum, or a flat area would shift gray.
+        out[largest] += (1 << WEIGHT_BITS) - sum;
+        taps.first[i] = lo;
+        taps.count[i] = hi - lo;
+    }
+    return taps;
+}
+
+// sRGB to linear light, and back by searching the same table, so a gray that is not
+// resized comes back unchanged.
+const uint16_t *toLinear()
+{
+    static uint16_t table[256];
+    if (table[255] == 0)
+        for (int v = 0; v < 256; v++) {
+            double c = v / 255.0;
+            c = c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
+            table[v] = (uint16_t)lround(c * LINEAR_MAX);
+        }
+    return table;
+}
+
+uint8_t toSRGB(int linear)
+{
+    const uint16_t *table = toLinear();
+    if (linear <= 0) return 0;
+    if (linear >= LINEAR_MAX) return 255;
+    int lo = 0, hi = 255;
+    while (hi - lo > 1) {
+        int mid = (lo + hi) / 2;
+        (table[mid] <= linear ? lo : hi) = mid;
+    }
+    return linear - table[lo] <= table[hi] - linear ? lo : hi;
+}
+
+// Filter a row or column whose values are sourceStride apart into one whose values are
+// targetStride apart.
+void resampleLine(const uint8_t *source, int sourceStride, uint8_t *target, int targetStride, const Taps &taps)
+{
+    const uint16_t *linear = toLinear();
+    int count = taps.first.size();
+    for (int i = 0; i < count; i++) {
+        const int16_t *w = &taps.weight[(size_t)i * taps.span];
+        const uint8_t *s = source + (size_t)taps.first[i] * sourceStride;
+        int32_t sum = 0;
+        for (int k = 0; k < taps.count[i]; k++) sum += linear[s[(size_t)k * sourceStride]] * w[k];
+        target[(size_t)i * targetStride] = toSRGB((sum + (1 << (WEIGHT_BITS - 1))) >> WEIGHT_BITS);
+    }
+}
+
+// Resize a whole gray image; null when the result cannot be allocated.
+uint8_t *resample(const uint8_t *source, int sourceW, int sourceH, int targetW, int targetH)
+{
+    uint8_t *wide = nullptr;
+    const uint8_t *rows = source;
+    if (targetW != sourceW) {
+        wide = (uint8_t *)heap_caps_malloc((size_t)targetW * sourceH, MALLOC_CAP_8BIT);
+        if (!wide) return nullptr;
+        Taps taps = lanczosTaps(sourceW, targetW);
+        for (int y = 0; y < sourceH; y++)
+            resampleLine(source + (size_t)y * sourceW, 1, wide + (size_t)y * targetW, 1, taps);
+        rows = wide;
+    }
+    uint8_t *out = (uint8_t *)heap_caps_malloc((size_t)targetW * targetH, MALLOC_CAP_8BIT);
+    if (out) {
+        if (targetH == sourceH) memcpy(out, rows, (size_t)targetW * targetH);
+        else {
+            Taps taps = lanczosTaps(sourceH, targetH);
+            for (int x = 0; x < targetW; x++) resampleLine(rows + x, targetW, out + x, targetW, taps);
+        }
+    }
+    free(wide);
+    return out;
+}
+
+} // namespace
 
 struct PNGContext {
     uint8_t* out;
@@ -16,7 +150,11 @@ struct PNGContext {
     int srcW;
     int srcH;
 
-    int currentY;
+    int hasAlpha;         // a tRNS chunk was read
+    uint32_t transparent; // its transparent gray or RGB value, for images without a palette
+
+    const Taps* taps;     // the horizontal filter, when the width changes
+    uint8_t* row;         // a row at the source's width
 };
 
 static PNGContext* s_pngCtx = nullptr;
@@ -35,69 +173,84 @@ static ImageFormat detectFormat(const std::string& path)
     return ImageFormat::UNKNOWN;
 }
 
+// One sample of a row: a field of bits wide at sample index i, most significant bits
+// first, as PNG packs samples smaller than a byte; 16-bit samples are big-endian, and give
+// their high byte.
+static unsigned pngSample(const uint8_t* row, int i, int bits)
+{
+    switch (bits) {
+    case 16: return row[i * 2];
+    case 8: return row[i];
+    default: {
+        int bit = i * bits;
+        return (row[bit >> 3] >> (8 - bits - (bit & 7))) & ((1 << bits) - 1);
+    }
+    }
+}
 
+// A pixel's gray level as it shows over white paper: palette entries and their tRNS
+// alphas, gray and color samples scaled to 8 bits, alpha channels, and the single
+// transparent value tRNS gives gray and color images, as a browser composites them over a
+// white page. Line art is often drawn this way, in one color whose alpha is the drawing.
+static uint8_t pngPixel(const PNGDRAW* d, const PNGContext* ctx, int x)
+{
+    const uint8_t* row = d->pPixels;
+    int bits = d->iBpp;
+    auto luma = [](unsigned r, unsigned g, unsigned b) { return (r * 299 + g * 587 + b * 114) / 1000; };
+    auto level = [bits](unsigned v) { return bits >= 8 ? v : v * 255 / ((1u << bits) - 1); };
+    unsigned gray, alpha = 255;
+    switch (d->iPixelType) {
+    case PNG_PIXEL_INDEXED: {
+        unsigned index = pngSample(row, x, bits);
+        const uint8_t* rgb = &d->pPalette[index * 3];
+        gray = luma(rgb[0], rgb[1], rgb[2]);
+        alpha = d->pPalette[768 + index];
+        break;
+    }
+    case PNG_PIXEL_GRAYSCALE: {
+        unsigned v = pngSample(row, x, bits);
+        gray = level(v);
+        // tRNS gives a 16-bit image's value as its low byte, which is all PNGdec keeps.
+        unsigned raw = bits == 16 ? row[x * 2 + 1] : v;
+        if (ctx->hasAlpha && raw == (ctx->transparent & 0xff)) alpha = 0;
+        break;
+    }
+    case PNG_PIXEL_TRUECOLOR: {
+        unsigned r = pngSample(row, x * 3, bits), g = pngSample(row, x * 3 + 1, bits), b = pngSample(row, x * 3 + 2, bits);
+        gray = luma(r, g, b);
+        if (ctx->hasAlpha) {
+            unsigned key = bits == 16 ? (row[x * 6 + 1] << 16) | (row[x * 6 + 3] << 8) | row[x * 6 + 5] : (r << 16) | (g << 8) | b;
+            if (key == ctx->transparent) alpha = 0;
+        }
+        break;
+    }
+    case PNG_PIXEL_GRAY_ALPHA:
+        gray = pngSample(row, x * 2, bits);
+        alpha = pngSample(row, x * 2 + 1, bits);
+        break;
+    case PNG_PIXEL_TRUECOLOR_ALPHA:
+        gray = luma(pngSample(row, x * 4, bits), pngSample(row, x * 4 + 1, bits), pngSample(row, x * 4 + 2, bits));
+        alpha = pngSample(row, x * 4 + 3, bits);
+        break;
+    default:
+        return 255;
+    }
+    return (gray * alpha + 255 * (255 - alpha) + 127) / 255;
+}
 
+// Each row is filtered to the output's width as it is decoded, so a large image is never
+// held at its full width; decodePNGAndScale then filters the columns.
 void pngLineCallback(PNGDRAW* pDraw)
 {
     PNGContext* ctx = s_pngCtx;
     if (!ctx || !ctx->out) return;
-    ESP_LOGI(TAG,
-        "PNGDRAW: y=%d | width=%d | pitch=%d | pixelType=%d | bpp=%d",
-        pDraw->y,
-        pDraw->iWidth,
-        pDraw->iPitch,
-        pDraw->iPixelType,
-        pDraw->iBpp
-    );
     int y = pDraw->y;
     if (y >= ctx->outH) return;
 
-    uint8_t* src = (uint8_t*)pDraw->pPixels;
-
-    // Bytes per pixel (PNGdec provides this)
-    int bpp = pDraw->iPitch / pDraw->iWidth;
-
-    for (int x = 0; x < ctx->outW; x++) {
-
-        int srcX = (x * ctx->srcW) / ctx->outW;
-        uint8_t gray = 0;
-
-        if (bpp == 1) {
-            // Grayscale
-            gray = src[srcX];
-        }
-        else if (bpp == 2) {
-            // Grayscale + Alpha
-            uint8_t g = src[srcX * 2 + 0];
-            uint8_t a = src[srcX * 2 + 1];
-
-            // Alpha blend to white background
-            gray = (g * a + 255 * (255 - a)) >> 8;
-        }
-        else if (bpp == 3) {
-            // RGB
-            uint8_t r = src[srcX * 3 + 0];
-            uint8_t g = src[srcX * 3 + 1];
-            uint8_t b = src[srcX * 3 + 2];
-
-            gray = (r * 299 + g * 587 + b * 114) / 1000;
-        }
-        else if (bpp == 4) {
-            // RGBA
-            uint8_t r = src[srcX * 4 + 0];
-            uint8_t g = src[srcX * 4 + 1];
-            uint8_t b = src[srcX * 4 + 2];
-            uint8_t a = src[srcX * 4 + 3];
-
-            // Convert to grayscale first
-            uint8_t lum = (r * 299 + g * 587 + b * 114) / 1000;
-
-            // Alpha blend to white background
-            gray = (lum * a + 255 * (255 - a)) >> 8;
-        }
-
-        ctx->out[y * ctx->outW + x] = gray;
-    }
+    uint8_t* out = &ctx->out[(size_t)y * ctx->outW];
+    uint8_t* gray = ctx->taps ? ctx->row : out;
+    for (int x = 0; x < ctx->srcW; x++) gray[x] = pngPixel(pDraw, ctx, x);
+    if (ctx->taps) resampleLine(gray, 1, out, 1, *ctx->taps);
 }
 
 
@@ -655,25 +808,22 @@ void Image::decodeWithStb(const uint8_t *data, size_t size, int targetW, int tar
         ESP_LOGE(TAG, "JPEG decode failed: %s", stbi_failure_reason());
         return;
     }
-    int scale = 0;
-    while (scale < 3 && (width >> (scale + 1)) >= targetW && (height >> (scale + 1)) >= targetH)
-        scale++;
-    int factor = 1 << scale, outW = width >> scale, outH = height >> scale;
-    imageData.resize((size_t)outW * outH);
-    for (int y = 0; y < outH; y++)
-        for (int x = 0; x < outW; x++) {
-            int sum = 0;
-            for (int dy = 0; dy < factor; dy++)
-                for (int dx = 0; dx < factor; dx++)
-                    sum += pixels[(y * factor + dy) * width + x * factor + dx];
-            imageData[y * outW + x] = sum >> (2 * scale);
-        }
+    // stb_image holds the whole image, so resize it from there in one step.
+    uint8_t *scaled = (width == targetW && height == targetH) ? nullptr
+                      : resample(pixels, width, height, targetW, targetH);
+    if (scaled) {
+        imageData.assign(scaled, scaled + (size_t)targetW * targetH);
+        free(scaled);
+        imageWidth = targetW;
+        imageHeight = targetH;
+    } else {
+        imageData.assign(pixels, pixels + (size_t)width * height);
+        imageWidth = width;
+        imageHeight = height;
+        if (width != targetW || height != targetH) ESP_LOGE(TAG, "stb_image: resize to %dx%d failed", targetW, targetH);
+    }
     stbi_image_free(pixels);
-    imageWidth = outW;
-    imageHeight = outH;
-    if (imageWidth != targetW || imageHeight != targetH)
-        scaleImage(targetW, targetH);
-    ESP_LOGI(TAG, "JPEG decoded by stb_image %dx%d (scale=%d)", width, height, scale);
+    ESP_LOGI(TAG, "JPEG decoded by stb_image %dx%d", width, height);
 }
 
 void Image::decodePNGAndScale(int targetW, int targetH)
@@ -725,17 +875,37 @@ void Image::decodePNGAndScale(int targetW, int targetH)
         return;
     }
 
-    PNG png;
+    // The decoder holds its inflate window and buffers, about 50 KB, so it is allocated
+    // rather than put on the main task's 70 KB stack, which it nearly filled.
+    std::unique_ptr<PNG> decoder(new (std::nothrow) PNG);
+    if (!decoder) {
+        ESP_LOGE(TAG, "PNG decoder alloc failed");
+        free(data);
+        free(out);
+        return;
+    }
+    PNG &png = *decoder;
 
-    // Set up context: horizontal scaling only
+    // Rows are filtered to the target width as they are decoded; columns afterward.
     PNGContext ctx {
         .out      = out,
         .outW     = targetW,       // horizontal scale
         .outH     = imageHeight,   // keep natural height for now
         .srcW     = imageWidth,
         .srcH     = imageHeight,
-        .currentY = 0
+        .hasAlpha = 0,
+        .transparent = 0,
+        .taps     = nullptr,
+        .row      = nullptr
     };
+    Taps taps;
+    std::vector<uint8_t> row;
+    if (targetW != imageWidth) {
+        taps = lanczosTaps(imageWidth, targetW);
+        row.resize(imageWidth);
+        ctx.taps = &taps;
+        ctx.row = row.data();
+    }
 
     s_pngCtx = &ctx;
 
@@ -747,6 +917,8 @@ void Image::decodePNGAndScale(int targetW, int targetH)
         free(out);
         return;
     }
+    ctx.hasAlpha = png.hasAlpha();
+    ctx.transparent = png.getTransparentColor();
 
     png.decode(nullptr, 0);
     png.close();
@@ -790,43 +962,10 @@ void Image::scaleImage(int targetW, int targetH) {
         return;
     }
 
-    uint8_t* dst = (uint8_t*)heap_caps_malloc(newSize, MALLOC_CAP_8BIT);
+    uint8_t* dst = resample(imageData.data(), imageWidth, imageHeight, targetW, targetH);
     if (!dst) {
         ESP_LOGE(TAG, "scaleImage: malloc failed (%dx%d)", targetW, targetH);
         return;
-    }
-
-    const int FP_SHIFT = 16;
-    const int FP_ONE   = 1 << FP_SHIFT;
-
-    int xRatio = ((imageWidth  - 1) << FP_SHIFT) / targetW;
-    int yRatio = ((imageHeight - 1) << FP_SHIFT) / targetH;
-
-    for (int y = 0; y < targetH; y++) {
-        int srcY = (y * yRatio) >> FP_SHIFT;
-        int yFrac = (y * yRatio) & (FP_ONE - 1);
-        int dstRow = y * targetW;
-
-        int srcRow = srcY * imageWidth;
-        int srcRowNext = (srcY + 1 < imageHeight)
-                           ? (srcY + 1) * imageWidth
-                           : srcRow;
-
-        for (int x = 0; x < targetW; x++) {
-            int srcX = (x * xRatio) >> FP_SHIFT;
-            int xFrac = (x * xRatio) & (FP_ONE - 1);
-
-            int a = imageData[srcRow + srcX];
-            int b = (srcX + 1 < imageWidth) ? imageData[srcRow + srcX + 1] : a;
-            int c = imageData[srcRowNext + srcX];
-            int d = (srcX + 1 < imageWidth) ? imageData[srcRowNext + srcX + 1] : c;
-
-            int top    = a + (((b - a) * xFrac) >> FP_SHIFT);
-            int bottom = c + (((d - c) * xFrac) >> FP_SHIFT);
-            int value  = top + (((bottom - top) * yFrac) >> FP_SHIFT);
-
-            dst[dstRow + x] = (uint8_t)value;
-        }
     }
 
     // Commit atomically
@@ -851,24 +990,29 @@ void Image::decodeToPage(int width, int height)
     fillPage(width, height);
 }
 
-// Center the image on a width by height page, filling the margins with the average gray
+// Center the image on a width by height page, filling the margins with the median gray
 // of the image's edges that meet them. Once dithered, the image then seems to fill the page.
+// The median, not the mean: a drawing's edges are mostly white paper with a few lines
+// crossing them, whose mean is a light gray that dithers into scattered dots.
 void Image::fillPage(int width, int height)
 {
     if (imageData.empty() || imageWidth == 0 || imageHeight == 0) return;
     if (imageWidth >= width && imageHeight >= height) return;
-    long sum = 0, count = 0;
+    long histogram[256] = {}, count = 0;
     if (imageWidth < width)
         for (int y = 0; y < imageHeight; y++) {
-            sum += imageData[y * imageWidth] + imageData[y * imageWidth + imageWidth - 1];
+            histogram[imageData[y * imageWidth]]++;
+            histogram[imageData[y * imageWidth + imageWidth - 1]]++;
             count += 2;
         }
     if (imageHeight < height)
         for (int x = 0; x < imageWidth; x++) {
-            sum += imageData[x] + imageData[(imageHeight - 1) * imageWidth + x];
+            histogram[imageData[x]]++;
+            histogram[imageData[(imageHeight - 1) * imageWidth + x]]++;
             count += 2;
         }
-    uint8_t fill = sum / count;
+    uint8_t fill = 0;
+    for (long seen = 0; fill < 255 && (seen += histogram[fill]) <= count / 2; fill++);
     int left = (width - std::min(imageWidth, width)) / 2, top = (height - std::min(imageHeight, height)) / 2;
     std::vector<uint8_t> page(width * height, fill);
     for (int y = 0; y < std::min(imageHeight, height); y++)
