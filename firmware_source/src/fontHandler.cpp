@@ -493,6 +493,7 @@ const FontHandler::fontFamily *FontHandler::familyAt(int index) const
 void FontHandler::useBook(const std::string &book)
 {
     forgetTextFace();
+    statusFamily = BOOK_FAMILY;
     if (book == currentBook) return;
     familyFaces.clear();
     scaledFaces.clear();

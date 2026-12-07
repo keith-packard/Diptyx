@@ -101,6 +101,9 @@ public:
     int textWidth(int index, const TextStyle &style);
     // This returns the line metrics of text in a style, in pixels. The descender is negative.
     void textMetrics(const TextStyle &style, int &ascender, int &descender, int &lineHeight);
+    // The family the open chapter's body text is set in, which the status line (the page
+    // number and battery) is set in too, as a printed book's folios are set in its text face.
+    int statusFamily = BOOK_FAMILY;
     // Usage says how much of a book is set in the reader's font ("User specified font used
     // for"). USE_ALL sets all of it but monospaced text. USE_BODY sets its body text, with text
     // of other kinds in faces of those kinds. USE_NONE sets none of it, following the book's CSS.

@@ -548,6 +548,13 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
     this->styleHierarchy.emplace_back();
     this->styleHierarchy.back().apply(styleSheet.computed(element), false);
     this->styleHierarchy.back().bodyClass = this->styleHierarchy.back().fontClass;
+    // The status line is set in the face the body text is set in.
+    if (renderer)
+    {
+      const Style &body = this->styleHierarchy.back();
+      renderer->fontHandler.statusFamily = renderer->fontHandler.runFamily(body.fontClass, body.namedFamily, body.bodyClass,
+                                                                         Device::getInstance().renderSettings.fontUsage);
+    }
     this->styleHierarchy.back().height = EPD_WIDTH;
     this->styleHierarchy.back().width = EPD_HEIGHT;
   }

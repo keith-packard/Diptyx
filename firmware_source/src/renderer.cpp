@@ -816,28 +816,41 @@ std::string Renderer::fitBookText(std::string text, bool bold, int width)
     return text + "…";
 }
 
-// Text in the status line. Over a book, it is interface text in the book font; on menu
-// pages, it is the interface font at the menu size.
+// Text in the status line. Over a book, it is set as the book's body text is, in the same
+// face (Unifont, in safe boot), a little smaller than the text, as a printed book sets its
+// folios; its height, which pagination counts on before any chapter is read, is the reader's
+// font's at that size, a tall face. On menu pages, it is the interface font at the menu size.
 struct StatusText {
     Renderer *renderer;
     bool book;
     int pixels, ascender, descender;
+    FontHandler::TextStyle style;
 
     StatusText(Renderer *renderer, bool overBook) : renderer(renderer), book(overBook)
     {
         int lineHeight;
-        pixels = overBook ? renderer->bookPixels() : renderer->uiPixels();
-        if (book) renderer->bookTextMetrics(ascender, descender, lineHeight);
+        pixels = overBook ? std::max(8, renderer->bookPixels() * 85 / 100) : renderer->uiPixels();
+        if (book) {
+            style.pixels = pixels;
+            renderer->fontHandler.textMetrics(style, ascender, descender, lineHeight);
+            style.family = renderer->fontHandler.statusFamily;
+        }
         else renderer->fontHandler.uiLineMetrics(pixels, ascender, descender, lineHeight);
     }
     int width(const std::string &text)
     {
-        return book ? renderer->bookTextWidth(text, false) : renderer->uiTextWidth(text, false, pixels);
+        if (!book) return renderer->uiTextWidth(text, false, pixels);
+        int width = 0;
+        for (int codepoint : utf8ToCodePoints(text)) width += renderer->fontHandler.textWidth(codepoint, style);
+        return width;
     }
     void draw(int x, int baseline, const std::string &text, bool color = true)
     {
-        if (book) renderer->drawBookText(x, baseline, text, false, color);
-        else renderer->drawUiText(x, baseline, text, pixels, false, color);
+        if (!book) {
+            renderer->drawUiText(x, baseline, text, pixels, false, color);
+            return;
+        }
+        for (int codepoint : utf8ToCodePoints(text)) x += renderer->drawTextCharacter(x, baseline, codepoint, style, color);
     }
     // Draw the text outlined in white, to stand out over an image.
     void drawOutlined(int x, int baseline, const std::string &text)
@@ -851,9 +864,15 @@ struct StatusText {
     // Returns the height of the digits, which the battery matches.
     int digitHeight()
     {
-        bool overstrike, realBold;
-        const OutlineFont::Glyph *glyph = book ? bookTextGlyph(renderer, '0', false, overstrike) : nullptr;
-        if (!glyph) glyph = renderer->fontHandler.uiGlyph('0', false, pixels, realBold);
+        if (book) {
+            if (!renderer->fontHandler.hasTextGlyph('0', style)) return ascender * 3 / 4;
+            bool realBold, realItalic;
+            int scale;
+            OutlineFont &face = renderer->fontHandler.textFace(style, realBold, realItalic, scale);
+            return face.glyph('0').top * scale;
+        }
+        bool realBold;
+        const OutlineFont::Glyph *glyph = renderer->fontHandler.uiGlyph('0', false, pixels, realBold);
         return glyph ? glyph->top : ascender * 3 / 4;
     }
     int height() { return std::max(GLYPH_HEIGHT, ascender - descender + 2); }
