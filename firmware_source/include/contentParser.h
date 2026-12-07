@@ -99,6 +99,11 @@ private:
     std::vector<bool> letterBreaks;    // and where the run may break
     void addCharacter(const Character &c);
     int characterWidth(const Character &c) const;
+public:
+    // The page began at a forced break (a chapter's start, or break-before), so the space
+    // before its first line is kept.
+    bool forcedBreak = true;
+private:
     int pendingSpace = 0;   // space to leave before the next line
     bool lineStarted = false;
     int lineLeft = 0, lineRight = 0; // the line's block margins

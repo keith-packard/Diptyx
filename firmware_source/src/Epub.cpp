@@ -817,6 +817,7 @@ bool EpubParser::renderPageToBuffers(int pageNumber, unsigned char *leftScreenBu
         pageImagePresent[pageCacheIndex] = parser->imagePresentOnPage;
         pageRightElement[pageCacheIndex] = parser->rightPageElement;
         pageRightOffset[pageCacheIndex] = parser->rightPageOffset;
+        pageRightForced[pageCacheIndex] = parser->rightPageForced;
         free(html);
         delete parser;
         return true;
@@ -825,7 +826,7 @@ bool EpubParser::renderPageToBuffers(int pageNumber, unsigned char *leftScreenBu
   return false;
 }
 
-bool EpubParser::renderPreview(int chapter, int element, int offset, unsigned char *buffer)
+bool EpubParser::renderPreview(int chapter, int element, int offset, bool forced, unsigned char *buffer)
 {
   if (element < 0 || chapter < 0 || chapter >= get_spine_items_count()) return false;
   std::string chapterPath = get_spine_item(chapter);
@@ -836,6 +837,7 @@ bool EpubParser::renderPreview(int chapter, int element, int offset, unsigned ch
   HtmlParser parser(html, strlen(html), chapterPath, 0, this, buffer, nullptr);
   parser.previewElement = element;
   parser.previewOffset = offset;
+  parser.previewForcedBreak = forced;
   parser.cachedImages = activeBook->cachedImages;
   parser.parse();
   free(html);

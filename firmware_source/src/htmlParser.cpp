@@ -250,9 +250,13 @@ void HtmlParser::breakPage()
   if (previewElement >= 0 && !previewStarted) return; // before a preview's page, nothing is laid out
   bool drawPage = drawingPage();
   contentParser->finishBlock(drawPage);
-  if (!contentParser->pageHasContent()) return;
-  contentParser->finishPage(drawPage);
-  nextPage(-1);
+  if (contentParser->pageHasContent())
+  {
+    contentParser->finishPage(drawPage);
+    contentParser->forcedBreak = true;
+    nextPage(-1);
+  }
+  contentParser->forcedBreak = true;
 }
 
 // Return the marker a list item begins with.
@@ -830,6 +834,7 @@ bool HtmlParser::visitText(std::string_view textValue)
     previewStarted = true;
     currentPage = targetPage;
     contentParser->finishPage();
+    contentParser->forcedBreak = previewForcedBreak;
     int offset = std::min<int>(previewOffset, intArray.size());
     intArray.erase(intArray.begin(), intArray.begin() + offset);
     if(offset > 0) { newLine = false; firstLetterBlock = nullptr; }
@@ -1043,6 +1048,7 @@ void HtmlParser::nextPage(int remaining)
   if(this->currentPage==this->targetPage+1)
   {
     renderer->framebuffer=rightScreenBuffer;
+    rightPageForced = contentParser->forcedBreak;
     if(remaining < 0) // an image begins the right page; its text follows it
     {
       rightPageElement = textNodeIndex + 1;

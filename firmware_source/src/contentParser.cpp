@@ -57,11 +57,15 @@ void ContentParser::addSpace(int pixels)
     pendingSpace = std::max(pendingSpace, pixels);
 }
 
-// Add the space before a line or image, dropping it at the top of a page.
+// Add the space before a line or image, dropping it at the top of a page that the layout
+// began, as CSS truncates margins at a page break, but keeping it at the top of one a forced
+// break began (a chapter's first page, or break-before), where CSS keeps them: a chapter's
+// heading is set as far down its page as the book asks.
 void ContentParser::applySpace()
 {
-    if (currentLine > 0 || pageSpacing > verticalMargin()) pageSpacing += pendingSpace;
+    if (currentLine > 0 || pageSpacing > verticalMargin() || forcedBreak) pageSpacing += pendingSpace;
     pendingSpace = 0;
+    forcedBreak = false;
 }
 
 void ContentParser::startLine(const Style &style, bool firstLine)
@@ -312,6 +316,7 @@ void ContentParser::finishPage(bool draw)
 {
     currentLine = 0;
     pageSpacing = 0;
+    forcedBreak = false;
     floats.clear();
     // A line begun at the foot of the page goes on at the top of the next, clear of this
     // page's floats.

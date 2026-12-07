@@ -31,6 +31,11 @@ bool cssLength(const std::string &value, int emPixels, int base, int &pixels)
     else if (unit == "rem") result = number * Device::getInstance().renderer->fontHandler.currentFont.pixels;
     else if (unit == "ex") result = number * emPixels / 2;
     else if (unit == "%") result = number * base / 100;
+    // The viewport is the page.
+    else if (unit == "vh") result = number * EPD_WIDTH / 100;
+    else if (unit == "vw") result = number * EPD_HEIGHT / 100;
+    else if (unit == "vmin") result = number * std::min(EPD_WIDTH, EPD_HEIGHT) / 100;
+    else if (unit == "vmax") result = number * std::max(EPD_WIDTH, EPD_HEIGHT) / 100;
     else if (unit == "px") result = number * CSS_PX;
     else if (unit == "pt") result = number * CSS_PT;
     else if (unit == "pc") result = number * 12 * CSS_PT;

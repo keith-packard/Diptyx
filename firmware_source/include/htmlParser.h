@@ -126,10 +126,12 @@ public:
     // The element is -1 when there is no right page.
     int rightPageElement = -1;
     int rightPageOffset = 0;
+    bool rightPageForced = false; // and whether it began at a forced break, keeping the space above it
     // A preview lays out one page as the target page, beginning at a text node and a
     // character in it and skipping the chapter before them. Set these before parse().
     int previewElement = -1;
     int previewOffset = 0;
+    bool previewForcedBreak = false;
     bool previewStarted = false;
     int currentChapterIndex = 0; //the current chapter
     int currentChapterStartPageIndex = 0; //at what page does the chapter start

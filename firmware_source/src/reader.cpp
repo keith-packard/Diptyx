@@ -187,6 +187,7 @@ void Reader::nextPage()
     std::rotate(fileParser->pageImagePresent.begin(), fileParser->pageImagePresent.begin() + 1, fileParser->pageImagePresent.end());
     std::rotate(fileParser->pageRightElement.begin(), fileParser->pageRightElement.begin() + 1, fileParser->pageRightElement.end());
     std::rotate(fileParser->pageRightOffset.begin(), fileParser->pageRightOffset.begin() + 1, fileParser->pageRightOffset.end());
+    std::rotate(fileParser->pageRightForced.begin(), fileParser->pageRightForced.begin() + 1, fileParser->pageRightForced.end());
     if((imagePreviouslyPresent!=fileParser->pageImagePresent[1]) || fileParser->pageImagePresent[1]) 
     {
         if(Device::getInstance().deviceSettings.smartImageDetect)
@@ -248,6 +249,7 @@ void Reader::prevPage()
         std::rotate(fileParser->pageImagePresent.begin(), fileParser->pageImagePresent.begin() + 2, fileParser->pageImagePresent.end());
         std::rotate(fileParser->pageRightElement.begin(), fileParser->pageRightElement.begin() + 2, fileParser->pageRightElement.end());
         std::rotate(fileParser->pageRightOffset.begin(), fileParser->pageRightOffset.begin() + 2, fileParser->pageRightOffset.end());
+        std::rotate(fileParser->pageRightForced.begin(), fileParser->pageRightForced.begin() + 2, fileParser->pageRightForced.end());
         
         if((imagePreviouslyPresent!=fileParser->pageImagePresent[1]) || fileParser->pageImagePresent[1]) 
         {
@@ -347,7 +349,7 @@ int Reader::findCurrentBookMarkIndex()
 bool Reader::previewRightPage(unsigned char *buffer)
 {
     return fileParser->renderPreview(fileParser->pageChapterIndex[1], fileParser->pageRightElement[1],
-                                     fileParser->pageRightOffset[1], buffer);
+                                     fileParser->pageRightOffset[1], fileParser->pageRightForced[1], buffer);
 }
 
 // Leave the book for Book settings, which return to it.

@@ -75,7 +75,7 @@ public:
   int getCurrentChapter(int currentPage) override;
   bool load(Book *activeBook) override;
   bool renderPageToBuffers(int pageNumber, unsigned char *leftScreenBuffer, unsigned char *rightScreenBuffer, int pageCacheIndex=1) override;
-  bool renderPreview(int chapter, int element, int offset, unsigned char *buffer) override;
+  bool renderPreview(int chapter, int element, int offset, bool forced, unsigned char *buffer) override;
   bool indexChapters() override;
   int getTOCLength() override; 
   int getChapterIndexFromTOCindex(int TOCitemIndex) override;

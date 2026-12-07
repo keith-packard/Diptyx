@@ -33,10 +33,11 @@ public:
     // in that node. The element is -1 when the right page has no text.
     std::vector <int> pageRightElement {-1,-1,-1};
     std::vector <int> pageRightOffset {0,0,0};
+    std::vector <bool> pageRightForced {false,false,false}; // the right page began at a forced break
 
     // Lay out one page of a chapter into buffer with the current settings, beginning at a
     // text node and a character in it. Returns false when the parser cannot (plain text).
-    virtual bool renderPreview(int chapter, int element, int offset, unsigned char *buffer) { return false; }
+    virtual bool renderPreview(int chapter, int element, int offset, bool forced, unsigned char *buffer) { return false; }
 
     // std::string &get_path();
     // std::string &get_title();
