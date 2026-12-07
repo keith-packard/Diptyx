@@ -285,6 +285,9 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
     settingsMenu->addChild(einkSettingsMenu);
     wifiMenu = std::make_shared<MenuElement>(renderer, std::string("Wi-Fi"), std::string("Join a network"));
     settingsMenu->addChild(wifiMenu);
+    bluetoothMenu = std::make_shared<MenuElement>(renderer, std::string("Bluetooth"),
+                                                  std::string("Keyboards and page-turn remotes"));
+    settingsMenu->addChild(bluetoothMenu);
     updateWifiShortcut();
     layoutFontSelect();
     updateFontSize();
@@ -503,6 +506,7 @@ void MenuHandler::middleButtonAction()
                 //if(!this->buzzDisabled) Device::buzz();
                 if(menu->children[menu->selectedChildIndex]==wifiMenu) refreshWifiMenu();
                 if(menu->children[menu->selectedChildIndex]==librariesMenu) openLibraries();
+                if(menu->children[menu->selectedChildIndex]==bluetoothMenu) openBluetooth();
                 this->currentElement = menu->children[menu->selectedChildIndex];
                 renderer->epd.forceRefresh();
                 drawMenu();
@@ -1077,6 +1081,95 @@ std::shared_ptr<UIElement> MenuHandler::libraryItem(const Library &found)
         currentElement = catalogMenu;
         drawMenu();
     }));
+}
+
+void MenuHandler::openBluetooth()
+{
+    bluetoothMenu->selectedChildIndex = 0;
+    bluetoothSeen = Bluetooth::changes();
+    layoutBluetoothMenu();
+}
+
+void MenuHandler::layoutBluetoothMenu()
+{
+    std::string selected = bluetoothMenu->children.empty() ? "" : bluetoothMenu->children[bluetoothMenu->selectedChildIndex]->elementName;
+    bluetoothMenu->children.clear();
+    bluetoothMenu->selectedChildIndex = 0;
+    Device &device = Device::getInstance();
+    bool on = device.deviceSettings.bluetooth;
+    bluetoothMenu->addChild(std::make_shared<ActionElement>(renderer, std::string("Bluetooth: ") + (on ? "On" : "Off"),
+        std::string(on ? "Choose to turn it off" : "Turn on for keyboards and page-turn remotes"), [this]() {
+        Device &device = Device::getInstance();
+        device.deviceSettings.bluetooth = !device.deviceSettings.bluetooth;
+        device.saveSettings();
+        if (device.deviceSettings.bluetooth) Bluetooth::start();
+        else Bluetooth::stop();
+        layoutBluetoothMenu();
+        drawMenu();
+    }));
+    if (on) {
+        std::string connected = Bluetooth::connectedName();
+        bluetoothMenu->addChild(std::make_shared<ActionElement>(renderer, std::string("Status"),
+            connected.empty() ? std::string("Not connected: press a key to wake a paired device") : "Connected to " + connected,
+            [this]() { drawMenu(); }));
+        bluetoothMenu->addChild(leading(std::make_shared<ActionElement>(renderer, std::string("Find keyboards and remotes"),
+            std::string(Bluetooth::scanning() ? "Searching..." : "Put the device in pairing mode, then choose this"), [this]() {
+            Bluetooth::scan(10);
+            layoutBluetoothMenu();
+            drawMenu();
+        })));
+        std::vector<Bluetooth::Paired> paired = Bluetooth::paired();
+        std::vector<std::string> found = Bluetooth::foundNames();
+        for (int i = 0; i < (int)found.size(); i++)
+            bluetoothMenu->addChild(leading(std::make_shared<ActionElement>(renderer, found[i], std::string("Choose to pair"), [this, i, found]() {
+                Bluetooth::connectFound(i);
+                Device::getInstance().notificationHandler->drawNotification("Connecting to " + found[i] + "...");
+            })));
+        for (const Bluetooth::Paired &p : paired)
+            bluetoothMenu->addChild(leading(std::make_shared<ActionElement>(renderer, p.name, "Paired: choose to forget it", [this, p]() {
+                choiceBar = std::make_unique<ChoiceBar>(renderer, leftPageFrameBuffer, "Forget " + p.name + "?",
+                                                        std::vector<std::string>{"Keep it", "Forget it"}, 0);
+                choiceDone = [this, p](int chosen) {
+                    if (chosen == 1) Bluetooth::forget(p.address);
+                    layoutBluetoothMenu();
+                    drawMenu();
+                };
+                choiceBar->show();
+            })));
+    }
+    for (int i = 0; i < (int)bluetoothMenu->children.size(); i++)
+        if (bluetoothMenu->children[i]->elementName == selected) bluetoothMenu->selectedChildIndex = i;
+}
+
+void MenuHandler::pollBluetooth()
+{
+    uint32_t passkey;
+    if (Bluetooth::takePasskey(passkey)) {
+        char text[96];
+        snprintf(text, sizeof text, "To pair, type %06u on the keyboard, then press Enter.", (unsigned)passkey);
+        Device::getInstance().notificationHandler->drawNotification(text);
+    }
+    if (Bluetooth::changes() == bluetoothSeen) return;
+    bluetoothSeen = Bluetooth::changes();
+    if (currentElement != bluetoothMenu || Device::getInstance().state != Device::State::Menu || textEntry || choiceBar) return;
+    layoutBluetoothMenu();
+    drawMenu();
+}
+
+// A key of a Bluetooth keyboard, typed into the keyboard panel: characters, Backspace, the
+// arrows, Enter for Done, and Escape for Cancel.
+void MenuHandler::textKey(const Bluetooth::KeyEvent &e)
+{
+    if (!textEntry || !e.down || e.page != 7) return;
+    switch (e.usage) {
+    case 0x28: case 0x58: finishTextEntry(TextEntry::Outcome::Done); return;
+    case 0x29: finishTextEntry(TextEntry::Outcome::Cancelled); return;
+    case 0x2A: textEntry->erase(); return;
+    case 0x50: textEntry->moveInsertion(-1); return;
+    case 0x4F: textEntry->moveInsertion(1); return;
+    }
+    int c = Bluetooth::character(e);
+    if (c && c < 0x80) textEntry->type(std::string(1, (char)c));
 }
 
 void MenuHandler::openLibraries()

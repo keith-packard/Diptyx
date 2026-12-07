@@ -55,6 +55,12 @@
     </navPoint>
     <navPoint id="navPoint-8" playOrder="8">
       <navLabel>
+        <text>Bluetooth Keyboards and Remotes</text>
+      </navLabel>
+      <content src="Text/Section0010.xhtml"/>
+    </navPoint>
+    <navPoint id="navPoint-9" playOrder="9">
+      <navLabel>
         <text>Troubleshooting</text>
       </navLabel>
       <content src="Text/Section0009.xhtml"/>

@@ -77,6 +77,7 @@ public:
         int menuFont = -1;    // the family index of the interface text, -1 until set (Vera Sans); saved by name
         int repeatDelay = 500; // milliseconds a button is held before it repeats, 0 for never
         int repeatInterval = 200; // milliseconds between repeats
+        int bluetooth = 0;     // keyboards and remotes: Bluetooth starts at boot when on
         BookSortingMethod bookSortingMethod = BookSortingMethod::Author;
     };
 
@@ -150,6 +151,10 @@ public:
     bool finishButtonActions(); // true when an action ran since the last call
     // Whether a held button is repeating its action.
     bool buttonRepeating();
+    // Hold a button down, or let it go, for a key of a Bluetooth keyboard that stands for it,
+    // so a held key repeats as the button does.
+    void holdButton(gpio_num_t pin, bool held) { if (pin >= 0 && pin < 7) heldByKey[pin] = held; }
+    volatile bool heldByKey[7] = {false};
     // After a slow redraw during a repeat, count the next step's intervals from now, so the
     // step does not skip for the time the redraw took.
     void restartRepeatTiming();

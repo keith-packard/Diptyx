@@ -18,6 +18,7 @@
     <item id="Section0005.xhtml" href="Text/Section0005.xhtml" media-type="application/xhtml+xml"/>
     <item id="Section0006.xhtml" href="Text/Section0006.xhtml" media-type="application/xhtml+xml"/>
     <item id="Section0008.xhtml" href="Text/Section0008.xhtml" media-type="application/xhtml+xml"/>
+    <item id="Section0010.xhtml" href="Text/Section0010.xhtml" media-type="application/xhtml+xml"/>
     <item id="Section0009.xhtml" href="Text/Section0009.xhtml" media-type="application/xhtml+xml"/>
     <item id="cover.xhtml" href="Text/cover.xhtml" media-type="application/xhtml+xml"/>
     <item id="safety.png" href="Images/safety.png" media-type="image/png"/>
@@ -40,6 +41,7 @@
     <itemref idref="Section0005.xhtml"/>
     <itemref idref="Section0006.xhtml"/>
     <itemref idref="Section0008.xhtml"/>
+    <itemref idref="Section0010.xhtml"/>
     <itemref idref="Section0009.xhtml"/>
   </spine>
   <guide>

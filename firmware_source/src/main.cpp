@@ -39,6 +39,7 @@
 #include "http.h"
 #include "webServer.h"
 #include "calibre.h"
+#include "bluetooth.h"
 #include "esp_app_desc.h"
 #include "cJSON.h"
 
@@ -90,12 +91,64 @@ static void printScreen();
 // Presses the host queued with "press NAME" lines on the console port, counted by GPIO.
 // The main loop latches each as a press in turn.
 static volatile int injectedPresses[NUM_BUTTONS] = {0};
+// Presses of up or down that jump a page, as a double press does: Page Up and Page Down in
+// menus and lists.
+static volatile int injectedJumps[NUM_BUTTONS] = {0};
 // Take one injected press of pin, if there is one.
+// Keys of a Bluetooth keyboard typed into the keyboard panel, which the main loop owns.
+static QueueHandle_t textKeys;
 static bool takeInjectedPress(gpio_num_t pin)
 {
     if (pin >= NUM_BUTTONS || injectedPresses[pin] <= 0) return false;
     injectedPresses[pin]--;
     return true;
+}
+// A key of a Bluetooth keyboard or remote, queued as a press of the button it stands for.
+// The joystick moves only up and down, so left and right are the page buttons, as
+// remotes that send arrows expect.
+static void bluetoothKey(Bluetooth::Key key, bool down)
+{
+    // The arrows and page keys hold their buttons down while they are, so they repeat as the
+    // buttons do; Enter and Escape are single presses, as repeating them would open or leave
+    // one thing after another.
+    static gpio_num_t heldPin[16] = {GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC,
+                                     GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC};
+    int k = (int)key;
+    if (!down) {
+        if (heldPin[k] != GPIO_NUM_NC) Device::getInstance().holdButton(heldPin[k], false);
+        heldPin[k] = GPIO_NUM_NC;
+        return;
+    }
+    gpio_num_t pin;
+    Device &device = Device::getInstance();
+    if (key == Bluetooth::Key::PageUp || key == Bluetooth::Key::PageDown) {
+        // In a book they turn pages; in menus and the chapter and bookmark lists they jump a
+        // page, as a double press of up or down does.
+        bool page = device.state == Device::State::Reading && device.reader && device.reader->state == Reader::State::Reading;
+        if (page) key = key == Bluetooth::Key::PageUp ? Bluetooth::Key::PageLeft : Bluetooth::Key::PageRight;
+        else {
+            pin = key == Bluetooth::Key::PageUp ? ARROW_UP_BUTTON : ARROW_DOWN_BUTTON;
+            injectedJumps[pin]++;
+            injectedPresses[pin]++;
+            return;
+        }
+    }
+    switch (key) {
+    case Bluetooth::Key::PageLeft: case Bluetooth::Key::Left: pin = PAGE_LEFT_BUTTON; break;
+    case Bluetooth::Key::PageRight: case Bluetooth::Key::Right: pin = PAGE_RIGHT_BUTTON; break;
+    case Bluetooth::Key::Up: pin = ARROW_UP_BUTTON; break;
+    case Bluetooth::Key::Down: pin = ARROW_DOWN_BUTTON; break;
+    case Bluetooth::Key::Back:
+        // Escape goes back: in the menus as the left page button does, and from a book to the menus.
+        pin = Device::getInstance().state == Device::State::Reading ? MIDDLE_BUTTON : PAGE_LEFT_BUTTON;
+        break;
+    default: pin = MIDDLE_BUTTON; break;
+    }
+    injectedPresses[pin]++;
+    if (key != Bluetooth::Key::Middle && key != Bluetooth::Key::Back) {
+        heldPin[k] = pin;
+        Device::getInstance().holdButton(pin, true);
+    }
 }
 // The number of boots in a row that followed a panic or watchdog reset. app_main holds the
 // power latch through resets, so a crash early in startup would otherwise loop until the
@@ -407,6 +460,8 @@ void main_task(void *param) {
     deadlineArgs.callback = transferStuck;
     deadlineArgs.name = "transferDeadline";
     esp_timer_create(&deadlineArgs, &transferDeadline);
+    // Keyboards and remotes connect from the start when Bluetooth is on.
+    if(device.deviceSettings.bluetooth) Bluetooth::start();
     mainLoopRunning = true;
     while(1) //this is the main interaction loop
     {
@@ -438,6 +493,12 @@ void main_task(void *param) {
         {
             menuHandler->pollLibrarySearch();
             menuHandler->pollWifiScan();
+            menuHandler->pollBluetooth();
+            Bluetooth::KeyEvent typed;
+            while(xQueueReceive(textKeys, &typed, 0) == pdTRUE) {
+                menuHandler->textKey(typed);
+                last_interaction_time = esp_timer_get_time();
+            }
         }
         // The web transfer item names the device as it is announced.
         if(Wifi::mdnsPoll() && device.state==Device::State::Menu)
@@ -480,8 +541,9 @@ void main_task(void *param) {
                 else esp_sleep_enable_timer_wakeup(POSITION_IDLE_US);
             }
         }
-        // Light sleep would drop the Wi-Fi connection while a feature has the radio up.
-        if(!gpio_get_level(GPIO_NUM_16) && !device.repeatUnfinished() && !Wifi::connected()) // if USB is not connected we go into light sleep, unless a repeat's end is yet to be seen
+        // Light sleep would drop the Wi-Fi connection while a feature has the radio up, and a
+        // Bluetooth keyboard's connection, whose keys would not wake the loop either.
+        if(!gpio_get_level(GPIO_NUM_16) && !device.repeatUnfinished() && !Wifi::connected() && !Bluetooth::running()) // if USB is not connected we go into light sleep, unless a repeat's end is yet to be seen
         {
             esp_light_sleep_start();
         }
@@ -493,6 +555,10 @@ void main_task(void *param) {
         for(int i=0;i<NUM_BUTTONS;i++)
             if(takeInjectedPress(button_pins[i])) {
                 device.buttonLatchedStates[button_pins[i]] = true;
+                if (injectedJumps[button_pins[i]] > 0) {
+                    injectedJumps[button_pins[i]]--;
+                    device.doubleTapDetected = true;
+                }
                 break;
             }
         // Presses made while the actions below run are held back until the latches they
@@ -1113,6 +1179,17 @@ static void cdcReceived(int itf, cdcacm_event_t *event)
             exampleNetworksRequested = line[15] == 'n';
             continue;
         }
+        if(strncmp(line, "bt ", 3) == 0)
+        {
+            // Bluetooth's commands start and stop the radio, which takes a moment, so each
+            // runs in a task of its own rather than in the USB callback.
+            xTaskCreate([](void *command) {
+                Bluetooth::console((const char *)command);
+                free(command);
+                vTaskDelete(NULL);
+            }, "btConsole", 6144, strdup(line + 3), 5, NULL);
+            continue;
+        }
         if(strcmp(line, "wifi scan") == 0)
         {
             wifiScanRequested = true;
@@ -1182,6 +1259,18 @@ void buttonPoller(void *param) //the buttonpoller runs on a different core from 
 
 extern "C" void app_main(void)
 {
+    Bluetooth::setKeyHandler(bluetoothKey);
+    // While the keyboard panel is open, the main loop types keys into it; otherwise keys stand
+    // for the buttons.
+    textKeys = xQueueCreate(32, sizeof(Bluetooth::KeyEvent));
+    Bluetooth::setEventHandler([](const Bluetooth::KeyEvent &event) {
+        Device &device = Device::getInstance();
+        if (device.state == Device::State::Menu && device.menuHandler && device.menuHandler->typingText()) {
+            xQueueSend(textKeys, &event, 0);
+            return true;
+        }
+        return false;
+    });
     //startup procedure:
     //configure the power pin, rumble, and status led
     //power pin

@@ -1,4 +1,5 @@
 #pragma once
+#include "bluetooth.h"
 #include <string>
 #include "opds.h"
 #include "choiceBar.h"
@@ -100,6 +101,17 @@ class MenuHandler
         void askForLogin(const std::string &url);
         void pollLibrarySearch();
         void pollWifiScan();
+        // Settings' Bluetooth: turning it on and off, the device connected, finding and pairing
+        // keyboards and remotes, and forgetting them. The main loop polls it, to show a
+        // passkey to type and to redraw the menu as devices come and go.
+        std::shared_ptr<MenuElement> bluetoothMenu;
+        void openBluetooth();
+        void layoutBluetoothMenu();
+        void pollBluetooth();
+        uint32_t bluetoothSeen = 0;
+        // Whether the keyboard panel is open, and a key of a Bluetooth keyboard typed into it.
+        bool typingText() const { return textEntry != nullptr; }
+        void textKey(const Bluetooth::KeyEvent &event);
         bool wifiScanning = false, wifiScanWasConnected = false;
         std::vector<Wifi::Network> wifiNetworks;
         void layoutWifiMenu();

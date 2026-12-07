@@ -706,6 +706,11 @@ bool WebServer::start()
     if (server) return true;
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.stack_size = 8192;
+    // Its stack lives in PSRAM, leaving internal RAM for Wi-Fi and Bluetooth. A task whose
+    // stack is in PSRAM must never reach the flash, not even to read NVS (ESP-IDF asserts),
+    // so the handlers use only the card, and the password is read here, from the main loop.
+    config.task_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+    Wifi::accessPassword();
     config.max_open_sockets = 4;
     config.max_uri_handlers = 12;
     config.lru_purge_enable = true;

@@ -4,6 +4,7 @@
 #include <sys/time.h>
 #include <time.h>
 #include <algorithm>
+#include <mutex>
 #include "esp_event.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -696,15 +697,27 @@ void Wifi::setDeviceName(const std::string &name)
     if (mdnsUsers) claimName();
 }
 
+// The password is kept in RAM once read, as the web server asks for it on every request from
+// a task whose stack is in PSRAM, which must not read the flash. WebServer::start reads it
+// first, from the main loop.
+static std::mutex accessLock;
+static std::string accessCached;
+static bool accessKnown = false;
+
 std::string Wifi::accessPassword()
 {
-    nvs_handle_t nvs;
-    if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs) != ESP_OK) return "";
-    char buffer[65];
-    size_t length = sizeof buffer;
-    std::string password = nvs_get_str(nvs, "access", buffer, &length) == ESP_OK ? buffer : "";
-    nvs_close(nvs);
-    return password;
+    std::lock_guard<std::mutex> guard(accessLock);
+    if (!accessKnown) {
+        nvs_handle_t nvs;
+        if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs) == ESP_OK) {
+            char buffer[65];
+            size_t length = sizeof buffer;
+            accessCached = nvs_get_str(nvs, "access", buffer, &length) == ESP_OK ? buffer : "";
+            nvs_close(nvs);
+        }
+        accessKnown = true;
+    }
+    return accessCached;
 }
 
 void Wifi::setAccessPassword(const std::string &password)
@@ -715,6 +728,9 @@ void Wifi::setAccessPassword(const std::string &password)
     else nvs_set_str(nvs, "access", password.substr(0, 64).c_str());
     nvs_commit(nvs);
     nvs_close(nvs);
+    std::lock_guard<std::mutex> guard(accessLock);
+    accessCached = password.substr(0, 64);
+    accessKnown = true;
 }
 
 // While mDNS runs, the name it answers to; otherwise the name it would claim.

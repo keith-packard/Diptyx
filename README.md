@@ -18,6 +18,8 @@ firmware. It adds to upstream's firmware, and releases of it are made from this 
 - **Wi-Fi:** transfer books with a web browser, download from online libraries (OPDS 1 and
   2.0: Project Gutenberg and others, Calibre's content server, or any catalog by address),
   and send and fetch books with Calibre's wireless device connection.
+- **Bluetooth keyboards and page-turn remotes:** drive the menus, the library, and books from
+  a keyboard, type passwords and addresses on it, and turn pages with a remote.
 - **Fixes:** damaged SD cards, large chapters, and many books that failed to open.
 
 The built-in manual (main menu, Device Manual) describes how to use all of it.

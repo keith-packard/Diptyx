@@ -5,7 +5,7 @@ FILE(GLOB_RECURSE app_sources ${CMAKE_SOURCE_DIR}/src/*.cpp)
 idf_component_register(
     SRCS ${app_sources}
     INCLUDE_DIRS "." "../include"
-    REQUIRES esp_tinyusb esp-dsp esp_wifi esp_netif esp_http_server esp_http_client mbedtls
+    REQUIRES esp_tinyusb esp-dsp esp_wifi esp_netif esp_http_server esp_http_client mbedtls bt
 )
 
 # lwIP's hooks include our lwip_hooks.h, which declares the types its DHCP option hook takes

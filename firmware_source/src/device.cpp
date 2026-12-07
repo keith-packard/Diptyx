@@ -133,6 +133,7 @@ void Device::saveSettings() {
     cJSON_AddStringToObject(device, "menuFont", chosen ? families[deviceSettings.menuFont].name.c_str() : "");
     cJSON_AddNumberToObject(device, "repeatDelay", deviceSettings.repeatDelay);
     cJSON_AddNumberToObject(device, "repeatInterval", deviceSettings.repeatInterval);
+    cJSON_AddNumberToObject(device, "bluetooth", deviceSettings.bluetooth);
     cJSON_AddNumberToObject(device, "vcomLeft", deviceSettings.vcomLeft);
     cJSON_AddNumberToObject(device, "vcomRight", deviceSettings.vcomRight);
     cJSON_AddNumberToObject(device, "doubleTap", deviceSettings.doubleTapActive);
@@ -257,6 +258,8 @@ void Device::loadSettings() {
                     deviceSettings.repeatDelay = j->valueint;
                 if ((j = cJSON_GetObjectItem(device, "repeatInterval")) && cJSON_IsNumber(j))
                     deviceSettings.repeatInterval = j->valueint;
+                if ((j = cJSON_GetObjectItem(device, "bluetooth")) && cJSON_IsNumber(j))
+                    deviceSettings.bluetooth = j->valueint;
                 if ((j = cJSON_GetObjectItem(device, "vcomLeft")) && cJSON_IsNumber(j))
                     deviceSettings.vcomLeft = j->valueint;
                 if ((j = cJSON_GetObjectItem(device, "vcomRight")) && cJSON_IsNumber(j))
@@ -443,7 +446,7 @@ void Device::pollButtons()
     for (int i = 0; i < NUM_BUTTONS; i++) {
         // A press while presses are held back is kept, and latched once the hold ends.
         if(!gpio_get_level(button_pins[i]) && !buttonStates[button_pins[i]]) buttonPressHeld[button_pins[i]] = true;
-        buttonStates[button_pins[i]] = !gpio_get_level(button_pins[i]);
+        buttonStates[button_pins[i]] = !gpio_get_level(button_pins[i]) || heldByKey[button_pins[i]];
         bool buttonPress = buttonPressHeld[button_pins[i]] && esp_timer_get_time() > latchTimeOut;
         if(buttonPress)
         {
