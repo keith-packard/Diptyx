@@ -192,7 +192,7 @@ bool Epd::wantFastPartial() const
 {
     Device &device = Device::getInstance();
     if (cleanupPartial) return false; // cleanups drive at normal length
-    return deferFullRefresh && device.buttonRepeating() && device.longList;
+    return deferFullRefresh && (fastRepeat || (device.buttonRepeating() && device.longList));
 }
 
 int Epd::wantedPartialFrames() const

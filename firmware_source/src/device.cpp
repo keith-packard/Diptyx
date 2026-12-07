@@ -651,7 +651,9 @@ void Device::saveAppState() {
     cJSON *root = cJSON_CreateObject();
     cJSON_AddStringToObject(root, "activeBookPath", Device::getInstance().activeBookPath.c_str());
     cJSON_AddStringToObject(root, "recentBookPath", Device::getInstance().recentBookPath.c_str());
-    cJSON_AddNumberToObject(root, "state", (int) Device::getInstance().state);
+    // A note is not reopened at boot: the device starts in the menu instead.
+    State state = Device::getInstance().state == State::Notes ? State::Menu : Device::getInstance().state;
+    cJSON_AddNumberToObject(root, "state", (int)state);
 
     char *jsonStr = cJSON_PrintUnformatted(root);
     if (jsonStr) {

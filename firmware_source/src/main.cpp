@@ -40,6 +40,7 @@
 #include "webServer.h"
 #include "calibre.h"
 #include "bluetooth.h"
+#include "noteEditor.h"
 #include "esp_app_desc.h"
 #include "cJSON.h"
 
@@ -472,6 +473,7 @@ void main_task(void *param) {
         if(device.takeRepeatEnded())
         {
             if(device.state==Device::State::Menu) menuHandler->redrawAfterRepeat();
+            else if(device.state==Device::State::Notes) NoteEditor::instance().cleanup();
             else if(device.state==Device::State::Reading && reader->state==Reader::State::BookMarkMenu)
             {
                 renderer->epd.cleanupPartial = true;
@@ -777,6 +779,10 @@ void main_task(void *param) {
                 renderer->drawBattery(reader->rightPageFrameBuffer,Device::getInstance().getBatteryPercentage());
                 renderer->epd.DisplayPictureBoth(reader->leftPageFrameBuffer,reader->rightPageFrameBuffer);
             }
+            else if(device.state==Device::State::Notes)
+            {
+                NoteEditor::instance().redraw();
+            }
             else if(device.state!=Device::State::simpleReader)
             {
                 menuHandler->drawMenu();
@@ -791,6 +797,7 @@ void main_task(void *param) {
             {
                 device.bookHandler->saveBook(device.reader->book);
             }
+            if(device.state==Device::State::Notes) NoteEditor::instance().save();
 
             device.displayOffScreen("Standby");
             esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL); //and now we enter deep sleep
@@ -814,6 +821,15 @@ void main_task(void *param) {
         last_interaction_time = now;
 
         //Now, we check if the buttons are pressed, and act depending on the current state:
+        // A note being written takes the buttons, its keys, and its saves, unless the device
+        // is asking about USB.
+        if(device.state==Device::State::Notes && device.usb_state!=Device::usbState::Query)
+        {
+            static const gpio_num_t noteButtons[] = {PAGE_LEFT_BUTTON, MIDDLE_BUTTON, ARROW_UP_BUTTON, ARROW_DOWN_BUTTON, PAGE_RIGHT_BUTTON};
+            for(gpio_num_t pin : noteButtons)
+                if(device.buttonFires(pin)) NoteEditor::instance().button(pin);
+            if(NoteEditor::instance().poll()) last_interaction_time = esp_timer_get_time();
+        }
         if(device.buttonFires(PAGE_LEFT_BUTTON))
         {
             if(device.usb_state==Device::usbState::Query)
@@ -822,6 +838,7 @@ void main_task(void *param) {
                 device.usb_state=Device::usbState::Charging;
                 device.notificationHandler->drawUSBQuery();
                 if(device.state==Device::State::Reading) reader->openPage();
+                else if(device.state==Device::State::Notes) NoteEditor::instance().redraw();
                 else menuHandler->drawMenu();
                 Device::buzz();
                 continue;
@@ -895,6 +912,7 @@ void main_task(void *param) {
             {
                 Device::buzz();
                 device.usb_state=Device::usbState::FileTransfer;
+                if(device.state==Device::State::Notes) NoteEditor::instance().save(); // before the card goes to the computer
                 device.notificationHandler->drawUSBQuery();
                 device.state=Device::State::USB_FileTransfer;
                 Device::buzz();
@@ -1091,6 +1109,7 @@ static void printScreen()
         cJSON_free(text);
         cJSON_Delete(root);
     }
+    else if(device.state == Device::State::Notes) json = NoteEditor::instance().screenJson();
     else json = device.state == Device::State::USB_FileTransfer ? "{\"mode\":\"transfer\"}" : "{\"mode\":\"manual\"}";
     printf("screen: %s\n", json.c_str());
 }
@@ -1108,7 +1127,7 @@ static void printEarlyScreen(void *param)
 static void printStatus(void *param)
 {
     Device &device = Device::getInstance();
-    static const char *const states[] = {"reading", "menu", "transfer", "manual"};
+    static const char *const states[] = {"reading", "menu", "transfer", "manual", "notes"};
     static const char *const usb[] = {"none", "question", "charging", "transfer"};
     printf("status: phase=%s state=%s usb=%s web=%s calibre=%s version=%s\n",
            mainLoopRunning ? "running" : "starting", states[(int)device.state], usb[(int)device.usb_state],
@@ -1177,6 +1196,11 @@ static void cdcReceived(int itf, cdcacm_event_t *event)
         if(strcmp(line, "wifi examples on") == 0 || strcmp(line, "wifi examples off") == 0)
         {
             exampleNetworksRequested = line[15] == 'n';
+            continue;
+        }
+        if(strncmp(line, "type ", 5) == 0 || strncmp(line, "key ", 4) == 0)
+        {
+            NoteEditor::instance().console(line);
             continue;
         }
         if(strncmp(line, "bt ", 3) == 0)
@@ -1260,10 +1284,11 @@ void buttonPoller(void *param) //the buttonpoller runs on a different core from 
 extern "C" void app_main(void)
 {
     Bluetooth::setKeyHandler(bluetoothKey);
-    // While the keyboard panel is open, the main loop types keys into it; otherwise keys stand
-    // for the buttons.
+    // While a note is open, the editor takes every key; while the keyboard panel is open, the
+    // main loop types them into it; otherwise keys stand for the buttons.
     textKeys = xQueueCreate(32, sizeof(Bluetooth::KeyEvent));
     Bluetooth::setEventHandler([](const Bluetooth::KeyEvent &event) {
+        if (NoteEditor::instance().queueKey(event)) return true;
         Device &device = Device::getInstance();
         if (device.state == Device::State::Menu && device.menuHandler && device.menuHandler->typingText()) {
             xQueueSend(textKeys, &event, 0);

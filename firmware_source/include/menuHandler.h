@@ -116,6 +116,11 @@ class MenuHandler
         std::vector<Wifi::Network> wifiNetworks;
         void layoutWifiMenu();
         std::shared_ptr<MenuElement> librariesMenu;
+        // Notes: a new one, then those on the card, most recently changed first.
+        std::shared_ptr<MenuElement> notesMenu;
+        void openNotes();
+        // Show the notes, as a note closes.
+        void showNotes();
         Library library; // the one browsed
         struct LibrarySearch {
             struct mdns_search_once_s *search;

@@ -61,6 +61,12 @@
     </navPoint>
     <navPoint id="navPoint-9" playOrder="9">
       <navLabel>
+        <text>Notes</text>
+      </navLabel>
+      <content src="Text/Section0011.xhtml"/>
+    </navPoint>
+    <navPoint id="navPoint-10" playOrder="10">
+      <navLabel>
         <text>Troubleshooting</text>
       </navLabel>
       <content src="Text/Section0009.xhtml"/>

@@ -22,6 +22,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "cJSON.h"
+#include "note.h"
+#include "noteEditor.h"
 
 PageShowcase pageShowcase;
 
@@ -264,6 +266,9 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
     //librarySubMenuElement->addChild(librarySettingsBox);
 
     mainMenu->addChild(libraryMenu);
+    notesMenu = std::make_shared<MenuElement>(renderer, std::string("Notes"),
+                                              std::string("Write notes with a Bluetooth keyboard"));
+    mainMenu->addChild(notesMenu);
     mainMenu->addChild(settingsMenu);
     mainMenu->addChild(fileTransferButton);
     webTransferItem = std::make_shared<ActionElement>(renderer, std::string(), std::string(), [this]() { toggleWebTransfer(); });
@@ -506,6 +511,7 @@ void MenuHandler::middleButtonAction()
                 //if(!this->buzzDisabled) Device::buzz();
                 if(menu->children[menu->selectedChildIndex]==wifiMenu) refreshWifiMenu();
                 if(menu->children[menu->selectedChildIndex]==librariesMenu) openLibraries();
+                if(menu->children[menu->selectedChildIndex]==notesMenu) openNotes();
                 if(menu->children[menu->selectedChildIndex]==bluetoothMenu) openBluetooth();
                 this->currentElement = menu->children[menu->selectedChildIndex];
                 renderer->epd.forceRefresh();
@@ -1170,6 +1176,40 @@ void MenuHandler::textKey(const Bluetooth::KeyEvent &e)
     }
     int c = Bluetooth::character(e);
     if (c && c < 0x80) textEntry->type(std::string(1, (char)c));
+}
+
+void MenuHandler::openNotes()
+{
+    notesMenu->children.clear();
+    notesMenu->selectedChildIndex = 0;
+    notesMenu->addChild(leading(std::make_shared<ActionElement>(renderer, std::string("New note"),
+                                                                std::string("Start a note"), []() { NoteEditor::instance().open(""); })));
+    for (const std::string &path : Note::list()) {
+        std::string title;
+        if (!Note::isNote(path, &title)) continue;
+        struct stat st;
+        char when[32] = "";
+        if (stat(path.c_str(), &st) == 0) {
+            struct tm tm;
+            localtime_r(&st.st_mtime, &tm);
+            strftime(when, sizeof when, "%Y-%m-%d %H:%M", &tm);
+        }
+        notesMenu->addChild(leading(std::make_shared<ActionElement>(renderer, title, std::string(when), [this, path, title]() {
+            if (!NoteEditor::instance().open(path)) {
+                Device::getInstance().notificationHandler->drawErrorNotification(title, "This note could not be read.");
+                vTaskDelay(500);
+                drawMenu();
+            }
+        })));
+    }
+}
+
+void MenuHandler::showNotes()
+{
+    openNotes();
+    currentElement = notesMenu;
+    renderer->epd.forceRefresh();
+    drawMenu();
 }
 
 void MenuHandler::openLibraries()

@@ -90,6 +90,9 @@ public:
     // Set for one update to re-drive every pixel in the window, not just those that change,
     // restoring what fast updates left faint.
     bool cleanupPartial = false;
+    // A held key repeating in something other than a long list, such as the note editor's typing,
+    // which wants the fast waveform as long lists do.
+    bool fastRepeat = false;
     // While the interface is active (a menu, the in-book menu), full refreshes are done as
     // cleanup partial updates instead, without the flash. The full refresh is owed until the
     // first update after the interface takes it, or refreshIdle cleans up when the interface

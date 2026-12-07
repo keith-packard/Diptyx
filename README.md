@@ -20,6 +20,8 @@ firmware. It adds to upstream's firmware, and releases of it are made from this 
   and send and fetch books with Calibre's wireless device connection.
 - **Bluetooth keyboards and page-turn remotes:** drive the menus, the library, and books from
   a keyboard, type passwords and addresses on it, and turn pages with a remote.
+- **Notes:** write notes with a Bluetooth keyboard or the on-screen one, formatted as a word
+  processor formats them and kept as books, which other readers and computers open.
 - **Fixes:** damaged SD cards, large chapters, and many books that failed to open.
 
 The built-in manual (main menu, Device Manual) describes how to use all of it.

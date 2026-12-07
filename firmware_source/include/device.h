@@ -98,7 +98,8 @@ public:
         Reading,
         Menu,
         USB_FileTransfer,
-        simpleReader
+        simpleReader,
+        Notes
         };
 
     enum class usbState {
