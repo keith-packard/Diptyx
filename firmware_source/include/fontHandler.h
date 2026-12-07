@@ -147,6 +147,7 @@ public:
     int familyIndex(const std::string &name);
     // The family built in, Vera Sans, which the settings start with.
     static constexpr const char *BUILTIN_FAMILY = "Bitstream Vera Sans";
+    static constexpr const char *BUILTIN_SERIF = "Bitstream Vera Serif";
 
     font currentFont;
 
@@ -166,6 +167,7 @@ private:
     void openEmbeddedFallbacks();
     void indexOutlineFonts(const std::vector<std::string> &fileNames);
     void addBuiltinFamily();
+    void addBuiltinSerif();  // Vera Serif, unless the card has it
     struct UiFont {
         const char *fileName;
         const uint8_t *start;

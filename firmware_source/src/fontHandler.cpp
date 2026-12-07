@@ -40,6 +40,14 @@ extern const uint8_t veramoit_ttf_start[] asm("_binary_VeraMoIt_ttf_start");
 extern const uint8_t veramoit_ttf_end[] asm("_binary_VeraMoIt_ttf_end");
 extern const uint8_t veramobi_ttf_start[] asm("_binary_VeraMoBI_ttf_start");
 extern const uint8_t veramobi_ttf_end[] asm("_binary_VeraMoBI_ttf_end");
+extern const uint8_t verase_ttf_start[] asm("_binary_VeraSe_ttf_start");
+extern const uint8_t verase_ttf_end[] asm("_binary_VeraSe_ttf_end");
+extern const uint8_t verasebd_ttf_start[] asm("_binary_VeraSeBd_ttf_start");
+extern const uint8_t verasebd_ttf_end[] asm("_binary_VeraSeBd_ttf_end");
+extern const uint8_t dejavuseit_ttf_start[] asm("_binary_DejaVuSeIt_ttf_start");
+extern const uint8_t dejavuseit_ttf_end[] asm("_binary_DejaVuSeIt_ttf_end");
+extern const uint8_t dejavusebi_ttf_start[] asm("_binary_DejaVuSeBI_ttf_start");
+extern const uint8_t dejavusebi_ttf_end[] asm("_binary_DejaVuSeBI_ttf_end");
 extern const uint8_t ui_icons_ttf_start[] asm("_binary_ui_icons_ttf_start");
 extern const uint8_t ui_icons_ttf_end[] asm("_binary_ui_icons_ttf_end");
 extern const uint8_t unifont_ui_otb_start[] asm("_binary_unifont_ui_otb_start");
@@ -129,7 +137,10 @@ int FontHandler::fontFamily::nearestPixels(int pixels) const
     return nearest;
 }
 
-// Vera Sans is built in as a book family so there is always a scalable font to read in.
+// Vera Sans is built in as a book family so there is always a scalable font to read in, and
+// Vera Serif so that serif text, a book's generic serif, has a well-hinted face of its kind
+// on any card. Vera Serif has no italics, so DejaVu Serif's, which extend it, serve, cut to
+// Vera's characters and hinted to match its color (make_serif_italics.py).
 // Book fonts name it with a path of BUILTIN plus the file name.
 static const char BUILTIN[] = "builtin:";
 static const struct { const char *fileName; const uint8_t *start, *end; } builtinFonts[] = {
@@ -141,6 +152,10 @@ static const struct { const char *fileName; const uint8_t *start, *end; } builti
     {"VeraMoBd.ttf", veramobd_ttf_start, veramobd_ttf_end},
     {"VeraMoIt.ttf", veramoit_ttf_start, veramoit_ttf_end},
     {"VeraMoBI.ttf", veramobi_ttf_start, veramobi_ttf_end},
+    {"VeraSe.ttf", verase_ttf_start, verase_ttf_end}, // Vera Serif, for serif text the card has no font for
+    {"VeraSeBd.ttf", verasebd_ttf_start, verasebd_ttf_end},
+    {"DejaVuSeIt.ttf", dejavuseit_ttf_start, dejavuseit_ttf_end}, // its italics, from DejaVu Serif
+    {"DejaVuSeBI.ttf", dejavusebi_ttf_start, dejavusebi_ttf_end},
     {"unifont-ui.otb", unifont_ui_otb_start, unifont_ui_otb_end}, // UniFont as an interface font
 };
 
@@ -176,6 +191,25 @@ void FontHandler::addBuiltinFamily()
     fam.stylePaths[1] = std::string(BUILTIN) + "VeraBd.ttf";
     fam.stylePaths[2] = std::string(BUILTIN) + "VeraIt.ttf";
     fam.stylePaths[3] = std::string(BUILTIN) + "VeraBI.ttf";
+    families.push_back(fam);
+}
+
+void FontHandler::addBuiltinSerif()
+{
+    // A card's Vera Serif, which has no italics, takes the built-in ones.
+    for (fontFamily &f : families)
+        if (f.name == BUILTIN_SERIF) {
+            if (f.stylePaths[2].empty()) f.stylePaths[2] = std::string(BUILTIN) + "DejaVuSeIt.ttf";
+            if (f.stylePaths[3].empty()) f.stylePaths[3] = std::string(BUILTIN) + "DejaVuSeBI.ttf";
+            return;
+        }
+    fontFamily fam;
+    fam.name = BUILTIN_SERIF;
+    fam.fontClass = OutlineFont::SERIF;
+    fam.stylePaths[0] = std::string(BUILTIN) + "VeraSe.ttf";
+    fam.stylePaths[1] = std::string(BUILTIN) + "VeraSeBd.ttf";
+    fam.stylePaths[2] = std::string(BUILTIN) + "DejaVuSeIt.ttf";
+    fam.stylePaths[3] = std::string(BUILTIN) + "DejaVuSeBI.ttf";
     families.push_back(fam);
 }
 
@@ -422,8 +456,8 @@ int FontHandler::genericFamily(int fontClass)
         int sans = familyIndex(""); // Vera Sans, built in or the card's copy
         return sans == bookFamily ? BOOK_FAMILY : sans;
     }
-    // Use Vera Serif if the card has it, else the first serif family.
-    int chosen = findFamily("Bitstream Vera Serif");
+    // Vera Serif, the card's or the built-in one, else the first serif family.
+    int chosen = findFamily(BUILTIN_SERIF);
     for (int i = 0; chosen < 0 && i < (int)families.size(); i++)
         if (families[i].fontClass == fontClass && !families[i].stylePaths[0].empty()) chosen = i;
     return chosen < 0 || chosen == bookFamily ? BOOK_FAMILY : chosen;
@@ -627,6 +661,7 @@ void FontHandler::indexFonts() {
     std::sort(outlineFiles.begin(), outlineFiles.end());
     indexOutlineFonts(outlineFiles);
     addBuiltinFamily();
+    addBuiltinSerif();
     findMonoFonts(outlineFiles);
 
     // A file named like an interface font replaces it.
