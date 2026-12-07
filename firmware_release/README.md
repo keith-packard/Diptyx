@@ -3,6 +3,45 @@ are in [MartijndenHoed/Diptyx](https://github.com/MartijndenHoed/Diptyx/tree/mai
 
 ## Releases
 
+### 1.2.0+keithp2
+
+- `diptyx_firmware_1.2.0+keithp2.bin`: the full image, flashed at 0x0
+- `diptyx_firmware_1.2.0+keithp2_patch.bin`: the app alone, flashed at 0x10000
+
+New in this release:
+
+- Hyphenation: words are broken at the ends of lines by TeX's patterns for the book's
+  language, so justified lines are spaced more evenly. US and British English are built in;
+  80 more languages install onto the card from the fonts page or the Wi-Fi web page. Book
+  settings' Hyphenation turns it off, or follows the book's style sheet.
+- Bluetooth keyboards and page-turn remotes (Settings, Bluetooth): a keyboard drives the
+  whole interface, with the arrows as the buttons, Enter as Center, and Escape to go back,
+  and types into text boxes such as Wi-Fi passwords.
+- Notes (main menu): write and format notes, with a Bluetooth keyboard or the on-screen
+  keyboard. Each note is an EPUB in the card's `notes` folder, so it is also in the library.
+- Books are set more as their style sheets ask: lines by their CSS line heights, and
+  paragraphs spaced by their CSS margins. Book settings' Line height (which replaces Line
+  spacing) scales the book's line heights, and Line height, Paragraph spacing, and Paragraph
+  indent start at "As book"; a chosen spacing or indent still replaces the book's.
+- Center opens books, as it opens everything else; the Right page button marks a favorite.
+- Every press of a button counts, even while the device is still drawing the last one, and
+  a double press of up or down (a page in menus) is two presses within 350 ms.
+- With a keyboard, held arrows repeat in menus, Page Up and Page Down jump a page, and
+  Escape (or the key it shares, on small keyboards) goes back.
+- Books received from Calibre over Wi-Fi go where Calibre's save template puts them, as
+  they do over USB, rather than into a `calibre` folder.
+- Fonts dropped on the Wi-Fi web page, or installed from its Fonts tab, are found at once,
+  without restarting; transfers show their progress on the device.
+- Books are indexed faster, and a book reopened at power on is paginated again when a new
+  firmware changes the layout.
+- The `diptyx` command-line tool, in the repository's `host` folder, installs releases and
+  fonts, backs up and restores settings, and copies files over USB or Wi-Fi.
+
+Coming from 1.2.0+keithp1, the patch keeps your settings, except that a line spacing
+becomes the nearest line height, and a line or paragraph spacing of "None", the old
+default, becomes "As book". Each book is paginated again when first opened, as the layout
+has changed.
+
 ### 1.2.0+keithp1
 
 The first release, based on upstream's 1.2.0:
