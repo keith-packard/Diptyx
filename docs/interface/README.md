@@ -1,9 +1,9 @@
 # The Diptyx interface, before and after
 
 These are the Diptyx's two screens as the firmware drew them, side by side, before and
-in this fork's release 1.2.0+keithp2. **Before** is upstream's firmware 1.2.0, with only
+in this fork's release 1.2.0+keithp3. **Before** is upstream's firmware 1.2.0, with only
 the fixes for book metadata and the developer tooling needed to capture its screens, and
-its default book settings, Espy Sans at 12 pixels. **After** is release `v1.2.0+keithp2`.
+its default book settings, Espy Sans at 12 pixels. **After** is release `v1.2.0+keithp3`.
 Both were captured on the same device, with the same SD card, by pressing its buttons and
 reading back its
 screens over USB, through commands the firmware takes on its USB console for testing; the
@@ -136,8 +136,8 @@ The same engraving, for a book already indexed.
 Text is rendered by FreeType from the book font, with the font's own hints, placed by
 its unhinted advances so words are spaced as designed. Headings are set at their real size
 in a scaled face, rather than as bitmap glyphs doubled pixel for pixel. The status line,
-with the page number and the battery, is set in the book's font, and the page leaves room
-for its height. Both show the start of Appendix I of Einstein's *Relativity* (Project
+with the page number and the battery, is set in the face of the book's text, a size
+smaller, and the page leaves room for its height. Both show the start of Appendix I of Einstein's *Relativity* (Project
 Gutenberg), reached through the in-book menu's chapter list, as the two firmwares paginate
 differently.
 
@@ -173,10 +173,10 @@ Wi-Fi and Bluetooth added.
 </table>
 
 Book fonts are TrueType, OpenType, Type 1, and bitmap-only OpenType files in
-`/sdcard/fonts`, grouped into families with their bold and italic faces; Vera Sans is
-built in, so there is always a scalable font. Outline fonts are offered at every point
-size from 6 to 24 points, then every other size to 72, at the panels' 138 dots per inch;
-bitmap fonts at their strikes. Before, sizes were bitmap strikes in pixels, scaled by
+`/sdcard/fonts`, grouped into families with their bold and italic faces; Vera Sans and
+Vera Serif are built in, so there is always a scalable font of either kind. Outline fonts
+are offered at every point size from 6 to 24 points, then every other size to 72, at the
+panels' 138 dots per inch; bitmap fonts at their strikes. Before, sizes were bitmap strikes in pixels, scaled by
 whole pixels for larger text.
 
 Line height, paragraph spacing, and paragraph indent start at "As book", setting them as
@@ -316,7 +316,7 @@ The firmware takes a few commands on its USB console for testing: `press NAME` p
 button, `show NAME` draws a notice, and a 38400 bps line coding change dumps the screens as
 they were last sent to the panels. Before is upstream's 1.2.0 with the commit that added
 them, "tools: Drive and inspect the device over the USB console", and the metadata fixes
-and build pin beneath it; after is release `v1.2.0+keithp2`, whose `screen` command lets
+and build pin beneath it; after is release `v1.2.0+keithp3`, whose `screen` command lets
 `tools/ux-tour` choose menu items by name. Upstream's book settings were reset with its own
 "Restore book settings", then its font size set to 12 pixels: at the default 11, for which
 Espy Sans has no strike, it would not open the books.

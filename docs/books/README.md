@@ -5,7 +5,7 @@ work on fonts and books' styles. **Before** is upstream's firmware 1.2.0, with o
 fixes for book metadata and the developer tooling needed to capture its screens, which sets
 text in bitmap fonts and reads little of a book's CSS: bold, italic, headings, and
 alignment. **After** is
-release `v1.2.0+keithp2`, which lays books out by their style sheets, with selectors, the
+release `v1.2.0+keithp3`, which lays books out by their style sheets, with selectors, the
 cascade, and the properties a page of text needs, sets them in their own fonts or in fonts
 of the same kinds, and hyphenates words at the ends of lines by the patterns for the book's
 language (Book settings' "Hyphenation", here "Always"), so justified lines are spaced more
@@ -13,9 +13,9 @@ evenly.
 
 Before, the books are set in 1.2.0's default book font, Espy Sans, at 12 pixels (the
 default 11 has no Espy Sans strike), with its other default book settings. After, they are
-set in Bitstream Vera Serif at 9 points, and line height, paragraph spacing, and paragraph
-indent are "As book", the defaults, so lines, paragraphs, and indents are as the book's
-style sheet sets them, and
+set in Bitstream Vera Serif at 9 points, built into the firmware, and line height,
+paragraph spacing, and paragraph indent are "As book", the defaults, so lines,
+paragraphs, and indents are as the book's style sheet sets them, and
 "User specified font used for" is "Body", the default, under which body text is in the
 reader's font and the rest is in a font of the kind the book asks for (serif, sans serif,
 or monospace). The books are in the
@@ -41,7 +41,8 @@ table of bits lines up in columns; before, its lines ran together into one. The 
 picture is a progressive JPEG, of which JPEGDEC draws only the first scan, at an eighth
 of its size, so before it was a few coarse blocks stretched across the page; stb_image now
 decodes it whole, and it is drawn at the 75% of the column the book's CSS allows, centered.
-Images are dithered in linear light, in rows of alternating direction.
+Images are resized by a Lanczos filter and dithered, both in linear light, the dithering in
+rows of alternating direction.
 
 ### Moby Dick: the hymn
 
@@ -97,8 +98,8 @@ italic and set flush right, and quotations are indented. Small capitals, from
 <tr><td width="50%"><a href="upstream/appendix.png"><img src="upstream/appendix.png" alt="Relativity: Appendix I, before" width="100%"></a></td><td width="50%"><a href="keithp/appendix.png"><img src="keithp/appendix.png" alt="Relativity: Appendix I, after" width="100%"></a></td></tr>
 </table>
 
-"Appendices" stands alone, as the book starts each appendix on a new page. The
-heading is centered, the text justified, and the equations centered on lines of their
+"Appendices" stands alone, as the book starts each appendix on a new page, and the
+headings begin as far down their pages as the book's CSS asks. The heading is centered, the text justified, and the equations centered on lines of their
 own; the primes are superscripts, raised and set smaller. Before, "Appendices" ran
 straight into Appendix I, the headings were flush left, and the book's pictures of
 equations, later in the appendix, filled the page beside it.
@@ -111,8 +112,8 @@ book's `@font-face` fonts are read from the book, de-obfuscated when the book ob
 them (the IDPF and Adobe schemes), and cached on the card, from which FreeType reads
 glyphs as pages need them. A family the card
 lacks is replaced by a metric-compatible one when the card has it: Arial and Helvetica by
-Liberation Sans or Nimbus Sans, Times by Liberation Serif or Nimbus Roman, Courier by
-Liberation Mono or Nimbus Mono PS, and so on. The card's fonts are indexed once, in
+Arimo, Times New Roman and Times by Tinos, Courier New and Courier by Cousine, Palatino by
+P052, and so on, the fonts page's book fonts, hinted for the panel. The card's fonts are indexed once, in
 `fonts.idx`, and the index is read again at each boot while the fonts are unchanged.
 *Moby Dick* and *Relativity* name no fonts, so their pages are the same in either
 setting.
@@ -125,8 +126,8 @@ setting.
 </table>
 
 The book embeds Cinzel for its headings and PT Mono for code, and asks for Georgia,
-then Nimbus Roman No9 L, for body text; the card has no Georgia, so body text is in Nimbus
-Roman.
+then Nimbus Roman No9 L, for body text; the card has Microsoft's Georgia, installed from
+the fonts page, so body text is in Georgia.
 
 ### The EPUB specification
 
@@ -135,7 +136,7 @@ Roman.
 <tr><td width="50%"><a href="keithp/terminology.png"><img src="keithp/terminology.png" alt="The EPUB specification, "body"" width="100%"></a></td><td width="50%"><a href="keithp-own-fonts/terminology.png"><img src="keithp-own-fonts/terminology.png" alt="The EPUB specification, "none"" width="100%"></a></td></tr>
 </table>
 
-The specification asks for Arial, which Liberation Sans replaces.
+The specification asks for Arial, which Arimo replaces.
 
 
 ## Making these
@@ -145,4 +146,4 @@ button, `chapter N` opens a chapter by its place in the book's spine, and a 3840
 coding change dumps the screens as they were last sent to the panels. Before is upstream's
 1.2.0 with the commit that added them, "tools: Drive and inspect the device over the USB
 console", and the metadata fixes and build pin beneath it; after is release
-`v1.2.0+keithp2`.
+`v1.2.0+keithp3`.

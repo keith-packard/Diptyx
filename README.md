@@ -3,14 +3,23 @@
 This is the `keithp` branch of a fork of the [Diptyx](https://www.diptyx.dev/) e-reader's
 firmware. It adds to upstream's firmware, and releases of it are made from this branch.
 
+[![The first page of Alice's Adventures in Wonderland on the Diptyx: the chapter's heading
+low on the left page, its first word in capitals, and Tenniel's White Rabbit on the right
+with the text running past him](docs/alice.jpg)](docs/alice.png)
+
+*Standard Ebooks' Alice, placed as Macmillan's 1866 edition sets it, captured from the
+device and set into a photograph from [diptyx.dev](https://www.diptyx.dev/); select it for
+[the screens alone](docs/alice.png), pixel for pixel.*
+
 ## What it adds
 
 - **Fonts:** books and menus are set with FreeType, in TrueType and OpenType fonts copied to
-  the card's `fonts` folder, at any size, with the fonts' own hints. Vera Sans is built in,
-  and Unifont supplies characters a font lacks.
+  the card's `fonts` folder, at any size, with the fonts' own hints. Vera Sans and Vera
+  Serif are built in, and Unifont supplies characters a font lacks.
 - **Books laid out by their style sheets:** more of CSS (selectors, margins, indents,
-  alignment, lists, tables, small capitals, page breaks), the books' own embedded fonts,
-  progressive JPEGs, and images sized as their style sheets say.
+  alignment, lists, tables, small capitals, page breaks, and floats, with drop caps, shaped
+  edges, and page floats), the books' own embedded fonts, progressive JPEGs, PNGs with
+  transparency, and images sized as their style sheets say.
 - **The interface:** menus sized from their text across both pages, faster partial updates
   without unexpected flashes, held buttons that repeat, and engravings behind the notices.
 - **Hyphenation:** words break at the ends of lines by TeX's patterns, in the book's language:
