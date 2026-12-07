@@ -213,10 +213,12 @@ void MenuElement::renderElement(unsigned char *rightPage)
 }
 
 // A double press of down selects the first item of the next page, or the last item on the
-// last page; when the first press already moved onto a new page, it stays there.
+// last page; when the first press already moved onto a new page, it stays there. Where the
+// first press started tells, as the page drawn since shows only where it ended.
 void MenuElement::nextPage()
 {
-    if (pageStart < 0 || firstElementOnPage) return;
+    if (pageStart < 0) return;
+    if (stepFrom >= 0 && stepFrom < pageStart) return;
     selectedChildIndex = std::min(pageEnd, (int)children.size() - 1);
 }
 
@@ -225,8 +227,22 @@ void MenuElement::nextPage()
 void MenuElement::prevPage()
 {
     if (pageStart < 0) return;
-    if (pageStarts.size() < 2 || lastElementOnPage) selectedChildIndex = pageStart;
+    if (pageStarts.size() < 2 || stepFrom >= pageEnd) selectedChildIndex = pageStart;
     else selectedChildIndex = pageStarts[pageStarts.size() - 2];
+}
+
+void MenuElement::pageDown()
+{
+    if (pageStart < 0) return;
+    selectedChildIndex = std::min(pageEnd, (int)children.size() - 1);
+}
+
+void MenuElement::pageUp()
+{
+    if (pageStart < 0) return;
+    // On a page's first item, the previous page's first; otherwise this page's.
+    if (selectedChildIndex == pageStart && pageStarts.size() >= 2) selectedChildIndex = pageStarts[pageStarts.size() - 2];
+    else selectedChildIndex = pageStart;
 }
 
 void UIElement::renderIcon(int y, bool highlight)

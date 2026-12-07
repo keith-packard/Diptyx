@@ -30,8 +30,8 @@ class MenuHandler
         void downButtonAction();
         void rightPageAction();
         void leftPageAction();
-        void doubleTapDownAction();
-        void doubleTapUpAction();
+        void doubleTapDownAction(bool pageKey = false);
+        void doubleTapUpAction(bool pageKey = false);
 
         void SetBookElementActive(Book* book);
         void layoutLibraryMenu();

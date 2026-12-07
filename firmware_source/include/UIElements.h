@@ -117,8 +117,13 @@ class MenuElement : public UIElement {
     int selectedChildIndex = 0;
     bool firstElementOnPage = false;
     bool lastElementOnPage = false;
+    int stepFrom = -1;  // the item a step of up or down started from, for a double press
     void nextPage();
     void prevPage();
+    // Page Down and Page Up: the next page's first item, or the previous page's, from wherever
+    // the selection is (a double press's first press has already moved one).
+    void pageDown();
+    void pageUp();
     int pageStart = -1; // the first item on the page last drawn
     int pageEnd = -1;   // and the one after its last
     std::vector<int> pageStarts; // the first item of each page or spread, up to the one last drawn

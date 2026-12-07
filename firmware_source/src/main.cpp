@@ -89,21 +89,8 @@ static void serveRebootNotice();
 // menus; before the main loop runs, the console task answers itself.
 static volatile bool screenRequested = false;
 static void printScreen();
-// Presses the host queued with "press NAME" lines on the console port, counted by GPIO.
-// The main loop latches each as a press in turn.
-static volatile int injectedPresses[NUM_BUTTONS] = {0};
-// Presses of up or down that jump a page, as a double press does: Page Up and Page Down in
-// menus and lists.
-static volatile int injectedJumps[NUM_BUTTONS] = {0};
-// Take one injected press of pin, if there is one.
 // Keys of a Bluetooth keyboard typed into the keyboard panel, which the main loop owns.
 static QueueHandle_t textKeys;
-static bool takeInjectedPress(gpio_num_t pin)
-{
-    if (pin >= NUM_BUTTONS || injectedPresses[pin] <= 0) return false;
-    injectedPresses[pin]--;
-    return true;
-}
 // A key of a Bluetooth keyboard or remote, queued as a press of the button it stands for.
 // The joystick moves only up and down, so left and right are the page buttons, as
 // remotes that send arrows expect.
@@ -129,8 +116,7 @@ static void bluetoothKey(Bluetooth::Key key, bool down)
         if (page) key = key == Bluetooth::Key::PageUp ? Bluetooth::Key::PageLeft : Bluetooth::Key::PageRight;
         else {
             pin = key == Bluetooth::Key::PageUp ? ARROW_UP_BUTTON : ARROW_DOWN_BUTTON;
-            injectedJumps[pin]++;
-            injectedPresses[pin]++;
+            device.queueButton(pin, true, true);
             return;
         }
     }
@@ -145,7 +131,7 @@ static void bluetoothKey(Bluetooth::Key key, bool down)
         break;
     default: pin = MIDDLE_BUTTON; break;
     }
-    injectedPresses[pin]++;
+    device.queueButton(pin, true);
     if (key != Bluetooth::Key::Middle && key != Bluetooth::Key::Back) {
         heldPin[k] = pin;
         Device::getInstance().holdButton(pin, true);
@@ -353,14 +339,23 @@ void main_task(void *param) {
         device.usb_state=Device::usbState::Query;
         notificationHandler->drawUSBQuery();
         ESP_LOGI(TAG, "USB question: pageleft charges, pageright connects"); // for a host pressing buttons
+        // The question takes its answer from the presses queued after it is asked; none is
+        // latched meanwhile.
+        device.resetLatchTimeOut(INT32_MAX);
+        device.clearButtonLatches();
+        device.clearQueuedButtons();
         while(device.usb_state==Device::usbState::Query)
         {
             vTaskDelay(10);
             serveRebootNotice();
             if(!gpio_get_level(GPIO_NUM_16)) device.usb_state=Device::usbState::Unconnected; // unplugged
-            else if(!gpio_get_level(PAGE_LEFT_BUTTON) || takeInjectedPress(PAGE_LEFT_BUTTON)) device.usb_state=Device::usbState::Charging;
-            else if(!gpio_get_level(PAGE_RIGHT_BUTTON) || takeInjectedPress(PAGE_RIGHT_BUTTON)) device.usb_state=Device::usbState::FileTransfer;
+            else if(device.takeQueuedPress(PAGE_LEFT_BUTTON)) device.usb_state=Device::usbState::Charging;
+            else if(device.takeQueuedPress(PAGE_RIGHT_BUTTON)) device.usb_state=Device::usbState::FileTransfer;
         }
+        // The answer, and any presses made while it was asked, are not for the menus.
+        device.clearQueuedButtons();
+        device.clearButtonLatches();
+        device.resetLatchTimeOut(0);
         if(device.usb_state!=Device::usbState::Unconnected)
         {
             Device::buzz();
@@ -553,16 +548,9 @@ void main_task(void *param) {
         esp_sleep_enable_timer_wakeup(device.deviceSettings.standbyTimeout*60000000 + 100000); //reset the timers
 
         vTaskDelay(pdMS_TO_TICKS(20)); //short delay for debouncing
-        device.pollButtons();
-        for(int i=0;i<NUM_BUTTONS;i++)
-            if(takeInjectedPress(button_pins[i])) {
-                device.buttonLatchedStates[button_pins[i]] = true;
-                if (injectedJumps[button_pins[i]] > 0) {
-                    injectedJumps[button_pins[i]]--;
-                    device.doubleTapDetected = true;
-                }
-                break;
-            }
+        // The poller task reads the buttons; the next press it queued is latched here, if it
+        // has not been already.
+        device.latchQueued();
         // Presses made while the actions below run are held back until the latches they
         // act on are cleared, then latched for the next pass.
         device.setLatchTimeOut(INT32_MAX);
@@ -1234,7 +1222,7 @@ static void cdcReceived(int itf, cdcacm_event_t *event)
         bool known = false;
         for(const auto &button : buttons)
             if(strcmp(line + 6, button.name) == 0) {
-                injectedPresses[button.pin]++;
+                Device::getInstance().queueButton(button.pin, true);
                 known = true;
             }
         ESP_LOGI(TAG, "%s: %s", line, known ? "queued" : "no such button");

@@ -438,7 +438,8 @@ void Device::monitorDoubleTap(int buttonPin)
     monitoringDoubleTap = true;
     doubleTapPin = buttonPin;
     doubleTapDetected = false;
-    doubleTapStart = esp_timer_get_time();
+    // The window runs from when the first press went down, not from when it was acted on.
+    doubleTapStart = buttonPin >= 0 && buttonPin < 7 && pressedAt[buttonPin] ? pressedAt[buttonPin] : esp_timer_get_time();
     //ESP_LOGI("Device", "activated double tap at: %d: ", doubleTapStart);
 }
 
@@ -446,41 +447,112 @@ void Device::clearDoubleTap()
 {
     monitoringDoubleTap = false;
     doubleTapDetected = false;
+    pageKey = false;
     //ESP_LOGI("Device", "stopped doubletap");
 }
 
+// Read the buttons, queueing each change, then latch the next press if one is due. Only the
+// poller task reads the buttons; a change within 25 ms of the button's last is contact bounce.
 void Device::pollButtons()
 {
+    int64_t now = esp_timer_get_time();
+    // The first reading is where the buttons are, not a change: the poller can start before
+    // the buttons' pull-ups are set, and a button held at power on chooses a boot mode rather
+    // than pressing.
+    static bool started = false;
+    for (int i = 0; i < NUM_BUTTONS && !started; i++) buttonDown[button_pins[i]] = !gpio_get_level(button_pins[i]);
+    started = true;
     for (int i = 0; i < NUM_BUTTONS; i++) {
-        // A press while presses are held back is kept, and latched once the hold ends.
-        if(!gpio_get_level(button_pins[i]) && !buttonStates[button_pins[i]]) buttonPressHeld[button_pins[i]] = true;
-        buttonStates[button_pins[i]] = !gpio_get_level(button_pins[i]) || heldByKey[button_pins[i]];
-        bool buttonPress = buttonPressHeld[button_pins[i]] && esp_timer_get_time() > latchTimeOut;
-        if(buttonPress)
-        {
-            buttonPressHeld[button_pins[i]] = false;
-            //if(buttonLatchedStates[button_pins[i]]==false) buzz();
-            int time = esp_timer_get_time();
-            if(monitoringDoubleTap && button_pins[i]==doubleTapPin && time-doubleTapStart < 300000 && Device::getInstance().deviceSettings.doubleTapActive) 
-            {
-                doubleTapDetected = true;
-                //ESP_LOGI("Device", "detected double tap at: %d delta: %d", time, time-doubleTapStart);
-            }
-            // if(monitoringDoubleTap && button_pins[i]==doubleTapPin && Device::getInstance().deviceSettings.doubleTapActive) 
-            // {
-            //     doubleTapDetected = true;
-            //     ESP_LOGI("Device", "maybe double tap at: %d delta: %d", time, time-doubleTapStart);
-            // }
-            buttonLatchedStates[button_pins[i]]=true;
+        gpio_num_t pin = button_pins[i];
+        bool down = !gpio_get_level(pin);
+        if (down != buttonDown[pin] && now - buttonEdgeAt[pin] >= 25000) {
+            buttonDown[pin] = down;
+            buttonEdgeAt[pin] = now;
+            queueButton(pin, down, false, now);
+        }
+        buttonStates[pin] = buttonDown[pin] || heldByKey[pin];
+    }
+    latchQueued();
+}
 
-            ESP_LOGI("Device", "Button press detected: %d: ", button_pins[i]);
-            //ESP_LOGI("Device", "current Time: %d", int(esp_timer_get_time()));
-            //ESP_LOGI("Device", "set Time: %d", latchTimeOut);
-            buzz();
-            //ESP_LOGI("Device", "Current latch state: %d",buttonLatchedStates[button_pins[i]]);
-            vTaskDelay(pdMS_TO_TICKS(20));
+void Device::queueButton(gpio_num_t pin, bool down, bool jump, int64_t time)
+{
+    if (pin < 0 || pin >= 7) return;
+    bool dropped = false;
+    taskENTER_CRITICAL(&buttonEventLock);
+    if (buttonEventCount == BUTTON_EVENTS) {
+        buttonEventHead = (buttonEventHead + 1) % BUTTON_EVENTS;
+        buttonEventCount--;
+        dropped = true;
+    }
+    buttonEvents[(buttonEventHead + buttonEventCount) % BUTTON_EVENTS] =
+        {buttonEventNumber++, time ? time : esp_timer_get_time(), (uint8_t)pin, down, jump};
+    buttonEventCount++;
+    taskEXIT_CRITICAL(&buttonEventLock);
+    if (dropped) ESP_LOGW("Device", "button events full: the oldest dropped");
+}
+
+bool Device::takeQueuedPress(gpio_num_t pin)
+{
+    bool found = false;
+    taskENTER_CRITICAL(&buttonEventLock);
+    for (int k = 0; k < buttonEventCount && !found; k++) {
+        ButtonEvent &e = buttonEvents[(buttonEventHead + k) % BUTTON_EVENTS];
+        if (e.pin == pin && e.down) {
+            // Close the gap it leaves, keeping the others in order.
+            for (int j = k; j + 1 < buttonEventCount; j++)
+                buttonEvents[(buttonEventHead + j) % BUTTON_EVENTS] = buttonEvents[(buttonEventHead + j + 1) % BUTTON_EVENTS];
+            buttonEventCount--;
+            found = true;
         }
     }
+    taskEXIT_CRITICAL(&buttonEventLock);
+    return found;
+}
+
+void Device::clearQueuedButtons()
+{
+    taskENTER_CRITICAL(&buttonEventLock);
+    buttonEventCount = 0;
+    taskEXIT_CRITICAL(&buttonEventLock);
+}
+
+// The next queued press is latched once the press before it has been taken (no latch is set)
+// and presses are not held back. A second press of the button that set monitorDoubleTap,
+// within 350 ms of the first, is a double press, timed by when each happened, not by when it
+// is acted on. On this device, deliberate double presses came 90 to 340 ms apart and the
+// quickest single steps 390 ms.
+static const int64_t DOUBLE_PRESS_US = 350000;
+
+void Device::latchQueued()
+{
+    if (esp_timer_get_time() <= latchTimeOut) return;
+    ButtonEvent e;
+    bool found = false;
+    taskENTER_CRITICAL(&buttonEventLock);
+    bool latched = false;
+    for (int i = 0; i < NUM_BUTTONS; i++) latched |= buttonLatchedStates[button_pins[i]] != 0;
+    while (!latched && buttonEventCount > 0) {
+        e = buttonEvents[buttonEventHead];
+        buttonEventHead = (buttonEventHead + 1) % BUTTON_EVENTS;
+        buttonEventCount--;
+        if (!e.down) continue;
+        found = true;
+        if (e.jump) {
+            doubleTapDetected = true;
+            pageKey = true;
+        }
+        else if (monitoringDoubleTap && e.pin == doubleTapPin && e.time - doubleTapStart < DOUBLE_PRESS_US && deviceSettings.doubleTapActive)
+            doubleTapDetected = true;
+        pressedAt[e.pin] = e.time;
+        buttonLatchedStates[e.pin] = true;
+        break;
+    }
+    taskEXIT_CRITICAL(&buttonEventLock);
+    if (!found) return;
+    ESP_LOGI("Device", "Button press %u: %d, %lld ms ago%s", (unsigned)e.number, e.pin,
+             (long long)((esp_timer_get_time() - e.time) / 1000), doubleTapDetected ? ", a double press" : "");
+    buzz();
 }
 
 

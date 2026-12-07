@@ -128,8 +128,25 @@ public:
     
     volatile int buttonStates[7] = {0};
     volatile int buttonLatchedStates[7] = {0};
-    // A press seen while presses were held back (the latch timeout), latched once it ends.
-    volatile bool buttonPressHeld[7] = {false};
+    // Button events, in the order they happened: the poller's edges of the buttons, and the
+    // presses keys and the console stand for. Each has a number, for the log, and the time
+    // it happened. Presses are latched from it one at a time, as the actions take them, so
+    // presses made while the device is busy are each acted on, rather than run together.
+    struct ButtonEvent {
+        uint32_t number;
+        int64_t time;   // microseconds since boot
+        uint8_t pin;
+        bool down;
+        bool jump;      // a press that jumps a page, as a double press does (Page Up, Page Down)
+    };
+    // Add an event; time 0 is now. When the queue is full, the oldest event is dropped.
+    void queueButton(gpio_num_t pin, bool down, bool jump = false, int64_t time = 0);
+    // Take the oldest queued press of pin, for the USB question at boot.
+    bool takeQueuedPress(gpio_num_t pin);
+    // Drop the queued events.
+    void clearQueuedButtons();
+    // Latch the next queued press, if no press is latched and presses are not held back.
+    void latchQueued();
     int64_t buttonDoneAt[7] = {0}; // microseconds, when each button's last action finished
     int64_t buttonStartAt[7] = {0}; // microseconds, when its last repeat started
     int buttonRepeats[7] = {0};    // repeats since the button went down
@@ -235,9 +252,22 @@ public:
     void clearDoubleTap();
     volatile bool monitoringDoubleTap = false;
     volatile int doubleTapPin = 0;
-    int doubleTapStart = 0;
+    int64_t doubleTapStart = 0;
+    // When each latched press happened, which may be well before it is acted on, if it came
+    // while the device was busy.
+    volatile int64_t pressedAt[7] = {0};
     volatile bool doubleTapDetected = false;
+    // The jump doubleTapDetected asks for came from Page Up or Page Down on a keyboard, a
+    // single press, rather than a double press.
+    volatile bool pageKey = false;
     volatile int64_t latchTimeOut = 0; // microseconds since boot
+    static constexpr int BUTTON_EVENTS = 64;
+    ButtonEvent buttonEvents[BUTTON_EVENTS];
+    int buttonEventHead = 0, buttonEventCount = 0;
+    uint32_t buttonEventNumber = 0;
+    portMUX_TYPE buttonEventLock = portMUX_INITIALIZER_UNLOCKED;
+    bool buttonDown[7] = {false};     // each button's level as the poller last took it
+    int64_t buttonEdgeAt[7] = {0};    // when it last changed, to ignore contact bounce
 
     //Book* recentBook = nullptr;
     //std::string recentBookPath;

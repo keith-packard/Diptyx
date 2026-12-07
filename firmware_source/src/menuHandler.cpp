@@ -397,8 +397,9 @@ void MenuHandler::upButtonAction() //all this type checking is kinda crazy, and 
         // in the main loop or while the first press's update is drawn.
         if(Device::getInstance().doubleTapDetected)
         {
+            bool pageKey = Device::getInstance().pageKey;
             Device::getInstance().clearDoubleTap();
-            doubleTapUpAction();
+            doubleTapUpAction(pageKey);
             return;
         }
         if(menu->selectedChildIndex>0)
@@ -413,6 +414,7 @@ void MenuHandler::upButtonAction() //all this type checking is kinda crazy, and 
             int index = std::max(0, menu->selectedChildIndex - steps);
             // Skipping stops at the previous page's last item, so each page is seen.
             if(menu->selectedChildIndex >= menu->pageStart && index < menu->pageStart) index = menu->pageStart - 1;
+            menu->stepFrom = menu->selectedChildIndex;
             menu->selectedChildIndex = index;
             Device::getInstance().monitorDoubleTap(ARROW_UP_BUTTON);
             drawMenuSelection();
@@ -452,8 +454,9 @@ void MenuHandler::downButtonAction()
         }
         if(Device::getInstance().doubleTapDetected)
         {
+            bool pageKey = Device::getInstance().pageKey;
             Device::getInstance().clearDoubleTap();
-            doubleTapDownAction();
+            doubleTapDownAction(pageKey);
             return;
         }
         if(menu->children.size()!=0 && menu->selectedChildIndex<menu->children.size()-1)
@@ -468,6 +471,7 @@ void MenuHandler::downButtonAction()
             int index = std::min((int)menu->children.size() - 1, menu->selectedChildIndex + steps);
             // Skipping stops at the next page's first item, so each page is seen.
             if(menu->selectedChildIndex < menu->pageEnd && index >= menu->pageEnd) index = menu->pageEnd;
+            menu->stepFrom = menu->selectedChildIndex;
             menu->selectedChildIndex = index;
             Device::getInstance().monitorDoubleTap(ARROW_DOWN_BUTTON);
             drawMenuSelection();
@@ -476,17 +480,19 @@ void MenuHandler::downButtonAction()
     }
 }
 
-void MenuHandler::doubleTapDownAction()
+void MenuHandler::doubleTapDownAction(bool pageKey)
 {
     auto menu = std::static_pointer_cast<MenuElement>(currentElement);
-    menu->nextPage();
+    if (pageKey) menu->pageDown();
+    else menu->nextPage();
     drawMenuSelection();
 }
 
-void MenuHandler::doubleTapUpAction()
+void MenuHandler::doubleTapUpAction(bool pageKey)
 {
     auto menu = std::static_pointer_cast<MenuElement>(currentElement);
-    menu->prevPage();
+    if (pageKey) menu->pageUp();
+    else menu->prevPage();
     drawMenuSelection();
 }
 
