@@ -106,7 +106,7 @@ void Device::saveSettings() {
     cJSON_AddNumberToObject(render, "hyphenation", renderSettings.hyphenation);
     cJSON_AddNumberToObject(render, "fontPoints", renderSettings.fontPoints);
     cJSON_AddNumberToObject(render, "lineSpacing", spacingToJSON(renderSettings.lineSpacing));
-    cJSON_AddNumberToObject(render, "paragraphSpacing", spacingToJSON(renderSettings.paragraphSpacing));
+    cJSON_AddNumberToObject(render, "paragraphSpace", spacingToJSON(renderSettings.paragraphSpacing));
     cJSON_AddNumberToObject(render, "paragraphIndent", spacingToJSON(renderSettings.paragraphIndent));
     cJSON_AddStringToObject(render, "fontName", renderer->fontHandler.families[renderSettings.fontFamily].name.c_str());
     cJSON_AddItemToObject(root, "renderSettings", render);
@@ -199,7 +199,11 @@ void Device::loadSettings() {
                     renderSettings.fontPoints = j->valueint;
                 if (spacing && (j = cJSON_GetObjectItem(render, "lineSpacing")) && cJSON_IsNumber(j))
                     renderSettings.lineSpacing = spacingFromJSON(j->valuedouble);
-                if (spacing && (j = cJSON_GetObjectItem(render, "paragraphSpacing")) && cJSON_IsNumber(j))
+                // Before "As book" was offered, paragraphs' CSS margins were always replaced and "None"
+                // was the default, so a saved "None" (the older key) becomes "As book".
+                if (spacing && (j = cJSON_GetObjectItem(render, "paragraphSpace")) && cJSON_IsNumber(j))
+                    renderSettings.paragraphSpacing = spacingFromJSON(j->valuedouble);
+                else if (spacing && (j = cJSON_GetObjectItem(render, "paragraphSpacing")) && cJSON_IsNumber(j) && j->valuedouble > 0)
                     renderSettings.paragraphSpacing = spacingFromJSON(j->valuedouble);
                 if (spacing && (j = cJSON_GetObjectItem(render, "paragraphIndent")) && cJSON_IsNumber(j))
                     renderSettings.paragraphIndent = spacingFromJSON(j->valuedouble);

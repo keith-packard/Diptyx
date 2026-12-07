@@ -104,8 +104,8 @@ MenuHandler::MenuHandler(Renderer *renderer)
     auto lineSpaceBox = std::make_shared<ValueElement>(renderer, std::string("Line spacing"),std::string("additional spacing between lines"),
     std::vector<int> {0,SPACING_ONE/16,SPACING_ONE/8,SPACING_ONE/4,SPACING_ONE/2,SPACING_ONE}, std::vector<std::string> {std::string("None"),std::string("1/16 line"),std::string("1/8 line"),std::string("1/4 line"),std::string("1/2 line"),std::string("1 line")},&(Device::getInstance().renderSettings.lineSpacing));
 
-    auto paragraphSpacingBox = std::make_shared<ValueElement>(renderer, std::string("Paragraph spacing"),std::string("additional spacing between paragraphs"),
-    std::vector<int> {0,SPACING_ONE/4,SPACING_ONE/2,3*SPACING_ONE/4,SPACING_ONE}, std::vector<std::string> {std::string("None"),std::string("1/4 line"),std::string("1/2 line"),std::string("3/4 line"),std::string("1 line")},&(Device::getInstance().renderSettings.paragraphSpacing));
+    auto paragraphSpacingBox = std::make_shared<ValueElement>(renderer, std::string("Paragraph spacing"),std::string("space between paragraphs"),
+    std::vector<int> {-1,0,SPACING_ONE/4,SPACING_ONE/2,3*SPACING_ONE/4,SPACING_ONE}, std::vector<std::string> {std::string("As book"),std::string("None"),std::string("1/4 line"),std::string("1/2 line"),std::string("3/4 line"),std::string("1 line")},&(Device::getInstance().renderSettings.paragraphSpacing));
 
     auto paragraphIndentBox = std::make_shared<ValueElement>(renderer, std::string("Paragraph indent"),std::string("indent of each paragraph's first line"),
     std::vector<int> {-1,0,SPACING_ONE,2*SPACING_ONE,3*SPACING_ONE}, std::vector<std::string> {std::string("As book"),std::string("None"),std::string("1em"),std::string("2em"),std::string("3em")},&(Device::getInstance().renderSettings.paragraphIndent));
@@ -213,7 +213,7 @@ MenuHandler::MenuHandler(Renderer *renderer)
     []() {
         Device::getInstance().renderSettings.fontBold = false;
         Device::getInstance().renderSettings.lineSpacing = 0;
-        Device::getInstance().renderSettings.paragraphSpacing = 0;
+        Device::getInstance().renderSettings.paragraphSpacing = -1;
         Device::getInstance().renderSettings.paragraphIndent = -1;
         Device::getInstance().renderSettings.fontUsage = 1;
         Device::getInstance().renderSettings.hyphenation = HYPHENATE_ALWAYS;

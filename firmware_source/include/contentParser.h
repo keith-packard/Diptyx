@@ -40,6 +40,8 @@ public:
     void finishPage(bool draw=false);
     void flushToOVerflowBuffer(std::vector<int> textBlock,int textBlockIndex);
     void finishParagraph();
+    // Whether the reader's paragraph spacing replaces paragraphs' CSS margins, rather than "As book".
+    static bool readerSpacesParagraphs();
     // Leave pixels of space before what follows, unless it begins a page. Adjacent spaces
     // collapse into the largest, as CSS margins do.
     void addSpace(int pixels);

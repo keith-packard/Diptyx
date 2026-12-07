@@ -233,7 +233,7 @@ std::string Book::toJSON() const {
     cJSON_AddNumberToObject(r, "marginsVertical", spacingToJSON(renderSettings.marginsVertical));
     cJSON_AddNumberToObject(r, "fontPoints", renderSettings.fontPoints);
     cJSON_AddNumberToObject(r, "lineSpacing", spacingToJSON(renderSettings.lineSpacing));
-    cJSON_AddNumberToObject(r, "paragraphSpacing", spacingToJSON(renderSettings.paragraphSpacing));
+    cJSON_AddNumberToObject(r, "paragraphSpace", spacingToJSON(renderSettings.paragraphSpacing));
     cJSON_AddNumberToObject(r, "paragraphIndent", spacingToJSON(renderSettings.paragraphIndent));
     cJSON_AddNumberToObject(r, "statusHeight", renderSettings.statusHeight);
     cJSON_AddNumberToObject(r, "layout", renderSettings.layout);
@@ -377,7 +377,7 @@ Book *Book::fromJSON(const std::string &json) {
         cJSON *mh = cJSON_GetObjectItem(jrender, "marginsHorizontal");
         cJSON *mv = cJSON_GetObjectItem(jrender, "marginsVertical");
         cJSON *ls = cJSON_GetObjectItem(jrender, "lineSpacing");
-        cJSON *ps = cJSON_GetObjectItem(jrender, "paragraphSpacing");
+        cJSON *ps = cJSON_GetObjectItem(jrender, "paragraphSpace");
         cJSON *pi = cJSON_GetObjectItem(jrender, "paragraphIndent");
         cJSON *sh = cJSON_GetObjectItem(jrender, "statusHeight");
         cJSON *jl = cJSON_GetObjectItem(jrender, "layout");

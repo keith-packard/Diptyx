@@ -18,9 +18,10 @@ static std::string lower(std::string s)
 }
 
 // The reader's defaults for HTML elements, as browsers have them, with list and quote
-// indents suited to the narrow page. Paragraphs take their spacing and indent from the
-// reader's settings.
+// indents suited to the narrow page. The reader's paragraph spacing and indent, when set,
+// replace paragraphs' margins and indents.
 static const char USER_AGENT_CSS[] = R"(
+p { margin-top: 1em; margin-bottom: 1em }
 h1 { font-size: 2em; font-weight: bold; margin-top: 0.67em; margin-bottom: 0.67em }
 h2 { font-size: 1.5em; font-weight: bold; margin-top: 0.83em; margin-bottom: 0.83em }
 h3 { font-size: 1.17em; font-weight: bold; margin-top: 1em; margin-bottom: 1em }

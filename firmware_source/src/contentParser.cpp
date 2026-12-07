@@ -284,6 +284,12 @@ void ContentParser::parseMarker(const std::vector<int> &marker, const Style &sty
 
 // Leave the reader's paragraph spacing after a paragraph, except at the top of a page. It
 // collapses with a following block's margin, as margins do.
+// The reader's paragraph spacing, when set, replaces a paragraph's CSS margins.
+bool ContentParser::readerSpacesParagraphs()
+{
+    return Device::getInstance().renderSettings.paragraphSpacing >= 0;
+}
+
 void ContentParser::finishParagraph()
 {
     addSpace(spacingOf(Device::getInstance().renderSettings.paragraphSpacing, fontHeight));

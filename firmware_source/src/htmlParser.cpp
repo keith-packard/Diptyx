@@ -516,7 +516,7 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
       if (block)
       {
         contentParser->finishBlock(drawPage, styleHierarchy.back().align);
-        if (!style.paragraph) contentParser->addSpace(style.marginTop);
+        if (!style.paragraph || !ContentParser::readerSpacesParagraphs()) contentParser->addSpace(style.marginTop);
         isNewLine = true;
         afterBreak = false;
         if (style.whiteSpace != WHITE_SPACE_NORMAL) preStart = true;
@@ -710,7 +710,7 @@ bool HtmlParser::VisitExit(const tinyxml2::XMLElement &element)
     {
       bool drawPage = drawingPage();
       this->contentParser->finishBlock(drawPage, style.align);
-      if(style.paragraph) this->contentParser->finishParagraph();
+      if(style.paragraph && ContentParser::readerSpacesParagraphs()) this->contentParser->finishParagraph();
       else this->contentParser->addSpace(style.marginBottom);
       if(open.heading) this->contentParser->afterHeading = true;
       if(style.breakAfter) breakPending = true;
