@@ -9,6 +9,9 @@ enum TextTransform { TRANSFORM_NONE, TRANSFORM_UPPERCASE, TRANSFORM_LOWERCASE, T
 // CSS's hyphens: none, manual (only soft hyphens break words; CSS's initial value), or auto.
 enum Hyphens { HYPHENS_NONE, HYPHENS_MANUAL, HYPHENS_AUTO };
 enum Display { DISPLAY_DEFAULT, DISPLAY_INLINE, DISPLAY_BLOCK, DISPLAY_NONE };
+// CSS float, and clear as the sides it clears.
+enum Float { FLOAT_NONE, FLOAT_LEFT, FLOAT_RIGHT };
+enum Clear { CLEAR_NONE = 0, CLEAR_LEFT = 1, CLEAR_RIGHT = 2, CLEAR_BOTH = 3 };
 enum ListStyle { LIST_DISC, LIST_CIRCLE, LIST_SQUARE, LIST_DECIMAL, LIST_LOWER_ALPHA, LIST_UPPER_ALPHA,
                  LIST_LOWER_ROMAN, LIST_UPPER_ROMAN, LIST_NONE };
 
@@ -45,6 +48,7 @@ public:
     int marginBottom = 0;
     int display = DISPLAY_DEFAULT;
     bool breakBefore = false; // begins a new page (page-break-before, break-before)
+    int breakSide = 0;        // and the side that page is: 1 left (left, verso), 2 right (right, recto)
     bool breakAfter = false;  // what follows begins a new page
     int width = 0;       // width and height, in pixels, when set
     int height = 0;
@@ -52,8 +56,17 @@ public:
     bool heightSet = false;
     int maxWidth = 0;    // max-width and max-height, in pixels, or 0
     int maxHeight = 0;
+    int floatSide = FLOAT_NONE; // float
+    int clear = CLEAR_NONE;
+    int ownLeft = 0;     // the block's own left and right margins and padding, which left and
+    int ownRight = 0;    // right add to its parent's
     bool autoLeft = false;  // margin-left and margin-right are auto: a block image between
     bool autoRight = false; // them is centered, or set against the other side
+    int floatTop = 0;    // its top and bottom margins and padding, negative ones too, which
+    int floatBottom = 0; // move a float (a drop cap pulled up to its line, say)
+    bool floatPage = false; // float-reference: page (CSS Page Floats): it floats at the page's top
+    std::string shapeOutside; // a float's shape-outside, as given, and its shape-margin
+    std::string shapeMargin;
 
     // The root style has the book's font and size, before the book's CSS.
     Style();

@@ -3,6 +3,7 @@
 #include <sstream>
 #include <algorithm>
 #include <strings.h>
+#include <string.h>
 
 std::string trim(const std::string& str) {
     const auto begin = str.find_first_not_of(" \t\r\n");
@@ -242,6 +243,17 @@ void StyleSheet::addRule(const std::string &selectors, const StyleMap &declarati
     std::string text;
     while (std::getline(list, text, ',')) {
         text = trim(text);
+        // ::first-letter (or CSS 2's :first-letter) styles the first letter of what the rest
+        // of the selector matches.
+        bool firstLetter = false;
+        for (const char *pseudo : {"::first-letter", ":first-letter"}) {
+            size_t n = strlen(pseudo);
+            if (text.size() > n && lower(text.substr(text.size() - n)) == pseudo) {
+                text = trim(text.substr(0, text.size() - n));
+                firstLetter = true;
+                break;
+            }
+        }
         if (text.empty() || text.find_first_of(":[") != std::string::npos) continue;
         std::vector<Compound> selector;
         char combinator = ' ';
@@ -285,9 +297,11 @@ void StyleSheet::addRule(const std::string &selectors, const StyleMap &declarati
             rule.selector = selector;
             rule.declarations = styles;
             rule.priority = (pass ? 3 * 1000000 : origin * 1000000) + specificity;
+            rule.firstLetter = firstLetter;
             Data &sheet = writable();
             rule.order = sheet.rules.size();
-            sheet.index[key].push_back(sheet.rules.size());
+            if (firstLetter) sheet.firstLetterRules.push_back(sheet.rules.size());
+            else sheet.index[key].push_back(sheet.rules.size());
             sheet.rules.push_back(std::move(rule));
         }
     }
@@ -411,5 +425,23 @@ const StyleMap &StyleSheet::computed(const tinyxml2::XMLElement &element) const
             if (rule->priority >= 3 * 1000000)
                 for (const auto &[property, value] : rule->declarations) styles[property] = value;
     }
+    return styles;
+}
+
+const StyleMap &StyleSheet::firstLetter(const tinyxml2::XMLElement &element) const
+{
+    StyleMap &styles = work.firstLetter;
+    styles.clear();
+    if (data->firstLetterRules.empty()) return styles;
+    std::vector<const Rule *> &matching = work.matching;
+    matching.clear();
+    for (int index : data->firstLetterRules)
+        if (matches(data->rules[index].selector, data->rules[index].selector.size() - 1, &element))
+            matching.push_back(&data->rules[index]);
+    std::sort(matching.begin(), matching.end(), [](const Rule *a, const Rule *b) {
+        return a->priority != b->priority ? a->priority < b->priority : a->order < b->order;
+    });
+    for (const Rule *rule : matching)
+        for (const auto &[property, value] : rule->declarations) styles[property] = value;
     return styles;
 }

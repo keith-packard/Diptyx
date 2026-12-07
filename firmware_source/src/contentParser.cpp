@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <math.h>
 #include <algorithm>
+#include <climits>
 #include <device.h>
 
 static const char *TAG = "contentParser";
@@ -68,8 +69,9 @@ void ContentParser::startLine(const Style &style, bool firstLine)
     if (lineStarted) return;
     lineStarted = true;
     applySpace();
-    lineLeft = style.left;
-    lineRight = style.right;
+    blockLeft = style.left;
+    blockRight = style.right;
+    fitLine();
     lineIndent = 0;
     int paragraphIndent = Device::getInstance().renderSettings.paragraphIndent;
     // The first block after a heading starts flush, as is customary.
@@ -82,7 +84,8 @@ void ContentParser::startLine(const Style &style, bool firstLine)
         // justified paragraph.
         FontHandler::TextStyle em;
         em.pixels = style.pixels;
-        if ((style.align == LEFT_ALIGN || style.align == JUSTIFIED) && !firstAfterHeading)
+        // Nor beside a float at its start, such as a drop cap, which begins the line.
+        if ((style.align == LEFT_ALIGN || style.align == JUSTIFIED) && !firstAfterHeading && lineLeft == blockLeft)
             lineIndent = spacingOf(paragraphIndent, renderer->fontHandler.textWidth('M', em));
     }
     else lineIndent = style.indent;
@@ -309,6 +312,12 @@ void ContentParser::finishPage(bool draw)
 {
     currentLine = 0;
     pageSpacing = 0;
+    floats.clear();
+    // A line begun at the foot of the page goes on at the top of the next, clear of this
+    // page's floats.
+    lineLeft = blockLeft;
+    lineRight = blockRight;
+    lineNarrowed = false;
     textOverflowBuffer.clear(); //should be cleared already, but why not
 }
 
@@ -317,6 +326,7 @@ bool ContentParser::parseRule(const Style &style, bool draw)
     updateMetrics();
     finishBlock(draw, style.align);
     applySpace();
+    clearFloats(CLEAR_BOTH);
     if(linesUsed() + 1 > maxLines && currentLine > 0) return false;
     if(draw)
     {
@@ -385,8 +395,14 @@ int ContentParser::imageLeft(const Style &style, int width)
 void ContentParser::parseImage(Image& image, Style& style,bool draw)
 {
     updateMetrics();
-    applySpace();
     if(!image.cached) image.prepare();
+    if (style.floatSide != FLOAT_NONE && !image.cover) {
+        parseFloatImage(image, style, draw);
+        return;
+    }
+    applySpace();
+    // A block image is set below the floats, as a block that makes its own layout is.
+    if (!image.cover) clearFloats(CLEAR_BOTH);
     ESP_LOGI(TAG, "Image height: %d",image.imageHeight);
     ESP_LOGI(TAG, "Image width: %d",image.imageWidth);
     imageSize(image, style);
@@ -446,6 +462,27 @@ void ContentParser::parseOverflowedImage(Style style,bool draw)
     Image& image = *(this->imageOverflowBuffer);
     int w = image.imageWidth;
     int h = image.imageHeight;
+    if (style.floatSide != FLOAT_NONE && !image.cover) {
+        // It begins the new page, at its side.
+        updateMetrics();
+        int x, y, outerW = w + style.ownLeft + style.ownRight, outerH = h + style.marginTop + style.marginBottom;
+        if (!placeFloat(style.floatSide == FLOAT_RIGHT, outerW, outerH, style.left - style.ownLeft,
+                        style.right - style.ownRight, floatTop(), x, y)) {
+            y = floatTop();
+            x = style.floatSide == FLOAT_RIGHT ? EPD_HEIGHT - horizontalMargin() - (style.right - style.ownRight) - outerW
+                                              : horizontalMargin() + style.left - style.ownLeft;
+            floats.push_back({style.floatSide == FLOAT_RIGHT, x, y, outerW, y + outerH});
+        }
+        shapeFloat(style, floats.back());
+        if (draw) {
+            image.prepare();
+            image.decodeAndScale(w, h);
+            image.floydSteinbergDither();
+            renderer->drawImage(image, x + style.ownLeft, y + style.marginTop);
+        }
+        this->imageOverflowBuffer = nullptr;
+        return;
+    }
     int x = imageLeft(style, w);
 
     int y= image.cover && w >= EPD_HEIGHT ? 0 : (currentLine*fontHeight)+pageSpacing;
@@ -549,6 +586,41 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
         // Punctuation closing a word that ended a line hangs into the margin rather than
         // beginning the next line alone. The word may have come in an earlier text node.
         bool hangs = !startsWord && closingPunctuation(index);
+        // A gap beside a float narrower than four ems takes no text, so a picture made
+        // narrower than the column to fit the page leaves no strip of single words beside it;
+        // CSS sets text in any gap a word fits, but a reader's page is small.
+        if(index != ' ' && !lineHasText && lineNarrowed &&
+           (lineBufferWidth + (startsWord ? wordWidth : width) > lineWidth || lineWidth < 4 * style.pixels))
+        {
+            // Not even this word fits beside the floats, so the line moves down to where the
+            // first of them beside it ends, or its shape turns, as CSS sets lines past floats.
+            // A shaped float opens up where its outline next turns, below the line's top.
+            int top = lineTop(), next = INT_MAX;
+            for(const FloatBox &f : floats)
+            {
+                if(f.top >= top + fontHeight || f.bottom <= top) continue;
+                next = std::min(next, f.bottom);
+                for(const auto &point : f.shape)
+                    if(point.second > top) next = std::min(next, point.second + 1);
+            }
+            if(next != INT_MAX && next > top)
+            {
+                pageSpacing += next - top;
+                fitLine();
+                lineWidth = EPD_HEIGHT - 2 * horizontalMargin() - lineLeft - lineRight;
+                if(linesUsed() >= maxLines)
+                {
+                    line.clear();
+                    lineBufferWidth = 0;
+                    lineIndent = 0;
+                    lineStarted = false;
+                    this->finishPage();
+                    flushToOVerflowBuffer(textBlock, textBlockIndex);
+                    return;
+                }
+                continue;
+            }
+        }
         if(index != ' ' && lineHasText && !hangs && lineBufferWidth + (startsWord ? wordWidth : width) > lineWidth)
         {
             // A word that does not fit may be hyphenated: its first part and a hyphen end this
@@ -599,6 +671,9 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
             }
             startLine(style, false);
             lineWidth = EPD_HEIGHT - 2 * horizontalMargin() - lineLeft - lineRight;
+            // The word begins the new line, which floats may narrow, so it is laid out
+            // again there, moving down past them if it does not fit beside them.
+            if(carried.empty() && lineNarrowed) continue;
             for(const Character &c : carried) addCharacter(c);
         }
         if(startsWord) wordCount++;
@@ -606,6 +681,264 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
         wordStart = capitalize;
         textBlockIndex++;
     }
+}
+
+void ContentParser::placePageFloats(bool draw)
+{
+    if (pageFloats.empty()) return;
+    std::vector<PageFloat> waiting;
+    waiting.swap(pageFloats);
+    updateMetrics();
+    for (PageFloat &pending : waiting) {
+        if (!pageFloatSideFits(pending.style)) {
+            pageFloats.push_back(pending); // for a page of its side
+            continue;
+        }
+        Image image(pending.imagePath, pending.basePath);
+        image.zip = pending.zip;
+        image.prepare();
+        Style style = pending.style;
+        style.floatPage = false;
+        parseFloatImage(image, style, draw);
+        // One too tall to share a page with the floats before it waits again.
+        if (imageOverflowBuffer == &image) {
+            imageOverflowBuffer = nullptr;
+            pageFloats.push_back(pending);
+        }
+    }
+}
+
+int ContentParser::textBottom() const
+{
+    return EPD_WIDTH - renderer->statusHeight();
+}
+
+void ContentParser::fitLine()
+{
+    lineLeft = blockLeft;
+    lineRight = blockRight;
+    lineNarrowed = false;
+    int top = lineTop(), margin = horizontalMargin();
+    for (const FloatBox &f : floats) {
+        if (f.bottom <= top || f.top >= top + fontHeight) continue;
+        int left = f.x, right = f.x + f.width;
+        if (!f.shape.empty()) {
+            // The line runs up to the shape, beyond the margin around it.
+            int reach;
+            if (!shapeReach(f, top, top + fontHeight, reach)) continue;
+            if (f.right) left = reach - f.shapeMargin;
+            else right = reach + f.shapeMargin;
+        }
+        if (f.right) lineRight = std::max(lineRight, EPD_HEIGHT - margin - left);
+        else lineLeft = std::max(lineLeft, right - margin);
+        lineNarrowed = true;
+    }
+}
+
+int ContentParser::floatTop()
+{
+    if (line.empty()) {
+        applySpace();
+        return lineTop();
+    }
+    return lineTop() + std::max(fontHeight, lineHeight);
+}
+
+bool ContentParser::placeFloat(bool right, int width, int height, int containerLeft, int containerRight, int top, int &x, int &y)
+{
+    int columnLeft = horizontalMargin() + containerLeft;
+    int columnRight = EPD_HEIGHT - horizontalMargin() - containerRight;
+    y = top;
+    // Beside the floats already at this height if there is room, else below the first of
+    // them to end, and so on.
+    for (size_t tries = 0; tries <= floats.size(); tries++) {
+        int leftEdge = columnLeft, rightEdge = columnRight, next = INT_MAX;
+        for (const FloatBox &f : floats) {
+            if (f.bottom <= y || f.top >= y + height) continue;
+            if (f.right) rightEdge = std::min(rightEdge, f.x);
+            else leftEdge = std::max(leftEdge, f.x + f.width);
+            next = std::min(next, f.bottom);
+        }
+        if (rightEdge - leftEdge >= width || next == INT_MAX) {
+            x = right ? std::max(leftEdge, rightEdge - width) : leftEdge;
+            break;
+        }
+        y = next;
+    }
+    if (y + height > textBottom()) return false;
+    floats.push_back({right, x, y, width, y + height});
+    return true;
+}
+
+bool ContentParser::shapeReach(const FloatBox &box, int top, int bottom, int &x)
+{
+    // The polygon's points between the lines' top and bottom, and where its edges cross them.
+    bool found = false;
+    auto take = [&](int px) {
+        if (!found) x = px;
+        else x = box.right ? std::min(x, px) : std::max(x, px);
+        found = true;
+    };
+    size_t n = box.shape.size();
+    for (size_t i = 0; i < n; i++) {
+        auto [x0, y0] = box.shape[i];
+        auto [x1, y1] = box.shape[(i + 1) % n];
+        if (y0 >= top && y0 <= bottom) take(x0);
+        for (int y : {top, bottom})
+            if ((y0 < y && y1 > y) || (y1 < y && y0 > y))
+                take(x0 + (int)((int64_t)(x1 - x0) * (y - y0) / (y1 - y0)));
+    }
+    return found;
+}
+
+// CSS's polygon(), with an optional fill rule first, of points as lengths or percentages of
+// the float's margin box. Other shapes (circle(), inset(), url()) are not read, and the float
+// keeps its box.
+void ContentParser::shapeFloat(const Style &style, FloatBox &box)
+{
+    const std::string &value = style.shapeOutside;
+    size_t open = value.find("polygon(");
+    size_t close = value.rfind(')');
+    if (open == std::string::npos || close == std::string::npos || close < open) return;
+    std::string list = value.substr(open + 8, close - open - 8);
+    std::vector<std::pair<int, int>> points;
+    size_t start = 0;
+    while (start <= list.size()) {
+        size_t comma = list.find(',', start);
+        std::string point = trim(list.substr(start, comma == std::string::npos ? std::string::npos : comma - start));
+        start = comma == std::string::npos ? list.size() + 1 : comma + 1;
+        if (point == "nonzero" || point == "evenodd" || point.empty()) continue;
+        size_t space = point.find_first_of(" \t");
+        if (space == std::string::npos) return;
+        int px, py;
+        if (!cssLength(trim(point.substr(0, space)), style.pixels, box.width, px) ||
+            !cssLength(trim(point.substr(space)), style.pixels, box.bottom - box.top, py)) return;
+        points.push_back({box.x + px, box.top + py});
+    }
+    if (points.size() < 3) return;
+    box.shape = std::move(points);
+    int margin;
+    if (!style.shapeMargin.empty() && cssLength(style.shapeMargin, style.pixels, box.width, margin)) box.shapeMargin = std::max(0, margin);
+}
+
+void ContentParser::clearFloats(int sides)
+{
+    if (floats.empty()) return;
+    updateMetrics();
+    applySpace();
+    int top = lineTop(), bottom = top;
+    for (const FloatBox &f : floats)
+        if ((f.right ? CLEAR_RIGHT : CLEAR_LEFT) & sides) bottom = std::max(bottom, f.bottom);
+    if (bottom > top) pageSpacing += bottom - top;
+    if (lineStarted && line.empty()) fitLine();
+}
+
+ContentParser::FloatResult ContentParser::parseFloatText(const std::vector<int> &text, const Style &style, bool draw)
+{
+    updateMetrics();
+    size_t from = 0, to = text.size();
+    while (from < to && (text[from] == ' ' || text[from] == '\n')) from++;
+    while (to > from && (text[to - 1] == ' ' || text[to - 1] == '\n')) to--;
+    if (from == to) return FLOAT_UNSUITED;
+    int containerLeft = style.left - style.ownLeft, containerRight = style.right - style.ownRight;
+    int column = EPD_HEIGHT - 2 * horizontalMargin() - containerLeft - containerRight;
+    // Its box is as tall as its line, as CSS sets a line of text: the text's line height,
+    // less its glyphs' height, is leading, half above them and half below.
+    std::vector<Character> characters;
+    bool wordStart = true;
+    int width = 0, ascent = 0, descent = 0;
+    for (size_t i = from; i < to; i++) {
+        Character c = character(text[i], style, wordStart);
+        width += characterWidth(c);
+        int ascender, descender, height;
+        renderer->fontHandler.textMetrics(c.style, ascender, descender, height);
+        int used = spacingRounded(Device::getInstance().renderSettings.lineHeight, c.lineHeight >= 0 ? c.lineHeight : height);
+        int leading = used - (ascender - descender);
+        ascent = std::max(ascent, ascender + leading / 2);
+        descent = std::max(descent, -descender + leading - leading / 2);
+        characters.push_back(c);
+    }
+    // A float of a few letters is a drop cap or a number; longer text, such as a pull quote,
+    // is set in the lines as before, since a float's own lines are not laid out.
+    if (width * 3 > column) return FLOAT_UNSUITED;
+    int outerW = width + style.ownLeft + style.ownRight;
+    int outerH = std::max(1, std::max(1, ascent + descent) + style.floatTop + style.floatBottom);
+    int x, y;
+    int top = floatTop();
+    if (!placeFloat(style.floatSide == FLOAT_RIGHT, outerW, outerH, containerLeft, containerRight, top, x, y)) {
+        if (currentLine > 0 || !line.empty()) return FLOAT_NO_ROOM;
+        y = top; // alone on its page, it is set however tall it is
+        x = style.floatSide == FLOAT_RIGHT ? EPD_HEIGHT - horizontalMargin() - containerRight - outerW
+                                           : horizontalMargin() + containerLeft;
+        floats.push_back({style.floatSide == FLOAT_RIGHT, x, y, outerW, y + outerH});
+    }
+    if (draw) {
+        int px = x + style.ownLeft;
+        int baseline = EPD_WIDTH - (y + style.floatTop + ascent);
+        for (const Character &c : characters)
+            px += c.advance >= 0 ? c.advance : renderer->drawTextCharacter(px, baseline + c.rise, c.index, c.style);
+    }
+    if (lineStarted && line.empty()) fitLine();
+    return FLOAT_PLACED;
+}
+
+void ContentParser::parseFloatImage(Image &image, Style &style, bool draw)
+{
+    if (style.floatPage) {
+        // At the top of its page, if nothing is set on it yet; else of the next.
+        bool pageEmpty = currentLine == 0 && line.empty() && floats.empty() && pageSpacing <= verticalMargin();
+        if (!pageEmpty || !pageFloatSideFits(style)) {
+            pageFloats.push_back({image.path(), image.base(), image.zip, style});
+            image.imageWidth = image.imageHeight = 0; // nothing is placed here
+            return;
+        }
+        pendingSpace = 0;
+    }
+    imageSize(image, style);
+    int w = style.width, h = style.height;
+    int containerLeft = style.left - style.ownLeft, containerRight = style.right - style.ownRight;
+    bool right = style.floatSide == FLOAT_RIGHT;
+    int top = floatTop();
+    int x, y;
+    auto outerW = [&] { return w + style.ownLeft + style.ownRight; };
+    auto outerH = [&] { return h + style.marginTop + style.marginBottom; };
+    bool fits = w > 0 && h > 0 && placeFloat(right, outerW(), outerH(), containerLeft, containerRight, top, x, y);
+    bool empty = currentLine == 0 && line.empty() && floats.empty();
+    if (!fits && !empty && w > 0 && h > 0) {
+        // As a block image does, it shrinks to fit the rest of the page if it keeps two
+        // thirds of its size.
+        int room = textBottom() - top - style.marginTop - style.marginBottom;
+        if (room * 3 >= h * 2) {
+            w = std::max(1, (int)((int64_t)w * room / h));
+            h = room;
+            fits = placeFloat(right, outerW(), outerH(), containerLeft, containerRight, top, x, y);
+        }
+        if (!fits) {
+            image.imageWidth = w; // the size the next page places it at
+            image.imageHeight = h;
+            style.width = w;
+            style.height = h;
+            imageOverflowBuffer = &image;
+            return;
+        }
+    }
+    if (!fits) {
+        y = top;
+        x = right ? EPD_HEIGHT - horizontalMargin() - containerRight - outerW() : horizontalMargin() + containerLeft;
+        floats.push_back({right, x, y, outerW(), y + outerH()});
+    }
+    shapeFloat(style, floats.back());
+    style.width = w;
+    style.height = h;
+    if (draw && w > 0 && h > 0) {
+        image.decodeAndScale(w, h);
+        image.floydSteinbergDither();
+        renderer->drawImage(image, x + style.ownLeft, y + style.marginTop);
+    } else {
+        image.imageWidth = w;
+        image.imageHeight = h;
+    }
+    if (lineStarted && line.empty()) fitLine();
 }
 
 // Where a word that does not fit may break: after a soft hyphen, and, where hyphenation is on,

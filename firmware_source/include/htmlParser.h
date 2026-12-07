@@ -41,7 +41,31 @@ private:
     int cellWidth(const tinyxml2::XMLElement &cell, const Style &style);
     std::vector<OpenElement> openElements;
     std::vector<int> listCounters; // the last number of each open list
-    Style elementStyle(const tinyxml2::XMLElement &element, bool &block);
+    Style elementStyle(const tinyxml2::XMLElement &element, bool &block, bool floating = false);
+    // A floated inline element (a drop cap, say) is gathered whole, its text and any image
+    // in it, then set as a float when it ends.
+    struct FloatCapture {
+        const tinyxml2::XMLElement *element = nullptr;
+        Style style;             // its style as a float, with its margins
+        std::vector<int> text;
+        std::string image;       // the path of an image in it
+        Style imageStyle;
+        int images = 0;
+        int firstTextNode = -1;  // the first text node in it
+        bool block = false;      // it is a block (a figure, say), set as one if it cannot float
+        Style flow;              // its style as it is set when it does not float
+    };
+    FloatCapture floatCapture;
+    // A block whose first letter has a style of its own (::first-letter), until its first
+    // letter is set.
+    const tinyxml2::XMLElement *firstLetterBlock = nullptr;
+    Style firstLetterStyle;
+    // Set the first letter of text, with the punctuation before it, in firstLetterStyle,
+    // removing them from text.
+    void layoutFirstLetter(std::vector<int> &text, bool newLine, bool draw);
+    void layoutFloat();
+    // Lay out an image of the chapter, at the size and place its style gives it.
+    void layoutImage(const std::string &imagePath, Style style);
     // Hand the font handler the book's fonts that the style sheet has gained (@font-face).
     void registerFontFaces();
     size_t fontFacesRegistered = 0;

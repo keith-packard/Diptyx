@@ -274,12 +274,28 @@ void Style::apply(const StyleMap &declarations, bool block)
                    property == "page-break-after" || property == "break-after") {
             bool page = value == "always" || value == "page" || value == "left" || value == "right" ||
                         value == "recto" || value == "verso";
-            if (property.find("before") != std::string::npos) breakBefore = page;
+            if (property.find("before") != std::string::npos) {
+                breakBefore = page;
+                breakSide = value == "left" || value == "verso" ? 1 : value == "right" || value == "recto" ? 2 : 0;
+            }
             else breakAfter = page;
         } else if (property == "display") {
             display = value == "none" ? DISPLAY_NONE : value == "inline" || value == "inline-block" ? DISPLAY_INLINE :
                       value == "block" || value == "list-item" || value == "table" || value == "table-row" ||
                       value == "table-cell" ? DISPLAY_BLOCK : display;
+        } else if (property == "float") {
+            floatSide = value == "left" || value == "inline-start" ? FLOAT_LEFT :
+                        value == "right" || value == "inline-end" ? FLOAT_RIGHT : FLOAT_NONE;
+        } else if (property == "float-reference") {
+            floatPage = value == "page";
+        } else if (property == "shape-outside" || property == "-webkit-shape-outside") {
+            shapeOutside = value;
+        } else if (property == "shape-margin" || property == "-webkit-shape-margin") {
+            shapeMargin = value;
+        } else if (property == "clear") {
+            clear = value == "left" || value == "inline-start" ? CLEAR_LEFT :
+                    value == "right" || value == "inline-end" ? CLEAR_RIGHT :
+                    value == "both" ? CLEAR_BOTH : CLEAR_NONE;
         } else if (property == "list-style-type" || property == "list-style") {
             static const struct { const char *name; ListStyle style; } styles[] = {
                 {"none", LIST_NONE}, {"disc", LIST_DISC}, {"circle", LIST_CIRCLE}, {"square", LIST_SQUARE},
@@ -338,9 +354,14 @@ void Style::apply(const StyleMap &declarations, bool block)
     }
     marginTop = std::max(0, sides[0]);
     marginBottom = std::max(0, sides[2]);
+    floatTop = sides[0];
+    floatBottom = sides[2];
     // Keep at least half the page for text.
+    int parentLeft = left, parentRight = right;
     left = std::max(0, std::min(left + sides[3], EPD_HEIGHT / 4));
     right = std::max(0, std::min(right + sides[1], EPD_HEIGHT / 4));
+    ownLeft = left - parentLeft;
+    ownRight = right - parentRight;
 }
 
 int Style::pageMargin()

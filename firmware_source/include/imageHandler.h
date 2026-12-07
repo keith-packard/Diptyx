@@ -42,6 +42,8 @@ public:
     bool zipOwned = false;
 
     bool cover = false;  // a book's cover, drawn to fill the page (decodeToPage)
+    const std::string &path() const { return imagePath; }
+    const std::string &base() const { return basePath; }
 private:
     static unsigned int in_func(JDEC* jd, uint8_t* buf, unsigned int len);
     static int out_func(JDEC* jd, void* bitmap, JRECT* rect);
