@@ -672,11 +672,41 @@ EpubParser::EpubParser(const std::string &path)
 }
 
 // load in the meta data for the epub file
-// The EPUB container lists encrypted files in META-INF/encryption.xml, each with its
+// Whether the book's text is under DRM. The EPUB container lists encrypted files in
+// META-INF/encryption.xml, each with its
 // algorithm. The IDPF and Adobe font obfuscation schemes only scramble fonts; any other
 // algorithm applied to a document of the spine is DRM, which the reader cannot undo.
 bool EpubParser::content_encrypted()
 {
+  // OCF reserves META-INF/rights.xml for DRM information. Kobo marks the books it sells
+  // with a rights.xml of its own at the archive's top, whose root element is <kdrm>, and
+  // encrypts their text without listing it in encryption.xml; but a book can carry the
+  // mark with its text in the clear. So a Kobo book counts as encrypted when its first
+  // document of the spine does not begin as XML does, with "<" (after a byte order mark
+  // or white space).
+  if (zip.has_file("META-INF/rights.xml")) return true;
+  if (zip.has_file("rights.xml") && !m_spine.empty()) {
+    size_t length = 0;
+    char *rights = (char *)zip.read_file_to_memory("rights.xml", &length);
+    bool kobo = false;
+    if (rights) {
+      tinyxml2::XMLDocument doc;
+      kobo = doc.Parse(rights, length) == tinyxml2::XML_SUCCESS && doc.RootElement() &&
+             strcmp(doc.RootElement()->Name(), "kdrm") == 0;
+      free(rights);
+    }
+    if (kobo) {
+      size_t length = 0;
+      std::string first = normalise_path(m_spine.front().second);
+      char *text = (char *)zip.read_file_to_memory(first.c_str(), &length);
+      size_t i = 0;
+      if (text && length >= 3 && (uint8_t)text[0] == 0xEF && (uint8_t)text[1] == 0xBB && (uint8_t)text[2] == 0xBF) i = 3;
+      while (text && i < length && isspace((unsigned char)text[i])) i++;
+      bool xml = text && i < length && text[i] == '<';
+      free(text);
+      if (!xml) return true;
+    }
+  }
   if (!zip.has_file("META-INF/encryption.xml")) return false;
   size_t size = 0;
   char *xml = (char *)zip.read_file_to_memory("META-INF/encryption.xml", &size);
