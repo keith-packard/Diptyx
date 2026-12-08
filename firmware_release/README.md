@@ -3,6 +3,44 @@ are in [MartijndenHoed/Diptyx](https://github.com/MartijndenHoed/Diptyx/tree/mai
 
 ## Releases
 
+### 1.2.0+keithp3
+
+- `diptyx_firmware_1.2.0+keithp3.bin`: the full image, flashed at 0x0
+- `diptyx_firmware_1.2.0+keithp3_patch.bin`: the app alone, flashed at 0x10000
+
+A release of layout fixes, for books with pictures and those that ask for more of CSS:
+
+- Pictures: PNG drawings with transparency, such as Standard Ebooks' illustrations, are
+  drawn rather than coming out black, and every picture is resized smoothly (a Lanczos
+  filter, in linear light), keeping fine lines and hatching. Pictures stay above the page
+  number, a picture that nearly fits the rest of a page shrinks to fit there, only the
+  cover fills the screen, and centered pictures are centered.
+- Floats: drop caps, and pictures a book floats beside its text, are set with the text
+  running beside them, including drop caps made with `::first-letter`. Books can shape the
+  text's edge around a picture (`shape-outside`) and float a picture to the top of a left
+  or right page (`float-reference: page`, from CSS Page Floats).
+- A chapter's heading is set as far down its first page as the book asks.
+- Bitstream Vera Serif is built in, with DejaVu Serif's italics, and serif text a book asks
+  for in a font the card lacks is set in it. The fonts page also offers it.
+- The page number is set in the font of the book's text, a little smaller.
+- Fonts a book asks for are replaced by stand-ins hinted for the panel: Arimo, Tinos, and
+  Cousine for Arial and Helvetica, Times, and Courier, which set letters more evenly than
+  Liberation's and URW's fonts, and Carlito and Caladea for Calibri and Cambria. The fonts
+  page's book fonts carry them, with Palatino's stand-in, P052, hinted for the Diptyx, and
+  EB Garamond and Atkinson Hyperlegible as hinted TrueType; install them again from the
+  fonts page, the Wi-Fi web page's Fonts tab, or `diptyx install standins reading`.
+- The hyphenation patterns' license and index files are no longer listed in the library as
+  books (af.txt, as.txt, and so on, since 1.2.0+keithp2).
+- Books whose file names hold letters outside plain ASCII are listed by their real names:
+  a name with a character such as a curly apostrophe was left out of the library, and
+  accented letters showed garbled.
+- For the host tools: the USB console takes lines of any length (a long `open` path had
+  stopped it taking input), and answers at once while the device asks whether to charge
+  or connect.
+
+Coming from 1.2.0+keithp2, the patch keeps your settings. Each book is paginated again when
+first opened, as the layout has changed.
+
 ### 1.2.0+keithp2
 
 - `diptyx_firmware_1.2.0+keithp2.bin`: the full image, flashed at 0x0
