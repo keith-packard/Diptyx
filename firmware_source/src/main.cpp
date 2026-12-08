@@ -65,6 +65,11 @@ static volatile bool showRequested = false;
 // A chapter the host asked to open in the book being read ("chapter N", by its place in
 // the book's spine), or -1.
 static volatile int chapterRequested = -1;
+// A book the host asked to open by its path ("open PATH"), and a listing of the library's
+// books it asked for ("library"); the main loop serves both, as it owns the books.
+static char openRequest[256];
+static volatile bool openRequested = false;
+static volatile bool libraryRequested = false;
 // A Wi-Fi scan the host asked for ("wifi scan"), which the main loop runs and logs.
 static volatile bool wifiScanRequested = false;
 // Example networks in the menus ("wifi examples on" or "off"), or -1.
@@ -579,6 +584,52 @@ void main_task(void *param) {
             menuHandler->showExampleNetworks(on);
             if(device.state==Device::State::Menu) menuHandler->drawMenu();
             ESP_LOGI(TAG, "wifi examples %s", on ? "on" : "off");
+            readyOwed = true;
+        }
+        if(libraryRequested)
+        {
+            // One line a book, then an end line: a host finds a book's path here and opens it
+            // with "open PATH", without walking the menus to it.
+            libraryRequested = false;
+            for(Book *book : device.bookHandler->bookList)
+            {
+                cJSON *line = cJSON_CreateObject();
+                cJSON_AddStringToObject(line, "path", book->path.c_str());
+                cJSON_AddStringToObject(line, "title", book->title.c_str());
+                cJSON_AddStringToObject(line, "author", book->author.c_str());
+                char *text = cJSON_PrintUnformatted(line);
+                printf("library: %s\n", text ? text : "{}");
+                cJSON_free(text);
+                cJSON_Delete(line);
+            }
+            printf("library: end %u\n", (unsigned)device.bookHandler->bookList.size());
+        }
+        if(openRequested)
+        {
+            // Open a book as the library's Center does, leaving the one being read as Center
+            // leaves it, with its position saved.
+            openRequested = false;
+            std::string path = openRequest;
+            if(path.rfind("/sdcard/", 0) != 0) path = "/sdcard" + std::string(path[0] == '/' ? "" : "/") + path;
+            Book *found = nullptr;
+            for(Book *book : device.bookHandler->bookList)
+                if(book->path == path) found = book;
+            const char *outcome = "opened";
+            if(!found) outcome = "no such book";
+            else if(device.state == Device::State::Reading && reader->state != Reader::State::Reading)
+                outcome = "leave the book's menu first";
+            else if(device.state != Device::State::Reading && device.state != Device::State::Menu)
+                outcome = "not in the menus or a book";
+            else
+            {
+                if(device.state == Device::State::Reading && reader->book)
+                {
+                    device.bookHandler->saveBook(reader->book);
+                    device.state = Device::State::Menu;
+                }
+                menuHandler->openBook(found);
+            }
+            ESP_LOGI(TAG, "open %s: %s", path.c_str(), outcome);
             readyOwed = true;
         }
         if(chapterRequested >= 0)
@@ -1125,7 +1176,9 @@ static void printStatus(void *param)
 }
 // Handle lines the host sends on the console port. "press NAME" queues a press, with NAME
 // one of pageleft, pageright, up, down, left, right, and middle (the joystick's center).
-// "show NAME" asks the main loop for a notice, "chapter N" for a chapter of the book, and
+// "show NAME" asks the main loop for a notice, "chapter N" for a chapter of the book, "open
+// PATH" for a book by its path on the card, "library" for the books' paths, titles, and
+// authors, one line each, and
 // "wifi scan" for a list of the networks in range ("wifi examples on" shows example networks
 // in the menus instead, for pictures of them). "panels off" stops driving the panels,
 // so tests run without waiting for them, and "panels on" drives them again.
@@ -1151,6 +1204,17 @@ static void cdcReceived(int itf, cdcacm_event_t *event)
         }
         line[length] = 0;
         length = 0;
+        if(strncmp(line, "open ", 5) == 0)
+        {
+            strlcpy(openRequest, line + 5, sizeof openRequest);
+            openRequested = true;
+            continue;
+        }
+        if(strcmp(line, "library") == 0)
+        {
+            libraryRequested = true;
+            continue;
+        }
         if(strncmp(line, "chapter ", 8) == 0)
         {
             chapterRequested = atoi(line + 8);
