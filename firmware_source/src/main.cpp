@@ -1188,108 +1188,114 @@ static void cdcReceived(int itf, cdcacm_event_t *event)
     static size_t length = 0;
     uint8_t data[64];
     size_t received = 0;
-    if(tinyusb_cdcacm_read((tinyusb_cdcacm_itf_t)itf, data, sizeof data, &received) != ESP_OK) return;
     static const struct { const char *name; gpio_num_t pin; } buttons[] = {
         {"pageleft", PAGE_LEFT_BUTTON}, {"pageright", PAGE_RIGHT_BUTTON}, {"up", ARROW_UP_BUTTON},
         {"down", ARROW_DOWN_BUTTON}, {"left", ARROW_LEFT_BUTTON}, {"right", ARROW_RIGHT_BUTTON},
         {"middle", MIDDLE_BUTTON},
     };
-    for(size_t i = 0; i < received; i++)
+    // Read until the FIFO is empty. The callback comes once a transfer, however many bytes it
+    // carries, and TinyUSB takes the next transfer only when the FIFO has room for a whole
+    // endpoint buffer, as large as the FIFO itself, so a byte left behind stops the console
+    // taking input for good.
+    while(tinyusb_cdcacm_read((tinyusb_cdcacm_itf_t)itf, data, sizeof data, &received) == ESP_OK && received > 0)
     {
-        char c = data[i];
-        if(c != '\n' && c != '\r')
+        for(size_t i = 0; i < received; i++)
         {
-            if(length < sizeof line - 1) line[length++] = c;
-            continue;
-        }
-        line[length] = 0;
-        length = 0;
-        if(strncmp(line, "open ", 5) == 0)
-        {
-            strlcpy(openRequest, line + 5, sizeof openRequest);
-            openRequested = true;
-            continue;
-        }
-        if(strcmp(line, "library") == 0)
-        {
-            libraryRequested = true;
-            continue;
-        }
-        if(strncmp(line, "chapter ", 8) == 0)
-        {
-            chapterRequested = atoi(line + 8);
-            continue;
-        }
-        if(strcmp(line, "screen") == 0)
-        {
-            if(mainLoopRunning && Device::getInstance().usb_state != Device::usbState::Query) screenRequested = true;
-            else xTaskCreate(printEarlyScreen, "printScreen", 3072, NULL, 5, NULL);
-            continue;
-        }
-        if(strcmp(line, "status") == 0)
-        {
-            xTaskCreate(printStatus, "printStatus", 4096, NULL, 5, NULL);
-            continue;
-        }
-        if(strncmp(line, "notice ", 7) == 0)
-        {
-            rebootNotice = -1;
-            for(int n = 0; n < (int)(sizeof rebootNotices / sizeof rebootNotices[0]); n++)
-                if(strcmp(line + 7, rebootNotices[n].name) == 0) rebootNotice = n;
-            continue;
-        }
-        if(strcmp(line, "panels off") == 0 || strcmp(line, "panels on") == 0)
-        {
-            // For fast tests: the panels are left as they are until turned on again.
-            EpdIf::panelsOff = line[8] == 'f';
-            ESP_LOGI(TAG, "panels %s", EpdIf::panelsOff ? "off" : "on");
-            continue;
-        }
-        if(strcmp(line, "wifi examples on") == 0 || strcmp(line, "wifi examples off") == 0)
-        {
-            exampleNetworksRequested = line[15] == 'n';
-            continue;
-        }
-        if(strncmp(line, "type ", 5) == 0 || strncmp(line, "key ", 4) == 0)
-        {
-            NoteEditor::instance().console(line);
-            continue;
-        }
-        if(strncmp(line, "bt ", 3) == 0)
-        {
-            // Bluetooth's commands start and stop the radio, which takes a moment, so each
-            // runs in a task of its own rather than in the USB callback.
-            xTaskCreate([](void *command) {
-                Bluetooth::console((const char *)command);
-                free(command);
-                vTaskDelete(NULL);
-            }, "btConsole", 6144, strdup(line + 3), 5, NULL);
-            continue;
-        }
-        if(strcmp(line, "wifi scan") == 0)
-        {
-            wifiScanRequested = true;
-            continue;
-        }
-        if(strncmp(line, "fetch ", 6) == 0)
-        {
-            strlcpy(fetchRequest, line + 6, sizeof fetchRequest);
-            continue;
-        }
-        if(strncmp(line, "show ", 5) == 0)
-        {
-            strlcpy(showRequest, line + 5, sizeof showRequest);
-            showRequested = true;
-            continue;
-        }
-        if(strncmp(line, "press ", 6) != 0) continue;
-        bool known = false;
-        for(const auto &button : buttons)
-            if(strcmp(line + 6, button.name) == 0) {
-                Device::getInstance().queueButton(button.pin, true);
-                known = true;
+            char c = data[i];
+            if(c != '\n' && c != '\r')
+            {
+                if(length < sizeof line - 1) line[length++] = c;
+                continue;
             }
-        ESP_LOGI(TAG, "%s: %s", line, known ? "queued" : "no such button");
+            line[length] = 0;
+            length = 0;
+            if(strncmp(line, "open ", 5) == 0)
+            {
+                strlcpy(openRequest, line + 5, sizeof openRequest);
+                openRequested = true;
+                continue;
+            }
+            if(strcmp(line, "library") == 0)
+            {
+                libraryRequested = true;
+                continue;
+            }
+            if(strncmp(line, "chapter ", 8) == 0)
+            {
+                chapterRequested = atoi(line + 8);
+                continue;
+            }
+            if(strcmp(line, "screen") == 0)
+            {
+                if(mainLoopRunning && Device::getInstance().usb_state != Device::usbState::Query) screenRequested = true;
+                else xTaskCreate(printEarlyScreen, "printScreen", 3072, NULL, 5, NULL);
+                continue;
+            }
+            if(strcmp(line, "status") == 0)
+            {
+                xTaskCreate(printStatus, "printStatus", 4096, NULL, 5, NULL);
+                continue;
+            }
+            if(strncmp(line, "notice ", 7) == 0)
+            {
+                rebootNotice = -1;
+                for(int n = 0; n < (int)(sizeof rebootNotices / sizeof rebootNotices[0]); n++)
+                    if(strcmp(line + 7, rebootNotices[n].name) == 0) rebootNotice = n;
+                continue;
+            }
+            if(strcmp(line, "panels off") == 0 || strcmp(line, "panels on") == 0)
+            {
+                // For fast tests: the panels are left as they are until turned on again.
+                EpdIf::panelsOff = line[8] == 'f';
+                ESP_LOGI(TAG, "panels %s", EpdIf::panelsOff ? "off" : "on");
+                continue;
+            }
+            if(strcmp(line, "wifi examples on") == 0 || strcmp(line, "wifi examples off") == 0)
+            {
+                exampleNetworksRequested = line[15] == 'n';
+                continue;
+            }
+            if(strncmp(line, "type ", 5) == 0 || strncmp(line, "key ", 4) == 0)
+            {
+                NoteEditor::instance().console(line);
+                continue;
+            }
+            if(strncmp(line, "bt ", 3) == 0)
+            {
+                // Bluetooth's commands start and stop the radio, which takes a moment, so each
+                // runs in a task of its own rather than in the USB callback.
+                xTaskCreate([](void *command) {
+                    Bluetooth::console((const char *)command);
+                    free(command);
+                    vTaskDelete(NULL);
+                }, "btConsole", 6144, strdup(line + 3), 5, NULL);
+                continue;
+            }
+            if(strcmp(line, "wifi scan") == 0)
+            {
+                wifiScanRequested = true;
+                continue;
+            }
+            if(strncmp(line, "fetch ", 6) == 0)
+            {
+                strlcpy(fetchRequest, line + 6, sizeof fetchRequest);
+                continue;
+            }
+            if(strncmp(line, "show ", 5) == 0)
+            {
+                strlcpy(showRequest, line + 5, sizeof showRequest);
+                showRequested = true;
+                continue;
+            }
+            if(strncmp(line, "press ", 6) != 0) continue;
+            bool known = false;
+            for(const auto &button : buttons)
+                if(strcmp(line + 6, button.name) == 0) {
+                    Device::getInstance().queueButton(button.pin, true);
+                    known = true;
+                }
+            ESP_LOGI(TAG, "%s: %s", line, known ? "queued" : "no such button");
+        }
     }
 }
 
