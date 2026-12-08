@@ -610,13 +610,23 @@ ESP_LOGI(TAG, "timestamp 02 %d %d",1,esp_timer_get_time());
         free(data);
         return;
     }
-    if (jpeg.getJPEGType() == JPEG_MODE_PROGRESSIVE) {
+    const bool progressive = jpeg.getJPEGType() == JPEG_MODE_PROGRESSIVE;
+    if (progressive) {
         // JPEGDEC draws only the first scan of a progressive JPEG, at an eighth of its
-        // size, so decode the whole image with stb_image instead.
+        // size, so decode the whole image with stb_image instead. That holds every
+        // component's coefficients at once, about 12 bytes a pixel, so a large picture
+        // may not fit: then the first scan, scaled up, is drawn rather than nothing.
         jpeg.close();
-        decodeWithStb(data, size, targetW, targetH);
-        free(data);
-        return;
+        if (decodeWithStb(data, size, targetW, targetH)) {
+            free(data);
+            return;
+        }
+        ESP_LOGW(TAG, "Drawing the progressive JPEG's first scan instead");
+        if (!jpeg.openRAM(data, static_cast<int>(size), jpegDrawCallback)) {
+            ESP_LOGE(TAG, "JPEGDEC open failed: %d", jpeg.getLastError());
+            free(data);
+            return;
+        }
     }
 ESP_LOGI(TAG, "timestamp 03 %d %d",1,esp_timer_get_time());
     // Must be set AFTER openRAM().
@@ -628,7 +638,7 @@ ESP_LOGI(TAG, "timestamp 03 %d %d",1,esp_timer_get_time());
     // ---------- Choose decoder scale ----------
     // JPEGDEC uses option flags 0, 2, 4 and 8 for
     // full, half, quarter and eighth resolution.
-    int scale = 0;
+    int scale = progressive ? 3 : 0;
 
     while (scale < 3 &&
            (srcW >> (scale + 1)) >= targetW &&
@@ -800,13 +810,13 @@ ESP_LOGI(TAG, "timestamp 08 %d %d",1,esp_timer_get_time());
 // Decode a progressive JPEG with stb_image, which holds the whole image at once. Shrink it
 // as JPEGDEC would, averaging down by a power of two up to 8, then scale it to the target
 // size.
-void Image::decodeWithStb(const uint8_t *data, size_t size, int targetW, int targetH)
+bool Image::decodeWithStb(const uint8_t *data, size_t size, int targetW, int targetH)
 {
     int width, height, components;
     stbi_uc *pixels = stbi_load_from_memory(data, size, &width, &height, &components, 1);
     if (!pixels) {
         ESP_LOGE(TAG, "JPEG decode failed: %s", stbi_failure_reason());
-        return;
+        return false;
     }
     // stb_image holds the whole image, so resize it from there in one step.
     uint8_t *scaled = (width == targetW && height == targetH) ? nullptr
@@ -824,6 +834,7 @@ void Image::decodeWithStb(const uint8_t *data, size_t size, int targetW, int tar
     }
     stbi_image_free(pixels);
     ESP_LOGI(TAG, "JPEG decoded by stb_image %dx%d", width, height);
+    return true;
 }
 
 void Image::decodePNGAndScale(int targetW, int targetH)
