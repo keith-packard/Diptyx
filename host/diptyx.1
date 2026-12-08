@@ -123,7 +123,7 @@ Copy files to the card (when
 .I target
 is a card path) or from it (when each
 .I source
-is), over Wi-Fi.
+is), over USB when the Diptyx is connected and no host is named, else over Wi-Fi.
 As with
 .BR scp (1),
 files are copied into
@@ -146,11 +146,26 @@ folder, as the Diptyx reads them only there.
 It adds new fonts a few seconds after they arrive, while it shows its menus.
 .TP
 .BR ls " [" \fIpath\fR ]
-List a folder of the card, its top by default, over Wi-Fi.
+List a folder of the card, its top by default, over USB or Wi-Fi.
 .TP
 .BI rm " path" ...
-Delete files, or empty folders, from the card over Wi-Fi.
+Delete files, or empty folders, from the card over USB or Wi-Fi.
 The firmware's own records, and the book open on the Diptyx, cannot be deleted.
+.TP
+.BR mount " [" \-u "] \fIdir\fR"
+Mount the card on
+.I dir
+over USB while the Diptyx is in use, or with
+.B \-u
+unmount it.
+The Diptyx serves its card as 9P2000.L on its second USB serial port, which Linux mounts
+with its own 9P client
+.RB ( "mount \-t 9p \-o trans=fd" ,
+run through
+.BR sudo (8)
+unless already root).
+The Diptyx stays the card's only writer, its own records are not shown, and the book open
+on it cannot be replaced or deleted; books copied in join its library at once.
 .TP
 .BR install " [" \-\-list "] [" \-\-offline "] [" "\-\-drive \fIdir\fR" "] \fIcollection\fR..."
 Install font and hyphenation collections on the card, over Wi-Fi, or with
@@ -252,6 +267,14 @@ The Diptyx's name or address, for the Wi-Fi commands.
 .TP
 .BR \-\-password " \fIpassword\fR"
 The web page's password, for the Wi-Fi commands.
+.TP
+.B \-\-wifi
+For
+.BR cp ,
+.BR ls ,
+and
+.BR rm :
+use the web transfer even when the Diptyx is connected by USB.
 .SH ENVIRONMENT
 .TP
 .B DIPTYX_PORT
