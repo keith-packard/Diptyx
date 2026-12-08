@@ -371,9 +371,10 @@ static std::string sha1Hex(const std::string &text)
 
 // A path calibre gives for a book, within the card: relative, without a backslash or a
 // drive, of a kind the device reads, and outside what is not books. The firmware's data
-// (book_data, which holds Wi-Fi passwords and catalog logins), hidden files and folders
-// (beginning with "."), and Windows' System Volume Information are never listed, fetched,
-// or deleted.
+// (book_data, which holds Wi-Fi passwords and catalog logins), the fonts and hyphenation
+// patterns (whose license files are plain text), hidden files and folders (beginning with
+// "."), and Windows' System Volume Information are never listed, fetched, or deleted, as
+// the library leaves them out too.
 static bool validPath(const char *lpath)
 {
     if (!lpath || !*lpath || lpath[0] == '/' || strchr(lpath, '\\') || strchr(lpath, ':')) return false;
@@ -382,7 +383,8 @@ static bool validPath(const char *lpath)
         const char *slash = strchr(part, '/');
         std::string name(part, slash ? (size_t)(slash - part) : strlen(part));
         if (name.empty() || name[0] == '.' || strcasecmp(name.c_str(), "System Volume Information") == 0 ||
-            (first && strcasecmp(name.c_str(), "book_data") == 0))
+            (first && (strcasecmp(name.c_str(), "book_data") == 0 || strcasecmp(name.c_str(), "fonts") == 0 ||
+                       strcasecmp(name.c_str(), "hyphenation") == 0)))
             return false;
         first = false;
         part = slash ? slash + 1 : nullptr;

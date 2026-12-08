@@ -1060,8 +1060,10 @@ void BookHandler::listBooks(void)
 
             if (isDirectory)
             {
-                // Do not index these directories, at any depth
-                if (entryName == "fonts" || entryName == "book_data")
+                // Do not index these directories, at any depth: the fonts (and their
+                // licenses), the books' records, and the hyphenation patterns, whose
+                // licenses and index are plain text files and would be listed as books.
+                if (entryName == "fonts" || entryName == "book_data" || entryName == "hyphenation")
                     continue;
 
                 // Recursively scan subdirectories
