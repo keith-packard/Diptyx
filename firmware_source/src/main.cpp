@@ -39,6 +39,7 @@
 #include "http.h"
 #include "webServer.h"
 #include "ninep.h"
+#include "tusb.h"
 #include "calibre.h"
 #include "bluetooth.h"
 #include "noteEditor.h"
@@ -1107,6 +1108,11 @@ static void rebootToBootloader(void *param)
         rebootNoticeRequested = true;
         for(int i = 0; i < 40 && !rebootNoticeShown; i++) vTaskDelay(pdMS_TO_TICKS(100));
     }
+    // Leave the bus first, so the host sees the firmware's device go: handed straight to the
+    // USB-Serial/JTAG controller, the pull-up never drops, and the host keeps talking to a
+    // device that is gone without ever finding the ROM bootloader's.
+    tud_disconnect();
+    vTaskDelay(pdMS_TO_TICKS(200));
     // Hand the USB PHY back to the USB-Serial/JTAG controller, which the ROM bootloader uses.
     CLEAR_PERI_REG_MASK(RTC_CNTL_USB_CONF_REG, RTC_CNTL_SW_HW_USB_PHY_SEL | RTC_CNTL_SW_USB_PHY_SEL | RTC_CNTL_USB_PAD_ENABLE);
     // Startup disabled the USB-Serial/JTAG pad and clock, since no console uses it, and only
