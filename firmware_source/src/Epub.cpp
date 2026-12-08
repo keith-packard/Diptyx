@@ -95,20 +95,20 @@ bool EpubParser::find_content_opf_file(std::string &content_opf_file)
     ESP_LOGE(TAG, "Could not parse META-INF/container.xml");
     return false;
   }
-  auto container = meta_data_doc.FirstChildElement("container");
+  auto container = meta_data_doc.FirstChildElementIgnoreNamespace("container");
   if (!container)
   {
     ESP_LOGE(TAG, "Could not find container element in META-INF/container.xml");
     return false;
   }
-  auto rootfiles = container->FirstChildElement("rootfiles");
+  auto rootfiles = container->FirstChildElementIgnoreNamespace("rootfiles");
   if (!rootfiles)
   {
     ESP_LOGE(TAG, "Could not find rootfiles element in META-INF/container.xml");
     return false;
   }
   // find the root file that has the media-type="application/oebps-package+xml"
-  auto rootfile = rootfiles->FirstChildElement("rootfile");
+  auto rootfile = rootfiles->FirstChildElementIgnoreNamespace("rootfile");
   while (rootfile)
   {
     const char *media_type = rootfile->Attribute("media-type");
@@ -121,7 +121,7 @@ bool EpubParser::find_content_opf_file(std::string &content_opf_file)
         return true;
       }
     }
-    rootfile = rootfile->NextSiblingElement("rootfile");
+    rootfile = rootfile->NextSiblingElementIgnoreNamespace("rootfile");
   }
   ESP_LOGE(TAG, "Could not get path to content.opf file");
   return false;
@@ -230,7 +230,7 @@ bool EpubParser::parse_content_opf(std::string &content_opf_file)
     const char *fileAs = opfAttribute(titles[0], "file-as");
     if (fileAs) m_sortTitle = fileAs;
     const char *id = titles[0]->Attribute("id");
-    for (auto meta = metadata->FirstChildElement("meta"); meta && m_sortTitle.empty(); meta = meta->NextSiblingElement("meta"))
+    for (auto meta = metadata->FirstChildElementIgnoreNamespace("meta"); meta && m_sortTitle.empty(); meta = meta->NextSiblingElementIgnoreNamespace("meta"))
     {
       const char *name = meta->Attribute("name"), *content = meta->Attribute("content");
       const char *refines = meta->Attribute("refines"), *property = meta->Attribute("property");
@@ -262,7 +262,7 @@ bool EpubParser::parse_content_opf(std::string &content_opf_file)
           const char* id = current->Attribute("id");
           if (!id) continue;
 
-          for (auto meta = metadata->FirstChildElement("meta"); meta; meta = meta->NextSiblingElement("meta"))
+          for (auto meta = metadata->FirstChildElementIgnoreNamespace("meta"); meta; meta = meta->NextSiblingElementIgnoreNamespace("meta"))
           {
               const char* refines = meta->Attribute("refines");
               const char* property = meta->Attribute("property");
@@ -288,7 +288,7 @@ bool EpubParser::parse_content_opf(std::string &content_opf_file)
       const char *fileAs = opfAttribute(creator, "file-as");
       if (fileAs) m_sortAuthor = fileAs;
       const char *id = creator->Attribute("id");
-      for (auto meta = metadata->FirstChildElement("meta"); meta && id && m_sortAuthor.empty(); meta = meta->NextSiblingElement("meta"))
+      for (auto meta = metadata->FirstChildElementIgnoreNamespace("meta"); meta && id && m_sortAuthor.empty(); meta = meta->NextSiblingElementIgnoreNamespace("meta"))
       {
           const char *refines = meta->Attribute("refines"), *property = meta->Attribute("property");
           if (refines && property && refines[0] == '#' && strcmp(refines + 1, id) == 0 &&
@@ -433,14 +433,14 @@ bool EpubParser::parse_toc_ncx_file()
         return false;
     }
 
-    auto ncx = doc.FirstChildElement("ncx");
+    auto ncx = doc.FirstChildElementIgnoreNamespace("ncx");
     if (!ncx)
     {
         ESP_LOGE(TAG, "Could not find first child ncx in toc");
         return false;
     }
 
-    auto navMap = ncx->FirstChildElement("navMap");
+    auto navMap = ncx->FirstChildElementIgnoreNamespace("navMap");
     if (!navMap)
     {
         ESP_LOGE(TAG, "Could not find navMap child in ncx");
@@ -454,9 +454,9 @@ bool EpubParser::parse_toc_ncx_file()
     {
         while (navPoint)
         {
-            auto navLabelElement = navPoint->FirstChildElement("navLabel");
+            auto navLabelElement = navPoint->FirstChildElementIgnoreNamespace("navLabel");
             auto textElement = navLabelElement
-                ? navLabelElement->FirstChildElement("text")
+                ? navLabelElement->FirstChildElementIgnoreNamespace("text")
                 : nullptr;
 
             auto navLabel = textElement ? textElement->FirstChild() : nullptr;
@@ -473,7 +473,7 @@ bool EpubParser::parse_toc_ncx_file()
                 title.insert(0, "·");
             }
 
-            auto content = navPoint->FirstChildElement("content");
+            auto content = navPoint->FirstChildElementIgnoreNamespace("content");
             std::string src = decodePercent20(
                 content ? content->Attribute("src") : nullptr
             );
@@ -496,18 +496,18 @@ bool EpubParser::parse_toc_ncx_file()
                      title.c_str(), href.c_str(), anchor.c_str());
 
             // Process nested navPoints (subchapters)
-            auto childNavPoint = navPoint->FirstChildElement("navPoint");
+            auto childNavPoint = navPoint->FirstChildElementIgnoreNamespace("navPoint");
             if (childNavPoint)
             {
                 processNavPoint(childNavPoint, depth + 1);
             }
 
-            navPoint = navPoint->NextSiblingElement("navPoint");
+            navPoint = navPoint->NextSiblingElementIgnoreNamespace("navPoint");
         }
     };
 
     // Process top-level chapters
-    auto navPoint = navMap->FirstChildElement("navPoint");
+    auto navPoint = navMap->FirstChildElementIgnoreNamespace("navPoint");
     processNavPoint(navPoint, 0);
 
     return true;
@@ -542,21 +542,21 @@ bool EpubParser::parse_nav_file()
         return false;
     }
 
-    auto html = doc.FirstChildElement("html");
+    auto html = doc.FirstChildElementIgnoreNamespace("html");
     if (!html)
     {
         ESP_LOGE(TAG, "Could not find first child html in toc");
         return false;
     }
 
-    auto body = html->FirstChildElement("body");
+    auto body = html->FirstChildElementIgnoreNamespace("body");
     if (!body)
     {
         ESP_LOGE(TAG, "Could not find body child in html");
         return false;
     }
 
-    auto nav = body->FirstChildElement("nav");
+    auto nav = body->FirstChildElementIgnoreNamespace("nav");
 
     // Get the directory containing the nav document
     std::string navBasePath =
@@ -569,7 +569,7 @@ bool EpubParser::parse_nav_file()
     {
         while (li)
         {
-            auto a = li->FirstChildElement("a");
+            auto a = li->FirstChildElementIgnoreNamespace("a");
 
             if (a)
             {
@@ -616,11 +616,11 @@ bool EpubParser::parse_nav_file()
             }
 
             // Process nested subchapters
-            auto ol = li->FirstChildElement("ol");
+            auto ol = li->FirstChildElementIgnoreNamespace("ol");
 
             if (ol)
             {
-                auto childLi = ol->FirstChildElement("li");
+                auto childLi = ol->FirstChildElementIgnoreNamespace("li");
 
                 if (childLi)
                 {
@@ -628,7 +628,7 @@ bool EpubParser::parse_nav_file()
                 }
             }
 
-            li = li->NextSiblingElement("li");
+            li = li->NextSiblingElementIgnoreNamespace("li");
         }
     };
 
@@ -639,7 +639,7 @@ bool EpubParser::parse_nav_file()
 
         if (typeAttr && strcmp(typeAttr, "toc") == 0)
         {
-            auto ol = nav->FirstChildElement("ol");
+            auto ol = nav->FirstChildElementIgnoreNamespace("ol");
 
             if (!ol)
             {
@@ -647,7 +647,7 @@ bool EpubParser::parse_nav_file()
                 return false;
             }
 
-            auto li = ol->FirstChildElement("li");
+            auto li = ol->FirstChildElementIgnoreNamespace("li");
 
             if (!li)
             {
@@ -659,7 +659,7 @@ bool EpubParser::parse_nav_file()
             }
         }
 
-        nav = nav->NextSiblingElement("nav");
+        nav = nav->NextSiblingElementIgnoreNamespace("nav");
     }
 
     return true;
