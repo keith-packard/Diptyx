@@ -478,31 +478,32 @@ bool BookHandler::loadIndex()
     std::string path = std::string(bookDataPath()) + "/" INDEX_NAME;
     FILE *f = fopen(path.c_str(), "r");
     if (!f) return false;
-    fseek(f, 0, SEEK_END);
-    long size = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    std::string data(size > 0 ? size : 0, '\0');
-    bool read = size > 0 && fread(&data[0], 1, size, f) == (size_t)size;
-    fclose(f);
     char firmware[9];
     esp_app_get_elf_sha256(firmware, sizeof(firmware));
     std::string header = std::string(INDEX_MAGIC " ") + firmware + "\n";
-    if (!read || data.compare(0, header.size(), header) != 0) {
+    char line[64];
+    if (!fgets(line, sizeof line, f) || header != line) {
+        fclose(f);
         ESP_LOGI(TAG, "Library index missing, damaged, or from other firmware: reading each book");
         return false;
     }
+    // A record at a time, in one buffer reused for each. Reading the whole index at once
+    // took a buffer the size of the file (1.8 MB for 670 books), and the books' records,
+    // which live as long as the library, were allocated past it; freeing it then left them
+    // stranded in the middle of PSRAM, halving the largest block a picture could have.
     std::map<std::string, Book*> books;
-    size_t pos = header.size();
+    std::string record;
     bool ok = true;
-    while (ok && pos < data.size()) {
-        size_t eol = data.find('\n', pos);
-        unsigned long length = eol == std::string::npos ? 0 : strtoul(data.c_str() + pos, nullptr, 10);
-        if (!length || eol + 1 + length > data.size()) { ok = false; break; }
-        Book *book = Book::fromJSON(data.substr(eol + 1, length));
+    while (fgets(line, sizeof line, f)) {
+        unsigned long length = strtoul(line, nullptr, 10);
+        if (!length || !strchr(line, '\n')) { ok = false; break; }
+        record.resize(length);
+        if (fread(&record[0], 1, length, f) != length || fgetc(f) != '\n') { ok = false; break; }
+        Book *book = Book::fromJSON(record);
         if (!book) { ok = false; break; }
         books[book->path] = book;
-        pos = eol + 1 + length + 1;
     }
+    fclose(f);
     if (!ok) {
         ESP_LOGW(TAG, "Library index damaged: reading each book");
         for (auto &kv : books) delete kv.second;
