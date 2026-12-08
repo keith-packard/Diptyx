@@ -254,14 +254,24 @@ static void readExact(uint8_t *buf, size_t n)
     }
 }
 
+// A transfer to the host finished: room in the queue again. TinyUSB's own task keeps
+// sending what is queued as each transfer completes, so this only paces the queueing.
+static SemaphoreHandle_t sentSome;
+
+extern "C" void tud_cdc_tx_complete_cb(uint8_t itf)
+{
+    if (itf == PORT && sentSome) xSemaphoreGive(sentSome);
+}
+
 static void send(const uint8_t *buf, size_t n)
 {
+    // tinyusb_cdcacm_write_flush's blocking form polls a tick (10 ms) at a time, which held
+    // reads to under 100 KB/s; this waits only as long as the transfers take.
     size_t sent = 0;
     while (sent < n) {
-        size_t queued = tinyusb_cdcacm_write_queue(PORT, buf + sent, n - sent);
-        sent += queued;
-        tinyusb_cdcacm_write_flush(PORT, pdMS_TO_TICKS(100));
-        if (!queued) vTaskDelay(1);
+        sent += tinyusb_cdcacm_write_queue(PORT, buf + sent, n - sent);
+        tinyusb_cdcacm_write_flush(PORT, 0);
+        if (sent < n) xSemaphoreTake(sentSome, pdMS_TO_TICKS(100));
     }
 }
 
@@ -723,9 +733,10 @@ static void serve(void *)
 void Ninep::start()
 {
     received = xSemaphoreCreateBinary();
+    sentSome = xSemaphoreCreateBinary();
     inBuf = (uint8_t *)heap_caps_malloc(MAX_MSIZE, MALLOC_CAP_SPIRAM);
     outBuf = (uint8_t *)heap_caps_malloc(MAX_MSIZE, MALLOC_CAP_SPIRAM);
-    if (!received || !inBuf || !outBuf) {
+    if (!received || !sentSome || !inBuf || !outBuf) {
         ESP_LOGE(TAG, "no memory for the 9P server");
         return;
     }
