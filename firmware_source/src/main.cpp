@@ -1209,6 +1209,17 @@ static void cdcReceived(int itf, cdcacm_event_t *event)
             }
             line[length] = 0;
             length = 0;
+            // While the device asks at boot whether to charge or connect, the main loop has not
+            // started and the library is not loaded, so the commands it serves are answered here
+            // at once, telling the host why, rather than left for whenever someone answers.
+            if(!mainLoopRunning && Device::getInstance().usb_state == Device::usbState::Query &&
+               (strncmp(line, "open ", 5) == 0 || strcmp(line, "library") == 0 ||
+                strncmp(line, "chapter ", 8) == 0 || strncmp(line, "show ", 5) == 0 ||
+                strcmp(line, "wifi scan") == 0 || strncmp(line, "fetch ", 6) == 0))
+            {
+                ESP_LOGI(TAG, "%s: answer the USB question first", line);
+                continue;
+            }
             if(strncmp(line, "open ", 5) == 0)
             {
                 strlcpy(openRequest, line + 5, sizeof openRequest);
