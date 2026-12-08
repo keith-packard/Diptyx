@@ -143,34 +143,44 @@ static int aliasClass(const std::string &family)
     return FontHandler::NO_CLASS;
 }
 
-// This finds a free font, which the card may have, made to stand in for a common one. URW's
-// base 35 (in Debian's fonts-urw-base35), Liberation (fonts-liberation), and Gelasio for
-// Georgia match their originals metric for metric. EB Garamond (fonts-ebgaramond), Libre
-// Baskerville, Jost for Futura, and DejaVu Sans (fonts-dejavu, Vera's descendant) or Vera
-// Sans for the wide humanist sans serifs, Verdana and Tahoma, match them by design. The
-// card's real Georgia, Verdana, or Tahoma (ttf-mscorefonts-installer, fonts-wine) is found
-// by name first.
+// This finds a free font, which the card may have, made to stand in for a common one. Google's
+// Tinos, Arimo, and Cousine (the designs Liberation 2 came from), Carlito, Caladea, and
+// Gelasio, and URW's base 35, match their originals metric for metric; the fonts page
+// offers Google's TrueType builds, hinted by ttfautohint, as URW's and Liberation's own
+// hints set letters unevenly on a 1-bit panel, and Liberation and Nimbus are kept after them
+// for cards that have those (Debian's fonts-liberation and fonts-urw-base35). EB Garamond,
+// Libre Baskerville, Jost for Futura, and DejaVu Sans (fonts-dejavu, Vera's descendant) or
+// Vera Sans for the wide humanist sans serifs, Verdana and Tahoma, match them by design.
+// The card's real Georgia, Verdana, or Tahoma (ttf-mscorefonts-installer, fonts-wine) is
+// found by name first.
 static int substitute(FontHandler &fonts, const std::string &family)
 {
-    static const struct { const char *name; const char *substitutes[2]; } table[] = {
-        {"helvetica", {"nimbus sans", "liberation sans"}}, {"arial", {"liberation sans", "nimbus sans"}},
-        {"helvetica neue", {"nimbus sans", "liberation sans"}}, {"helveticaneue", {"nimbus sans", "liberation sans"}},
-        {"helvetica neue lt", {"nimbus sans", "liberation sans"}},
-        {"nimbus sans l", {"nimbus sans", "liberation sans"}},
-        {"times", {"nimbus roman", "liberation serif"}}, {"times new roman", {"liberation serif", "nimbus roman"}},
-        {"nimbus roman no9 l", {"nimbus roman", "liberation serif"}},
-        {"courier", {"nimbus mono ps", "liberation mono"}}, {"courier new", {"liberation mono", "nimbus mono ps"}},
-        {"nimbus mono l", {"nimbus mono ps", "liberation mono"}},
-        {"palatino", {"p052", nullptr}}, {"palatino linotype", {"p052", nullptr}}, {"book antiqua", {"p052", nullptr}},
-        {"palatino lt std", {"p052", nullptr}}, {"georgia", {"gelasio", nullptr}},
-        {"garamond", {"eb garamond", nullptr}}, {"adobe garamond pro", {"eb garamond", nullptr}},
-        {"verdana", {"dejavu sans", "bitstream vera sans"}}, {"tahoma", {"dejavu sans", "bitstream vera sans"}},
-        {"charis", {"charis sil", nullptr}},
-        {"baskerville", {"libre baskerville", nullptr}}, {"futura", {"jost*", "jost"}},
-        {"century schoolbook", {"c059", nullptr}}, {"century schoolbook l", {"c059", nullptr}},
-        {"new century schoolbook", {"c059", nullptr}}, {"bookman", {"urw bookman", nullptr}},
-        {"itc bookman", {"urw bookman", nullptr}}, {"avant garde", {"urw gothic", nullptr}},
-        {"itc avant garde gothic", {"urw gothic", nullptr}}, {"zapf chancery", {"z003", nullptr}},
+    static const struct { const char *name; const char *substitutes[3]; } table[] = {
+        {"helvetica", {"arimo", "nimbus sans", "liberation sans"}},
+        {"arial", {"arimo", "liberation sans", "nimbus sans"}},
+        {"helvetica neue", {"arimo", "nimbus sans", "liberation sans"}},
+        {"helveticaneue", {"arimo", "nimbus sans", "liberation sans"}},
+        {"helvetica neue lt", {"arimo", "nimbus sans", "liberation sans"}},
+        {"nimbus sans l", {"nimbus sans", "arimo", "liberation sans"}},
+        {"times", {"tinos", "nimbus roman", "liberation serif"}},
+        {"times new roman", {"tinos", "liberation serif", "nimbus roman"}},
+        {"nimbus roman no9 l", {"nimbus roman", "tinos", "liberation serif"}},
+        {"courier", {"cousine", "nimbus mono ps", "liberation mono"}},
+        {"courier new", {"cousine", "liberation mono", "nimbus mono ps"}},
+        {"nimbus mono l", {"nimbus mono ps", "cousine", "liberation mono"}},
+        {"calibri", {"carlito", nullptr, nullptr}}, {"cambria", {"caladea", nullptr, nullptr}},
+        {"palatino", {"p052", nullptr, nullptr}}, {"palatino linotype", {"p052", nullptr, nullptr}},
+        {"book antiqua", {"p052", nullptr, nullptr}}, {"palatino lt std", {"p052", nullptr, nullptr}},
+        {"georgia", {"gelasio", nullptr, nullptr}},
+        {"garamond", {"eb garamond", nullptr, nullptr}}, {"adobe garamond pro", {"eb garamond", nullptr, nullptr}},
+        {"verdana", {"dejavu sans", "bitstream vera sans", nullptr}},
+        {"tahoma", {"dejavu sans", "bitstream vera sans", nullptr}},
+        {"charis", {"charis sil", nullptr, nullptr}},
+        {"baskerville", {"libre baskerville", nullptr, nullptr}}, {"futura", {"jost*", "jost", nullptr}},
+        {"century schoolbook", {"c059", nullptr, nullptr}}, {"century schoolbook l", {"c059", nullptr, nullptr}},
+        {"new century schoolbook", {"c059", nullptr, nullptr}}, {"bookman", {"urw bookman", nullptr, nullptr}},
+        {"itc bookman", {"urw bookman", nullptr, nullptr}}, {"avant garde", {"urw gothic", nullptr, nullptr}},
+        {"itc avant garde gothic", {"urw gothic", nullptr, nullptr}}, {"zapf chancery", {"z003", nullptr, nullptr}},
     };
     for (const auto &entry : table)
         if (family == entry.name)

@@ -10,10 +10,9 @@ repository's font-collections branch: book fonts, reading fonts, the full Unifon
 for 81 languages, and Microsoft's core fonts for the web. Each zip holds the card's own folders
 (fonts/, hyphenation/, and their licenses/), and its files go there.
 
-Fonts this computer has installed, under /usr/share/fonts (Debian's fonts-liberation,
-fonts-urw-base35, fonts-dejavu-core, fonts-dejavu-extra, fonts-ebgaramond, fonts-sil-charis,
-and fonts-atkinson-hyperlegible), are copied from there, with their packages' copyright
-files; only the rest are downloaded. With --offline nothing is downloaded, and fonts not
+Fonts this computer has installed, under /usr/share/fonts (Debian's fonts-urw-base35,
+fonts-dejavu-core, fonts-dejavu-extra, fonts-sil-charis, and ttf-bitstream-vera), are copied
+from there, with their packages' copyright files; only the rest are downloaded. With --offline nothing is downloaded, and fonts not
 installed here are left out.
 
 Microsoft's fonts may be copied only as their original installers, with their license
