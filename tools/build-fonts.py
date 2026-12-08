@@ -18,6 +18,13 @@ in the reader's browser once the reader has accepted it.
 
 --firmware is a checkout of the keithp branch: the full Unifont is built by its
 firmware_source/make_ui_fonts.py, which needs fontTools.
+
+P052, the stand-in for Palatino, is the one font changed here: URW's CFF outlines, whose
+PostScript hints set letters unevenly on the panel, are converted to TrueType and hinted by
+ttfautohint 1.8.4 with the control files in tools/hints/, which tools/layout-check/tune-hints.py
+in the notes repository wrote, setting every stem to one width at each size. The AGPL-3 with
+URW's font exception allows it; the fonts say so in their names, and fonts/licenses/ carries
+the note. Needs ttfautohint.
 """
 
 import argparse
@@ -42,25 +49,29 @@ FIXED_DATE = (2026, 12, 6, 0, 0, 0)
 
 # Each source: its address and SHA-256, and for Debian packages the paths taken from it.
 DEBS = {
-    "liberation": (f"{DEBIAN}/fonts-liberation/fonts-liberation_2.1.5-3_all.deb",
-                   "3d5c47480067b9615f6bf9b0eda6eefcab9d837af609827015445e8e759b5b8c"),
     "urw": (f"{DEBIAN}/fonts-urw-base35/fonts-urw-base35_20200910-9_all.deb",
             "2437749f51c187c2f9382db03aa9c62a0681651e8d0f39f97574815d13f2b3d2"),
     "dejavu-core": (f"{DEBIAN}/fonts-dejavu/fonts-dejavu-core_2.37-9_all.deb",
                     "b86ec13576ccf766f7066e783cf06ebd7af955d22276ccceac41b7ffefdcf8eb"),
     "dejavu-extra": (f"{DEBIAN}/fonts-dejavu/fonts-dejavu-extra_2.37-9_all.deb",
                      "879ec04d78f32c313be77a0de1b5bb32decef853804e417aed088c962bf14460"),
-    "ebgaramond": (f"{DEBIAN}/fonts-ebgaramond/fonts-ebgaramond_0.016%2bgit20230418-2_all.deb",
-                   "6d2f5abe9b397ddd0009dd007389fd335bd5254d6361d5eeb435f5b8e653d34f"),
     "charis": (f"{DEBIAN}/fonts-sil-charis/fonts-sil-charis_6.200-1_all.deb",
                "32dfad16433ca969f37b8ed0cda053b8493c50bab3310d973d2d89724902f45e"),
     "vera": ("https://deb.debian.org/debian/pool/main/t/ttf-bitstream-vera/ttf-bitstream-vera_1.10-11_all.deb",
              "83b93d840399322bb190bb2207f529648aaba4e90dc5c6629217584805c48473"),
-    "atkinson": (f"{DEBIAN}/fonts-atkinson-hyperlegible/fonts-atkinson-hyperlegible_0.0%7egit20210430.1cb3116-5_all.deb",
-                 "0e989ef6afa6ffb8e2c6ad4f13e2746ac401b10c216ede2bfc321534f011c61c"),
 }
 
+# GitHub sources at fixed commits: (repository/commit, folder, license file).
+GOOGLE_FONTS = "google/fonts/1179807583d55291a13604e30b6affd988d08bb4"
 GITHUB = {
+    # Google's builds, hinted by ttfautohint; their names are reserved, so they are unchanged.
+    "arimo": "googlefonts/Arimo/22e482e2ce0ebb2e6f88ba49d029d60f558d5d67",
+    "tinos": "googlefonts/Tinos/4106aab86ddefe26d58a69745e04ae9479d22993",
+    "cousine": "googlefonts/Cousine/c0fbdb438443968c884a5c13f5f9bee916a7f89b",
+    "ebgaramond": "octaviopardo/EBGaramond12/106a4a6d377987459ae5e68673a4570f13b957fb",
+    "carlito": GOOGLE_FONTS,
+    "caladea": GOOGLE_FONTS,
+    "atkinson": GOOGLE_FONTS,
     "gelasio": "SorkinType/Gelasio/7ab20e7e5c42791e603b9ee3201a0b49849cfdb2",
     "librebaskerville": "impallari/Libre-Baskerville/9852edf75ece3af500a5ec61245f94788c3d4633",
     "jost": "indestructible-type/Jost/35f141c970538f1ed0f235789c19156b3ce2a762",
@@ -72,8 +83,16 @@ def deb(name, folder, files, license_name):
     return {"deb": name, "folder": folder, "files": files, "license": license_name}
 
 
-def github(name, folder, files):
-    return {"github": name, "folder": folder, "files": files, "license": "OFL.txt"}
+def github(name, folder, files, license_name="OFL.txt"):
+    return {"github": name, "folder": folder, "files": files, "license": license_name}
+
+
+def tuned(folder, files):
+    """URW's P052 from Debian's fonts-urw-base35, converted to TrueType and hinted."""
+    return {"tuned": "urw", "folder": folder, "files": files, "license": "urw-base35"}
+
+
+STYLES = ("Regular", "Bold", "Italic", "BoldItalic")
 
 
 URW = "/usr/share/fonts/opentype/urw-base35"
@@ -82,24 +101,28 @@ COLLECTIONS = [
         "id": "standins",
         "title": "Book fonts",
         "description": "Free fonts for the ones books ask for most: Times, Arial, Helvetica, "
-                       "Courier, Georgia, Palatino, Century Schoolbook, Bookman, Garamond, "
-                       "Baskerville, Futura, and Verdana, with the same widths where they exist.",
+                       "Courier, Georgia, Palatino, Calibri, Cambria, Century Schoolbook, Bookman, "
+                       "Garamond, Baskerville, Futura, and Verdana, with the same widths where they "
+                       "exist, hinted for the panel.",
         "families": [
-            ("Liberation Serif, Sans, and Mono (for Times New Roman, Arial, and Courier New)",
-             deb("liberation", "/usr/share/fonts/truetype/liberation",
-                 [f"Liberation{k}-{s}.ttf" for k in ("Serif", "Sans", "Mono")
-                  for s in ("Regular", "Bold", "Italic", "BoldItalic")], "liberation")),
-            ("URW base 35 (for Times, Helvetica, Courier, Palatino, Century Schoolbook, "
-             "Bookman, Avant Garde, and Zapf Chancery)",
+            ("Tinos (for Times New Roman and Times)",
+             github("tinos", "fonts/ttf", [f"Tinos-{s}.ttf" for s in STYLES])),
+            ("Arimo (for Arial and Helvetica)",
+             github("arimo", "fonts/ttf", [f"Arimo-{s}.ttf" for s in STYLES])),
+            ("Cousine (for Courier New and Courier)",
+             github("cousine", "fonts/ttf", [f"Cousine-{s}.ttf" for s in STYLES])),
+            ("P052 (for Palatino), hinted for the Diptyx",
+             tuned(URW, [f"P052-{s}" for s in ("Roman", "Bold", "Italic", "BoldItalic")])),
+            ("URW base 35 (for Century Schoolbook, Bookman, Avant Garde, and Zapf Chancery)",
              deb("urw", URW,
-                 [f"NimbusRoman-{s}.otf" for s in ("Regular", "Bold", "Italic", "BoldItalic")]
-                 + [f"NimbusSans-{s}.otf" for s in ("Regular", "Bold", "Italic", "BoldItalic")]
-                 + [f"NimbusMonoPS-{s}.otf" for s in ("Regular", "Bold", "Italic", "BoldItalic")]
-                 + [f"P052-{s}.otf" for s in ("Roman", "Bold", "Italic", "BoldItalic")]
-                 + [f"C059-{s}.otf" for s in ("Roman", "Bold", "Italic", "BdIta")]
+                 [f"C059-{s}.otf" for s in ("Roman", "Bold", "Italic", "BdIta")]
                  + [f"URWBookman-{s}.otf" for s in ("Light", "Demi", "LightItalic", "DemiItalic")]
                  + [f"URWGothic-{s}.otf" for s in ("Book", "Demi", "BookOblique", "DemiOblique")]
                  + ["Z003-MediumItalic.otf"], "urw-base35")),
+            ("Carlito (for Calibri)",
+             github("carlito", "ofl/carlito", [f"Carlito-{s}.ttf" for s in STYLES], "ofl/carlito/OFL.txt")),
+            ("Caladea (for Cambria)",
+             github("caladea", "ofl/caladea", [f"Caladea-{s}.ttf" for s in STYLES], "ofl/caladea/OFL.txt")),
             ("DejaVu Sans (for Verdana and Tahoma)",
              deb("dejavu-core", "/usr/share/fonts/truetype/dejavu",
                  ["DejaVuSans.ttf", "DejaVuSans-Bold.ttf"], "dejavu")),
@@ -110,9 +133,7 @@ COLLECTIONS = [
              github("gelasio", "fonts/ttf",
                     [f"Gelasio-{s}.ttf" for s in ("Regular", "Bold", "Italic", "BoldItalic")])),
             ("EB Garamond (for Garamond)",
-             deb("ebgaramond", "/usr/share/fonts/opentype/ebgaramond",
-                 ["EBGaramond12-Regular.otf", "EBGaramond12-Bold.otf", "EBGaramond12-Italic.otf"],
-                 "ebgaramond")),
+             github("ebgaramond", "fonts/ttf", [f"EBGaramond-{s}.ttf" for s in STYLES])),
             ("Libre Baskerville (for Baskerville)",
              github("librebaskerville", "fonts/ttf",
                     [f"LibreBaskerville-{s}.ttf" for s in ("Regular", "Bold", "Italic", "BoldItalic")])),
@@ -135,9 +156,8 @@ COLLECTIONS = [
              github("literata", "fonts/ttf",
                     [f"Literata-{s}.ttf" for s in ("Regular", "Bold", "Italic", "BoldItalic")])),
             ("Atkinson Hyperlegible",
-             deb("atkinson", "/usr/share/fonts/opentype/atkinson-hyperlegible",
-                 [f"AtkinsonHyperlegible-{s}.otf" for s in ("Regular", "Bold", "Italic", "BoldItalic")],
-                 "atkinson-hyperlegible")),
+             github("atkinson", "ofl/atkinsonhyperlegible", [f"AtkinsonHyperlegible-{s}.ttf" for s in STYLES],
+                    "ofl/atkinsonhyperlegible/OFL.txt")),
             ("Bitstream Vera Serif",
              deb("vera", "/usr/share/fonts/truetype/ttf-bitstream-vera",
                  ["VeraSe.ttf", "VeraSeBd.ttf"], "bitstream-vera")),
@@ -265,6 +285,67 @@ def build_unifont(fetcher, firmware):
         return {name: open(os.path.join(out, name), "rb").read() for name in sorted(os.listdir(out))}
 
 
+HINTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hints")
+HINTED_NOTE = ("P052-Roman.ttf, P052-Bold.ttf, P052-Italic.ttf, and P052-BoldItalic.ttf are\n"
+               "modified versions of URW's P052 from Debian's fonts-urw-base35 (20200910): their\n"
+               "CFF outlines are converted to TrueType quadratic outlines by fontTools, and hinted\n"
+               "by ttfautohint 1.8.4 with the control files in the font-collections branch's\n"
+               "tools/hints/, for the Diptyx e-reader's 1-bit panels, by tools/build-fonts.py in\n"
+               "https://github.com/keith-packard/Diptyx/tree/font-collections. They remain under\n"
+               "URW's license, in urw-base35.txt beside this file.\n")
+
+
+def hint_p052(otf, control):
+    """P052's CFF font as TrueType, hinted by ttfautohint with the tuned control file."""
+    from fontTools.ttLib import TTFont, newTable
+    from fontTools.pens.cu2quPen import Cu2QuPen
+    from fontTools.pens.ttGlyphPen import TTGlyphPen
+    font = TTFont(io.BytesIO(otf), recalcTimestamp=False)
+    glyphs = font.getGlyphSet()
+    order = font.getGlyphOrder()
+    outlines = {}
+    for name in order:
+        pen = TTGlyphPen(None)
+        glyphs[name].draw(Cu2QuPen(pen, 1.0, reverse_direction=True))
+        outlines[name] = pen.glyph()
+    del font["CFF "]
+    glyf = newTable("glyf")
+    glyf.glyphOrder = order
+    glyf.glyphs = outlines
+    font["glyf"] = glyf
+    font["loca"] = newTable("loca")
+    maxp = newTable("maxp")
+    maxp.tableVersion = 0x00010000
+    for field in ("maxZones", "maxTwilightPoints", "maxStorage", "maxFunctionDefs", "maxInstructionDefs",
+                  "maxStackElements", "maxSizeOfInstructions", "maxComponentElements"):
+        setattr(maxp, field, 0)
+    maxp.maxZones = 1
+    font["maxp"] = maxp
+    font["head"].indexToLocFormat = 0
+    font["head"].glyphDataFormat = 0
+    font["post"].formatType = 2.0
+    font["post"].extraNames = []
+    font["post"].mapping = {}
+    font["post"].glyphOrder = order
+    font.sfntVersion = "\0\1\0\0"
+    names = font["name"]
+    for record in names.names:
+        if record.nameID == 5:
+            record.string = record.toUnicode() + "; TrueType, hinted for the Diptyx"
+    with tempfile.TemporaryDirectory() as work:
+        unhinted, hinted = os.path.join(work, "in.ttf"), os.path.join(work, "out.ttf")
+        font.save(unhinted)
+        subprocess.run(["ttfautohint", "--stem-width-mode=sss", "--no-info", "-m", control, unhinted, hinted],
+                       check=True)
+        # ttfautohint stamps the font with the time it ran; the collection's fixed date replaces it.
+        font = TTFont(hinted, recalcTimestamp=False)
+        epoch = datetime.datetime(1904, 1, 1, tzinfo=datetime.timezone.utc)
+        font["head"].modified = int((datetime.datetime(*FIXED_DATE, tzinfo=datetime.timezone.utc) - epoch).total_seconds())
+        out = io.BytesIO()
+        font.save(out)
+        return out.getvalue()
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--firmware", required=True, help="a checkout of keith-packard/Diptyx's keithp branch")
@@ -298,6 +379,14 @@ def main():
                 for name in source["files"]:
                     pack.add(name, fetcher.get(f"{base}/{source['folder']}/{name}")[0])
                 pack.add(source["github"] + ".txt", fetcher.get(f"{base}/{source['license']}")[0], font=False)
+            elif "tuned" in source:
+                if source["tuned"] not in debs:
+                    debs[source["tuned"]] = deb_files(fetcher.get(*DEBS[source["tuned"]])[0])
+                files = debs[source["tuned"]]
+                for name in source["files"]:
+                    control = os.path.join(HINTS, name + ".ctl")
+                    pack.add(name + ".ttf", hint_p052(files[f"{source['folder']}/{name}.otf"], control))
+                pack.add("p052-hinted.txt", HINTED_NOTE.encode(), font=False)
             elif "unifont" in source:
                 for name, data in build_unifont(fetcher, args.firmware).items():
                     pack.add(name, data)

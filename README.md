@@ -9,7 +9,11 @@ the history of the firmware's branches.
   CHECKOUT` (a checkout of `keithp`) from pinned, checksummed sources: Debian's packages,
   the fonts' own repositories at fixed commits, GNU Unifont 18.0.02 (built by the firmware's
   `make_ui_fonts.py`). Rebuilding gives the same bytes. Each zip holds `fonts/` and
-  `fonts/licenses/`.
+  `fonts/licenses/`. The stand-ins are hinted for the panels' 1-bit pixels: Google's builds
+  (Arimo, Tinos, Cousine, Carlito, Caladea, Atkinson Hyperlegible) and EB Garamond's
+  upstream TrueType are hinted by ttfautohint, and P052, for Palatino, is converted from
+  URW's CFF to TrueType and hinted by ttfautohint with the tuned control files in
+  `tools/hints/`, so building needs ttfautohint 1.8.4.
 - `fonts/microsoft/` holds Microsoft's core fonts for the web as their original installers,
   checked against Debian's msttcorefonts checksums, with Microsoft's EULA (`EULA.txt`, the
   `Licen.TXT` of the Webdings installer, kept as `tools/microsoft-eula.txt`). Their EULA

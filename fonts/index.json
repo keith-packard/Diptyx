@@ -3,47 +3,50 @@
   {
    "id": "standins",
    "title": "Book fonts",
-   "description": "Free fonts for the ones books ask for most: Times, Arial, Helvetica, Courier, Georgia, Palatino, Century Schoolbook, Bookman, Garamond, Baskerville, Futura, and Verdana, with the same widths where they exist.",
+   "description": "Free fonts for the ones books ask for most: Times, Arial, Helvetica, Courier, Georgia, Palatino, Calibri, Cambria, Century Schoolbook, Bookman, Garamond, Baskerville, Futura, and Verdana, with the same widths where they exist, hinted for the panel.",
    "file": "standins.zip",
-   "size": 8816102,
-   "sha256": "18d2dbd4672ef6d8d5c5614045be249dfa7049b7b5c0c67a9fa0c15632f801bd",
+   "size": 11005094,
+   "sha256": "96a78b643a29c7955040cb8168f435be7e8b2afff32bddd9cf81c6409293f57b",
    "families": [
     {
-     "title": "Liberation Serif, Sans, and Mono (for Times New Roman, Arial, and Courier New)",
+     "title": "Tinos (for Times New Roman and Times)",
      "files": [
-      "LiberationSerif-Regular.ttf",
-      "LiberationSerif-Bold.ttf",
-      "LiberationSerif-Italic.ttf",
-      "LiberationSerif-BoldItalic.ttf",
-      "LiberationSans-Regular.ttf",
-      "LiberationSans-Bold.ttf",
-      "LiberationSans-Italic.ttf",
-      "LiberationSans-BoldItalic.ttf",
-      "LiberationMono-Regular.ttf",
-      "LiberationMono-Bold.ttf",
-      "LiberationMono-Italic.ttf",
-      "LiberationMono-BoldItalic.ttf"
+      "Tinos-Regular.ttf",
+      "Tinos-Bold.ttf",
+      "Tinos-Italic.ttf",
+      "Tinos-BoldItalic.ttf"
      ]
     },
     {
-     "title": "URW base 35 (for Times, Helvetica, Courier, Palatino, Century Schoolbook, Bookman, Avant Garde, and Zapf Chancery)",
+     "title": "Arimo (for Arial and Helvetica)",
      "files": [
-      "NimbusRoman-Regular.otf",
-      "NimbusRoman-Bold.otf",
-      "NimbusRoman-Italic.otf",
-      "NimbusRoman-BoldItalic.otf",
-      "NimbusSans-Regular.otf",
-      "NimbusSans-Bold.otf",
-      "NimbusSans-Italic.otf",
-      "NimbusSans-BoldItalic.otf",
-      "NimbusMonoPS-Regular.otf",
-      "NimbusMonoPS-Bold.otf",
-      "NimbusMonoPS-Italic.otf",
-      "NimbusMonoPS-BoldItalic.otf",
-      "P052-Roman.otf",
-      "P052-Bold.otf",
-      "P052-Italic.otf",
-      "P052-BoldItalic.otf",
+      "Arimo-Regular.ttf",
+      "Arimo-Bold.ttf",
+      "Arimo-Italic.ttf",
+      "Arimo-BoldItalic.ttf"
+     ]
+    },
+    {
+     "title": "Cousine (for Courier New and Courier)",
+     "files": [
+      "Cousine-Regular.ttf",
+      "Cousine-Bold.ttf",
+      "Cousine-Italic.ttf",
+      "Cousine-BoldItalic.ttf"
+     ]
+    },
+    {
+     "title": "P052 (for Palatino), hinted for the Diptyx",
+     "files": [
+      "P052-Roman.ttf",
+      "P052-Bold.ttf",
+      "P052-Italic.ttf",
+      "P052-BoldItalic.ttf"
+     ]
+    },
+    {
+     "title": "URW base 35 (for Century Schoolbook, Bookman, Avant Garde, and Zapf Chancery)",
+     "files": [
       "C059-Roman.otf",
       "C059-Bold.otf",
       "C059-Italic.otf",
@@ -57,6 +60,24 @@
       "URWGothic-BookOblique.otf",
       "URWGothic-DemiOblique.otf",
       "Z003-MediumItalic.otf"
+     ]
+    },
+    {
+     "title": "Carlito (for Calibri)",
+     "files": [
+      "Carlito-Regular.ttf",
+      "Carlito-Bold.ttf",
+      "Carlito-Italic.ttf",
+      "Carlito-BoldItalic.ttf"
+     ]
+    },
+    {
+     "title": "Caladea (for Cambria)",
+     "files": [
+      "Caladea-Regular.ttf",
+      "Caladea-Bold.ttf",
+      "Caladea-Italic.ttf",
+      "Caladea-BoldItalic.ttf"
      ]
     },
     {
@@ -85,9 +106,10 @@
     {
      "title": "EB Garamond (for Garamond)",
      "files": [
-      "EBGaramond12-Regular.otf",
-      "EBGaramond12-Bold.otf",
-      "EBGaramond12-Italic.otf"
+      "EBGaramond-Regular.ttf",
+      "EBGaramond-Bold.ttf",
+      "EBGaramond-Italic.ttf",
+      "EBGaramond-BoldItalic.ttf"
      ]
     },
     {
@@ -124,8 +146,8 @@
    "title": "Reading fonts",
    "description": "Literata, designed for reading on screens, Atkinson Hyperlegible, designed for readers with low vision, and Bitstream Vera Serif, which the firmware also builds in, for older firmware.",
    "file": "reading.zip",
-   "size": 735972,
-   "sha256": "296c86a1e4c2883bfe742a6b7b38e6a954f83062525ebdd1b404e01f6bbadb87",
+   "size": 774209,
+   "sha256": "fa8d080d5cae38fc7912c510cab022fd7fb87476d06cf9a77225d2db5394fe65",
    "families": [
     {
      "title": "Literata",
@@ -139,10 +161,10 @@
     {
      "title": "Atkinson Hyperlegible",
      "files": [
-      "AtkinsonHyperlegible-Regular.otf",
-      "AtkinsonHyperlegible-Bold.otf",
-      "AtkinsonHyperlegible-Italic.otf",
-      "AtkinsonHyperlegible-BoldItalic.otf"
+      "AtkinsonHyperlegible-Regular.ttf",
+      "AtkinsonHyperlegible-Bold.ttf",
+      "AtkinsonHyperlegible-Italic.ttf",
+      "AtkinsonHyperlegible-BoldItalic.ttf"
      ]
     },
     {
