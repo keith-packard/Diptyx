@@ -1,0 +1,53 @@
+# Check each push and pull request: the firmware builds, and the host tool's tests pass and
+# its man page formats cleanly. The device tests need the device, so they stay local
+# (tools/release-test, tools/ninep-test, in the notes).
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+jobs:
+  firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0              # the version comes from git describe
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'      # ESP-IDF 5.5's Python requirements have no 3.14 builds
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: platformio-${{ hashFiles('firmware_source/platformio.ini') }}
+      - name: Install PlatformIO
+        run: pip install platformio
+      - name: Build
+        working-directory: firmware_source
+        run: pio run
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware
+          path: |
+            firmware_source/.pio/build/esp32-s3-devkitm-1/firmware.bin
+            firmware_source/.pio/build/esp32-s3-devkitm-1/merged.bin
+            firmware_source/.pio/build/esp32-s3-devkitm-1/firmware.elf
+
+  host:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install
+        run: pip install pytest ./host
+      - name: Tests
+        run: pytest -q host/tests
+      - name: Man page
+        run: |
+          sudo apt-get install -y groff-base
+          groff -man -Tutf8 -ww -Wbreak -z host/diptyx.1 2>&1 | tee warnings  # all but lines it cannot justify
+          test ! -s warnings
