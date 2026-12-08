@@ -1,0 +1,33 @@
+# Publish a GitHub release for each release tag (v1.2.0+keithp4 and so on): its section of
+# firmware_release/README.md as the notes, and the two firmware images as assets. The
+# images are committed with the release (RELEASING.md), so nothing is built here.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          version="${tag#v}"
+          full="firmware_release/diptyx_firmware_${version}.bin"
+          patch="firmware_release/diptyx_firmware_${version}_patch.bin"
+          for f in "$full" "$patch"; do
+            [ -f "$f" ] || { echo "missing $f"; exit 1; }
+          done
+          # this release's section of the notes, up to the next "### " heading
+          awk -v h="### $version" '$0 == h {on = 1; next} /^### / {on = 0} on' \
+              firmware_release/README.md > notes.md
+          [ -s notes.md ] || { echo "no notes for $version in firmware_release/README.md"; exit 1; }
+          gh release create "$tag" --title "Diptyx firmware $version" --notes-file notes.md "$full" "$patch"
