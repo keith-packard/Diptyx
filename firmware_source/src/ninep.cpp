@@ -1,0 +1,767 @@
+// The SD card served as 9P2000.L on the second USB serial port (see ninep.h).
+//
+// One request at a time: the task reads a whole message (size[4] type[1] tag[2] ...), acts
+// on it, and writes the reply before reading the next. Bytes are taken from TinyUSB only as
+// a message needs them, so a slow card holds the host back through USB's own flow control
+// instead of losing data. Error numbers in replies are Linux's, as v9fs expects, mapped from
+// picolibc's where they differ.
+
+#include "ninep.h"
+
+#include <algorithm>
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <map>
+#include <mutex>
+#include <string.h>
+#include <strings.h>
+#include <sys/stat.h>
+#include <sys/time.h>
+#include <time.h>
+#include <unistd.h>
+#include <utime.h>
+
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "esp_vfs_fat.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#include "tinyusb_cdc_acm.h"
+
+static const char *TAG = "9P";
+static const char *ROOT = "/sdcard";
+static const tinyusb_cdcacm_itf_t PORT = TINYUSB_CDC_ACM_1;
+static const uint32_t MAX_MSIZE = 16384;
+static const uint32_t NOFID = 0xffffffff;
+
+// 9P2000.L message types
+enum : uint8_t {
+    Rlerror = 7, Tstatfs = 8, Tlopen = 12, Tlcreate = 14, Tsymlink = 16, Tmknod = 18,
+    Trename = 20, Treadlink = 22, Tgetattr = 24, Tsetattr = 26, Txattrwalk = 30,
+    Txattrcreate = 32, Treaddir = 40, Tfsync = 50, Tlock = 52, Tgetlock = 54, Tlink = 70,
+    Tmkdir = 72, Trenameat = 74, Tunlinkat = 76, Tversion = 100, Tauth = 102, Tattach = 104,
+    Tflush = 108, Twalk = 110, Tread = 116, Twrite = 118, Tclunk = 120, Tremove = 122,
+};
+
+// Linux's error numbers
+enum : uint32_t {
+    L_EPERM = 1, L_ENOENT = 2, L_EIO = 5, L_EBADF = 9, L_EACCES = 13, L_EBUSY = 16,
+    L_EEXIST = 17, L_EXDEV = 18, L_ENOTDIR = 20, L_EISDIR = 21, L_EINVAL = 22, L_EFBIG = 27,
+    L_ENOSPC = 28, L_EROFS = 30, L_ENAMETOOLONG = 36, L_ENOTEMPTY = 39, L_EPROTO = 71,
+    L_EOPNOTSUPP = 95,
+};
+
+static uint32_t linuxErrno(int e)
+{
+    switch (e) {
+    case EPERM: return L_EPERM;
+    case ENOENT: return L_ENOENT;
+    case EBADF: return L_EBADF;
+    case EACCES: return L_EACCES;
+    case EBUSY: return L_EBUSY;
+    case EEXIST: return L_EEXIST;
+    case EXDEV: return L_EXDEV;
+    case ENOTDIR: return L_ENOTDIR;
+    case EISDIR: return L_EISDIR;
+    case EINVAL: return L_EINVAL;
+    case EFBIG: return L_EFBIG;
+    case ENOSPC: return L_ENOSPC;
+    case EROFS: return L_EROFS;
+    case ENAMETOOLONG: return L_ENAMETOOLONG;
+    case ENOTEMPTY: return L_ENOTEMPTY;
+    default: return L_EIO;
+    }
+}
+
+// --- State shared with the main loop ---
+
+static std::mutex lock;
+static std::vector<Ninep::Change> changes;
+static bool fontsChanged = false;
+static std::string protectedPath;
+static volatile int64_t lastRequestTime = 0;
+static volatile bool isAttached = false;
+
+static bool isProtected(const std::string &path)
+{
+    std::lock_guard<std::mutex> guard(lock);
+    return !protectedPath.empty() && strcasecmp(path.c_str(), protectedPath.c_str()) == 0;
+}
+
+static bool isBook(const std::string &path)
+{
+    const char *dot = strrchr(path.c_str(), '.');
+    return dot && (strcasecmp(dot, ".epub") == 0 || strcasecmp(dot, ".cbz") == 0 || strcasecmp(dot, ".txt") == 0);
+}
+
+static bool inFonts(const std::string &path)
+{
+    std::string fonts = std::string(ROOT) + "/fonts/";
+    return strncasecmp(path.c_str(), fonts.c_str(), fonts.size()) == 0;
+}
+
+// Note a changed file, or every file under a changed folder
+static void noteChange(const std::string &path, bool removed, bool isDir)
+{
+    if (isDir) {
+        if (DIR *d = opendir(path.c_str())) {
+            while (struct dirent *e = readdir(d))
+                if (e->d_name[0] != '.') noteChange(path + "/" + e->d_name, removed, e->d_type == DT_DIR);
+            closedir(d);
+        }
+        return;
+    }
+    std::lock_guard<std::mutex> guard(lock);
+    if (inFonts(path)) fontsChanged = true;
+    else if (isBook(path)) changes.push_back({path, removed});
+}
+
+// --- Paths ---
+
+// Whether a name may be seen: not hidden, not Windows' volume information, and not the
+// firmware's own data (passwords and logins live there) at the card's top level.
+static bool visible(const std::string &dir, const char *name)
+{
+    if (!name[0] || name[0] == '.' || strcasecmp(name, "System Volume Information") == 0) return false;
+    if (dir == ROOT && strcasecmp(name, "book_data") == 0) return false;
+    return !strchr(name, '/') && !strchr(name, '\\');
+}
+
+static uint64_t pathHash(const std::string &path)
+{
+    uint64_t h = 1469598103934665603ULL;
+    for (unsigned char c : path) h = (h ^ c) * 1099511628211ULL;
+    return h;
+}
+
+struct Qid {
+    uint8_t type;
+    uint32_t version;
+    uint64_t path;
+};
+
+// FATFS cannot stat its own mount point, so the root is described here
+static bool describe(const std::string &path, struct stat &st)
+{
+    if (path == ROOT) {
+        memset(&st, 0, sizeof st);
+        st.st_mode = S_IFDIR | 0755;
+        return true;
+    }
+    return stat(path.c_str(), &st) == 0;
+}
+
+static Qid qidOf(const std::string &path, const struct stat &st)
+{
+    return {(uint8_t)(S_ISDIR(st.st_mode) ? 0x80 : 0), (uint32_t)st.st_mtime, pathHash(path)};
+}
+
+// --- Messages ---
+
+struct In {
+    const uint8_t *p, *end;
+    bool ok = true;
+    bool need(size_t n) { if ((size_t)(end - p) < n) ok = false; return ok; }
+    uint8_t u8() { if (!need(1)) return 0; return *p++; }
+    uint16_t u16() { if (!need(2)) return 0; uint16_t v = p[0] | p[1] << 8; p += 2; return v; }
+    uint32_t u32() { if (!need(4)) return 0; uint32_t v = p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; p += 4; return v; }
+    uint64_t u64() { uint64_t lo = u32(); return lo | (uint64_t)u32() << 32; }
+    std::string str() { uint16_t n = u16(); if (!need(n)) return ""; std::string s((const char *)p, n); p += n; return s; }
+    const uint8_t *bytes(size_t n) { if (!need(n)) return nullptr; const uint8_t *b = p; p += n; return b; }
+};
+
+struct Out {
+    uint8_t *buf;
+    size_t pos = 0, cap;
+    bool ok = true;
+    void u8(uint8_t v) { if (pos + 1 > cap) { ok = false; return; } buf[pos++] = v; }
+    void u16(uint16_t v) { u8(v); u8(v >> 8); }
+    void u32(uint32_t v) { u16(v); u16(v >> 16); }
+    void u64(uint64_t v) { u32(v); u32(v >> 32); }
+    void str(const std::string &s) { u16(s.size()); bytes(s.data(), s.size()); }
+    void bytes(const void *b, size_t n) { if (pos + n > cap) { ok = false; return; } memcpy(buf + pos, b, n); pos += n; }
+    void qid(const Qid &q) { u8(q.type); u32(q.version); u64(q.path); }
+};
+
+// --- Fids ---
+
+struct Fid {
+    std::string path;
+    bool isDir = false;
+    int fd = -1;
+    DIR *dir = nullptr;
+    uint64_t dirOffset = 0;      // entries returned so far from dir
+    std::string pendingName;     // an entry read but not yet returned, as it did not fit
+    uint8_t pendingType = 0;
+    bool hasPending = false;
+    bool wrote = false;
+};
+
+static std::map<uint32_t, Fid> fids;
+static uint32_t msize = 8192;
+static uint32_t ownerUid = 0, ownerGid = 0;
+
+static void release(Fid &f)
+{
+    if (f.fd >= 0) close(f.fd);
+    if (f.dir) closedir(f.dir);
+    f.fd = -1;
+    f.dir = nullptr;
+    if (f.wrote) noteChange(f.path, false, false);
+    f.wrote = false;
+}
+
+// FatFs keeps no locks here (CONFIG_FATFS_FS_LOCK is 0), and each open file caches its
+// size, cluster chain, and directory entry, writing them back when closed. Truncating,
+// removing, or renaming a file through its path while another handle has it open leaves
+// that handle to write stale entries over the change, pointing the file at freed
+// clusters. So a file open through some fid is truncated through that fid's handle, and
+// is not removed or renamed until it is closed.
+static int openFd(const std::string &path)
+{
+    for (auto &[id, f] : fids)
+        if (f.fd >= 0 && f.path == path) return f.fd;
+    return -1;
+}
+
+static void resetSession()
+{
+    for (auto &[id, f] : fids) release(f);
+    fids.clear();
+}
+
+// --- Transport ---
+
+static SemaphoreHandle_t received;
+static uint8_t *inBuf, *outBuf;
+
+static void cdcReceived(int itf, cdcacm_event_t *event)
+{
+    xSemaphoreGive(received);
+}
+
+static void readExact(uint8_t *buf, size_t n)
+{
+    size_t got = 0;
+    while (got < n) {
+        size_t r = 0;
+        tinyusb_cdcacm_read(PORT, buf + got, n - got, &r);
+        got += r;
+        if (!r) xSemaphoreTake(received, pdMS_TO_TICKS(1000));
+    }
+}
+
+static void send(const uint8_t *buf, size_t n)
+{
+    size_t sent = 0;
+    while (sent < n) {
+        size_t queued = tinyusb_cdcacm_write_queue(PORT, buf + sent, n - sent);
+        sent += queued;
+        tinyusb_cdcacm_write_flush(PORT, pdMS_TO_TICKS(100));
+        if (!queued) vTaskDelay(1);
+    }
+}
+
+// --- Requests ---
+
+static void begin(Out &o, uint8_t type, uint16_t tag)
+{
+    o.pos = 0;
+    o.u32(0);
+    o.u8(type);
+    o.u16(tag);
+}
+
+static void error(Out &o, uint16_t tag, uint32_t ecode)
+{
+    begin(o, Rlerror, tag);
+    o.u32(ecode);
+}
+
+static int localFlags(uint32_t l)
+{
+    int flags;
+    switch (l & 3) {
+    case 1: flags = O_WRONLY; break;
+    case 2: flags = O_RDWR; break;
+    default: flags = O_RDONLY; break;
+    }
+    if (l & 00100) flags |= O_CREAT;
+    if (l & 00200) flags |= O_EXCL;
+    if (l & 01000) flags |= O_TRUNC;
+    if (l & 02000) flags |= O_APPEND;
+    return flags;
+}
+
+static bool writes(uint32_t l) { return (l & 3) != 0 || (l & (01000 | 00100)); }
+
+static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
+{
+    auto fidOf = [&](uint32_t id) -> Fid * {
+        auto it = fids.find(id);
+        return it == fids.end() ? nullptr : &it->second;
+    };
+    auto fail = [&](uint32_t e) { error(o, tag, e); };
+
+    switch (type) {
+    case Tversion: {
+        uint32_t want = in.u32();
+        std::string version = in.str();
+        resetSession();
+        msize = std::min(want, MAX_MSIZE);
+        begin(o, type + 1, tag);
+        o.u32(msize);
+        o.str(version == "9P2000.L" ? "9P2000.L" : "unknown");
+        return;
+    }
+    case Tattach: {
+        uint32_t id = in.u32(), afid = in.u32();
+        std::string uname = in.str(), aname = in.str();
+        uint32_t uid = in.u32();
+        (void)afid;
+        if (!in.ok) return fail(L_EPROTO);
+        ownerUid = ownerGid = uid == NOFID ? 0 : uid;
+        Fid f;
+        f.path = ROOT;
+        f.isDir = true;
+        fids[id] = f;
+        struct stat st;
+        describe(ROOT, st);
+        isAttached = true;
+        ESP_LOGI(TAG, "attached as %s (%u)", uname.c_str(), (unsigned)uid);
+        begin(o, type + 1, tag);
+        o.qid(qidOf(ROOT, st));
+        return;
+    }
+    case Twalk: {
+        uint32_t id = in.u32(), newid = in.u32();
+        uint16_t n = in.u16();
+        Fid *f = fidOf(id);
+        if (!f) return fail(L_EBADF);
+        if (newid != id && fids.count(newid)) return fail(L_EBADF);
+        std::string path = f->path;
+        std::vector<Qid> qids;
+        bool isDir = f->isDir;
+        for (uint16_t i = 0; i < n; i++) {
+            std::string name = in.str();
+            if (!in.ok) return fail(L_EPROTO);
+            std::string next;
+            if (name == "..") next = path == ROOT ? path : path.substr(0, path.rfind('/'));
+            else if (!visible(path, name.c_str())) break;
+            else next = path + "/" + name;
+            struct stat st;
+            if (!describe(next, st)) break;
+            path = next;
+            isDir = S_ISDIR(st.st_mode);
+            qids.push_back(qidOf(path, st));
+        }
+        if (n && qids.empty()) return fail(L_ENOENT);
+        if (qids.size() == n) {
+            Fid nf;
+            nf.path = path;
+            nf.isDir = isDir;
+            if (newid == id) release(*f);
+            fids[newid] = nf;
+        }
+        begin(o, type + 1, tag);
+        o.u16(qids.size());
+        for (auto &q : qids) o.qid(q);
+        return;
+    }
+    case Tgetattr: {
+        Fid *f = fidOf(in.u32());
+        if (!f) return fail(L_EBADF);
+        struct stat st;
+        if (!describe(f->path, st)) return fail(linuxErrno(errno));
+        bool dir = S_ISDIR(st.st_mode);
+        begin(o, type + 1, tag);
+        o.u64(0x7ff);                               // the basic fields
+        o.qid(qidOf(f->path, st));
+        o.u32(dir ? 0040755 : 0100644);
+        o.u32(ownerUid);
+        o.u32(ownerGid);
+        o.u64(dir ? 2 : 1);                         // nlink
+        o.u64(0);                                   // rdev
+        o.u64(st.st_size);
+        o.u64(4096);                                // blksize
+        o.u64((st.st_size + 511) / 512);            // blocks
+        for (int t = 0; t < 3; t++) { o.u64(st.st_mtime); o.u64(0); } // atime, mtime, ctime
+        o.u64(0); o.u64(0);                         // btime
+        o.u64(0);                                   // gen
+        o.u64(0);                                   // data_version
+        return;
+    }
+    case Tsetattr: {
+        Fid *f = fidOf(in.u32());
+        uint32_t valid = in.u32();
+        in.u32(); in.u32(); in.u32();               // mode, uid, gid: FAT keeps none of them
+        uint64_t size = in.u64();
+        uint64_t atime = in.u64(); in.u64();
+        uint64_t mtime = in.u64(); in.u64();
+        if (!f) return fail(L_EBADF);
+        if (!in.ok) return fail(L_EPROTO);
+        if ((valid & 0x8) || (valid & 0x20)) {
+            if (isProtected(f->path)) return fail(L_EBUSY);
+        }
+        if (valid & 0x8) {
+            int fd = openFd(f->path);
+            if ((fd >= 0 ? ftruncate(fd, size) : truncate(f->path.c_str(), size)) != 0)
+                return fail(linuxErrno(errno));
+            f->wrote = true;
+        }
+        if (valid & 0x20) {
+            struct utimbuf times;
+            time_t now = time(nullptr);
+            times.actime = (valid & 0x80) ? atime : now;
+            times.modtime = (valid & 0x100) ? mtime : now;
+            utime(f->path.c_str(), &times);
+        }
+        begin(o, type + 1, tag);
+        return;
+    }
+    case Tlopen: {
+        Fid *f = fidOf(in.u32());
+        uint32_t flags = in.u32();
+        if (!f) return fail(L_EBADF);
+        if (f->fd >= 0 || f->dir) return fail(L_EINVAL);
+        struct stat st;
+        if (!describe(f->path, st)) return fail(linuxErrno(errno));
+        if (f->isDir) {
+            if (!(f->dir = opendir(f->path.c_str()))) return fail(linuxErrno(errno));
+            f->dirOffset = 0;
+            f->hasPending = false;
+        } else {
+            if (writes(flags) && isProtected(f->path)) return fail(L_EBUSY);
+            f->fd = open(f->path.c_str(), localFlags(flags) & ~(O_CREAT | O_EXCL));
+            if (f->fd < 0) return fail(linuxErrno(errno));
+            if (flags & 01000) f->wrote = true;
+        }
+        begin(o, type + 1, tag);
+        o.qid(qidOf(f->path, st));
+        o.u32(msize - 24);
+        return;
+    }
+    case Tlcreate: {
+        Fid *f = fidOf(in.u32());
+        std::string name = in.str();
+        uint32_t flags = in.u32();
+        in.u32(); in.u32();                         // mode, gid
+        if (!f) return fail(L_EBADF);
+        if (!in.ok) return fail(L_EPROTO);
+        if (!f->isDir || f->fd >= 0 || f->dir) return fail(L_EINVAL);
+        if (!visible(f->path, name.c_str())) return fail(L_EACCES);
+        std::string path = f->path + "/" + name;
+        if (isProtected(path)) return fail(L_EBUSY);
+        int fd = open(path.c_str(), localFlags(flags) | O_CREAT, 0644);
+        if (fd < 0) return fail(linuxErrno(errno));
+        struct stat st;
+        fstat(fd, &st);
+        st.st_mode = S_IFREG | 0644;
+        f->path = path;
+        f->isDir = false;
+        f->fd = fd;
+        f->wrote = true;
+        begin(o, type + 1, tag);
+        o.qid(qidOf(path, st));
+        o.u32(msize - 24);
+        return;
+    }
+    case Tread: {
+        Fid *f = fidOf(in.u32());
+        uint64_t offset = in.u64();
+        uint32_t count = in.u32();
+        if (!f || f->fd < 0) return fail(L_EBADF);
+        count = std::min(count, msize - 11);
+        if (lseek(f->fd, offset, SEEK_SET) < 0) return fail(linuxErrno(errno));
+        begin(o, type + 1, tag);
+        size_t at = o.pos;
+        o.u32(0);
+        ssize_t n = read(f->fd, o.buf + o.pos, count);
+        if (n < 0) return fail(linuxErrno(errno));
+        o.pos += n;
+        uint8_t *c = o.buf + at;
+        c[0] = n; c[1] = n >> 8; c[2] = n >> 16; c[3] = n >> 24;
+        return;
+    }
+    case Twrite: {
+        Fid *f = fidOf(in.u32());
+        uint64_t offset = in.u64();
+        uint32_t count = in.u32();
+        const uint8_t *data = in.bytes(count);
+        if (!f || f->fd < 0) return fail(L_EBADF);
+        if (!data) return fail(L_EPROTO);
+        if (lseek(f->fd, offset, SEEK_SET) < 0) return fail(linuxErrno(errno));
+        ssize_t n = write(f->fd, data, count);
+        if (n < 0) return fail(linuxErrno(errno));
+        f->wrote = true;
+        begin(o, type + 1, tag);
+        o.u32(n);
+        return;
+    }
+    case Treaddir: {
+        Fid *f = fidOf(in.u32());
+        uint64_t offset = in.u64();
+        uint32_t count = in.u32();
+        if (!f || !f->dir) return fail(L_EBADF);
+        count = std::min(count, msize - 11);
+        if (offset != f->dirOffset) {
+            // Start again and skip to the entry asked for
+            rewinddir(f->dir);
+            f->dirOffset = 0;
+            f->hasPending = false;
+            while (f->dirOffset < offset) {
+                struct dirent *e = readdir(f->dir);
+                if (!e) break;
+                if (visible(f->path, e->d_name)) f->dirOffset++;
+            }
+        }
+        begin(o, type + 1, tag);
+        size_t at = o.pos;
+        o.u32(0);
+        size_t start = o.pos;
+        while (true) {
+            std::string name;
+            uint8_t dtype;
+            if (f->hasPending) {
+                name = f->pendingName;
+                dtype = f->pendingType;
+            } else {
+                struct dirent *e = readdir(f->dir);
+                if (!e) break;
+                if (!visible(f->path, e->d_name)) continue;
+                name = e->d_name;
+                dtype = e->d_type == DT_DIR ? 4 : 8;
+            }
+            size_t need = 13 + 8 + 1 + 2 + name.size();
+            if (o.pos - start + need > count) {
+                f->pendingName = name;
+                f->pendingType = dtype;
+                f->hasPending = true;
+                break;
+            }
+            f->hasPending = false;
+            std::string path = f->path + "/" + name;
+            o.qid({(uint8_t)(dtype == 4 ? 0x80 : 0), 0, pathHash(path)});
+            o.u64(++f->dirOffset);
+            o.u8(dtype);
+            o.str(name);
+        }
+        uint32_t n = o.pos - start;
+        uint8_t *c = o.buf + at;
+        c[0] = n; c[1] = n >> 8; c[2] = n >> 16; c[3] = n >> 24;
+        return;
+    }
+    case Tclunk:
+    case Tremove: {
+        uint32_t id = in.u32();
+        Fid *f = fidOf(id);
+        if (!f) return fail(L_EBADF);
+        std::string path = f->path;
+        bool isDir = f->isDir;
+        release(*f);
+        fids.erase(id);
+        if (type == Tremove) {
+            if (path == ROOT) return fail(L_EACCES);
+            if (isProtected(path) || openFd(path) >= 0) return fail(L_EBUSY);
+            if ((isDir ? rmdir(path.c_str()) : unlink(path.c_str())) != 0) return fail(linuxErrno(errno));
+            noteChange(path, true, false);
+        }
+        begin(o, type + 1, tag);
+        return;
+    }
+    case Tstatfs: {
+        if (!fidOf(in.u32())) return fail(L_EBADF);
+        uint64_t total = 0, free = 0;
+        esp_vfs_fat_info(ROOT, &total, &free);
+        begin(o, type + 1, tag);
+        o.u32(0x01021997);                          // V9FS_MAGIC
+        o.u32(4096);
+        o.u64(total / 4096);
+        o.u64(free / 4096);
+        o.u64(free / 4096);
+        o.u64(0); o.u64(0); o.u64(0);               // files, ffree, fsid
+        o.u32(255);
+        return;
+    }
+    case Tfsync: {
+        Fid *f = fidOf(in.u32());
+        if (!f) return fail(L_EBADF);
+        if (f->fd >= 0) fsync(f->fd);
+        begin(o, type + 1, tag);
+        return;
+    }
+    case Tmkdir: {
+        Fid *f = fidOf(in.u32());
+        std::string name = in.str();
+        if (!f) return fail(L_EBADF);
+        if (!f->isDir) return fail(L_ENOTDIR);
+        if (!visible(f->path, name.c_str())) return fail(L_EACCES);
+        std::string path = f->path + "/" + name;
+        if (mkdir(path.c_str(), 0755) != 0) return fail(linuxErrno(errno));
+        struct stat st;
+        describe(path, st);
+        begin(o, type + 1, tag);
+        o.qid(qidOf(path, st));
+        return;
+    }
+    case Trename:
+    case Trenameat: {
+        std::string from, to;
+        if (type == Trename) {
+            Fid *f = fidOf(in.u32()), *d = fidOf(in.u32());
+            std::string name = in.str();
+            if (!f || !d) return fail(L_EBADF);
+            if (!visible(d->path, name.c_str())) return fail(L_EACCES);
+            from = f->path;
+            to = d->path + "/" + name;
+        } else {
+            Fid *od = fidOf(in.u32());
+            std::string oldname = in.str();
+            Fid *nd = fidOf(in.u32());
+            std::string newname = in.str();
+            if (!od || !nd) return fail(L_EBADF);
+            if (!visible(od->path, oldname.c_str()) || !visible(nd->path, newname.c_str())) return fail(L_EACCES);
+            from = od->path + "/" + oldname;
+            to = nd->path + "/" + newname;
+        }
+        if (!in.ok) return fail(L_EPROTO);
+        if (isProtected(from) || isProtected(to) || openFd(from) >= 0 || openFd(to) >= 0)
+            return fail(L_EBUSY);
+        struct stat st;
+        if (!describe(from, st)) return fail(linuxErrno(errno));
+        bool dir = S_ISDIR(st.st_mode);
+        if (dir) noteChange(from, true, true);
+        // FATFS will not rename over an existing file, as POSIX rename does
+        struct stat existing;
+        if (!dir && stat(to.c_str(), &existing) == 0 && !S_ISDIR(existing.st_mode)) {
+            if (unlink(to.c_str()) != 0) return fail(linuxErrno(errno));
+            noteChange(to, true, false);
+        }
+        if (rename(from.c_str(), to.c_str()) != 0) return fail(linuxErrno(errno));
+        if (dir) noteChange(to, false, true);
+        else { noteChange(from, true, false); noteChange(to, false, false); }
+        if (type == Trename)
+            for (auto &[id, f] : fids) if (f.path == from) f.path = to;
+        begin(o, type + 1, tag);
+        return;
+    }
+    case Tunlinkat: {
+        Fid *d = fidOf(in.u32());
+        std::string name = in.str();
+        uint32_t flags = in.u32();
+        if (!d) return fail(L_EBADF);
+        if (!in.ok) return fail(L_EPROTO);
+        if (!visible(d->path, name.c_str())) return fail(L_ENOENT);
+        std::string path = d->path + "/" + name;
+        if (isProtected(path) || openFd(path) >= 0) return fail(L_EBUSY);
+        if (((flags & 0x200) ? rmdir(path.c_str()) : unlink(path.c_str())) != 0) return fail(linuxErrno(errno));
+        noteChange(path, true, false);
+        begin(o, type + 1, tag);
+        return;
+    }
+    case Tlock: {
+        begin(o, type + 1, tag);
+        o.u8(0);                                    // granted: the card has one user at a time
+        return;
+    }
+    case Tgetlock: {
+        in.u32();
+        in.u8();
+        uint64_t start = in.u64(), length = in.u64();
+        uint32_t proc = in.u32();
+        std::string client = in.str();
+        begin(o, type + 1, tag);
+        o.u8(2);                                    // F_UNLCK: nothing holds it
+        o.u64(start);
+        o.u64(length);
+        o.u32(proc);
+        o.str(client);
+        return;
+    }
+    case Tflush:
+        begin(o, type + 1, tag);
+        return;
+    default:
+        return fail(L_EOPNOTSUPP);
+    }
+}
+
+static void serve(void *)
+{
+    for (;;) {
+        readExact(inBuf, 4);
+        uint32_t size = inBuf[0] | inBuf[1] << 8 | inBuf[2] << 16 | (uint32_t)inBuf[3] << 24;
+        if (size < 7 || size > MAX_MSIZE) {
+            // Not a 9P message: drop what has arrived and wait for the host to start again
+            ESP_LOGW(TAG, "bad message size %u; resynchronizing", (unsigned)size);
+            uint8_t scratch[64];
+            size_t r;
+            do {
+                r = 0;
+                tinyusb_cdcacm_read(PORT, scratch, sizeof scratch, &r);
+            } while (r);
+            resetSession();
+            continue;
+        }
+        readExact(inBuf + 4, size - 4);
+        lastRequestTime = esp_timer_get_time();
+        In in{inBuf + 7, inBuf + size};
+        uint8_t type = inBuf[4];
+        uint16_t tag = inBuf[5] | inBuf[6] << 8;
+        Out out{outBuf, 0, MAX_MSIZE};
+        handle(in, out, type, tag);
+        if (!out.ok) error(out, tag, L_EIO);
+        uint32_t n = out.pos;
+        outBuf[0] = n; outBuf[1] = n >> 8; outBuf[2] = n >> 16; outBuf[3] = n >> 24;
+        send(outBuf, n);
+    }
+}
+
+void Ninep::start()
+{
+    received = xSemaphoreCreateBinary();
+    inBuf = (uint8_t *)heap_caps_malloc(MAX_MSIZE, MALLOC_CAP_SPIRAM);
+    outBuf = (uint8_t *)heap_caps_malloc(MAX_MSIZE, MALLOC_CAP_SPIRAM);
+    if (!received || !inBuf || !outBuf) {
+        ESP_LOGE(TAG, "no memory for the 9P server");
+        return;
+    }
+    tinyusb_config_cdcacm_t cfg = {};
+    cfg.cdc_port = PORT;
+    cfg.callback_rx = cdcReceived;
+    if (tinyusb_cdcacm_init(&cfg) != ESP_OK) {
+        ESP_LOGE(TAG, "could not start the 9P port");
+        return;
+    }
+    xTaskCreatePinnedToCore(serve, "9p", 8192, nullptr, 4, nullptr, 0);
+    ESP_LOGI(TAG, "serving the card on the second USB serial port");
+}
+
+bool Ninep::attached() { return isAttached; }
+
+int64_t Ninep::lastRequest() { return lastRequestTime; }
+
+std::vector<Ninep::Change> Ninep::takeChanges()
+{
+    std::lock_guard<std::mutex> guard(lock);
+    std::vector<Change> taken;
+    taken.swap(changes);
+    return taken;
+}
+
+bool Ninep::takeFontsChanged()
+{
+    std::lock_guard<std::mutex> guard(lock);
+    bool changed = fontsChanged;
+    fontsChanged = false;
+    return changed;
+}
+
+void Ninep::protect(const std::string &path)
+{
+    std::lock_guard<std::mutex> guard(lock);
+    protectedPath = path;
+}

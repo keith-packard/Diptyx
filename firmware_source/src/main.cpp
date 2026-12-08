@@ -38,6 +38,7 @@
 #include "wifi.h"
 #include "http.h"
 #include "webServer.h"
+#include "ninep.h"
 #include "calibre.h"
 #include "bluetooth.h"
 #include "noteEditor.h"
@@ -664,6 +665,11 @@ void main_task(void *param) {
                 if(device.state==Device::State::Menu) menuHandler->drawMenu();
             }
         }
+        // The 9P server runs whenever USB is up; the books and fonts it changes are taken
+        // like the web server's, and its requests keep the device awake.
+        Ninep::protect(device.activeBookPath);
+        for(auto &change : Ninep::takeChanges()) libraryChanges.push_back({change.path, change.removed});
+        if(Ninep::attached()) last_interaction_time = std::max(last_interaction_time, Ninep::lastRequest());
         // What the web server is doing shows under its menu item.
         std::string webActivity;
         if(WebServer::takeActivity(webActivity))
@@ -677,8 +683,10 @@ void main_task(void *param) {
         // laid out or drawn changes its fonts underneath.
         static bool fontsOwed = false;
         if(WebServer::takeFontsChanged()) fontsOwed = true;
+        if(Ninep::takeFontsChanged()) fontsOwed = true;
         if(fontsOwed && device.state==Device::State::Menu && !menuHandler->showingFontPickers() &&
-           (!WebServer::running() || esp_timer_get_time() - WebServer::lastRequest() > FONT_QUIET_US))
+           (!WebServer::running() || esp_timer_get_time() - WebServer::lastRequest() > FONT_QUIET_US) &&
+           esp_timer_get_time() - Ninep::lastRequest() > FONT_QUIET_US)
         {
             fontsOwed = false;
             ESP_LOGI(TAG, "Indexing the fonts again");
@@ -1396,6 +1404,8 @@ static void cdcReceived(int itf, cdcacm_event_t *event)
 
 static void cdcLineCodingChanged(int itf, cdcacm_event_t *event)
 {
+    // Only the console's rate is a command; the 9P port's means nothing.
+    if(itf != TINYUSB_CDC_ACM_0) return;
     // This runs in the TinyUSB task, which must not block on the console, so the work
     // happens in new tasks or in the main loop.
     switch(event->line_coding_changed_data.p_line_coding->bit_rate)
@@ -1433,6 +1443,41 @@ void buttonPoller(void *param) //the buttonpoller runs on a different core from 
 }
 
 
+
+// Normal mode's USB device: the console and the 9P file server, each a CDC ACM port. File
+// transfer mode (usbMassStorage.cpp) is a device of its own, so the mass storage interface
+// ESP-IDF's default descriptor would add here is left out: with it, two CDC ports would need
+// six IN endpoints, and the ESP32-S3 has five, EP0's included.
+enum { ITF_CONSOLE, ITF_CONSOLE_DATA, ITF_FILES, ITF_FILES_DATA, ITF_COUNT };
+static const tusb_desc_device_t usbDevice = {
+    .bLength = sizeof(tusb_desc_device_t),
+    .bDescriptorType = TUSB_DESC_DEVICE,
+    .bcdUSB = 0x0200,
+    .bDeviceClass = TUSB_CLASS_MISC,
+    .bDeviceSubClass = MISC_SUBCLASS_COMMON,
+    .bDeviceProtocol = MISC_PROTOCOL_IAD,
+    .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE,
+    .idVendor = 0x303A,
+    .idProduct = 0x4003,
+    .bcdDevice = 0x0100,
+    .iManufacturer = 1,
+    .iProduct = 2,
+    .iSerialNumber = 3,
+    .bNumConfigurations = 1,
+};
+static const uint8_t usbConfiguration[] = {
+    TUD_CONFIG_DESCRIPTOR(1, ITF_COUNT, 0, TUD_CONFIG_DESC_LEN + 2 * TUD_CDC_DESC_LEN, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
+    TUD_CDC_DESCRIPTOR(ITF_CONSOLE, 4, 0x81, 8, 0x02, 0x82, 64),
+    TUD_CDC_DESCRIPTOR(ITF_FILES, 5, 0x83, 8, 0x04, 0x84, 64),
+};
+static const char *usbStrings[] = {
+    (const char[]){0x09, 0x04}, // English
+    "Diptyx",
+    "Diptyx E-reader",
+    "123456",
+    "Diptyx serial debug",
+    "Diptyx files",
+};
 
 extern "C" void app_main(void)
 {
@@ -1505,6 +1550,10 @@ extern "C" void app_main(void)
     tinyusb_config_t tusb_cfg = TINYUSB_DEFAULT_CONFIG();
     tusb_cfg.phy.self_powered = true;
     tusb_cfg.phy.vbus_monitor_io = GPIO_NUM_16;
+    tusb_cfg.descriptor.device = &usbDevice;
+    tusb_cfg.descriptor.full_speed_config = usbConfiguration;
+    tusb_cfg.descriptor.string = usbStrings;
+    tusb_cfg.descriptor.string_count = sizeof usbStrings / sizeof usbStrings[0];
     ESP_ERROR_CHECK(tinyusb_driver_install(&tusb_cfg));
     tinyusb_config_cdcacm_t acm_cfg = {
         .cdc_port = TINYUSB_CDC_ACM_0,
@@ -1513,6 +1562,7 @@ extern "C" void app_main(void)
     };
     ESP_ERROR_CHECK(tinyusb_cdcacm_init(&acm_cfg));
     ESP_ERROR_CHECK(tinyusb_console_init(TINYUSB_CDC_ACM_0));
+    Ninep::start();
     ESP_LOGI(TAG, "USB initialization DONE");
     ESP_LOGI(TAG, "booting");
     ESP_ERROR_CHECK(nvs_flash_init());
