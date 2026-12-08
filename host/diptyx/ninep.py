@@ -1,0 +1,308 @@
+"""A 9P2000.L client for the Diptyx's file server on its second USB serial port.
+
+Linux can mount the card with its own 9P client (diptyx mount); this one serves the
+commands that copy files without mounting (diptyx cp, ls, rm over USB) and the tests.
+"""
+
+import errno
+import os
+import struct
+
+import serial
+
+NOFID = 0xFFFFFFFF
+NOTAG = 0xFFFF
+
+Rlerror = 7
+Tstatfs, Tlopen, Tlcreate = 8, 12, 14
+Trename, Tgetattr, Tsetattr = 20, 24, 26
+Treaddir, Tfsync = 40, 50
+Tmkdir, Trenameat, Tunlinkat = 72, 74, 76
+Tversion, Tattach, Twalk = 100, 104, 110
+Tread, Twrite, Tclunk, Tremove = 116, 118, 120, 122
+
+O_RDONLY, O_WRONLY, O_RDWR = 0, 1, 2
+O_CREAT, O_TRUNC = 0o100, 0o1000
+AT_REMOVEDIR = 0x200
+
+
+class Error(OSError):
+    pass
+
+
+def _s(text):
+    data = text.encode()
+    return struct.pack("<H", len(data)) + data
+
+
+class Reader:
+    def __init__(self, data):
+        self.data, self.pos = data, 0
+
+    def take(self, fmt):
+        values = struct.unpack_from(fmt, self.data, self.pos)
+        self.pos += struct.calcsize(fmt)
+        return values if len(values) > 1 else values[0]
+
+    def str(self):
+        n = self.take("<H")
+        value = self.data[self.pos:self.pos + n].decode()
+        self.pos += n
+        return value
+
+    def qid(self):
+        return self.take("<BIQ")
+
+    def rest(self):
+        return self.data[self.pos:]
+
+
+class Client:
+    """A session with the file server; use as a context manager."""
+
+    def __init__(self, port, msize=16384, timeout=30):
+        self.port = serial.Serial()
+        self.port.port = port
+        self.port.baudrate = 115200
+        self.port.timeout = timeout
+        self.port.dtr, self.port.rts = True, False
+        self.port.open()
+        self.port.reset_input_buffer()
+        self.tag = 0
+        self.next_fid = 1
+        self.msize = self.version(msize)
+        self.root = 0
+        self.attach(self.root)
+
+    def close(self):
+        self.port.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    # --- messages ---
+
+    def rpc(self, type_, body):
+        tag = self.tag if type_ != Tversion else NOTAG
+        self.tag = (self.tag + 1) % 0xFFFF
+        msg = struct.pack("<IBH", 7 + len(body), type_, tag) + body
+        self.port.write(msg)
+        head = self.port.read(7)
+        if len(head) < 7:
+            raise TimeoutError("the Diptyx's file server did not answer")
+        size, rtype, rtag = struct.unpack("<IBH", head)
+        data = self.port.read(size - 7)
+        if len(data) < size - 7 or rtag != tag:
+            raise Error(errno.EPROTO, "garbled reply from the file server")
+        if rtype == Rlerror:
+            code = struct.unpack("<I", data[:4])[0]
+            raise Error(code, os.strerror(code))
+        if rtype != type_ + 1:
+            raise Error(errno.EPROTO, f"unexpected reply {rtype} to {type_}")
+        return Reader(data)
+
+    def fid(self):
+        self.next_fid += 1
+        return self.next_fid
+
+    def version(self, msize):
+        r = self.rpc(Tversion, struct.pack("<I", msize) + _s("9P2000.L"))
+        size = r.take("<I")
+        if r.str() != "9P2000.L":
+            raise Error(errno.EPROTO, "the file server does not speak 9P2000.L")
+        return size
+
+    def attach(self, fid):
+        return self.rpc(Tattach, struct.pack("<II", fid, NOFID) + _s(os.environ.get("USER", "diptyx")) + _s("") +
+                        struct.pack("<I", os.getuid() if hasattr(os, "getuid") else 0)).qid()
+
+    def walk(self, path, fid=None):
+        """A new fid for path (relative to the card's top), raising when it does not exist."""
+        names = [n for n in path.split("/") if n]
+        new = fid or self.fid()
+        r = self.rpc(Twalk, struct.pack("<IIH", self.root, new, len(names)) + b"".join(_s(n) for n in names))
+        if r.take("<H") != len(names):
+            raise Error(errno.ENOENT, path)
+        return new
+
+    def clunk(self, fid):
+        self.rpc(Tclunk, struct.pack("<I", fid))
+
+    def getattr(self, fid):
+        r = self.rpc(Tgetattr, struct.pack("<IQ", fid, 0x7FF))
+        r.take("<Q")
+        qid = r.qid()
+        mode, uid, gid, nlink, rdev, size = r.take("<IIIQQQ")
+        r.take("<QQ")
+        atime = r.take("<QQ")[0]
+        mtime = r.take("<QQ")[0]
+        return {"qid": qid, "mode": mode, "size": size, "mtime": mtime, "dir": bool(qid[0] & 0x80)}
+
+    def lopen(self, fid, flags):
+        r = self.rpc(Tlopen, struct.pack("<II", fid, flags))
+        r.qid()
+        return r.take("<I")
+
+    def lcreate(self, fid, name, flags, mode=0o644):
+        r = self.rpc(Tlcreate, struct.pack("<I", fid) + _s(name) + struct.pack("<III", flags, mode, 0))
+        r.qid()
+        return r.take("<I")
+
+    def read(self, fid, offset, count):
+        r = self.rpc(Tread, struct.pack("<IQI", fid, offset, count))
+        n = r.take("<I")
+        return r.rest()[:n]
+
+    def write(self, fid, offset, data):
+        return self.rpc(Twrite, struct.pack("<IQI", fid, offset, len(data)) + data).take("<I")
+
+    def readdir(self, fid):
+        entries, offset = [], 0
+        while True:
+            r = self.rpc(Treaddir, struct.pack("<IQI", fid, offset, self.msize - 11))
+            n = r.take("<I")
+            end = r.pos + n
+            if not n:
+                return entries
+            while r.pos < end:
+                qid = r.qid()
+                offset = r.take("<Q")
+                r.take("<B")
+                entries.append((r.str(), bool(qid[0] & 0x80)))
+
+    # --- files ---
+
+    def stat(self, path):
+        fid = self.walk(path)
+        try:
+            return self.getattr(fid)
+        finally:
+            self.clunk(fid)
+
+    def listdir(self, path):
+        """(name, is_folder) for each entry of the folder at path"""
+        fid = self.walk(path)
+        try:
+            self.lopen(fid, O_RDONLY)
+            return self.readdir(fid)
+        finally:
+            self.clunk(fid)
+
+    def read_file(self, path):
+        fid = self.walk(path)
+        try:
+            iounit = self.lopen(fid, O_RDONLY) or self.msize - 24
+            chunks, offset = [], 0
+            while True:
+                data = self.read(fid, offset, iounit)
+                if not data:
+                    return b"".join(chunks)
+                chunks.append(data)
+                offset += len(data)
+        finally:
+            self.clunk(fid)
+
+    def write_file(self, path, data, progress=None):
+        """Write data to path, replacing any file there"""
+        folder, name = os.path.split(path.strip("/"))
+        fid = self.walk(folder)
+        try:
+            iounit = self.lcreate(fid, name, O_WRONLY | O_CREAT | O_TRUNC) or self.msize - 24
+            offset = 0
+            while offset < len(data):
+                offset += self.write(fid, offset, data[offset:offset + iounit])
+                if progress:
+                    progress(offset, len(data))
+            self.rpc(Tfsync, struct.pack("<II", fid, 0))
+        finally:
+            self.clunk(fid)
+
+    def remove(self, path, folder=False):
+        parent, name = os.path.split(path.strip("/"))
+        fid = self.walk(parent)
+        try:
+            self.rpc(Tunlinkat, struct.pack("<I", fid) + _s(name) + struct.pack("<I", AT_REMOVEDIR if folder else 0))
+        finally:
+            self.clunk(fid)
+
+    def mkdir(self, path):
+        parent, name = os.path.split(path.strip("/"))
+        fid = self.walk(parent)
+        try:
+            self.rpc(Tmkdir, struct.pack("<I", fid) + _s(name) + struct.pack("<II", 0o755, 0))
+        finally:
+            self.clunk(fid)
+
+    def rename(self, old, new):
+        (op, on), (np_, nn) = os.path.split(old.strip("/")), os.path.split(new.strip("/"))
+        a, b = self.walk(op), self.walk(np_)
+        try:
+            self.rpc(Trenameat, struct.pack("<I", a) + _s(on) + struct.pack("<I", b) + _s(nn))
+        finally:
+            self.clunk(a)
+            self.clunk(b)
+
+    def statfs(self):
+        r = self.rpc(Tstatfs, struct.pack("<I", self.root))
+        _type, bsize, blocks, bfree = r.take("<IIQQ")
+        return {"total": blocks * bsize, "free": bfree * bsize}
+
+
+class UsbDevice:
+    """The file commands' device (as web.Device offers it) over the USB file server."""
+
+    def __init__(self, port):
+        self.client = Client(port)
+
+    def list(self, path):
+        """The folder's entries ({name, dir, size}), or None when it is not a folder."""
+        try:
+            entries = self.client.listdir(path)
+        except Error:
+            return None
+        result = []
+        for name, folder in entries:
+            size = 0
+            if not folder:
+                try:
+                    size = self.client.stat(path.rstrip("/") + "/" + name)["size"]
+                except Error:
+                    pass
+            result.append({"name": name, "dir": folder, "size": size})
+        return result
+
+    def mkdir(self, folder):
+        """Make folder and any folders above it."""
+        made = ""
+        for part in [p for p in folder.split("/") if p]:
+            made += "/" + part
+            try:
+                self.client.mkdir(made)
+            except Error as e:
+                if e.errno != errno.EEXIST:
+                    raise
+
+    def put(self, path, f):
+        try:
+            self.client.write_file(path, f.read())
+        except Error as e:
+            return e.strerror or str(e)
+        return None
+
+    def get(self, path, out):
+        try:
+            out.write(self.client.read_file(path))
+        except Error as e:
+            return e.strerror or str(e)
+        return None
+
+    def delete(self, path):
+        try:
+            folder = self.client.stat(path)["dir"]
+            self.client.remove(path, folder=folder)
+        except Error as e:
+            return "not empty" if e.errno == errno.ENOTEMPTY else (e.strerror or str(e))
+        return None

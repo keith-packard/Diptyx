@@ -18,15 +18,57 @@ import serial
 VENDOR = 0x303a  # Espressif; the firmware is 303a:4003, the ROM bootloader 303a:1001
 
 
-def find_port():
-    """The Diptyx's serial port: $DIPTYX_PORT, else the first Espressif USB serial port."""
-    if os.environ.get("DIPTYX_PORT"):
-        return os.environ["DIPTYX_PORT"]
+CONSOLE_INTERFACE = 0  # the firmware's USB interfaces: the console, then the 9P file server
+FILES_INTERFACE = 2
+
+
+def _interface(tty):
+    """The USB interface number of a tty (such as ttyACM1), from sysfs, or None."""
+    try:
+        with open(f"/sys/class/tty/{os.path.basename(tty)}/device/bInterfaceNumber") as f:
+            return int(f.read(), 16)
+    except (OSError, ValueError):
+        return None
+
+
+def _port_for(interface):
+    """The Diptyx's serial port on the given USB interface.
+
+    $DIPTYX_PORT names a port, perhaps a link in a directory of mirrored device nodes;
+    when the node it names is another of the Diptyx's interfaces, its sibling in the same
+    directory on the interface wanted is used. Without it, the Espressif port on that
+    interface; firmware before the 9P server has only the console."""
+    named = os.environ.get("DIPTYX_PORT")
+    if named:
+        real = os.path.realpath(named)
+        found = _interface(real)
+        if found is None or found == interface:
+            return named if interface == CONSOLE_INTERFACE or found == interface else None
+        folder = os.path.dirname(real)
+        for name in sorted(os.listdir(folder)):
+            if name.startswith("ttyACM") and _interface(name) == interface:
+                return os.path.join(folder, name)
+        return None
     from serial.tools import list_ports
     for info in list_ports.comports():
-        if info.vid == VENDOR:
+        if info.vid != VENDOR:
+            continue
+        number = _interface(info.device)
+        if number is None and info.location and "." in info.location:
+            number = int(info.location.rsplit(".", 1)[1])
+        if number == interface or (number is None and interface == CONSOLE_INTERFACE):
             return info.device
     return None
+
+
+def find_port():
+    """The Diptyx's console port."""
+    return _port_for(CONSOLE_INTERFACE)
+
+
+def find_files_port():
+    """The Diptyx's 9P file server port, or None (firmware before 9P has none)."""
+    return _port_for(FILES_INTERFACE)
 
 
 def require_port(port=None):

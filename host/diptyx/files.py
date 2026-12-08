@@ -17,8 +17,10 @@ reads them only there; it adds new fonts a few seconds after they arrive, while 
 menus, and uses new hyphenation from the next book it opens. (diptyx install installs whole
 collections of either.)
 
-These use the device's web transfer: choose "Transfer files over Wi-Fi" in its main menu
-first. The firmware's own data (book_data) is out of reach, as is the open book.
+With the Diptyx connected by USB and no HOST named, these go over the cable, to its file
+server, while the device is in use. Otherwise, or with --wifi, they use its web transfer:
+choose "Transfer files over Wi-Fi" in its main menu first. Either way the firmware's own
+data (book_data) is out of reach, and the open book cannot be replaced or deleted.
 """
 
 import argparse
@@ -26,7 +28,7 @@ import os
 import re
 import sys
 
-from . import web
+from . import console, ninep, web
 
 FONTS = (".ttf", ".otf", ".otb", ".pfb", ".pfa")
 # The folders the Diptyx reads files of a kind from, by their extensions.
@@ -45,12 +47,18 @@ def parser(name, summary):
     ap = argparse.ArgumentParser(prog=f"diptyx {name}", description=summary + "\n\n" + __doc__.split("\n\n", 1)[1],
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     web.add_arguments(ap)
+    ap.add_argument("--wifi", action="store_true", help="use the web transfer even when the Diptyx is connected by USB")
     return ap
 
 
 def device_for(args, host):
+    """The USB file server when the Diptyx is connected and no host was named, else Wi-Fi."""
     if host:
         args.host = host
+    elif not args.wifi and not getattr(args, "host_given", False):
+        port = console.find_files_port()
+        if port:
+            return ninep.UsbDevice(port)
     return web.Device(args)
 
 
@@ -162,6 +170,7 @@ def card_arg(args, spec):
     r = remote(spec)
     if r and r[0]:
         args.host = r[0]
+        args.host_given = True
     return r[1] if r else web.card_path(spec)
 
 
@@ -170,7 +179,7 @@ def ls_main(argv=None):
     ap.add_argument("path", nargs="?", default="/", metavar="PATH")
     args = ap.parse_args(argv)
     path = card_arg(args, args.path)
-    entries = web.Device(args).list(path)
+    entries = device_for(args, None).list(path)
     if entries is None:
         sys.exit(f"{args.path}: no such folder on the card")
     for entry in sorted(entries, key=lambda e: (not e["dir"], e["name"].lower())):
@@ -183,7 +192,7 @@ def rm_main(argv=None):
     ap.add_argument("paths", nargs="+", metavar="PATH")
     args = ap.parse_args(argv)
     paths = [card_arg(args, p) for p in args.paths]
-    device = web.Device(args)
+    device = device_for(args, None)
     failed = 0
     for spec, path in zip(args.paths, paths):
         error = device.delete(path)
