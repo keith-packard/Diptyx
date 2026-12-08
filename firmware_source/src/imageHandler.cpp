@@ -877,6 +877,39 @@ void Image::decodePNGAndScale(int targetW, int targetH)
 
     }
 
+    // PNGdec does not decode Adam7 interlaced PNGs (the interlace method, the last byte of
+    // IHDR, at offset 28, is 1), so stb_image does: gray and alpha, composited over white
+    // as the rows PNGdec decodes are, then resized as a whole.
+    if (size > 28 && (uint8_t)data[28] == 1) {
+        int width, height, channels;
+        stbi_uc *pixels = stbi_load_from_memory((const stbi_uc *)data, (int)size, &width, &height, &channels, 2);
+        free(data);
+        if (!pixels) {
+            ESP_LOGE(TAG, "Interlaced PNG decode failed: %s", stbi_failure_reason());
+            return;
+        }
+        std::vector<uint8_t> gray((size_t)width * height);
+        for (size_t i = 0; i < gray.size(); i++) {
+            unsigned v = pixels[2 * i], a = pixels[2 * i + 1];
+            gray[i] = (v * a + 255 * (255 - a) + 127) / 255;
+        }
+        stbi_image_free(pixels);
+        uint8_t *scaled = (width == targetW && height == targetH) ? nullptr
+                          : resample(gray.data(), width, height, targetW, targetH);
+        if (scaled) {
+            imageData.assign(scaled, scaled + (size_t)targetW * targetH);
+            free(scaled);
+            imageWidth = targetW;
+            imageHeight = targetH;
+        } else {
+            imageData.swap(gray);
+            imageWidth = width;
+            imageHeight = height;
+        }
+        ESP_LOGI(TAG, "Interlaced PNG decoded by stb_image %dx%d", width, height);
+        return;
+    }
+
     // --- Output buffer ---
     size_t outSize = targetW * imageHeight; // temporary: original height
     uint8_t* out = (uint8_t*)heap_caps_malloc(outSize, MALLOC_CAP_8BIT);
