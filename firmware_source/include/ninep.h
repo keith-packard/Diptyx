@@ -16,7 +16,8 @@ namespace Ninep {
         bool removed;
     };
 
-    // Serve the second CDC port (TINYUSB_CDC_ACM_1) in a task of its own; call once USB is up.
+    // Serve the second CDC function (interfaces 2 and 3) in a task of its own, through a
+    // TinyUSB class driver of its own; call once USB is up.
     void start();
     // Whether a computer has attached since the port was last idle.
     bool attached();

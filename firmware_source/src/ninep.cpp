@@ -9,6 +9,7 @@
 #include "ninep.h"
 
 #include <algorithm>
+#include <atomic>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -29,11 +30,12 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
-#include "tinyusb_cdc_acm.h"
+#include "tusb.h"
+#include "device/usbd_pvt.h"
 
 static const char *TAG = "9P";
 static const char *ROOT = "/sdcard";
-static const tinyusb_cdcacm_itf_t PORT = TINYUSB_CDC_ACM_1;
+static const uint8_t ITF_FILES_COMM = 2;     // the descriptor's second CDC function (main.cpp)
 static const uint32_t MAX_MSIZE = 16384;
 static const uint32_t NOFID = 0xffffffff;
 
@@ -234,45 +236,182 @@ static void resetSession()
 }
 
 // --- Transport ---
+//
+// The port is a CDC ACM function to the host, but its endpoints are driven here, by a
+// TinyUSB class driver of our own, rather than by TinyUSB's CDC class. The CDC class
+// receives a packet (64 bytes) a transfer, as Linux sends no zero-length packet to end a
+// transfer that fills its buffer, and each packet then waits for TinyUSB's task to store
+// it and ask for the next: about 425 KB/s. 9P messages carry their length, so each receive
+// here asks for what the message still needs, rounded up to whole packets: the transfer
+// ends with the message's last packet, short or exactly filling it, never waiting for a
+// zero-length packet. Replies go out as one transfer each.
+//
+// The controller's DMA reaches only internal RAM, so transfers go through internal bounce
+// buffers and are copied to and from the PSRAM message buffers.
 
-static SemaphoreHandle_t received;
+static const uint8_t PACKET = 64;
+static const uint32_t CHUNK = 4096;                 // bytes a transfer, a multiple of PACKET
+
+static uint8_t epOut, epIn, itfComm;
+static std::atomic<uint32_t> generation;                // counts bus resets and configurations
+static SemaphoreHandle_t received, sentSem;
+static std::atomic<uint32_t> receivedBytes;
+static uint8_t *rxBounce, *txBounce;
 static uint8_t *inBuf, *outBuf;
+static uint32_t inHave;                             // bytes of inBuf received so far
+static cdc_line_coding_t lineCoding = {115200, 0, 0, 8};
 
-static void cdcReceived(int itf, cdcacm_event_t *event)
+static void driverInit() {}
+
+static void driverReset(uint8_t)
 {
-    xSemaphoreGive(received);
+    epOut = epIn = 0;
+    generation++;
+    if (received) xSemaphoreGive(received);
+    if (sentSem) xSemaphoreGive(sentSem);
 }
 
-static void readExact(uint8_t *buf, size_t n)
+static uint16_t driverOpen(uint8_t rhport, const tusb_desc_interface_t *itf, uint16_t maxLen)
 {
-    size_t got = 0;
-    while (got < n) {
-        size_t r = 0;
-        tinyusb_cdcacm_read(PORT, buf + got, n - got, &r);
-        got += r;
-        if (!r) xSemaphoreTake(received, pdMS_TO_TICKS(1000));
+    // Claim the second CDC function only; the console's goes to TinyUSB's CDC class
+    if (itf->bInterfaceClass != TUSB_CLASS_CDC || itf->bInterfaceNumber != ITF_FILES_COMM) return 0;
+    uint16_t len = sizeof(tusb_desc_interface_t);
+    const uint8_t *p = tu_desc_next(itf);
+    while (tu_desc_type(p) == TUSB_DESC_CS_INTERFACE && len <= maxLen) {
+        len += tu_desc_len(p);
+        p = tu_desc_next(p);
+    }
+    if (tu_desc_type(p) == TUSB_DESC_ENDPOINT) {    // notifications: opened, never sent
+        if (!usbd_edpt_open(rhport, (const tusb_desc_endpoint_t *)p)) return 0;
+        len += tu_desc_len(p);
+        p = tu_desc_next(p);
+    }
+    if (tu_desc_type(p) != TUSB_DESC_INTERFACE ||
+        ((const tusb_desc_interface_t *)p)->bInterfaceClass != TUSB_CLASS_CDC_DATA) return 0;
+    len += tu_desc_len(p);
+    p = tu_desc_next(p);
+    if (!usbd_open_edpt_pair(rhport, p, 2, TUSB_XFER_BULK, &epOut, &epIn)) return 0;
+    len += 2 * sizeof(tusb_desc_endpoint_t);
+    itfComm = itf->bInterfaceNumber;
+    generation++;
+    if (received) xSemaphoreGive(received);
+    return len;
+}
+
+static bool driverControl(uint8_t rhport, uint8_t stage, const tusb_control_request_t *request)
+{
+    if (request->bmRequestType_bit.type != TUSB_REQ_TYPE_CLASS || request->wIndex != itfComm) return false;
+    switch (request->bRequest) {
+    case CDC_REQUEST_SET_LINE_CODING:
+    case CDC_REQUEST_GET_LINE_CODING:
+        if (stage == CONTROL_STAGE_SETUP) tud_control_xfer(rhport, request, &lineCoding, sizeof lineCoding);
+        return true;
+    case CDC_REQUEST_SET_CONTROL_LINE_STATE:
+        if (stage == CONTROL_STAGE_SETUP) tud_control_status(rhport, request);
+        return true;
+    default:
+        return false;
     }
 }
 
-// A transfer to the host finished: room in the queue again. TinyUSB's own task keeps
-// sending what is queued as each transfer completes, so this only paces the queueing.
-static SemaphoreHandle_t sentSome;
-
-extern "C" void tud_cdc_tx_complete_cb(uint8_t itf)
+static bool driverXfer(uint8_t, uint8_t ep, xfer_result_t, uint32_t bytes)
 {
-    if (itf == PORT && sentSome) xSemaphoreGive(sentSome);
+    if (ep == epOut) {
+        receivedBytes = bytes;
+        xSemaphoreGive(received);
+    } else if (ep == epIn) {
+        xSemaphoreGive(sentSem);
+    }
+    return true;
 }
 
-static void send(const uint8_t *buf, size_t n)
+static const usbd_class_driver_t driver = {
+    .name = "9P",
+    .init = driverInit,
+    .deinit = nullptr,
+    .reset = driverReset,
+    .open = driverOpen,
+    .control_xfer_cb = driverControl,
+    .xfer_cb = driverXfer,
+    .sof = nullptr,
+};
+
+extern "C" const usbd_class_driver_t *usbd_app_driver_get_cb(uint8_t *count)
 {
-    // tinyusb_cdcacm_write_flush's blocking form polls a tick (10 ms) at a time, which held
-    // reads to under 100 KB/s; this waits only as long as the transfers take.
-    size_t sent = 0;
-    while (sent < n) {
-        sent += tinyusb_cdcacm_write_queue(PORT, buf + sent, n - sent);
-        tinyusb_cdcacm_write_flush(PORT, 0);
-        if (sent < n) xSemaphoreTake(sentSome, pdMS_TO_TICKS(100));
+    *count = 1;
+    return &driver;
+}
+
+// Receive up to want bytes (a multiple of PACKET, at most CHUNK) into inBuf after what it
+// holds. False when the bus was reset or the port closed, so the caller starts over.
+static bool receive(uint32_t want, uint32_t gen)
+{
+    for (;;) {
+        if (gen != generation || !epOut) return false;
+        if (usbd_edpt_claim(0, epOut)) break;
+        vTaskDelay(1);
     }
+    xSemaphoreTake(received, 0);
+    bool ok = usbd_edpt_xfer(0, epOut, rxBounce, want);
+    usbd_edpt_release(0, epOut);
+    if (!ok) return false;
+    while (xSemaphoreTake(received, pdMS_TO_TICKS(1000)) != pdTRUE)
+        if (gen != generation) return false;
+    if (gen != generation) return false;
+    uint32_t n = std::min<uint32_t>(receivedBytes.load(), want);
+    memcpy(inBuf + inHave, rxBounce, n);
+    inHave += n;
+    return true;
+}
+
+// Read one whole message into inBuf, returning its size (0 when the bus was reset). Bytes
+// past it (a host may send the next message in the same packet) stay for the next call.
+static uint32_t readMessage(uint32_t gen)
+{
+    while (inHave < 4)
+        if (!receive(PACKET, gen)) return 0;
+    uint32_t size = inBuf[0] | inBuf[1] << 8 | inBuf[2] << 16 | (uint32_t)inBuf[3] << 24;
+    if (size < 7 || size > MAX_MSIZE) return UINT32_MAX;
+    while (inHave < size) {
+        uint32_t want = (size - inHave + PACKET - 1) / PACKET * PACKET;
+        // never past the buffer's end, whatever a misbehaving host might add
+        want = std::min({want, CHUNK, (MAX_MSIZE + PACKET - inHave) / PACKET * PACKET});
+        if (!receive(want, gen)) return 0;
+    }
+    return size;
+}
+
+static void consumeMessage(uint32_t size)
+{
+    memmove(inBuf, inBuf + size, inHave - size);
+    inHave -= size;
+}
+
+// Send a reply. One whose length is a whole number of packets ends with a zero-length
+// packet: Linux's CDC driver reads in requests of two packets, which complete only when
+// full or ended by a short packet, so the reply's last packet would otherwise wait.
+static bool send(const uint8_t *buf, uint32_t n, uint32_t gen)
+{
+    bool zlp = n % PACKET == 0;
+    for (uint32_t sent = 0; sent < n || zlp; ) {
+        uint32_t len = std::min(n - sent, CHUNK);
+        if (!len) zlp = false;
+        memcpy(txBounce, buf + sent, len);
+        for (;;) {
+            if (gen != generation || !epIn) return false;
+            if (usbd_edpt_claim(0, epIn)) break;
+            vTaskDelay(1);
+        }
+        xSemaphoreTake(sentSem, 0);
+        bool ok = usbd_edpt_xfer(0, epIn, txBounce, len);
+        usbd_edpt_release(0, epIn);
+        if (!ok) return false;
+        while (xSemaphoreTake(sentSem, pdMS_TO_TICKS(1000)) != pdTRUE)
+            if (gen != generation) return false;
+        if (gen != generation) return false;
+        sent += len;
+    }
+    return true;
 }
 
 // --- Requests ---
@@ -701,50 +840,51 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
 
 static void serve(void *)
 {
+    uint32_t gen = generation;
     for (;;) {
-        readExact(inBuf, 4);
-        uint32_t size = inBuf[0] | inBuf[1] << 8 | inBuf[2] << 16 | (uint32_t)inBuf[3] << 24;
-        if (size < 7 || size > MAX_MSIZE) {
+        if (gen != generation) {
+            // The bus was reset or the host configured the device again: a new session
+            gen = generation;
+            inHave = 0;
+            resetSession();
+        }
+        if (!epOut) {
+            vTaskDelay(pdMS_TO_TICKS(100));
+            continue;
+        }
+        uint32_t size = readMessage(gen);
+        if (!size) continue;
+        if (size == UINT32_MAX) {
             // Not a 9P message: drop what has arrived and wait for the host to start again
-            ESP_LOGW(TAG, "bad message size %u; resynchronizing", (unsigned)size);
-            uint8_t scratch[64];
-            size_t r;
-            do {
-                r = 0;
-                tinyusb_cdcacm_read(PORT, scratch, sizeof scratch, &r);
-            } while (r);
+            ESP_LOGW(TAG, "bad message size; resynchronizing");
+            inHave = 0;
             resetSession();
             continue;
         }
-        readExact(inBuf + 4, size - 4);
         lastRequestTime = esp_timer_get_time();
         In in{inBuf + 7, inBuf + size};
         uint8_t type = inBuf[4];
         uint16_t tag = inBuf[5] | inBuf[6] << 8;
         Out out{outBuf, 0, MAX_MSIZE};
         handle(in, out, type, tag);
+        consumeMessage(size);
         if (!out.ok) error(out, tag, L_EIO);
         uint32_t n = out.pos;
         outBuf[0] = n; outBuf[1] = n >> 8; outBuf[2] = n >> 16; outBuf[3] = n >> 24;
-        send(outBuf, n);
+        send(outBuf, n, gen);
     }
 }
 
 void Ninep::start()
 {
     received = xSemaphoreCreateBinary();
-    sentSome = xSemaphoreCreateBinary();
-    inBuf = (uint8_t *)heap_caps_malloc(MAX_MSIZE, MALLOC_CAP_SPIRAM);
+    sentSem = xSemaphoreCreateBinary();
+    inBuf = (uint8_t *)heap_caps_malloc(MAX_MSIZE + PACKET, MALLOC_CAP_SPIRAM);
     outBuf = (uint8_t *)heap_caps_malloc(MAX_MSIZE, MALLOC_CAP_SPIRAM);
-    if (!received || !sentSome || !inBuf || !outBuf) {
+    rxBounce = (uint8_t *)heap_caps_aligned_alloc(4, CHUNK, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    txBounce = (uint8_t *)heap_caps_aligned_alloc(4, CHUNK, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    if (!received || !sentSem || !inBuf || !outBuf || !rxBounce || !txBounce) {
         ESP_LOGE(TAG, "no memory for the 9P server");
-        return;
-    }
-    tinyusb_config_cdcacm_t cfg = {};
-    cfg.cdc_port = PORT;
-    cfg.callback_rx = cdcReceived;
-    if (tinyusb_cdcacm_init(&cfg) != ESP_OK) {
-        ESP_LOGE(TAG, "could not start the 9P port");
         return;
     }
     xTaskCreatePinnedToCore(serve, "9p", 8192, nullptr, 4, nullptr, 0);
