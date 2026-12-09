@@ -3,7 +3,7 @@
 // is supported: one cabinet (no spanning), and folders stored or compressed with LZX.
 //
 // The LZX decoder follows the format as Microsoft documents it in [MS-PATCH] (LZX DELTA,
-// whose LZX part is the cabinet's) and as libmspack's lzxd decodes it.
+// whose LZX part is the cabinet's); its output matches libarchive's for the installers.
 
 const MIN_MATCH = 2;
 const NUM_CHARS = 256;
@@ -113,26 +113,38 @@ function lzxDecompress(input, windowBits, outputSize) {
   let intelSize = 0;
   if (bits.read(1)) intelSize = (bits.read(16) << 16) | bits.read(16);
 
-  // Read lengths first..last coded with a pretree, as changes from the previous lengths.
+  // The path lengths of elements first..last, as [MS-PATCH] 2.5 ("Encoding the Trees and
+  // Pretrees") gives them: the pretree's 20 path lengths of 4 bits each, then pretree codes,
+  // each a change from the element's previous path length (prev_len, zero before the first
+  // tree) or a run. lengths holds prev_len, and is replaced by the new path lengths.
   function readLengths(lengths, first, last) {
-    const pre = new Uint8Array(PRETREE_SIZE);
-    for (let i = 0; i < PRETREE_SIZE; i++) pre[i] = bits.read(4);
-    const preTree = new Huffman(pre);
-    for (let x = first; x < last;) {
-      const z = preTree.decode(bits);
-      if (z === 17) {
-        for (let y = bits.read(4) + 4; y > 0 && x < last; y--) lengths[x++] = 0;
-      } else if (z === 18) {
-        for (let y = bits.read(5) + 20; y > 0 && x < last; y--) lengths[x++] = 0;
-      } else if (z === 19) {
-        const y = bits.read(1) + 4;
-        let value = lengths[x] - preTree.decode(bits);
-        if (value < 0) value += 17;
-        for (let i = 0; i < y && x < last; i++) lengths[x++] = value;
-      } else {
-        let value = lengths[x] - z;
-        if (value < 0) value += 17;
-        lengths[x++] = value;
+    const pretree = new Huffman(Uint8Array.from({ length: PRETREE_SIZE }, () => bits.read(4)));
+    // Codes 0 to 16: (prev_len[x] - code + 17) mod 17.
+    const delta = (x, code) => (lengths[x] - code + 17) % 17;
+    let x = first;
+    // A run of count elements of one path length, ending at last.
+    const run = (count, length) => {
+      const end = Math.min(x + count, last);
+      lengths.fill(length, x, end);
+      x = end;
+    };
+    while (x < last) {
+      const code = pretree.decode(bits);
+      switch (code) {
+      case 17:                                   // Zeros = getbits(4): 4 + Zeros zeros
+        run(4 + bits.read(4), 0);
+        break;
+      case 18:                                   // Zeros = getbits(5): 20 + Zeros zeros
+        run(20 + bits.read(5), 0);
+        break;
+      case 19: {                                 // Same = getbits(1), then a new code:
+        const same = bits.read(1);               // 4 + Same elements of one Value
+        run(4 + same, delta(x, pretree.decode(bits)));
+        break;
+      }
+      default:
+        lengths[x] = delta(x, code);
+        x++;
       }
     }
   }
