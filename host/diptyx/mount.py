@@ -1,12 +1,16 @@
 # SPDX-License-Identifier: MIT
 """Mount the Diptyx's card on a folder, over USB, while the device is in use.
 
-  diptyx mount DIR      mount the card on DIR
-  diptyx mount -u DIR   unmount it
+  diptyx mount [DIR]      mount the card
+  diptyx mount -u [DIR]   unmount it
 
 The Diptyx serves its card as 9P2000.L on its second USB serial port, and Linux mounts that
 with its own 9P client (the 9p and 9pnet_fd modules), reading and writing the port as a file
-(trans=fd). Mounting needs root: the command runs mount through sudo unless already root.
+(trans=fd). With the diptyx package installed, the card is mounted whenever the Diptyx is
+plugged in, by diptyx-mount.service at /media/diptyx (or DIPTYX_MOUNT in /etc/default/diptyx);
+without DIR, or with that folder, these start and stop the service, which the user at the
+seat may do without a password. Mounting anywhere else needs root: mount runs through sudo
+unless already root.
 Files appear owned by whoever reads them (access=user). The firmware stays the card's only
 writer, so the card cannot be damaged by two systems writing it at once; its own data
 (book_data) is not shown, and the book open on the device cannot be replaced or deleted.
@@ -24,13 +28,45 @@ import sys
 from . import console
 
 
+SERVICE = "diptyx-mount.service"
+
+
+def service_folder():
+    """Where diptyx-mount.service mounts the card, when the service is installed, else None."""
+    try:
+        state = subprocess.run(["systemctl", "show", "-P", "LoadState", SERVICE],
+                               capture_output=True, text=True).stdout.strip()
+    except OSError:
+        return None
+    if state != "loaded":
+        return None
+    folder = "/media/diptyx"
+    try:
+        for line in open("/etc/default/diptyx"):
+            name, _, value = line.strip().partition("=")
+            if name.strip() == "DIPTYX_MOUNT" and value.strip():
+                folder = value.strip().strip("\"'")
+    except OSError:
+        pass
+    return folder
+
+
 def mount_main(argv=None):
     ap = argparse.ArgumentParser(prog="diptyx mount", description=__doc__.split("\n\n", 1)[1],
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("-u", "--unmount", action="store_true", help="unmount the card")
     ap.add_argument("--msize", type=int, default=16384, help="largest 9P message (default 16384)")
-    ap.add_argument("dir", metavar="DIR")
+    ap.add_argument("dir", metavar="DIR", nargs="?",
+                    help="where to mount it (default: where diptyx-mount.service does)")
     args = ap.parse_args(argv)
+    # The package's service mounts the card at its folder, and its polkit rule lets the
+    # user at the seat start and stop it without a password.
+    folder = service_folder()
+    same = lambda a, b: os.path.realpath(a) == os.path.realpath(b)
+    if folder and (args.dir is None or same(args.dir, folder)):
+        return subprocess.call(["systemctl", "stop" if args.unmount else "start", SERVICE])
+    if args.dir is None:
+        ap.error("give DIR: diptyx-mount.service is not installed")
     sudo = [] if os.geteuid() == 0 else ["sudo"]
     if args.unmount:
         return subprocess.call(sudo + ["umount", args.dir])

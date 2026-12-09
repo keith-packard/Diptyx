@@ -162,12 +162,19 @@ List a folder of the card, its top by default, over USB or Wi-Fi.
 Delete files, or empty folders, from the card over USB or Wi-Fi.
 The firmware's own records, and the book open on the Diptyx, cannot be deleted.
 .TP
-.BR mount " [" \-u "] \fIdir\fR"
-Mount the card on
-.I dir
-over USB while the Diptyx is in use, or with
+.BR mount " [" \-u "] [\fIdir\fR]"
+Mount the card over USB while the Diptyx is in use, or with
 .B \-u
 unmount it.
+Without
+.IR dir ,
+or with the folder
+.B diptyx\-mount.service
+uses, it starts or stops that service, which the user at the seat may do without a
+password (see FILES); elsewhere it mounts on
+.I dir
+through
+.BR sudo (8).
 The Diptyx serves its card as 9P2000.L on its second USB serial port, which Linux mounts
 with its own 9P client
 .RB ( "mount \-t 9p \-o trans=fd" ,
@@ -333,6 +340,11 @@ in
 .IR /etc/default/diptyx ;
 .B systemctl mask diptyx\-mount.service
 turns it off.
+.TP
+.I /usr/share/polkit\-1/rules.d/io.github.keith_packard.diptyx.rules
+Lets the user at the seat start, stop, and restart
+.B diptyx\-mount.service
+without a password.
 .TP
 .I /usr/sbin/mount.diptyx
 .BR mount (8)'s

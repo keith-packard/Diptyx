@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: MIT
+// Let the user at the seat mount and unmount the Diptyx's card without a password:
+// starting, stopping, and restarting diptyx-mount.service, as "diptyx mount" and
+// "diptyx mount -u" do. The seat's user is the one the udev rules already give the
+// Diptyx's serial ports to (uaccess).
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.freedesktop.systemd1.manage-units" &&
+        action.lookup("unit") == "diptyx-mount.service" &&
+        subject.local && subject.active) {
+        var verb = action.lookup("verb");
+        if (verb == "start" || verb == "stop" || verb == "restart")
+            return polkit.Result.YES;
+    }
+});
