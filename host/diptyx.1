@@ -125,7 +125,9 @@ is a card path) or from it (when each
 .I source
 is), over USB when the Diptyx is connected and no host is named, else over Wi-Fi.
 While the card is mounted
-.RB ( "diptyx mount" ),
+.RB ( "diptyx mount" ,
+or
+.BR diptyx\-mount.service ),
 the kernel holds its USB port, and
 .BR cp ,
 .BR ls ,
@@ -174,6 +176,9 @@ run through
 unless already root).
 The Diptyx stays the card's only writer, its own records are not shown, and the book open
 on it cannot be replaced or deleted; books copied in join its library at once.
+With the package's
+.B diptyx\-mount.service
+the card is mounted by itself while the Diptyx is plugged in (see FILES).
 .TP
 .BR install " [" \-\-list "] [" \-\-offline "] [" "\-\-drive \fIdir\fR" "] \fIcollection\fR..."
 Install font and hyphenation collections on the card, over Wi-Fi, or with
@@ -312,7 +317,38 @@ Firmware release images for
 when any are installed there.
 .TP
 .I /usr/lib/udev/rules.d/70\-diptyx.rules
-Gives the user logged in at the seat access to the Diptyx's serial ports.
+Gives the user logged in at the seat access to the Diptyx's serial ports, names its file
+server's port
+.IR /dev/diptyx\-files ,
+and starts
+.B diptyx\-mount.service
+when that port appears.
+.TP
+.I /usr/lib/systemd/system/diptyx\-mount.service
+Mounts the card while the Diptyx is plugged in, at
+.I /media/diptyx
+or the folder named by
+.B DIPTYX_MOUNT
+in
+.IR /etc/default/diptyx ;
+.B systemctl mask diptyx\-mount.service
+turns it off.
+.TP
+.I /usr/sbin/mount.diptyx
+.BR mount (8)'s
+helper for the file system type
+.BR diptyx ,
+so an
+.BR fstab (5)
+line such as
+.RS
+.EX
+/dev/diptyx\-files /media/diptyx diptyx noauto,nofail 0 0
+.EE
+.RE
+makes
+.B mount /media/diptyx
+mount the card.
 .TP
 .I ~/.cache/diptyx
 Settings saved around full installs, and the photograph for

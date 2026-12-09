@@ -1,0 +1,17 @@
+# Mount the Diptyx e-reader's card while it is plugged in: 70-diptyx.rules starts this when
+# the firmware's 9P port appears, and it stops when the port goes. The folder is
+# /media/diptyx unless DIPTYX_MOUNT in /etc/default/diptyx names another; to keep the card
+# from mounting by itself, run "systemctl mask diptyx-mount.service".
+[Unit]
+Description=Diptyx e-reader's card over USB
+BindsTo=dev-diptyx\x2dfiles.device
+After=dev-diptyx\x2dfiles.device
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Environment=DIPTYX_MOUNT=/media/diptyx
+EnvironmentFile=-/etc/default/diptyx
+ExecStartPre=/bin/mkdir -p ${DIPTYX_MOUNT}
+ExecStart=/usr/sbin/mount.diptyx /dev/diptyx-files ${DIPTYX_MOUNT}
+ExecStop=/bin/umount -l ${DIPTYX_MOUNT}

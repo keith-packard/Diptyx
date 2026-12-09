@@ -4,3 +4,9 @@
 # Named to sort before 73-seat-late.rules, which applies the uaccess tag.
 SUBSYSTEM=="tty", ATTRS{idVendor}=="303a", ATTRS{idProduct}=="4003|1001", \
 	TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+
+# The firmware's 9P file server (interface 02): name it /dev/diptyx-files and mount the card
+# (diptyx-mount.service, through mount.diptyx).
+SUBSYSTEM=="tty", ACTION!="remove", ATTRS{idVendor}=="303a", ATTRS{idProduct}=="4003", \
+	ENV{ID_USB_INTERFACE_NUM}=="02", SYMLINK+="diptyx-files", \
+	TAG+="systemd", ENV{SYSTEMD_WANTS}+="diptyx-mount.service"
