@@ -870,6 +870,23 @@ void main_task(void *param) {
             }
         }
 
+        // The status line's USB mark shows whether a computer is using the card.
+        static bool markInUse = false;
+        if(Ninep::inUse() != markInUse)
+        {
+            markInUse = Ninep::inUse();
+            if(device.usb_state==Device::usbState::Charging)
+            {
+                if(device.state==Device::State::Reading)
+                {
+                    renderer->drawBattery(reader->rightPageFrameBuffer,Device::getInstance().getBatteryPercentage());
+                    renderer->epd.DisplayPictureBoth(reader->leftPageFrameBuffer,reader->rightPageFrameBuffer);
+                }
+                else if(device.state==Device::State::Notes) NoteEditor::instance().redraw();
+                else if(device.state!=Device::State::simpleReader) menuHandler->drawMenu();
+            }
+        }
+
         //check if we wake because we need to enter deep sleep
         now = esp_timer_get_time();
         if (debugStandbyRequested || now - last_interaction_time > device.deviceSettings.standbyTimeout*60000000) {
