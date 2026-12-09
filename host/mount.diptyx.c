@@ -4,7 +4,7 @@
  * as 9P2000.L on the firmware's second USB serial port. Linux's 9P client reads and writes
  * the port through a descriptor it is handed (trans=fd), so this opens the port, puts it in
  * raw mode, marks it exclusive, and runs mount(8) with it; the kernel keeps the port open
- * until the card is unmounted. diptyx-mount.service runs it when the Diptyx is plugged in;
+ * until the card is unmounted. diptyx-automount runs it when the Diptyx is plugged in;
  * an fstab line such as
  *   /dev/diptyx-files  /media/diptyx  diptyx  noauto,nofail  0 0
  * also makes "mount /media/diptyx" work. mount(8) calls it as
@@ -28,7 +28,7 @@
 
 static const char *program;
 
-static void fail(const char *what, const char *why)
+static _Noreturn void fail(const char *what, const char *why)
 {
     fprintf(stderr, "%s: %s: %s\n", program, what, why);
     exit(EXIT_FAILURE);
@@ -97,10 +97,15 @@ int main(int argc, char **argv)
         fail(port, strerror(errno));
 
     char *options;
-    if (asprintf(&options, "trans=fd,rfdno=%d,wfdno=%d,version=9p2000.L,msize=%d,access=user%s",
+    if (asprintf(&options, "trans=fd,rfdno=%d,wfdno=%d,version=9p2000.L,msize=%d%s",
                  fd, fd, MSIZE, read_write ? ",rw" : "") < 0)
         fail(port, strerror(errno));
+    // Each user attaches as themselves (access=user) unless an access mode is given, such as
+    // diptyx-automount's access=UID for the user at the seat.
+    bool access = false;
     for (char *rest = given, *option; rest && (option = strsep(&rest, ","));) {
+        if (!strncmp(option, "access=", 7))
+            access = true;
         if (for_9p(option)) {
             char *longer;
             if (asprintf(&longer, "%s,%s", options, option) < 0)
@@ -108,6 +113,13 @@ int main(int argc, char **argv)
             free(options);
             options = longer;
         }
+    }
+    if (!access) {
+        char *longer;
+        if (asprintf(&longer, "%s,access=user", options) < 0)
+            fail(port, strerror(errno));
+        free(options);
+        options = longer;
     }
     if (fake)
         return EXIT_SUCCESS;

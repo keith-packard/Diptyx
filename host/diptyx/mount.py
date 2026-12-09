@@ -7,11 +7,11 @@
 The Diptyx serves its card as 9P2000.L on its second USB serial port, and Linux mounts that
 with its own 9P client (the 9p and 9pnet_fd modules), reading and writing the port as a file
 (trans=fd). With the diptyx package installed, the card is mounted whenever the Diptyx is
-plugged in, by diptyx-mount.service at /media/diptyx (or DIPTYX_MOUNT in /etc/default/diptyx);
-without DIR, or with that folder, these start and stop the service, which the user at the
-seat may do without a password. Mounting anywhere else needs root: mount runs through sudo
-unless already root.
-Files appear owned by whoever reads them (access=user). The firmware stays the card's only
+plugged in, by diptyx-mount.service, for the user logged in at its seat, at /media/USER/diptyx
+(or DIPTYX_MOUNT in /etc/default/diptyx); without DIR, or with that folder, these start and
+stop the service, which the user at the seat may do without a password. Mounting anywhere
+else needs root: mount runs through sudo unless already root.
+The files are the mounting user's, and other users cannot reach them. The firmware stays the card's only
 writer, so the card cannot be damaged by two systems writing it at once; its own data
 (book_data) is not shown, and the book open on the device cannot be replaced or deleted.
 Books added or removed join the library at once, and fonts a few seconds after they stop
@@ -32,7 +32,8 @@ SERVICE = "diptyx-mount.service"
 
 
 def service_folder():
-    """Where diptyx-mount.service mounts the card, when the service is installed, else None."""
+    """Where diptyx-mount.service mounts the card for this user, when the service is installed,
+    else None."""
     try:
         state = subprocess.run(["systemctl", "show", "-P", "LoadState", SERVICE],
                                capture_output=True, text=True).stdout.strip()
@@ -40,7 +41,8 @@ def service_folder():
         return None
     if state != "loaded":
         return None
-    folder = "/media/diptyx"
+    import pwd
+    folder = os.path.join("/media", pwd.getpwuid(os.getuid()).pw_name, "diptyx")
     try:
         for line in open("/etc/default/diptyx"):
             name, _, value = line.strip().partition("=")
@@ -68,6 +70,9 @@ def mount_main(argv=None):
     if args.dir is None:
         ap.error("give DIR: diptyx-mount.service is not installed")
     sudo = [] if os.geteuid() == 0 else ["sudo"]
+    # Attached as this user alone, so the files are theirs (root's own mount: each user as
+    # themselves)
+    access = "user" if os.getuid() == 0 else str(os.getuid())
     if args.unmount:
         return subprocess.call(sudo + ["umount", args.dir])
     port = console.find_files_port()
@@ -79,9 +84,10 @@ def mount_main(argv=None):
     # from the source), a shell does, as sudo gives it a terminal of its own.
     helper = shutil.which("mount.diptyx", path=os.pathsep.join(["/usr/sbin", "/sbin", os.environ.get("PATH", "")]))
     if helper:
-        return subprocess.call(sudo + ["mount", "-t", "diptyx", os.path.realpath(port), os.path.abspath(args.dir)])
+        return subprocess.call(sudo + ["mount", "-t", "diptyx", "-o", f"access={access}",
+                                       os.path.realpath(port), os.path.abspath(args.dir)])
     p, d = shlex.quote(os.path.realpath(port)), shlex.quote(os.path.abspath(args.dir))
-    options = f"trans=fd,rfdno=3,wfdno=3,version=9p2000.L,msize={args.msize},access=user"
+    options = f"trans=fd,rfdno=3,wfdno=3,version=9p2000.L,msize={args.msize},access={access}"
     # The port stays open in the kernel's 9P client after this shell exits. TIOCEXCL makes
     # any later open of it fail (EBUSY), so no other program can take the kernel's replies.
     excl = shlex.quote(sys.executable) + " -c 'import fcntl, termios; fcntl.ioctl(3, termios.TIOCEXCL)'"
