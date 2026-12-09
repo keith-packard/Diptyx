@@ -4,9 +4,9 @@
  * as 9P2000.L on the firmware's second USB serial port. Linux's 9P client reads and writes
  * the port through a descriptor it is handed (trans=fd), so this opens the port, puts it in
  * raw mode, marks it exclusive, and runs mount(8) with it; the kernel keeps the port open
- * until the card is unmounted. diptyx-mount.service runs it when the Diptyx is plugged in;
+ * until the card is unmounted. diptyx-automount runs it when the Diptyx is plugged in;
  * an fstab line such as
- *   /dev/diptyx-files  /media/diptyx  diptyx  noauto,nofail  0 0
+ *   /dev/diptyx-files  /media/diptyx  diptyx  noauto,nofail,uid=keithp  0 0
  * also makes "mount /media/diptyx" work. mount(8) calls it as
  *   mount.diptyx PORT DIR [-fnsvw] [-N NAMESPACE] [-o OPTIONS] [-t TYPE]
  */
@@ -15,6 +15,8 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <getopt.h>
+#include <grp.h>
+#include <pwd.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -28,10 +30,44 @@
 
 static const char *program;
 
-static void fail(const char *what, const char *why)
+static _Noreturn void fail(const char *what, const char *why)
 {
     fprintf(stderr, "%s: %s: %s\n", program, what, why);
     exit(EXIT_FAILURE);
+}
+
+// A number, or NULL when the text is not one
+static bool number(const char *text, unsigned long *value)
+{
+    char *end;
+    errno = 0;
+    *value = strtoul(text, &end, 10);
+    return *text >= '0' && *text <= '9' && !*end && !errno && *value < (unsigned long)(uid_t)-1;
+}
+
+// uid= as a name or a number, with the user's primary group when the system knows them
+static uid_t user_of(const char *text, gid_t *primary, bool *known)
+{
+    unsigned long value;
+    struct passwd *user = number(text, &value) ? getpwuid(value) : getpwnam(text);
+    if (!user && !number(text, &value))
+        fail(text, "no such user");
+    *known = user != NULL;
+    if (user)
+        *primary = user->pw_gid;
+    return user ? user->pw_uid : (uid_t)value;
+}
+
+// gid= as a name or a number
+static gid_t group_of(const char *text)
+{
+    unsigned long value;
+    if (number(text, &value))
+        return value;
+    struct group *group = getgrnam(text);
+    if (!group)
+        fail(text, "no such group");
+    return group->gr_gid;
 }
 
 // Options meant for mount(8) and systemd rather than for 9P
@@ -71,6 +107,51 @@ int main(int argc, char **argv)
         }
     }
 
+    // The card's files are shown owned by one user, as vfat's are: uid= and gid= (names or
+    // numbers; gid= defaults to the user's primary group), else the user mounting it when
+    // that is not root (an fstab "user" mount). 9P2000.L takes owners from the server, not
+    // from mount options, so the user is attached alone (access=UID) and named to the
+    // firmware in uname as "UID:GID". Otherwise, as for root, each user attaches as
+    // themselves (access=user), unless an access mode is given.
+    const char *uid_text = NULL, *gid_text = NULL;
+    bool access = false;
+    size_t count = 0;
+    char **kept = calloc(argc + strlen(given ? given : "") + 3, sizeof *kept);
+    if (!kept)
+        fail(port, strerror(ENOMEM));
+    for (char *rest = given, *option; rest && (option = strsep(&rest, ","));) {
+        if (!strncmp(option, "uid=", 4))
+            uid_text = option + 4;
+        else if (!strncmp(option, "gid=", 4))
+            gid_text = option + 4;
+        else {
+            if (!strncmp(option, "access=", 7) || !strncmp(option, "uname=", 6))
+                access = true;
+            if (for_9p(option))
+                kept[count++] = option;
+        }
+    }
+    if ((uid_text || gid_text) && access)
+        fail("-o", "uid= and gid= set access= and uname= themselves");
+    if (!access && !uid_text && getuid() != 0) {
+        static char caller[24];
+        snprintf(caller, sizeof caller, "%u", (unsigned)getuid());
+        uid_text = caller;
+    }
+    if (uid_text || gid_text) {
+        gid_t gid = 0;
+        bool has_group = false;
+        uid_t uid = uid_text ? user_of(uid_text, &gid, &has_group) : getuid();
+        if (gid_text)
+            gid = group_of(gid_text), has_group = true;
+        char *owner;
+        if ((has_group ? asprintf(&owner, "access=%u,uname=%u:%u", (unsigned)uid, (unsigned)uid, (unsigned)gid)
+                       : asprintf(&owner, "access=%u,uname=%u", (unsigned)uid, (unsigned)uid)) < 0)
+            fail(port, strerror(ENOMEM));
+        kept[count++] = owner;
+    } else if (!access)
+        kept[count++] = "access=user";
+
     // O_NOCTTY: run without a controlling terminal (as under systemd), opening a tty would
     // make it this session's, and the kernel would hang it up when this process exits,
     // leaving the mount dead. Not O_CLOEXEC: mount(8) and the kernel need it.
@@ -97,18 +178,18 @@ int main(int argc, char **argv)
         fail(port, strerror(errno));
 
     char *options;
-    if (asprintf(&options, "trans=fd,rfdno=%d,wfdno=%d,version=9p2000.L,msize=%d,access=user%s",
+    if (asprintf(&options, "trans=fd,rfdno=%d,wfdno=%d,version=9p2000.L,msize=%d%s",
                  fd, fd, MSIZE, read_write ? ",rw" : "") < 0)
         fail(port, strerror(errno));
-    for (char *rest = given, *option; rest && (option = strsep(&rest, ","));) {
-        if (for_9p(option)) {
-            char *longer;
-            if (asprintf(&longer, "%s,%s", options, option) < 0)
-                fail(port, strerror(errno));
-            free(options);
-            options = longer;
-        }
+    for (char **option = kept; *option; option++) {
+        char *longer;
+        if (asprintf(&longer, "%s,%s", options, *option) < 0)
+            fail(port, strerror(errno));
+        free(options);
+        options = longer;
     }
+    if (verbose)
+        fprintf(stderr, "%s: mount -t 9p -o %s diptyx %s\n", program, options, dir);
     if (fake)
         return EXIT_SUCCESS;
 
