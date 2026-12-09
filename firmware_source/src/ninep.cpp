@@ -202,11 +202,11 @@ struct Fid {
     bool hasPending = false;
     bool wrote = false;
     uint32_t lateError = 0;      // a write acknowledged before it failed, reported next
+    uint32_t owner = 0;          // the uid it was attached as, which files are shown owned by
 };
 
 static std::map<uint32_t, Fid> fids;
 static uint32_t msize = 8192;
-static uint32_t ownerUid = 0, ownerGid = 0;
 
 static void release(Fid &f)
 {
@@ -555,10 +555,19 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
         uint32_t uid = in.u32();
         (void)afid;
         if (!in.ok) return fail(L_EPROTO);
-        ownerUid = ownerGid = uid == NOFID ? 0 : uid;
+        // FAT keeps no owners, so the card's files are shown as the attaching user's. Linux
+        // names that user in n_uname for each user's own attach (access=user); with one
+        // attach for a single user (access=UID), it sends no uid, and the mount's uname
+        // option carries it as a number.
+        if (uid == NOFID) {
+            char *end;
+            unsigned long named = strtoul(uname.c_str(), &end, 10);
+            uid = !uname.empty() && !*end && named < NOFID ? (uint32_t)named : 0;
+        }
         Fid f;
         f.path = ROOT;
         f.isDir = true;
+        f.owner = uid;
         fids[id] = f;
         struct stat st;
         describe(ROOT, st);
@@ -595,6 +604,7 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
             Fid nf;
             nf.path = path;
             nf.isDir = isDir;
+            nf.owner = f->owner;
             if (newid == id) release(*f);
             fids[newid] = nf;
         }
@@ -613,8 +623,8 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
         o.u64(0x7ff);                               // the basic fields
         o.qid(qidOf(f->path, st));
         o.u32(dir ? 0040755 : 0100644);
-        o.u32(ownerUid);
-        o.u32(ownerGid);
+        o.u32(f->owner);                            // uid, and a gid of the same number
+        o.u32(f->owner);
         o.u64(dir ? 2 : 1);                         // nlink
         o.u64(0);                                   // rdev
         o.u64(st.st_size);
