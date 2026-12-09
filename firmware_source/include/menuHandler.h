@@ -172,6 +172,8 @@ class MenuHandler
         bool inLibrary();
         std::string libraryJson();
         bool tickClock();
+        // Draw the right page again for a change in its status line.
+        void refreshStatus();
     private:
         void joinNetwork(const std::string &ssid, bool open, int channel);
         void connectTo(const std::string &ssid, const std::string &password, int channel);

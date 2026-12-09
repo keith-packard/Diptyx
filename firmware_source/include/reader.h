@@ -52,6 +52,9 @@ public:
     void nextPage(void);
     void prevPage(void);
     void openPage(void);
+    // Draw the status line again, as for a change in its USB mark, into the spread shown and
+    // those drawn ahead, updating only the right page's changed pixels.
+    void refreshStatus();
     void middleButtonAction();
     void openBookSettings();
     // Lay out the current right page again with the current settings, from its first word.

@@ -1,4 +1,5 @@
 #include <cmath>
+#include "ninep.h"
 #include "renderer.h"
 #include "engravings.h"
 #include "esp_log.h"
@@ -1033,9 +1034,10 @@ void Renderer::drawBattery(unsigned char* framebuffer,int level,bool overBook)
     int digits = text.digitHeight();
     const int height = std::max(9, digits), width = 2 * height, nub = std::max(2, height / 5);
     std::string levelString = std::to_string(level) + "%";
-    std::string mark = level < 100 ? "⚡" : "🔌";
+    // On USB power, a plug; while a computer is using the card, the USB trident.
+    std::string mark = Ninep::inUse() ? "\uE1E0" : "🔌";
     // At the right, from the edge inward, equally spaced: the percentage, a battery filled
-    // to the level, and, when USB is connected, a bolt below 100% or a plug at 100%. Over
+    // to the level, and, when USB is connected, the USB mark. Over
     // a menu, while Wi-Fi is online, its signal follows, a dot under three arcs filled as
     // far as its strength, and ⇅ while the web server runs.
     Device::usbState usb = Device::getInstance().usb_state;

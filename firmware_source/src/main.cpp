@@ -870,6 +870,17 @@ void main_task(void *param) {
             }
         }
 
+        // The status line's USB mark shows whether a computer is using the card; it is drawn
+        // while charging, and the question's answer draws it as it was then (below).
+        static bool markInUse = false;
+        if(device.usb_state==Device::usbState::Charging && Ninep::inUse() != markInUse)
+        {
+            markInUse = Ninep::inUse();
+            if(device.state==Device::State::Reading) reader->refreshStatus();
+            else if(device.state==Device::State::Menu) menuHandler->refreshStatus();
+            else if(device.state==Device::State::Notes) NoteEditor::instance().redraw();
+        }
+
         //check if we wake because we need to enter deep sleep
         now = esp_timer_get_time();
         if (debugStandbyRequested || now - last_interaction_time > device.deviceSettings.standbyTimeout*60000000) {
@@ -918,6 +929,9 @@ void main_task(void *param) {
             ESP_LOGI(TAG, "USB question: answered by the computer attaching to the card, %lld ms after USB power",
                      (long long)((esp_timer_get_time() - usbPluggedAt) / 1000));
             device.usb_state=Device::usbState::Charging;
+            // The question, if drawn, is cleared by drawing the screen again; otherwise only
+            // the status line changes, for its USB mark.
+            markInUse = Ninep::inUse();
             if(usbQuestionShown)
             {
                 device.notificationHandler->drawUSBQuery();
@@ -925,6 +939,9 @@ void main_task(void *param) {
                 else if(device.state==Device::State::Notes) NoteEditor::instance().redraw();
                 else menuHandler->drawMenu();
             }
+            else if(device.state==Device::State::Reading) reader->refreshStatus();
+            else if(device.state==Device::State::Menu) menuHandler->refreshStatus();
+            else if(device.state==Device::State::Notes) NoteEditor::instance().redraw();
             continue;
         }
         if(device.usb_state==Device::usbState::Query && !usbQuestionShown)

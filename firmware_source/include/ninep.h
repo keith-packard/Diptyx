@@ -21,6 +21,9 @@ namespace Ninep {
     void start();
     // Whether a computer has attached during this USB connection.
     bool attached();
+    // Whether a computer is using the card: its session holds files open, as a mount does
+    // until it is unmounted.
+    bool inUse();
     // When the last request arrived, in esp_timer microseconds.
     int64_t lastRequest();
     // The book files changed since the last call.

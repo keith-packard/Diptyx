@@ -766,19 +766,22 @@ bool MenuHandler::tickClock()
     if (now != shownClock) {
         bool first = shownClock.empty();
         shownClock = now;
-        if (!first) {
-            // The time changes only a few pixels, so its update leaves no full refresh owed;
-            // otherwise the pages would be cleared and redrawn when the panels power down
-            // after each minute.
-            bool owed = renderer->epd.idleRefreshPending;
-            renderMenu();
-            renderer->epd.deferFullRefresh = true;
-            renderer->epd.DisplayPicturePartial(false, rightPageFrameBuffer, 0, 0, EPD_HEIGHT, EPD_WIDTH);
-            renderer->epd.deferFullRefresh = false;
-            renderer->epd.idleRefreshPending = owed;
-        }
+        if (!first) refreshStatus();
     }
     return true;
+}
+
+// Draw the right page again for a change in its status line, the time or the USB mark. A
+// change of a few pixels leaves no full refresh owed; otherwise the pages would be cleared
+// and redrawn when the panels power down after each one.
+void MenuHandler::refreshStatus()
+{
+    bool owed = renderer->epd.idleRefreshPending;
+    renderMenu();
+    renderer->epd.deferFullRefresh = true;
+    renderer->epd.DisplayPicturePartial(false, rightPageFrameBuffer, 0, 0, EPD_HEIGHT, EPD_WIDTH);
+    renderer->epd.deferFullRefresh = false;
+    renderer->epd.idleRefreshPending = owed;
 }
 
 // A network's signal, in words a reader knows, with its strength.

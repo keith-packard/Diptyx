@@ -102,6 +102,20 @@ bool Reader::renderPages(unsigned char* leftPageFrameBuffer,unsigned char* right
     return false;
 }
 
+void Reader::refreshStatus()
+{
+    if(!fileParser || fileParser->blockPageOverlay()) return;
+    int level = Device::getInstance().getBatteryPercentage();
+    for(unsigned char *page : {rightPageFrameBuffer, rightPageFrameBufferNext, rightPageFrameBufferPrevious})
+        if(page) renderer->drawBattery(page, level);
+    // A few pixels change, so no full refresh is owed for it.
+    bool owed = renderer->epd.idleRefreshPending;
+    renderer->epd.deferFullRefresh = true;
+    renderer->epd.DisplayPicturePartial(false, rightPageFrameBuffer, 0, 0, EPD_HEIGHT, EPD_WIDTH);
+    renderer->epd.deferFullRefresh = false;
+    renderer->epd.idleRefreshPending = owed;
+}
+
 void Reader::openPage()
 {
     Device::getInstance().clearButtonLatches();

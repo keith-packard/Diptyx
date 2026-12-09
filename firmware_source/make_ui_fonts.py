@@ -12,7 +12,7 @@ the same code points.
 Generate the fonts in src/fonts:
 
     make_ui_fonts.py --vera DIR --unifont DIR --font dejavu-sans=DejaVuSans.ttf \
-                     --font symbola=Symbola.ttf --font lato-black=Lato-Black.ttf
+                     --font material=MaterialIcons-Regular.ttf
 
 where each --font names a source font used in ICONS, and --unifont is a directory
 holding unifont and unifont_upper .hex.gz files. Each font is built only when its sources
@@ -43,8 +43,12 @@ ICON_FONT = "ui-icons.ttf"
 UNIFONT_BASE = "unifont-ui.otb"
 
 # Each icon lists its code point in ui-icons.ttf, its source font, its code point in that
-# font, and the degrees to rotate it counterclockwise. The arrows and chevrons come from
-# DejaVu Sans, where they and the medium angle bracket ornaments have the same stroke weight.
+# font, and the degrees to rotate it counterclockwise; and, for a pictogram drawn in a box of
+# its own, how much to enlarge it and the height in ems to center it at, which also trims its
+# side bearings to a twentieth of an em. The arrows and chevrons come from DejaVu Sans, where
+# they and the medium angle bracket ornaments have the same stroke weight. The pictograms
+# come from Google's Material Icons, which draws them for small sizes (the USB trident is the
+# one Android shows), centered on the middle of Vera's capitals.
 ICONS = [
     (0x21A9, "dejavu-sans", 0x21A9, 0),  # ↩ back
     (0x276D, "dejavu-sans", 0x276D, 0),  # ❭ opens a submenu; more actions to the right
@@ -52,18 +56,18 @@ ICONS = [
     (0x2303, "dejavu-sans", 0x276C, -90),  # ⌃ scroll up, ❬ turned up
     (0x2304, "dejavu-sans", 0x276C, 90),   # ⌄ scroll down
     (0x25BC, "dejavu-sans", 0x25BC, 0),     # ▼ dropdown
-    (0x2764, "dejavu-sans", 0x2764, 0),     # ❤ favorite
-    (0x263C, "lato-black", 0x263C, 0),   # ☼ sunlight mode
-    (0x26A1, "symbola", 0x26A1, 0),      # ⚡ charging, a solid bolt
-    (0x1F50C, "symbola", 0x1F50C, 0),  # 🔌 connected, not charging
+    (0x2764, "material", 0xE87D, 0, 1.1, 0.36),   # ❤ favorite
+    (0x263C, "material", 0xE518, 0, 1.1, 0.36),   # ☼ sunlight mode
+    (0x1F50C, "material", 0xE63C, 0, 1.1, 0.36),  # 🔌 on USB power
+    (0xE1E0, "material", 0xE1E0, 0, 1.1, 0.36),   # the USB trident: a computer is using the card
     (0x2190, "dejavu-sans", 0x2190, 0),     # ← the keyboard's insertion point back
     (0x2191, "dejavu-sans", 0x2191, 0),     # ↑
     (0x2192, "dejavu-sans", 0x2192, 0),     # → the keyboard's insertion point forward
     (0x2193, "dejavu-sans", 0x2193, 0),     # ↓
     (0x21C5, "dejavu-sans", 0x21C5, 0),     # ⇅ files move over Wi-Fi
 ]
-ICON_SOURCES = ("DejaVu Sans (Bitstream Vera license, DejaVu changes public domain); Symbola 9.17 "
-                "(free for any use); Lato (SIL Open Font License 1.1)")
+ICON_SOURCES = ("DejaVu Sans (Bitstream Vera license, DejaVu changes public domain); "
+                "Material Icons (Apache License 2.0)")
 UNITS_PER_EM = 2048
 
 # These Unifont ranges are kept for book titles and other text in scripts Vera lacks.
@@ -80,6 +84,9 @@ def used_codepoints():
             code = line.split("//")[0]
             where = f"{os.path.relpath(path, HERE)}:{number}"
             for literal in re.findall(r'"((?:[^"\\]|\\.)*)"', code):
+                # \uXXXX and \UXXXXXXXX escapes name characters too
+                literal = re.sub(r"\\u([0-9a-fA-F]{4})|\\U([0-9a-fA-F]{8})",
+                                 lambda m: chr(int(m.group(1) or m.group(2), 16)), literal)
                 for ch in literal:
                     if ord(ch) > 0x7E:
                         found.setdefault(ord(ch), where)
@@ -114,7 +121,8 @@ def build_icons(sources, output):
     glyphs[".notdef"] = TTGlyphPen(None).glyph()
     metrics[".notdef"] = (UNITS_PER_EM // 2, 0)
     reference = fonts["dejavu-sans"]["hhea"]
-    for target, key, source, degrees in ICONS:
+    for target, key, source, degrees, *fit in ICONS:
+        zoom, center = fit or (1, None)
         font = fonts[key]
         glyph_set = font.getGlyphSet()
         name = font.getBestCmap()[source]
@@ -132,14 +140,25 @@ def build_icons(sources, output):
         moved = BoundsPen(None)
         outline.replay(TransformPen(moved, turn))
         mx0, my0, mx1, my1 = moved.bounds
-        place = Transform().scale(scale).translate(lsb - mx0, cy - (my0 + my1) / 2).transform(turn)
+        if center is None:
+            place = Transform().scale(scale).translate(lsb - mx0, cy - (my0 + my1) / 2).transform(turn)
+        else:
+            # Enlarged, centered at that height, with a twentieth of an em on each side
+            units = font["head"].unitsPerEm
+            lsb = units / 20 / zoom
+            place = (Transform().scale(scale * zoom)
+                     .translate(lsb - mx0, center * units / zoom - (my0 + my1) / 2).transform(turn))
         pen = TTGlyphPen(None)
         outline.replay(TransformPen(Cu2QuPen(pen, max_err=1, reverse_direction=False), place))
         glyph_name = f"u{target:04X}"
         order.append(glyph_name)
         glyphs[glyph_name] = pen.glyph()
-        width = advance if degrees == 0 else (mx1 - mx0) + 2 * lsb
-        metrics[glyph_name] = (round(width * scale), round(lsb * scale))
+        if center is not None:
+            width = (mx1 - mx0) + 2 * lsb
+            metrics[glyph_name] = (round(width * scale * zoom), round(lsb * scale * zoom))
+        else:
+            width = advance if degrees == 0 else (mx1 - mx0) + 2 * lsb
+            metrics[glyph_name] = (round(width * scale), round(lsb * scale))
         mapping[target] = glyph_name
     builder = FontBuilder(UNITS_PER_EM, isTTF=True)
     builder.setupGlyphOrder(order)
@@ -307,7 +326,7 @@ def main():
     args = parser.parse_args()
     if args.check:
         return check()
-    needed = {source for _, source, _, _ in ICONS} - {font.split("=", 1)[0] for font in args.font}
+    needed = {icon[1] for icon in ICONS} - {font.split("=", 1)[0] for font in args.font}
     if args.font and needed:
         parser.error("building ui-icons.ttf needs --font for " + ", ".join(sorted(needed)))
     if not (args.vera or args.font or args.unifont):
