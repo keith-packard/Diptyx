@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,7 +7,8 @@ name = "diptyx"
 dynamic = ["version"]
 description = "Work with a Diptyx e-reader: firmware, settings, files, fonts, and screens"
 readme = "README.md"
-license = {text = "MIT"}
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{name = "Keith Packard", email = "keithp@keithp.com"}]
 requires-python = ">=3.9"
 dependencies = ["pyserial", "esptool>=4.5", "requests"]
