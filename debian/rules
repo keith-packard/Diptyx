@@ -1,0 +1,21 @@
+#!/usr/bin/make -f
+
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+include /usr/share/dpkg/buildtools.mk
+
+export PYBUILD_NAME = diptyx
+# The tests read the man page beside the package; it is removed again so it is not
+# installed with the module.
+export PYBUILD_BEFORE_TEST = cp {dir}/diptyx.1 {build_dir}/
+export PYBUILD_AFTER_TEST = rm -f {build_dir}/diptyx.1
+
+%:
+	dh $@ --buildsystem=pybuild --sourcedirectory=host
+
+# mount.diptyx, mount(8)'s helper, and diptyx-automount, which the mount service runs, are
+# C; the rest is Python.
+execute_after_dh_auto_build:
+	$(MAKE) -C host CC="$(CC)" PKG_CONFIG="$(PKG_CONFIG)"
+
+execute_after_dh_auto_clean:
+	$(MAKE) -C host clean

@@ -1,0 +1,7 @@
+Test-Command: diptyx --version && diptyx -h && diptyx flash --list && diptyx install --list --offline
+Depends: @
+Restrictions: superficial
+
+Tests: unit
+Depends: @, python3-pytest
+Restrictions: allow-stderr

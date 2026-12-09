@@ -1,0 +1,56 @@
+Source: diptyx
+Section: utils
+Maintainer: Keith Packard <keithp@keithp.com>
+Build-Depends:
+ debhelper-compat (= 14),
+ dh-sequence-python3,
+ dh-sequence-single-binary,
+ libsystemd-dev,
+ pkgconf,
+ pybuild-plugin-pyproject,
+ python3,
+ python3-setuptools,
+ python3-pytest <!nocheck>,
+ python3-requests <!nocheck>,
+ python3-serial <!nocheck>,
+Standards-Version: 4.7.4
+Homepage: https://github.com/keith-packard/Diptyx
+Vcs-Browser: https://github.com/keith-packard/Diptyx/tree/debian
+Vcs-Git: https://github.com/keith-packard/Diptyx.git -b debian
+
+Package: diptyx
+Architecture: any
+Depends:
+ esptool,
+ ${misc:Depends},
+ ${python3:Depends},
+ ${shlibs:Depends},
+Recommends:
+ fonts-atkinson-hyperlegible,
+ fonts-dejavu-core,
+ fonts-dejavu-extra,
+ fonts-ebgaramond,
+ fonts-liberation,
+ fonts-sil-charis,
+ fonts-urw-base35,
+Suggests:
+ libarchive-tools | cabextract,
+ python3-pil,
+Description: manage a Diptyx e-reader: firmware, settings, files, and fonts
+ The Diptyx is a dual-screen e-paper e-reader. This tool works with it over
+ USB and Wi-Fi: it installs its firmware while keeping the settings, saves and
+ restores the settings, opens its SD card as a USB drive, copies books and
+ fonts to and from the card as scp does, installs collections of fonts and
+ hyphenation patterns on the card, and captures its screens as images.
+ .
+ With firmware that serves the card over USB (9P), the card is mounted while
+ the Diptyx is plugged in and in use, through mount.diptyx, a mount(8) helper,
+ and diptyx-mount.service.
+ .
+ Fonts for the collections are copied from the font packages it recommends,
+ and the rest are downloaded. The udev rules included let the user logged in
+ at the seat open the Diptyx's serial ports, and start the mount; a polkit
+ rule lets that user mount and unmount the card without a password.
+ .
+ It needs the Diptyx firmware from https://github.com/keith-packard/Diptyx,
+ which it can install over the original firmware.

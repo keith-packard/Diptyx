@@ -1,0 +1,15 @@
+Version: 5
+
+# Releases are tagged vX.Y.Z+keithpN; the tarball is repacked as
+# debian/copyright's Files-Excluded says, as the dfsg branch is.
+Source: https://api.github.com/repos/keith-packard/Diptyx/git/matching-refs/tags/
+Matching-Pattern: https://api.github.com/repos/[^/]+/[^/]+/git/refs/tags/v?(\d[\d.]*(?:\+|%2B)keithp\d+)
+Download-Url-Mangle: s%(api.github.com/repos/[^/]+/[^/]+)/git/refs/%$1/tarball/refs/%g
+Filename-Mangle: s%.*/v?(\d[^/]*)$%@PACKAGE@-$1.tar.gz%
+Search-Mode: plain
+Uversion-Mangle: s/%2B/+/g
+Dversion-Mangle: s/\+dfsg$//
+Repack: yes
+Repacksuffix: +dfsg
+Compression: xz
+Pgp-Mode: none

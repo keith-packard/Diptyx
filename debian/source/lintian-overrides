@@ -1,0 +1,11 @@
+# The firmware's source is carried for reference and not built (Debian lacks
+# Espressif's toolchain and ESP-IDF); only host/ is. Its vendored libraries and
+# their examples, documentation, and data are as their upstreams ship them.
+diptyx source: package-does-not-install-examples [firmware_source/*]
+diptyx source: very-long-line-length-in-source-file * [firmware_source/*]
+# Hand-written HTML: tjpgd's documentation and the firmware manual's chapters,
+# which make_manual.py packs into the manual's EPUB.
+diptyx source: source-is-missing [firmware_source/lib/tjpgd3/doc/en/*.html]
+diptyx source: source-is-missing [firmware_source/manual/OEBPS/Text/*.xhtml]
+# GitHub's release tarballs are not signed.
+diptyx source: debian-watch-does-not-check-openpgp-signature [debian/watch]

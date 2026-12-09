@@ -1,0 +1,8 @@
+#!/bin/sh
+# Run the upstream tests against the installed package.
+set -e
+cp -r host/tests host/diptyx.1 "$AUTOPKGTEST_TMP"
+mkdir "$AUTOPKGTEST_TMP/diptyx"
+cp /usr/lib/python3/dist-packages/diptyx/*.py "$AUTOPKGTEST_TMP/diptyx"
+cd "$AUTOPKGTEST_TMP"
+python3 -m pytest -q tests

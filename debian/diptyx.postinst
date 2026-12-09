@@ -1,0 +1,11 @@
+#!/bin/sh
+set -e
+
+# Apply the udev rules to a Diptyx already plugged in, so the user at the seat can open
+# its ports without unplugging it.
+if [ "$1" = configure ] && [ -d /run/udev ] && command -v udevadm >/dev/null; then
+	udevadm control --reload-rules || true
+	udevadm trigger --action=change --subsystem-match=tty --attr-match=idVendor=303a || true
+fi
+
+#DEBHELPER#

@@ -1,0 +1,8 @@
+diptyx (1.2.0+keithp3+git20261209.8+dfsg-1) UNRELEASED; urgency=medium
+
+  * Initial release.
+  * Snapshot of the ninep branch: the card mounted over 9P (diptyx mount,
+    mount.diptyx, and diptyx-mount.service, which mounts it for the user at
+    the Diptyx's seat), and copies over USB.
+
+ -- Keith Packard <keithp@keithp.com>  Wed, 09 Dec 2026 12:00:00 -0800
