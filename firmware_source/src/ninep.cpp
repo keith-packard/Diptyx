@@ -344,6 +344,7 @@ static void driverInit() {}
 static void driverReset(uint8_t)
 {
     epOut = epIn = 0;
+    isAttached = false;     // TinyUSB resets the drivers when the cable is pulled, and at a bus reset
     generation++;
     if (received) xSemaphoreGive(received);
     if (sentSem) xSemaphoreGive(sentSem);

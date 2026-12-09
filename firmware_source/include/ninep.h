@@ -19,7 +19,7 @@ namespace Ninep {
     // Serve the second CDC function (interfaces 2 and 3) in a task of its own, through a
     // TinyUSB class driver of its own; call once USB is up.
     void start();
-    // Whether a computer has attached since the port was last idle.
+    // Whether a computer has attached during this USB connection.
     bool attached();
     // When the last request arrived, in esp_timer microseconds.
     int64_t lastRequest();

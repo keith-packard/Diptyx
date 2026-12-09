@@ -39,6 +39,13 @@
 #include "http.h"
 #include "webServer.h"
 #include "ninep.h"
+
+// A computer that mounts the card over USB (9P) answers the USB question as charging does, as
+// it has no need of file transfer mode. The question waits this long after USB power arrives
+// for it to attach, so a computer that does is never asked.
+static constexpr int64_t USB_QUESTION_GRACE_US = 1000000;
+static int64_t usbPluggedAt = 0;        // when USB power arrived, for the pending question
+static bool usbQuestionShown = false;   // whether the pending question is drawn yet
 #include "tusb.h"
 #include "calibre.h"
 #include "bluetooth.h"
@@ -344,11 +351,24 @@ void main_task(void *param) {
     device.saveSettings();
 
     bool connectAtBoot = false;
+    bool answeredByHost = false;
     if(usbAtBoot)
     {
         device.usb_state=Device::usbState::Query;
-        notificationHandler->drawUSBQuery();
-        ESP_LOGI(TAG, "USB question: pageleft charges, pageright connects"); // for a host pressing buttons
+        // USB came up as the firmware started; a computer mounting the card has usually
+        // attached by now, the fonts and settings having loaded meanwhile.
+        while(!Ninep::attached() && esp_timer_get_time() < USB_QUESTION_GRACE_US && gpio_get_level(GPIO_NUM_16)) vTaskDelay(10);
+        if(Ninep::attached())
+        {
+            ESP_LOGI(TAG, "USB question: answered by the computer attaching to the card");
+            device.usb_state=Device::usbState::Charging;
+            answeredByHost = true;
+        }
+        else
+        {
+            notificationHandler->drawUSBQuery();
+            ESP_LOGI(TAG, "USB question: pageleft charges, pageright connects"); // for a host pressing buttons
+        }
         // The question takes its answer from the presses queued after it is asked; none is
         // latched meanwhile.
         device.resetLatchTimeOut(INT32_MAX);
@@ -361,6 +381,14 @@ void main_task(void *param) {
             if(!gpio_get_level(GPIO_NUM_16)) device.usb_state=Device::usbState::Unconnected; // unplugged
             else if(device.takeQueuedPress(PAGE_LEFT_BUTTON)) device.usb_state=Device::usbState::Charging;
             else if(device.takeQueuedPress(PAGE_RIGHT_BUTTON)) device.usb_state=Device::usbState::FileTransfer;
+            else if(Ninep::attached())
+            {
+                // The computer mounted the card over USB: it is using the card while the
+                // device runs, so it has no need of file transfer mode.
+                ESP_LOGI(TAG, "USB question: answered by the computer attaching to the card");
+                device.usb_state=Device::usbState::Charging;
+                answeredByHost = true;
+            }
         }
         // The answer, and any presses made while it was asked, are not for the menus.
         device.clearQueuedButtons();
@@ -368,7 +396,7 @@ void main_task(void *param) {
         device.resetLatchTimeOut(0);
         if(device.usb_state!=Device::usbState::Unconnected)
         {
-            Device::buzz();
+            if(!answeredByHost) Device::buzz();
             gpio_wakeup_disable(USB_POWER_TRIGGER);
             gpio_wakeup_enable(USB_POWER_TRIGGER,GPIO_INTR_HIGH_LEVEL);
             esp_sleep_enable_gpio_wakeup();
@@ -801,9 +829,11 @@ void main_task(void *param) {
         {
             if(device.state!=Device::State::simpleReader)
             {
+                // The question is drawn once the grace period passes without a computer
+                // attaching to the card (below).
                 device.usb_state=Device::usbState::Query;
-                device.notificationHandler->drawUSBQuery();
-                ESP_LOGI(TAG, "USB question: pageleft charges, pageright connects"); // for a host pressing buttons
+                usbPluggedAt = esp_timer_get_time();
+                usbQuestionShown = false;
                 gpio_wakeup_disable(USB_POWER_TRIGGER);
                 gpio_wakeup_enable(USB_POWER_TRIGGER,GPIO_INTR_HIGH_LEVEL);
                 esp_sleep_enable_gpio_wakeup();
@@ -880,6 +910,33 @@ void main_task(void *param) {
             for(gpio_num_t pin : noteButtons)
                 if(device.buttonFires(pin)) NoteEditor::instance().button(pin);
             if(NoteEditor::instance().poll()) last_interaction_time = esp_timer_get_time();
+        }
+        if(device.usb_state==Device::usbState::Query && Ninep::attached())
+        {
+            // The computer mounted the card over USB, which answers the question as
+            // charging does: the device goes on running while the computer uses the card.
+            ESP_LOGI(TAG, "USB question: answered by the computer attaching to the card, %lld ms after USB power",
+                     (long long)((esp_timer_get_time() - usbPluggedAt) / 1000));
+            device.usb_state=Device::usbState::Charging;
+            if(usbQuestionShown)
+            {
+                device.notificationHandler->drawUSBQuery();
+                if(device.state==Device::State::Reading) reader->openPage();
+                else if(device.state==Device::State::Notes) NoteEditor::instance().redraw();
+                else menuHandler->drawMenu();
+            }
+            continue;
+        }
+        if(device.usb_state==Device::usbState::Query && !usbQuestionShown)
+        {
+            if(esp_timer_get_time() - usbPluggedAt < USB_QUESTION_GRACE_US) continue;
+            device.notificationHandler->drawUSBQuery();
+            ESP_LOGI(TAG, "USB question: pageleft charges, pageright connects"); // for a host pressing buttons
+            usbQuestionShown = true;
+            // Presses made before it was asked do not answer it.
+            device.clearButtonLatches();
+            device.clearQueuedButtons();
+            continue;
         }
         if(device.buttonFires(PAGE_LEFT_BUTTON))
         {
