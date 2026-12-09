@@ -100,3 +100,26 @@ def test_describe_menu():
 def test_no_development_paths():
     for path in (HERE / "diptyx").glob("*.py"):
         assert not re.search(r"/agentic|/home/claude|\.venvs", path.read_text()), path.name
+
+
+def test_card_mount_found_in_mountinfo(tmp_path, monkeypatch):
+    info = tmp_path / "mountinfo"
+    info.write_text("22 1 0:21 / / rw - ext4 /dev/sda1 rw\n"
+                    "40 22 0:45 / /media/my\\040card rw,relatime - 9p diptyx rw,access=user,trans=fd\n")
+    real = open
+    monkeypatch.setattr("builtins.open", lambda p, *a, **k: real(info if p == "/proc/self/mountinfo" else p, *a, **k))
+    assert console.card_mount() == "/media/my card"
+
+
+def test_mounted_card_copies_lists_and_deletes(tmp_path):
+    import io
+    card = files.MountedCard(str(tmp_path))
+    card.mkdir("/books/new")
+    assert card.put("/books/new/a.epub", io.BytesIO(b"book")) is None
+    assert card.list("/books/new") == [{"name": "a.epub", "dir": False, "size": 4}]
+    assert card.list("/books/new/a.epub") is None
+    out = io.BytesIO()
+    assert card.get("/books/new/a.epub", out) is None and out.getvalue() == b"book"
+    assert card.delete("/books/new") == "not empty"
+    assert card.delete("/books/new/a.epub") is None and card.delete("/books/new") is None
+    assert card.get("/books/missing", io.BytesIO())

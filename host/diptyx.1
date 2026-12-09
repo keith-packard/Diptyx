@@ -124,6 +124,14 @@ Copy files to the card (when
 is a card path) or from it (when each
 .I source
 is), over USB when the Diptyx is connected and no host is named, else over Wi-Fi.
+While the card is mounted
+.RB ( "diptyx mount" ),
+the kernel holds its USB port, and
+.BR cp ,
+.BR ls ,
+and
+.B rm
+go through the mount.
 As with
 .BR scp (1),
 files are copied into

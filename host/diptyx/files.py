@@ -18,14 +18,17 @@ menus, and uses new hyphenation from the next book it opens. (diptyx install ins
 collections of either.)
 
 With the Diptyx connected by USB and no HOST named, these go over the cable, to its file
-server, while the device is in use. Otherwise, or with --wifi, they use its web transfer:
+server, while the device is in use; when the card is mounted (diptyx mount), the kernel holds
+the file server's port, and they go through the mount instead. Otherwise, or with --wifi, they use its web transfer:
 choose "Transfer files over Wi-Fi" in its main menu first. Either way the firmware's own
 data (book_data) is out of reach, and the open book cannot be replaced or deleted.
 """
 
 import argparse
+import errno
 import os
 import re
+import shutil
 import sys
 
 from . import console, ninep, web
@@ -56,10 +59,63 @@ def device_for(args, host):
     if host:
         args.host = host
     elif not args.wifi and not getattr(args, "host_given", False):
+        mounted = console.card_mount()
+        if mounted:
+            return MountedCard(mounted)
         port = console.find_files_port()
         if port:
             return ninep.UsbDevice(port)
     return web.Device(args)
+
+
+class MountedCard:
+    """The file commands' device (as web.Device offers it) through the card's 9P mount."""
+
+    def __init__(self, root):
+        self.root = root
+
+    def local(self, path):
+        return os.path.join(self.root, path.lstrip("/"))
+
+    def list(self, path):
+        """The folder's entries ({name, dir, size}), or None when it is not a folder."""
+        try:
+            with os.scandir(self.local(path)) as entries:
+                return [{"name": e.name, "dir": e.is_dir(), "size": 0 if e.is_dir() else e.stat().st_size}
+                        for e in entries]
+        except OSError:
+            return None
+
+    def mkdir(self, folder):
+        os.makedirs(self.local(folder), exist_ok=True)
+
+    def put(self, path, f):
+        try:
+            with open(self.local(path), "wb") as out:
+                shutil.copyfileobj(f, out, 1 << 20)
+        except OSError as e:
+            return e.strerror or str(e)
+        return None
+
+    def get(self, path, out):
+        try:
+            with open(self.local(path), "rb") as f:
+                shutil.copyfileobj(f, out, 1 << 20)
+        except OSError as e:
+            return e.strerror or str(e)
+        return None
+
+    def delete(self, path):
+        try:
+            if os.path.isdir(self.local(path)):
+                if os.listdir(self.local(path)):
+                    return "not empty"
+                os.rmdir(self.local(path))
+            else:
+                os.remove(self.local(path))
+        except OSError as e:
+            return "not empty" if e.errno == errno.ENOTEMPTY else (e.strerror or str(e))
+        return None
 
 
 def size(n):

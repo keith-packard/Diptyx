@@ -8,6 +8,7 @@ pages() turns into the two pages' rows.
 """
 
 import os
+import re
 import struct
 import sys
 import time
@@ -110,6 +111,21 @@ def mount_point(device):
             if fields[0] == device or os.path.realpath(fields[0]) == os.path.realpath(device):
                 return fields[1].replace("\\040", " ")
     except OSError:
+        pass
+    return None
+
+
+def card_mount():
+    """Where the kernel has the Diptyx's card mounted over 9P (as diptyx mount and mount.diptyx
+    mount it, from the source "diptyx"), or None. While it is, the kernel holds the file
+    server's port."""
+    try:
+        for line in open("/proc/self/mountinfo"):
+            fields = line.split()
+            rest = fields[fields.index("-") + 1:]
+            if rest[:2] == ["9p", "diptyx"]:
+                return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), fields[4])
+    except (OSError, ValueError, IndexError):
         pass
     return None
 

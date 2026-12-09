@@ -40,6 +40,8 @@ def mount_main(argv=None):
         sys.exit(f"{args.dir}: not a folder")
     p, d = shlex.quote(os.path.realpath(port)), shlex.quote(os.path.abspath(args.dir))
     options = f"trans=fd,rfdno=3,wfdno=3,version=9p2000.L,msize={args.msize},access=user"
-    # The port stays open in the kernel's 9P client after this shell exits.
-    script = f"exec 3<>{p} && stty -F {p} raw -echo -ixon && mount -t 9p -o {options} diptyx {d}"
+    # The port stays open in the kernel's 9P client after this shell exits. TIOCEXCL makes
+    # any later open of it fail (EBUSY), so no other program can take the kernel's replies.
+    excl = shlex.quote(sys.executable) + " -c 'import fcntl, termios; fcntl.ioctl(3, termios.TIOCEXCL)'"
+    script = f"exec 3<>{p} && stty -F {p} raw -echo -ixon && {excl} && mount -t 9p -o {options} diptyx {d}"
     return subprocess.call(sudo + ["sh", "-c", script])
