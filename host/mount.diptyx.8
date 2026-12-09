@@ -32,7 +32,24 @@ entry of type
 .BR diptyx ,
 and by
 .BR diptyx\-mount.service ,
-which the package's udev rules start when a Diptyx is plugged in.
+which the package's udev rules start when a Diptyx is plugged in: through
+.IR /usr/libexec/diptyx/diptyx\-automount ,
+it mounts the card for the user logged in at the Diptyx's seat (its udev
+.BR ID_SEAT ,
+else
+.BR seat0 ,
+as
+.BR sd_seat_get_active (3)
+reports), on
+.IR /media/USER/diptyx ,
+attached as that user alone
+.RB ( access=\fIUID\fP ,
+with
+.BI uname= UID
+naming them to the firmware, which shows the files owned by the attaching user),
+so the files are theirs and other users are refused.
+With nobody logged in at the seat it mounts nothing; plug the Diptyx in again after
+logging in.
 .SH OPTIONS
 .TP
 .BI \-o " options"
@@ -41,7 +58,12 @@ Options for 9P, such as
 or
 .BR cache=loose ,
 added to those it sets itself
-.RB ( trans=fd ", " version=9p2000.L ", " msize ", " access=user ).
+.RB ( trans=fd ", " version=9p2000.L ", " msize ,
+and, unless an
+.B access
+option is given,
+.BR access=user ,
+which attaches each user reaching the card as themselves).
 Those meant for
 .B mount
 and systemd
@@ -68,8 +90,13 @@ The Diptyx's 9P port, named by the udev rules.
 .B DIPTYX_MOUNT
 names the folder
 .B diptyx\-mount.service
-mounts the card on; by default
-.IR /media/diptyx .
+mounts the card on in place of
+.IR /media/USER/diptyx .
+.TP
+.I /run/diptyx/mount
+The folder
+.B diptyx\-mount.service
+mounted the card on, which it unmounts when stopped.
 .SH EXAMPLES
 An
 .BR fstab (5)
