@@ -4,6 +4,7 @@
 # from mounting by itself, run "systemctl mask diptyx-mount.service".
 [Unit]
 Description=Diptyx e-reader's card over USB
+Documentation=man:mount.diptyx(8) man:diptyx(1)
 BindsTo=dev-diptyx\x2dfiles.device
 After=dev-diptyx\x2dfiles.device
 

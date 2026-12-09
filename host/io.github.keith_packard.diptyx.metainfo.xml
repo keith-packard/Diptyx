@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: MIT -->
+<component type="console-application">
+  <id>io.github.keith_packard.diptyx</id>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <name>diptyx</name>
+  <summary>Manage a Diptyx e-reader: firmware, settings, files, and fonts</summary>
+  <description>
+    <p>
+      The Diptyx is a dual-screen e-paper e-reader. This tool works with it over USB and
+      Wi-Fi: it installs its firmware while keeping the settings, saves and restores the
+      settings, copies books and fonts to its card, and mounts the card while the device
+      is in use.
+    </p>
+  </description>
+  <developer id="io.github.keith_packard">
+    <name>Keith Packard</name>
+  </developer>
+  <content_rating type="oars-1.1"/>
+  <url type="homepage">https://github.com/keith-packard/Diptyx</url>
+  <provides>
+    <binary>diptyx</binary>
+    <!-- The firmware's USB device; the ROM bootloader's 303a:1001 is shared by every
+         ESP32-S3 board, so it is not claimed here. -->
+    <modalias>usb:v303Ap4003d*</modalias>
+  </provides>
+</component>

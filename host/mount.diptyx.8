@@ -1,0 +1,73 @@
+.\" SPDX-License-Identifier: MIT
+.TH MOUNT.DIPTYX 8 "December 2026" "diptyx 1.2.0+keithp3" "System Administration"
+.SH NAME
+mount.diptyx \- mount a Diptyx e-reader's card over USB
+.SH SYNOPSIS
+.B mount.diptyx
+.I port dir
+.RB [ \-fnsvw ]
+.RB [ \-o
+.IR options ]
+.SH DESCRIPTION
+.B mount.diptyx
+is the
+.BR mount (8)
+helper for file systems of type
+.BR diptyx :
+the Diptyx's card, served as 9P2000.L on the firmware's second USB serial port.
+It opens
+.IR port ,
+puts it in raw mode, marks it exclusive (so no other program can open it and take the
+kernel's replies), and mounts the card on
+.I dir
+with Linux's 9P client reading and writing the port
+.RB ( "trans=fd" ).
+The kernel keeps the port open until the card is unmounted.
+.PP
+It is run by
+.B mount
+for an
+.BR fstab (5)
+entry of type
+.BR diptyx ,
+and by
+.BR diptyx\-mount.service ,
+which the package's udev rules start when a Diptyx is plugged in.
+.SH OPTIONS
+.TP
+.BI \-o " options"
+Options for 9P, such as
+.BR ro ;
+those meant for
+.B mount
+and systemd
+.RB ( noauto ", " nofail ", " user ", " x\-systemd.* ", and the like)
+are dropped.
+The others given by
+.B mount
+are ignored.
+.SH FILES
+.TP
+.I /dev/diptyx\-files
+The Diptyx's 9P port, named by the udev rules.
+.TP
+.I /etc/default/diptyx
+.B DIPTYX_MOUNT
+names the folder
+.B diptyx\-mount.service
+mounts the card on; by default
+.IR /media/diptyx .
+.SH EXAMPLES
+An
+.BR fstab (5)
+line making
+.B mount /media/diptyx
+mount the card:
+.PP
+.EX
+/dev/diptyx\-files /media/diptyx diptyx noauto,nofail 0 0
+.EE
+.SH SEE ALSO
+.BR diptyx (1),
+.BR mount (8),
+.BR fstab (5)
