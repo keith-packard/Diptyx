@@ -37,15 +37,28 @@ which the package's udev rules start when a Diptyx is plugged in.
 .TP
 .BI \-o " options"
 Options for 9P, such as
-.BR ro ;
-those meant for
+.B ro
+or
+.BR cache=loose ,
+added to those it sets itself
+.RB ( trans=fd ", " version=9p2000.L ", " msize ", " access=user ).
+Those meant for
 .B mount
 and systemd
 .RB ( noauto ", " nofail ", " user ", " x\-systemd.* ", and the like)
 are dropped.
-The others given by
-.B mount
-are ignored.
+.TP
+.B \-f
+Open and set up the port, but do not mount.
+.TP
+.BR \-n ", " \-v
+Passed to
+.BR mount .
+.TP
+.B \-w
+Mount read-write, as by default.
+.PP
+It refuses a port already marked exclusive, as that card is already mounted.
 .SH FILES
 .TP
 .I /dev/diptyx\-files
