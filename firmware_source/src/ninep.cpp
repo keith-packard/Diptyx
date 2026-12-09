@@ -200,6 +200,7 @@ struct Fid {
     uint8_t pendingType = 0;
     bool hasPending = false;
     bool wrote = false;
+    uint32_t lateError = 0;      // a write acknowledged before it failed, reported next
 };
 
 static std::map<uint32_t, Fid> fids;
@@ -229,8 +230,85 @@ static int openFd(const std::string &path)
     return -1;
 }
 
+// --- Card work alongside USB ---
+//
+// The card and USB each take about half of a bulk copy's time, so a second task does the
+// card's part of reads and writes while this one moves messages. A write is acknowledged
+// once handed over, and written while the next message arrives; a full read starts reading
+// the next chunk while its reply goes out, and the next read takes it if it asks for exactly
+// that. Every request first waits for the work in progress, so the card sees operations in
+// the order they came. 9P acknowledges a write as accepted, not stored (Tfsync stores), so a
+// write failing after its acknowledgment is reported by the file's next write, fsync, or
+// clunk; with little space left, writes wait for the card instead, so a full card is
+// reported at once.
+
+struct CardJob {
+    bool busy = false, write = false;
+    uint32_t fid = 0;
+    int fd = -1;
+    uint64_t offset = 0;
+    uint32_t count = 0;
+    int32_t result = 0;          // bytes done, or -errno
+};
+
+static const uint64_t LOW_SPACE = 4 << 20;
+static CardJob job;
+static uint8_t *jobBuf;
+static SemaphoreHandle_t jobStart, jobDone;
+
+static void cardWorker(void *)
+{
+    for (;;) {
+        xSemaphoreTake(jobStart, portMAX_DELAY);
+        int32_t r;
+        if (lseek(job.fd, job.offset, SEEK_SET) < 0) r = -errno;
+        else {
+            ssize_t n = job.write ? write(job.fd, jobBuf, job.count) : read(job.fd, jobBuf, job.count);
+            r = n < 0 ? -errno : (int32_t)n;
+        }
+        job.result = r;
+        xSemaphoreGive(jobDone);
+    }
+}
+
+// Wait for the card work in progress, if any, and return it (busy cleared).
+static CardJob finishCardWork()
+{
+    CardJob done = job;
+    if (job.busy) {
+        xSemaphoreTake(jobDone, portMAX_DELAY);
+        done = job;
+        job.busy = false;
+        done.busy = false;
+        if (done.write) {
+            auto it = fids.find(done.fid);
+            if (it != fids.end() && done.result != (int32_t)done.count)
+                it->second.lateError = done.result < 0 ? linuxErrno(-done.result) : L_ENOSPC;
+        }
+    }
+    return done;
+}
+
+static void startCardWork(bool write, uint32_t fid, int fd, uint64_t offset, uint32_t count)
+{
+    job.busy = true;
+    job.write = write;
+    job.fid = fid;
+    job.fd = fd;
+    job.offset = offset;
+    job.count = count;
+    xSemaphoreGive(jobStart);
+}
+
+static bool roomToDefer(uint32_t count)
+{
+    uint64_t total = 0, free = 0;
+    return esp_vfs_fat_info(ROOT, &total, &free) == ESP_OK && free > LOW_SPACE + count;
+}
+
 static void resetSession()
 {
+    finishCardWork();
     for (auto &[id, f] : fids) release(f);
     fids.clear();
 }
@@ -449,6 +527,7 @@ static bool writes(uint32_t l) { return (l & 3) != 0 || (l & (01000 | 00100)); }
 
 static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
 {
+    CardJob done = finishCardWork();
     auto fidOf = [&](uint32_t id) -> Fid * {
         auto it = fids.find(id);
         return it == fids.end() ? nullptr : &it->second;
@@ -619,29 +698,51 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
         return;
     }
     case Tread: {
-        Fid *f = fidOf(in.u32());
+        uint32_t id = in.u32();
+        Fid *f = fidOf(id);
         uint64_t offset = in.u64();
         uint32_t count = in.u32();
         if (!f || f->fd < 0) return fail(L_EBADF);
         count = std::min(count, msize - 11);
-        if (lseek(f->fd, offset, SEEK_SET) < 0) return fail(linuxErrno(errno));
         begin(o, type + 1, tag);
         size_t at = o.pos;
         o.u32(0);
-        ssize_t n = read(f->fd, o.buf + o.pos, count);
-        if (n < 0) return fail(linuxErrno(errno));
+        ssize_t n;
+        if (!done.write && done.fid == id && done.fd == f->fd && done.offset == offset &&
+            done.count == count && done.result >= 0) {
+            n = done.result;                        // read ahead while the last reply went out
+            memcpy(o.buf + o.pos, jobBuf, n);
+        } else {
+            if (lseek(f->fd, offset, SEEK_SET) < 0) return fail(linuxErrno(errno));
+            n = read(f->fd, o.buf + o.pos, count);
+            if (n < 0) return fail(linuxErrno(errno));
+        }
         o.pos += n;
         uint8_t *c = o.buf + at;
         c[0] = n; c[1] = n >> 8; c[2] = n >> 16; c[3] = n >> 24;
+        if (n == (ssize_t)count && count) startCardWork(false, id, f->fd, offset + n, count);
         return;
     }
     case Twrite: {
-        Fid *f = fidOf(in.u32());
+        uint32_t id = in.u32();
+        Fid *f = fidOf(id);
         uint64_t offset = in.u64();
         uint32_t count = in.u32();
         const uint8_t *data = in.bytes(count);
         if (!f || f->fd < 0) return fail(L_EBADF);
         if (!data) return fail(L_EPROTO);
+        if (uint32_t e = f->lateError) {
+            f->lateError = 0;
+            return fail(e);
+        }
+        if (count && roomToDefer(count)) {
+            memcpy(jobBuf, data, count);
+            startCardWork(true, id, f->fd, offset, count);
+            f->wrote = true;
+            begin(o, type + 1, tag);
+            o.u32(count);
+            return;
+        }
         if (lseek(f->fd, offset, SEEK_SET) < 0) return fail(linuxErrno(errno));
         ssize_t n = write(f->fd, data, count);
         if (n < 0) return fail(linuxErrno(errno));
@@ -710,8 +811,10 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
         if (!f) return fail(L_EBADF);
         std::string path = f->path;
         bool isDir = f->isDir;
+        uint32_t late = f->lateError;
         release(*f);
         fids.erase(id);
+        if (late) return fail(late);
         if (type == Tremove) {
             if (path == ROOT) return fail(L_EACCES);
             if (isProtected(path) || openFd(path) >= 0) return fail(L_EBUSY);
@@ -738,7 +841,11 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
     case Tfsync: {
         Fid *f = fidOf(in.u32());
         if (!f) return fail(L_EBADF);
-        if (f->fd >= 0) fsync(f->fd);
+        if (f->fd >= 0 && fsync(f->fd) != 0) return fail(linuxErrno(errno));
+        if (uint32_t e = f->lateError) {
+            f->lateError = 0;
+            return fail(e);
+        }
         begin(o, type + 1, tag);
         return;
     }
@@ -887,6 +994,14 @@ void Ninep::start()
         ESP_LOGE(TAG, "no memory for the 9P server");
         return;
     }
+    jobStart = xSemaphoreCreateBinary();
+    jobDone = xSemaphoreCreateBinary();
+    jobBuf = (uint8_t *)heap_caps_malloc(MAX_MSIZE, MALLOC_CAP_SPIRAM);
+    if (!jobStart || !jobDone || !jobBuf) {
+        ESP_LOGE(TAG, "no memory for the 9P server");
+        return;
+    }
+    xTaskCreatePinnedToCore(cardWorker, "9p-card", 6144, nullptr, 4, nullptr, 1);
     xTaskCreatePinnedToCore(serve, "9p", 8192, nullptr, 4, nullptr, 0);
     ESP_LOGI(TAG, "serving the card on the second USB serial port");
 }
