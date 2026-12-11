@@ -5,8 +5,12 @@
    "title": "Book fonts",
    "description": "Free fonts for the ones books ask for most: Times, Arial, Helvetica, Courier, Georgia, Palatino, Calibri, Cambria, Century Schoolbook, Bookman, Garamond, Baskerville, Futura, and Verdana, with the same widths where they exist, hinted for the panel.",
    "file": "standins.zip",
-   "size": 11005094,
-   "sha256": "96a78b643a29c7955040cb8168f435be7e8b2afff32bddd9cf81c6409293f57b",
+   "size": 11005425,
+   "sha256": "18da2e3c33495f0db7f9010feec284f2f9d7a4e085b836989660b5a688f99d84",
+   "classes": {
+    "file": "standins.classes",
+    "text": "# The families' kinds, for those whose fonts do not say: a family name, a tab, and\n# serif, sans-serif, monospace, cursive, fantasy, or symbol.\nC059\tserif\nCarlito\tsans-serif\nCharis SIL\tserif\nEB Garamond\tserif\nGelasio\tserif\nJost*\tsans-serif\nLibre Baskerville\tserif\nP052\tserif\nURW Bookman\tserif\nURW Gothic\tsans-serif\nZ003\tcursive\n"
+   },
    "families": [
     {
      "title": "Tinos (for Times New Roman and Times)",
@@ -146,8 +150,12 @@
    "title": "Reading fonts",
    "description": "Literata, designed for reading on screens, Atkinson Hyperlegible, designed for readers with low vision, and Bitstream Vera Serif, which the firmware also builds in, for older firmware.",
    "file": "reading.zip",
-   "size": 774209,
-   "sha256": "fa8d080d5cae38fc7912c510cab022fd7fb87476d06cf9a77225d2db5394fe65",
+   "size": 774469,
+   "sha256": "1a994f9613e500c20a1ae354818a8530a4f43eb6b9ab41d96396c8c8ff32c3fa",
+   "classes": {
+    "file": "reading.classes",
+    "text": "# The families' kinds, for those whose fonts do not say: a family name, a tab, and\n# serif, sans-serif, monospace, cursive, fantasy, or symbol.\nAtkinson Hyperlegible\tsans-serif\nLiterata\tserif\n"
+   },
    "families": [
     {
      "title": "Literata",

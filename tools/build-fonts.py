@@ -100,6 +100,12 @@ COLLECTIONS = [
     {
         "id": "standins",
         "title": "Book fonts",
+        # What the families are, for those whose fonts do not say (their OS/2 family class and
+        # PANOSE left empty): the firmware reads fonts/ID.classes for its font picker's groups.
+        "classes": {"C059": "serif", "P052": "serif", "URW Bookman": "serif", "Gelasio": "serif",
+                    "EB Garamond": "serif", "Libre Baskerville": "serif", "Charis SIL": "serif",
+                    "URW Gothic": "sans-serif", "Carlito": "sans-serif", "Jost*": "sans-serif",
+                    "Z003": "cursive"},
         "description": "Free fonts for the ones books ask for most: Times, Arial, Helvetica, "
                        "Courier, Georgia, Palatino, Calibri, Cambria, Century Schoolbook, Bookman, "
                        "Garamond, Baskerville, Futura, and Verdana, with the same widths where they "
@@ -148,6 +154,7 @@ COLLECTIONS = [
     {
         "id": "reading",
         "title": "Reading fonts",
+        "classes": {"Literata": "serif", "Atkinson Hyperlegible": "sans-serif"},
         "description": "Literata, designed for reading on screens, Atkinson Hyperlegible, "
                        "designed for readers with low vision, and Bitstream Vera Serif, which "
                        "the firmware also builds in, for older firmware.",
@@ -392,11 +399,21 @@ def main():
                     pack.add(name, data)
                 pack.add("unifont.txt", fetcher.get(*UNIFONT_LICENSE)[0], font=False)
             families.append({"title": title, "files": pack.fonts[start:]})
+        classes = None
+        if "classes" in collection:
+            lines = ["# The families' kinds, for those whose fonts do not say: a family name, a tab, and",
+                     "# serif, sans-serif, monospace, cursive, fantasy, or symbol."]
+            lines += [f"{family}\t{kind}" for family, kind in sorted(collection["classes"].items())]
+            classes = "\n".join(lines) + "\n"
+            pack.add_path(f"fonts/{collection['id']}.classes", classes.encode())
         pack.close()
         data = open(path, "rb").read()
         index["collections"].append({
             "id": collection["id"], "title": collection["title"], "description": collection["description"],
             "file": os.path.basename(path), "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+            # The class list too, so an installer taking the fonts from elsewhere (diptyx
+            # install, from this computer's packages) writes it without the zip.
+            **({"classes": {"file": collection["id"] + ".classes", "text": classes}} if "classes" in collection else {}),
             "families": families,
         })
         print(f"{collection['id']}: {len(pack.fonts)} fonts, {len(data) / 1048576:.1f} MB", file=sys.stderr)
