@@ -49,6 +49,8 @@ private:
         std::string id;
         std::vector<std::string> classes;
         char combinator = ' ';            // how the compound before it relates: ' ', '>', '+', or '~'
+        bool firstChild = false;          // :first-child (and :only-child)
+        bool lastChild = false;           // :last-child (and :only-child)
     };
     struct Rule {
         std::vector<Compound> selector;

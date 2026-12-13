@@ -26,7 +26,11 @@ jobs:
         run: pip install platformio
       - name: Build
         working-directory: firmware_source
-        run: pio run
+        # buildfs first: the platform installs mklittlefs only for its file system targets,
+        # and merge_bin.py's littlefs.bin needs it.
+        run: |
+          pio run -t buildfs
+          pio run
       - uses: actions/upload-artifact@v4
         with:
           name: firmware

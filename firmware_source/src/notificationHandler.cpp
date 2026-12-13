@@ -1,9 +1,12 @@
 #include "notificationHandler.h"
+#include "frame.h"
 #include "engravings.h"
 #include "menuHandler.h"
 #include "device.h"
 #include "esp_app_desc.h"
 #include "esp_timer.h"
+
+static const char *TAG = "notice";
 
 
 NotificationHandler::NotificationHandler(Renderer *renderer)
@@ -68,19 +71,12 @@ static void drawNoticeChoices(Renderer *renderer, int noticeBottom, const std::v
 }
 
 // Show a notice drawn on the left page, with the given right page. A notice over the
-// interface, such as "Connecting to Wi-Fi", is part of using it, so it never flashes; if
-// the interface owes a full refresh (Epd::chooseFullRefresh), the notice is drawn as a
-// cleanup update, clearing what partial updates left behind.
+// interface, such as "Connecting to Wi-Fi", is part of using it, so it never flashes
+// (Epd::chooseFullRefresh).
 static void showNotice(Renderer *renderer, unsigned char *right)
 {
-    Epd &epd = renderer->epd;
-    bool owed = epd.idleRefreshPending && epd.uiActive();
-    if (owed) epd.cleanupPartial = true;
-    epd.DisplayPictureBoth(renderer->framebuffer, right);
-    if (owed) {
-        epd.cleanupPartial = false;
-        epd.idleRefreshPending = false;
-    }
+    Device::getInstance().dropOwedDraws();
+    renderer->epd.DisplayPictureBoth(renderer->framebuffer, right);
 }
 
 // Books are loaded, indexed, and opened over the engraver's workshop.
@@ -91,32 +87,52 @@ void NotificationHandler::drawIndexingNotification(std::string bookTitle)
 }
 
 // The notice is drawn at 0 percent, with the bar below the title. Later calls for the
-// same book redraw only the bar, refreshing it partially and without waiting for the panel.
+// same book redraw only the bar, at most once a second (and when it is full), refreshing it
+// partially and without waiting for the panel.
+// The manual's reader paginates every chapter at once, with this progress.
 void NotificationHandler::drawIndexingNotification(std::string bookTitle, int percent)
 {
-    int barHeight = std::max(8, renderer->uiPixels() * 2 / 3);
-    if(percent > 0 && bookTitle == indexingTitle && indexingBarY >= 0)
-    {
-        renderer->framebuffer = noticeLeft;
-        renderer->drawProgressBar(indexingBarY, percent);
-        renderer->epd.deferFullRefresh = true;
-        int barX, barWidth;
-        renderer->progressBarSpan(barX, barWidth);
-        renderer->epd.DisplayPicturePartial(true, renderer->framebuffer, barX, indexingBarY, barX + barWidth, indexingBarY + barHeight);
-        renderer->epd.deferFullRefresh = false;
-        shownUpdates = renderer->epd.updates; // the engraving is still shown
-        return;
-    }
-    int top = drawSplashNotice(ENGRAVING_BOOK_LEFT, ENGRAVING_BOOK_RIGHT, {{"Indexing book:", true}, {bookTitle, true}}, barHeight);
-    indexingTitle = bookTitle;
-    indexingBarY = top - barHeight;
-    renderer->drawProgressBar(indexingBarY, percent);
-    showSplashNotice();
+    if(bookTitle != indexingTitle || indexingBarY < 0) drawBookOpeningNotification(bookTitle);
+    bookProgress(bookTitle, percent);
 }
 
-void NotificationHandler::drawBookOpeningNotification(std::string bookTitle)
+void NotificationHandler::bookProgress(const std::string &bookTitle, int percent)
 {
-    drawSplashNotice(ENGRAVING_BOOK_LEFT, ENGRAVING_BOOK_RIGHT, {{"Opening book:", true}, {bookTitle, true}}, 0);
+    Device::startupProgress("paginating"); // a book reopened at boot may be paginated again
+    if(bookTitle != indexingTitle || indexingBarY < 0) return;
+    // At most once a second, the first a second after the notice: most books open sooner.
+    if(esp_timer_get_time() - indexingBarAt < 1000000) return;
+    indexingBarAt = esp_timer_get_time();
+    int barHeight = std::max(8, renderer->uiPixels() * 2 / 3);
+    renderer->framebuffer = noticeLeft;
+    renderer->drawProgressBar(indexingBarY, percent);
+    renderer->epd.deferFullRefresh = true;
+    int barX, barWidth;
+    renderer->progressBarSpan(barX, barWidth);
+    renderer->epd.DisplayPicturePartial(true, renderer->framebuffer, barX, indexingBarY, barX + barWidth, indexingBarY + barHeight);
+    renderer->epd.deferFullRefresh = false;
+    shownUpdates = renderer->epd.updates; // the engraving is still shown
+}
+
+void NotificationHandler::endIndexing()
+{
+    if (indexingBarY >= 0) ESP_LOGI(TAG, "done: opening %s", indexingTitle.c_str());
+    indexingBarY = -1;
+}
+
+void NotificationHandler::drawBookOpeningNotification(std::string bookTitle, bool engraved)
+{
+    ESP_LOGI(TAG, "busy: opening %s", bookTitle.c_str());
+    int barHeight = std::max(8, renderer->uiPixels() * 2 / 3);
+    // Only a page known to be on the panel can have the band drawn over it; at boot the
+    // panel still shows what the last start left there.
+    renderer->epd.finishRefresh(); // and the page sent last is on it
+    engraved = engraved || !renderer->epd.shownKnown(true);
+    int top = drawSplashNotice(engraved ? ENGRAVING_BOOK_LEFT : nullptr, engraved ? ENGRAVING_BOOK_RIGHT : nullptr,
+                               {{"Opening book:", true}, {bookTitle, true}}, barHeight);
+    indexingTitle = bookTitle;
+    indexingBarY = top - barHeight;
+    indexingBarAt = esp_timer_get_time();
     showSplashNotice();
 }
 
@@ -177,7 +193,7 @@ void NotificationHandler::drawPowerOffNotification()
     int pad = std::max(4, pixels / 2);
     int width = renderer->uiTextWidth("Power", true, pixels) + 4 * pad, height = lineHeight + 2 * pad;
     int top = drawSplashNotice(ENGRAVING_POWER_OFF_LEFT, ENGRAVING_POWER_OFF_RIGHT, {{"Powered off", true}}, height, true);
-    int x = NOTICE_SIDE, y = top - height;
+    int x = Renderer::POWER_BUTTON_X - width / 2, y = top - height;   // centered over the power button
     renderer->drawPaddedBox(x, y, width, height, 1, true);
     renderer->drawUiText(x + 2 * pad, y + pad - descender, "Power", pixels, true);
     showSplashNotice(true);
@@ -231,21 +247,42 @@ void NotificationHandler::drawSplash()
 // pixels of choices. Returns the y of that room's top, with the renderer drawing on the
 // band's page. The notice is drawn into the menu's page buffers, which the menu or the book
 // redraws afterward, or into the reader's before the menu exists, early in startup.
-int NotificationHandler::drawSplashNotice(const uint8_t *left, const uint8_t *right,
+int NotificationHandler::drawSplashNotice(const Engraving *left, const Engraving *right,
                                           const std::vector<std::pair<std::string, bool>> &lines, int below,
                                           bool bandRight, bool centered)
 {
+    // For a host following the device: what the notice says first
+    if (!lines.empty()) ESP_LOGI(TAG, "notice: %s", lines[0].first.c_str());
     MenuHandler *menu = Device::getInstance().menuHandler;
     Reader *reader = Device::getInstance().reader;
     noticeLeft = menu ? menu->leftPageFrameBuffer : reader->leftPageFrameBuffer;
     noticeRight = menu ? menu->rightPageFrameBuffer : reader->rightPageFrameBuffer;
     indexingBarY = -1; // a new notice replaces any progress bar
-    renderer->framebuffer = noticeRight;
-    renderer->clearScreenBuffer();
-    renderer->drawBitmap(right);
-    renderer->framebuffer = noticeLeft;
-    renderer->clearScreenBuffer();
-    renderer->drawBitmap(left);
+    // An engraving still shown, as the last notice drew it.
+    bool artShown = shownArt && renderer->epd.updates == shownUpdates;
+    const Engraving *art = left;
+    if (left) {
+        renderer->framebuffer = noticeRight;
+        renderer->clearScreenBuffer();
+        renderer->drawBitmap(right);
+        renderer->framebuffer = noticeLeft;
+        renderer->clearScreenBuffer();
+        renderer->drawBitmap(left);
+        if (!artLeft) artLeft = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM);
+        if (artLeft) memcpy(artLeft, noticeLeft, FRAME_BYTES);
+    } else {
+        // Over the engraving still shown, from its copy; otherwise over the page shown.
+        const unsigned char *shown = renderer->epd.shown(true);
+        if (artShown && artLeft) {
+            memcpy(noticeLeft, artLeft, FRAME_BYTES);
+            art = shownArt;
+        } else if (shown) memcpy(noticeLeft, shown, FRAME_BYTES);
+        else {
+            renderer->framebuffer = noticeLeft;
+            renderer->clearScreenBuffer();
+        }
+        renderer->framebuffer = noticeLeft;
+    }
     if (bandRight) renderer->framebuffer = noticeRight;
 
     int pixels = renderer->uiPixels(), ascender, descender, lineHeight;
@@ -261,12 +298,16 @@ int NotificationHandler::drawSplashNotice(const uint8_t *left, const uint8_t *ri
     // Over the engraving still shown, with its band at the bottom of the left page as
     // before, only the band changes. The redrawn area is as tall as this band or the last,
     // whichever is taller.
-    bool sameArt = shownArt == left && renderer->epd.updates == shownUpdates;
+    // Without engravings, only the left page changes, wherever its band is.
+    bool sameArt = (shownArt == art && artShown) || !left;
     bandOnly = sameArt && !bandRight && !centered;
-    redrawTop = sameArt ? std::max(shownBandTop, bottom + band) : bottom + band;
+    redrawTop = !left ? EPD_WIDTH : sameArt ? std::max(shownBandTop, bottom + band) : bottom + band;
     shownBandTop = bottom + band;
-    shownArt = (bandRight || centered) ? nullptr : left;
+    shownArt = (bandRight || centered) ? nullptr : art;
     renderer->drawRectangle(0, bottom, EPD_HEIGHT, band, false);
+    // A band at the bottom of a page has a rule along its top, as the notices' rules are
+    // drawn, setting it apart from what it is drawn over (the library, an engraving).
+    if (!centered) renderer->drawRectangle(NOTICE_SIDE, bottom + band - 1, EPD_HEIGHT - 2 * NOTICE_SIDE, 1, true);
     int baseline = bottom + band - pad - ascender;
     for (const auto &line : wrapped) {
         renderer->drawUiText((EPD_HEIGHT - renderer->uiTextWidth(line.first, line.second, pixels)) / 2, baseline, line.first, pixels, line.second);
@@ -280,6 +321,7 @@ int NotificationHandler::drawSplashNotice(const uint8_t *left, const uint8_t *ri
 // a full refresh the interface owes, as showNotice does.
 void NotificationHandler::showSplashNotice(bool full)
 {
+    Device::getInstance().dropOwedDraws();
     Epd &epd = renderer->epd;
     if (!full && bandOnly) {
         // Update only the band, partially, so the engraving stays as it is, without a flash.
@@ -361,8 +403,17 @@ void NotificationHandler::drawFileTransferNotification(bool cabled)
 }
 
 
+void NotificationHandler::splashWhenSlow()
+{
+    if (!splashDueAt || splashShown || esp_timer_get_time() < splashDueAt) return;
+    splashDueAt = 0;
+    drawSplash();
+}
+
 void NotificationHandler::drawSplashProgress(int percent)
 {
+    Device::startupProgress("loading"); // fonts and the library; shown or not (it is not when USB was plugged in at boot)
+    splashWhenSlow();
     if (!splashShown || esp_timer_get_time() - splashBarAt < 1000000) return;
     splashBarAt = esp_timer_get_time();
     renderer->framebuffer = Device::getInstance().reader->leftPageFrameBuffer;

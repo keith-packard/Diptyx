@@ -56,10 +56,13 @@ public:
     void addSpace(int pixels);
     // Return whether anything is set on this page yet.
     bool pageHasContent() const { return currentLine > 0 || !line.empty() || !floats.empty(); }
+    // Whether floats set beside the lines are still in place.
+    bool hasFloats() const { return !floats.empty(); }
     // Return the width of the lines of a block in a style.
     int lineRoom(const Style &style) const;
     // Continue the line at x pixels from its start, as a tab stop does for a table's column.
-    void tabTo(int x, const Style &style);
+    // On a fresh line (after a cell's column was passed), the line is begun there.
+    void tabTo(int x, const Style &style, bool fresh = false);
     // Set a list item's marker, hanging before its first line in the list's indent.
     void parseMarker(const std::vector<int> &marker, const Style &style);
     // Set a horizontal rule as a line of its own. Returns false, drawing nothing, when this
@@ -67,6 +70,11 @@ public:
     bool parseRule(const Style &style, bool draw);
     std::vector <int> textOverflowBuffer;
     Image *imageOverflowBuffer = nullptr;
+    // A block image is no taller than this, in pixels, when it is above 0 (a figure's picture
+    // shrunk so its caption fits on the page with it); images counts the block images set,
+    // and imageHeight the last one's height before any shrinking.
+    int imageHeightLimit = 0;
+    int images = 0, imageHeight = 0;
     std::vector<Character> line;
     int lineBufferWidth=0;
     int maxLines = 0;

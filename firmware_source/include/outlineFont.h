@@ -1,3 +1,25 @@
+/*
+ * SPDX-License-Identifier: MIT
+ *
+ * Copyright © 2026 Keith Packard
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of this
+ * software and associated documentation files (the "Software"), to deal in the Software
+ * without restriction, including without limitation the rights to use, copy, modify, merge,
+ * publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+ * to whom the Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all copies or
+ * substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+ * PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+ * FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+ * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+ * DEALINGS IN THE SOFTWARE.
+ */
+
 #pragma once
 #include <stdint.h>
 #include <memory>
@@ -21,8 +43,15 @@ public:
         uint16_t width = 0;
         uint16_t rows = 0;
         uint16_t pitch = 0;
-        uint8_t *bits = nullptr;  // rows of pitch bytes, leftmost pixel in the high bit
-        bool pixel(int row, int col) const { return bits[row * pitch + (col >> 3)] & (0x80 >> (col & 7)); }
+        uint8_t *bits = nullptr;  // rows of pitch bytes, leftmost pixel in the high bit(s)
+        uint8_t depth = 1;        // bits a pixel: 1, inked or not, or 2, a level of ink
+        bool pixel(int row, int col) const { return level(row, col) != 0; }
+        // The pixel's ink, 0 (none) to 3 (black).
+        int level(int row, int col) const
+        {
+            if (depth == 1) return bits[row * pitch + (col >> 3)] & (0x80 >> (col & 7)) ? 3 : 0;
+            return (bits[row * pitch + (col >> 2)] >> (6 - 2 * (col & 3))) & 3;
+        }
     };
 
     OutlineFont() = default;
@@ -50,8 +79,14 @@ public:
     bool setPixelSize(int pixels);
 
     bool hasGlyph(int codepoint);
+    // The height of the face's capital letters, in its design units over unitsPerEm: OS/2's
+    // sCapHeight, else the top of its H. 0 for a bitmap font.
+    int capHeightUnits();
+    int unitsPerEm() const;
     // This returns the glyph for a code point, or the font's .notdef glyph when it has none.
-    const Glyph &glyph(int codepoint);
+    // With gray, the glyph is the same hinted outline rendered as coverage, in four levels of
+    // ink (frame.h) rather than inked or not; a bitmap font's glyphs are as they are.
+    const Glyph &glyph(int codepoint, bool gray = false);
     // This returns a code point's advance in pixels, as glyph() would give it, but for an
     // outline font without loading the glyph: laying out text needs only advances.
     int advance(int codepoint);
@@ -63,15 +98,21 @@ public:
 
     // A font's kind, as CSS's generic families name them.
     enum Class { SERIF, SANS_SERIF, MONOSPACE };
+    // What a face is for, for the font picker's groups: text, or display as a script, a
+    // decorative face, or symbols.
+    enum Kind { TEXT, CURSIVE, FANTASY, SYMBOL };
 
     // Read a font file's family and style without opening it for rendering. setsText says
     // whether its Unicode character map has characters beyond the symbol and icon blocks, as
     // text fonts do and icon fonts do not. strikes lists the pixel sizes of a bitmap-only
     // font (empty for a scalable one). fontClass is its Class: monospace when a space, an i,
     // and an M are as wide, otherwise serif or sans serif by the font's own classification,
-    // the shape of its capital I, or its name.
+    // the shape of its capital I, or its name. kind, when asked for, is its Kind: as the font
+    // declares it (OS/2's IBM family class, PANOSE's family kind), else, for an upright face,
+    // cursive when its glyphs say so (see kindOf), else text.
     static bool describe(const std::string &path, std::string &family, std::string &style,
-                         bool &bold, bool &italic, bool &setsText, std::vector<int> &strikes, int &fontClass);
+                         bool &bold, bool &italic, bool &setsText, std::vector<int> &strikes, int &fontClass,
+                         int *kind = nullptr);
 
 private:
     void clearCache();

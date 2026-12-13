@@ -1,4 +1,28 @@
+/*
+ * SPDX-License-Identifier: MIT
+ *
+ * Copyright © 2026 Keith Packard
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of this
+ * software and associated documentation files (the "Software"), to deal in the Software
+ * without restriction, including without limitation the rights to use, copy, modify, merge,
+ * publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+ * to whom the Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all copies or
+ * substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+ * PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+ * FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+ * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+ * DEALINGS IN THE SOFTWARE.
+ */
+
 #pragma once
+#include <ctime>
+#include <string>
 #include <stdint.h>
 #include <string>
 #include <vector>
@@ -21,6 +45,11 @@ namespace Ninep {
     void start();
     // Whether a computer has attached during this USB connection.
     bool attached();
+    // What the mounting computer told the device in the attach's aname, a list of key=value
+    // pairs separated by ";", values percent-encoded, unknown keys ignored (mount.diptyx
+    // sends time, seconds since 1970, and tz, its POSIX time zone rule). takeClock gives the
+    // time and zone once, for the main loop to set the clock with; false when none came.
+    bool takeClock(time_t &seconds, std::string &zone);
     // Whether a computer is using the card: its session holds files open, as a mount does
     // until it is unmounted.
     bool inUse();
@@ -30,6 +59,18 @@ namespace Ninep {
     std::vector<Change> takeChanges();
     // Whether fonts were added to or deleted from the card's fonts folder since the last call.
     bool takeFontsChanged();
-    // The book that may not be replaced or deleted, as it is open.
+    // Print the requests served by type, and the bytes read and written, for "status".
+    void printStats();
+    // When the card was last written (data written, or a file made, renamed, or removed),
+    // as esp_timer_get_time() counts.
+    int64_t lastWrite();
+    // The book that is open: it may not be deleted or renamed, and a write over it moves it
+    // aside first (replaced).
     void protect(const std::string &path);
+    // The open book, written over by a host: it was moved to REPLACED_COPY, where the reader
+    // goes on reading it, until the main loop reopens the book from its new file and calls
+    // replacedDone, which deletes the copy. Empty when none is.
+    std::string replaced();
+    void replacedDone();
+    extern const char *const REPLACED_COPY;
 }

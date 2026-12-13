@@ -72,12 +72,19 @@ public:
         int sunlightFullRefresh = 0;
         int vcomLeft = 23;
         int vcomRight = 23;
-        int doubleTapActive = 1;
+        // A second press within this many ms is a double press; 0: off. The page buttons'
+        // window is longer: a turn takes a second to show, so two meant as turns are not so
+        // quick, and the buttons are stiffer, with longer travel. The joystick steps through
+        // menus a press every few hundred ms, which a longer window would take for jumps.
+        int doubleTapMs = 500;          // the page buttons
+        int doubleTapJoystickMs = 250;  // the joystick
+        int doubleTapWindow(int pin) const;
         int menuPixels = 15;  // the menu text size, in pixels per em (15 is 8 pt)
         int menuFont = -1;    // the family index of the interface text, -1 until set (Vera Sans); saved by name
         int repeatDelay = 500; // milliseconds a button is held before it repeats, 0 for never
         int repeatInterval = 200; // milliseconds between repeats
         int bluetooth = 0;     // keyboards and remotes: Bluetooth starts at boot when on
+        int bluetoothIdle = 0;  // minutes without a key before Bluetooth stops (0: never)
         BookSortingMethod bookSortingMethod = BookSortingMethod::Author;
     };
 
@@ -128,24 +135,44 @@ public:
     
     volatile int buttonStates[7] = {0};
     volatile int buttonLatchedStates[7] = {0};
-    // Button events, in the order they happened: the poller's edges of the buttons, and the
-    // presses keys and the console stand for. Each has a number, for the log, and the time
-    // it happened. Presses are latched from it one at a time, as the actions take them, so
-    // presses made while the device is busy are each acted on, rather than run together.
+    // Input events, in the order they happened: the buttons' changes (the input task's,
+    // debounced), the console's presses, and keys going down and up, from a Bluetooth keyboard
+    // or the console's "key" and "type". Each has a number, for the log, and the time it
+    // happened. The main loop takes them in order (latchQueued), one press at a time, as the
+    // actions take them, so presses made while the device is busy are each acted on rather
+    // than run together, and a key is never taken before a press that came first.
     struct ButtonEvent {
         uint32_t number;
         int64_t time;   // microseconds since boot
         uint8_t pin;
         bool down;
         bool jump;      // a press that jumps a page, as a double press does (Page Up, Page Down)
+        bool key;       // a key, with its usage page, usage, and modifiers, rather than a pin
+        uint16_t page, usage;
+        uint8_t modifiers;
+        bool text = false;       // a character typed (the soft keyboard's), rather than a key
+        uint32_t character = 0;  // its code point
     };
     // Add an event; time 0 is now. When the queue is full, the oldest event is dropped.
-    void queueButton(gpio_num_t pin, bool down, bool jump = false, int64_t time = 0);
+    // Returns the event's number.
+    uint32_t queueButton(gpio_num_t pin, bool down, bool jump = false, int64_t time = 0);
+    uint32_t queueKey(uint16_t page, uint16_t usage, uint8_t modifiers, bool down);
+    // The main loop's choice of where a key goes: to what takes keys, or to a button, which it
+    // latches (latchPress), returning true. Set once, at startup.
+    bool (*keyDispatcher)(const ButtonEvent &event) = nullptr;
+    // Latch a press of pin, as the event number (a button's, or a key's that stands for it)
+    // that happened at time.
+    void latchPress(gpio_num_t pin, bool jump, uint32_t number, int64_t time);
+    // The number of the last press latched, which "ready" reports once its action is done, so
+    // a host waits for its own press rather than for whatever finished last.
+    uint32_t lastPress = 0;
     // Take the oldest queued press of pin, for the USB question at boot.
     bool takeQueuedPress(gpio_num_t pin);
     // Drop the queued events.
     void clearQueuedButtons();
-    // Latch the next queued press, if no press is latched and presses are not held back.
+    // Take the queued events in order, from the main loop alone: a key goes where the key
+    // dispatcher sends it, and the next press is latched, if no press is latched and presses
+    // are not held back; a key that stands for a button latches it, and ends the taking.
     void latchQueued();
     int64_t buttonDoneAt[7] = {0}; // microseconds, when each button's last action finished
     int64_t buttonStartAt[7] = {0}; // microseconds, when its last repeat started
@@ -155,11 +182,11 @@ public:
     // held, first the repeat delay after the first action finished (a redraw can take longer
     // than the delay), then each repeat interval after the previous repeat started.
     bool buttonFires(gpio_num_t pin);
-    // How far the action buttonFires last allowed should move a picker or list. While
-    // repeating, it is the number of repeat intervals since the previous step, since a redraw
-    // can take longer than one.
+    // How far the action buttonFires last allowed should move a long list: one item for a
+    // press, REPEAT_STEPS for each repeat while held. A fixed step a redraw, however long the
+    // redraws take, is predictable, and what is shown is where the selection is.
+    static const int REPEAT_STEPS = 5;
     int actionSteps = 1;
-    int lastSteps = 0; // the previous repeat's steps; the next may take at most one more
     // Whether the list a repeating button moves through is long enough (more than
     // LONG_LIST entries) for the fast refresh and value skipping. The action sets it.
     static const int LONG_LIST = 9;
@@ -167,26 +194,32 @@ public:
     int listSteps(int entries) { longList = entries > LONG_LIST; return longList ? actionSteps : 1; }
     // Called at the top of each pass of the main loop, once the last actions have finished.
     bool finishButtonActions(); // true when an action ran since the last call
-    // Whether a held button is repeating its action.
-    bool buttonRepeating();
+    // Whether a button (or a key standing for one) is held down.
+    bool buttonHeld();
     // Hold a button down, or let it go, for a key of a Bluetooth keyboard that stands for it,
     // so a held key repeats as the button does.
-    void holdButton(gpio_num_t pin, bool held) { if (pin >= 0 && pin < 7) heldByKey[pin] = held; }
+    void holdButton(gpio_num_t pin, bool held)
+    {
+        if (pin < 0 || pin >= 7) return;
+        heldByKey[pin] = held;
+        buttonStates[pin] = buttonDown[pin] || held;
+    }
     volatile bool heldByKey[7] = {false};
     // After a slow redraw during a repeat, count the next step's intervals from now, so the
     // step does not skip for the time the redraw took.
     void restartRepeatTiming();
-    // Whether a button that was repeating has been released since the last call, so what it
-    // moved through quickly should be redrawn normally.
-    bool takeRepeatEnded();
     // Whether a button has repeated and its release has not been seen yet.
     bool repeatUnfinished();
-    bool repeatEnded = false;
 
     // // Example methods
     // void turnOn() { state = State::Active; }
     // void turnOff() { state = State::Off; }
     // void resetSettings() { settings = Settings(); }
+    // Startup is still making progress (main.cpp's stall deadline starts over); called at
+    // each step of startup and as its progress bars move.
+    // Startup advanced (a step done, a progress bar moved), named when step is given: it
+    // restarts the startup deadline, and "status" reports it as startup=STEP:COUNT.
+    static void startupProgress(const char *step = nullptr);
     static void buzz() {
         if(!Device::getInstance().deviceSettings.buzzerEnabled) return;
         gpio_set_level(GPIO_NUM_47, 1);
@@ -216,17 +249,14 @@ public:
         {
             vTaskDelay(1);
         }
-        int pressTimer = 0;
-        while(true) //if the on button is now pressed and held again, then we reboot
+        // Still running, so on USB power, which the latch does not cut: a tap of the button
+        // starts the device again, as a tap powers it on from battery (30 ms, past bounce).
+        int64_t pressedAt = 0;
+        while(true)
         {
-            if(gpio_get_level(GPIO_NUM_42))
-            {
-                pressTimer += 10;
-            }
-            if(pressTimer>=500)
-            {
-                esp_restart();
-            }
+            if(!gpio_get_level(GPIO_NUM_42)) pressedAt = 0;
+            else if(!pressedAt) pressedAt = esp_timer_get_time();
+            else if(esp_timer_get_time() - pressedAt >= 30000) esp_restart();
             vTaskDelay(pdMS_TO_TICKS(10));
         }
         
@@ -248,6 +278,15 @@ public:
     // Hold back presses for duration microseconds from now, ending any longer hold.
     void resetLatchTimeOut(int duration);
     void pollButtons();
+    // Have the input task read the buttons again and arm their interrupts for where they
+    // are, after something else (standby) has set the pins' wakeup levels.
+    void rearmButtons();
+    // Whether the input task is reading changes the main loop must not sleep through.
+    static bool inputSettlingNow();
+    // Wait, in the main loop, until an input event is queued or something calls wake (the
+    // console, after a line), or at most microseconds.
+    static void waitForInput(int64_t microseconds);
+    static void wake();
     void monitorDoubleTap(int buttonPin);
     void clearDoubleTap();
     volatile bool monitoringDoubleTap = false;
@@ -266,7 +305,29 @@ public:
     int buttonEventHead = 0, buttonEventCount = 0;
     uint32_t buttonEventNumber = 0;
     portMUX_TYPE buttonEventLock = portMUX_INITIALIZER_UNLOCKED;
-    bool buttonDown[7] = {false};     // each button's level as the poller last took it
+    // Drawing follows input: while the main loop acts on presses and keys (deferDraws), the
+    // menus, the reader, and the note editor change their state and record what the screen
+    // owes (drawOwed) rather than draw it, and the main loop draws it once no press or key
+    // waits and the panels show the last update. Presses that come while the panels update
+    // are all taken before the screen is drawn again, which shows where they ended.
+    bool deferDraws = false;
+    bool drawOwed = false;
+    // Draw what is owed, for the current state alone: a menu's owed drawing is dropped once a
+    // book is open, say.
+    void drawOwedNow();
+    // A notice covers the screen: what was owed before it is not drawn over it.
+    void dropOwedDraws();
+    // Whether a press or a key waits: one latched, or one queued (a release does not count).
+    bool pressWaiting();
+    // Whether a press waits to be acted on, for work done between presses to give way to.
+    bool inputPending() const
+    {
+        if (buttonEventCount > 0) return true;
+        for (int i = 0; i < 7; i++)
+            if (buttonLatchedStates[i]) return true;
+        return false;
+    }
+    bool buttonDown[7] = {false};     // each button's level as the input task last took it
     int64_t buttonEdgeAt[7] = {0};    // when it last changed, to ignore contact bounce
 
     //Book* recentBook = nullptr;
@@ -291,6 +352,11 @@ public:
     bool rescanFonts();
     void initADC();
     float getBatteryVoltage();
+    // The last reading, and the last taken on battery power (on USB the battery reads at its
+    // charging voltage), each with when it was taken (esp_timer time; 0 for none), for the
+    // console's "status": a measure of drain over a time away from USB.
+    float lastVolts = 0, lastBatteryVolts = 0;
+    int64_t lastVoltsAt = 0, lastBatteryVoltsAt = 0;
     int getBatteryPercentage();
 
 private:

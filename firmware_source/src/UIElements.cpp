@@ -4,6 +4,8 @@
 #include "engravings.h"
 #include <algorithm>
 #include <strings.h>
+#include <set>
+#include "esp_log.h"
 
 // Menus are laid out in the interface font at the menu text size. Each item has a line for
 // its name and one for each description, rules separate the items, and the selected item is
@@ -24,10 +26,14 @@ MenuMetrics menuMetrics(Renderer *renderer)
     return m;
 }
 
-// Returns the text, shortened with an ellipsis if needed to fit a width.
+// Returns the text, shortened with an ellipsis if needed to fit a width. Menus' own text should
+// always fit at the default menu font and size, so each text shortened is logged once, for a
+// test to catch (book titles and file names may legitimately be long).
 static std::string fitText(Renderer *renderer, std::string text, bool bold, int pixels, int width)
 {
     if (renderer->uiTextWidth(text, bold, pixels) <= width) return text;
+    static std::set<std::string> logged;
+    if (logged.insert(text).second) ESP_LOGW("menu", "shortened to fit: %s", text.c_str());
     while (!text.empty() && renderer->uiTextWidth(text + "…", bold, pixels) > width) {
         while (!text.empty() && (text.back() & 0xC0) == 0x80) text.pop_back();
         if (!text.empty()) text.pop_back();
@@ -181,7 +187,7 @@ void MenuElement::renderElement(unsigned char *rightPage)
         for (int i = breaks[c]; i < breaks[c + 1]; i++) {
             if (i > breaks[c]) {
                 y -= 1;
-                renderer->drawRectangle(MENU_SIDE, y, EPD_HEIGHT - 2 * MENU_SIDE, 1, true); // the rule between items
+                if (rules) renderer->drawRectangle(MENU_SIDE, y, EPD_HEIGHT - 2 * MENU_SIDE, 1, true); // the rule between items
             }
             y -= children[i]->getElementHeight();
             children[i]->onRight = c > 0;
@@ -404,6 +410,40 @@ void ValueElement::ReadValue()
 
 
 
+int FontEntryElement::getElementHeight() const
+{
+    MenuMetrics m = menuMetrics(renderer);
+    return (heading.empty() ? 1 : 2) * (m.line + 2 * m.pad);
+}
+
+void FontEntryElement::renderIcon(int y, bool highlight)
+{
+    MenuMetrics m = menuMetrics(renderer);
+    int rowHeight = m.line + 2 * m.pad; // the name's row, at the bottom; the heading's above it
+    if (!heading.empty()) {
+        // The heading in its own row, set as the menu's text is in a row, a rule below it.
+        renderer->drawUiText(MENU_SIDE + m.pad, y + 2 * rowHeight - m.pad - m.ascent, heading, m.pixels, false, true);
+        renderer->drawRectangle(MENU_SIDE, y + rowHeight, EPD_HEIGHT - 2 * MENU_SIDE, 1, true);
+    }
+    if (highlight) renderer->drawRectangle(MENU_SIDE, y + MENU_GAP, EPD_HEIGHT - 2 * MENU_SIDE, rowHeight - 2 * MENU_GAP, true);
+    int x = MENU_SIDE + 2 * m.pad, width = EPD_HEIGHT - MENU_SIDE - m.pad - x;
+    int cap = renderer->fontHandler.uiCapHeight(m.pixels);
+    // The name's capitals centered in its row, as the menu's text sits in its own.
+    int baseline = y + (rowHeight - cap) / 2;
+    // A card font's name is drawn from its picture, made once (opening the face) and kept.
+    if (const FontHandler::NamePicture *picture = renderer->fontHandler.namePicture(family, elementName, cap)) {
+        if (picture->left + picture->width <= width) {
+            renderer->drawNamePicture(*picture, x, baseline, !highlight);
+            return;
+        }
+    } else if (OutlineFont *face = renderer->fontHandler.previewFace(family, cap)) {
+        int textWidth = renderer->faceTextWidth(*face, elementName);
+        if (textWidth >= 0 && textWidth <= width && renderer->drawFaceText(*face, x, baseline, elementName, !highlight) >= 0)
+            return;
+    }
+    renderer->drawUiText(x, baseline, fitText(renderer, elementName, true, m.pixels, width), m.pixels, true, !highlight);
+}
+
 // A dropdown shows its label, then the value centered in a column as wide as the widest
 // value, then ▼. When selected, the values open as a list in that column, starting at the
 // row's top and covering the row and the items below it.
@@ -484,10 +524,30 @@ static const char *sortTitle(const Book *book)
     return t;
 }
 
+// Returns a name as it sorts, without a leading article.
+static const char *withoutArticle(const char *t)
+{
+    for (const char *article : {"The ", "An ", "A "}) {
+        size_t n = strlen(article);
+        if (strncasecmp(t, article, n) == 0 && t[n]) return t + n;
+    }
+    return t;
+}
+
+// Books sort by title; but unless the library is sorted by title, a series' books sort
+// together where the series' name falls, in their order in it.
 std::vector<Book*> sortedByTitle(std::vector<Book*> books)
 {
-    std::stable_sort(books.begin(), books.end(), [](const Book *a, const Book *b) {
+    bool bySeries = Device::getInstance().deviceSettings.bookSortingMethod != BookSortingMethod::Alphabetical;
+    std::stable_sort(books.begin(), books.end(), [bySeries](const Book *a, const Book *b) {
         if (!a || !b) return a != nullptr && b == nullptr;
+        bool aSeries = bySeries && !a->series.empty(), bSeries = bySeries && !b->series.empty();
+        const char *ak = aSeries ? withoutArticle(a->series.c_str()) : sortTitle(a);
+        const char *bk = bSeries ? withoutArticle(b->series.c_str()) : sortTitle(b);
+        int order = strcasecmp(ak, bk);
+        if (order != 0) return order < 0;
+        if (aSeries != bSeries) return bSeries;   // a book titled as a series comes before it
+        if (aSeries && a->seriesIndex != b->seriesIndex) return a->seriesIndex < b->seriesIndex;
         return strcasecmp(sortTitle(a), sortTitle(b)) < 0;
     });
     return books;

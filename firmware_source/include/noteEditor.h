@@ -1,3 +1,25 @@
+/*
+ * SPDX-License-Identifier: MIT
+ *
+ * Copyright © 2026 Keith Packard
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of this
+ * software and associated documentation files (the "Software"), to deal in the Software
+ * without restriction, including without limitation the rights to use, copy, modify, merge,
+ * publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+ * to whom the Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all copies or
+ * substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+ * PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+ * FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+ * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+ * DEALINGS IN THE SOFTWARE.
+ */
+
 #pragma once
 #include <string>
 #include <vector>
@@ -49,19 +71,30 @@ public:
     bool isOpen() const { return opened; }
     // Save, close, and return to the notes menu.
     void close();
-    // Take a key, from Bluetooth's task: all of them while a note is open.
-    bool queueKey(const Bluetooth::KeyEvent &event);
-    // From the main loop: take the queued keys, repeat a held one, save after a pause, and draw
-    // what changed. Returns whether anything happened, which counts as using the device.
+    // Take a key, from the main loop's input events: all of them while a note is open.
+    // Returns false when no note is open. Escape (or AC Home or Back) closes the menus if
+    // open, else ends the selection, else closes the note.
+    bool takeKey(const Bluetooth::KeyEvent &event);
+    // Take a character typed on the soft keyboard; false when no note is open.
+    bool takeText(int character);
+    // From the main loop: repeat a held key, save after a pause, and draw what changed.
+    // Returns whether anything happened, which counts as using the device.
     bool poll();
+    // Whether a key is held, which repeats, so the main loop comes back quickly.
+    bool keyHeld() const { return opened && held.usage; }
+    // When the note is next due to be saved (esp_timer time), or INT64_MAX.
+    int64_t saveDue() const;
+    // When the drafts typed are next due to be finished in gray (esp_timer time), or
+    // INT64_MAX.
+    int64_t finishDue() const { return opened && drafting ? finishAt : INT64_MAX; }
     // A button of the device's own: Up and Down move between lines, Left and Right between
     // characters, and Center opens the menu.
     void button(gpio_num_t pin);
     // Draw the spread again, as after a notice covered it.
     void redraw();
-    // After a held key's or button's repeats, draw the pages they changed again with the cleanup
-    // table, restoring what the fast updates left faint.
-    void cleanup();
+    // Draw the note as it now is, if a draw is owed (see Device::deferDraws).
+    void drawOwed();
+    void dropOwed() { owed = false; }
     // Save now, if anything changed.
     void save();
     // Console lines that type into the open note, for testing without a keyboard: "type TEXT"
@@ -104,7 +137,6 @@ private:
     template <typename F> void formatParagraphs(F change);
 
     static EditorInput translate(const Bluetooth::KeyEvent &event);
-    static EditorInput translate(const SoftKeyboard::Pressed &pressed);
     void input(const EditorInput &in);
     void menuInput(const EditorInput &in);
     int pageBottom(int page) const;  // where text ends on a page, the soft keyboard above it
@@ -123,8 +155,18 @@ private:
     void openMenu(int menu);
     void activate(const MenuItem &item);
     void drawFormatBar(int page);
+    // Draw the note, or, while the main loop acts on input, owe it.
     void draw();
+    void show();
+    bool owed = false;
+    // Changes on the spread shown are drawn as drafts, in black and white (Epd::draftPicture),
+    // and finished in gray once typing pauses (finishAt), the panels then powered down.
+    bool drafting = false;
+    int64_t finishAt = 0;
+    void finishDrafts();
     void drawMenu(unsigned char *page);  // the menu bar and the open menu, filling the page
+    int menuRows() const;
+    void fontItems(std::vector<MenuItem> &items, uint32_t shown, int group);
     void deleteNote();
 
     bool opened = false;
@@ -136,7 +178,7 @@ private:
     int pages = 1;
     bool dirty = false, unsaved = false;
     int64_t lastEdit = 0;
-    QueueHandle_t keys;
+    bool keyed = false;   // a key changed something since the last poll
     Bluetooth::KeyEvent held = {};
     int64_t heldSince = 0, lastRepeat = 0;
     int shownSpread = -1;
@@ -147,8 +189,6 @@ private:
     bool onBar = false;               // whether the menu bar itself is highlighted, to close the menus
     bool deleteArmed = false;         // "Delete note" was chosen once, and is chosen again
     bool altArmed = false;
-    bool cleanupOwed = false;         // a held key was let go: clean up what its repeats drew fast
-    int fastPages = 0;                // pages updated with the fast waveform, owed a cleanup: bit 0 left, bit 1 right            // Alt is down with nothing else yet: letting it go opens the menus
     bool confirmDelete = false;
     bool selecting = false;           // whether there is a selection, from the anchor to the cursor
     int anchorParagraph = 0, anchorPosition = 0;

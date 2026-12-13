@@ -1,13 +1,38 @@
+/*
+ * SPDX-License-Identifier: MIT
+ *
+ * Copyright © 2026 Keith Packard
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of this
+ * software and associated documentation files (the "Software"), to deal in the Software
+ * without restriction, including without limitation the rights to use, copy, modify, merge,
+ * publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+ * to whom the Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all copies or
+ * substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+ * PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+ * FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+ * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+ * DEALINGS IN THE SOFTWARE.
+ */
+
 #include "debugDump.h"
+#include "frame.h"
 #include <stdio.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "device.h"
 
+// A plane of a page: L and R the left and right pages in black and white (the low plane),
+// l and r their high planes when the panels show gray (frame.h).
 static void dumpFramebuffer(char panel, const unsigned char *framebuffer)
 {
     if (!framebuffer) return;
-    const int size = EPD_WIDTH * EPD_HEIGHT / 8;
+    const int size = PLANE_BYTES;
     for (int offset = 0; offset < size; offset += 64)
     {
         bool blank = true;
@@ -30,7 +55,13 @@ static void dumpFramebuffer(char panel, const unsigned char *framebuffer)
 void dumpDisplayedScreens()
 {
     Epd &epd = Device::getInstance().renderer->epd;
-    dumpFramebuffer('L', epd.shown[true]);
-    dumpFramebuffer('R', epd.shown[false]);
+    // What the panels show, each plane: the low as L and R, then, after a line saying so (as a
+    // blank plane sends no lines), the high as l and r.
+    const unsigned char *left = epd.grayFrame(true), *right = epd.grayFrame(false);
+    dumpFramebuffer('L', left);
+    dumpFramebuffer('R', right);
+    printf("FBDUMP GRAY\n");
+    if (left) dumpFramebuffer('l', left + PLANE_BYTES);
+    if (right) dumpFramebuffer('r', right + PLANE_BYTES);
     printf("FBDUMP END\n");
 }

@@ -28,6 +28,10 @@ bool checkValidFileExtension(const char *filename) {
 }
 
 
+// Set by refreshAtRestart for the next start's listing; kept in RTC memory through the restart.
+static RTC_NOINIT_ATTR uint32_t refreshMagic;
+#define REFRESH_MAGIC 0x52464c42
+
 bool rtc_isCurrentlyParsing(const std::string& bookPath)
 {
     if (rtc_currently_parsing_book[0] == '\0') {
@@ -123,15 +127,20 @@ Book::Book(const Book& other)
     this->sortTitle = other.sortTitle;
     this->sortAuthor = other.sortAuthor;
     this->sortTitleRead = other.sortTitleRead;
+    this->series = other.series;
+    this->seriesIndex = other.seriesIndex;
+    this->seriesRead = other.seriesRead;
     this->metadataVersion = other.metadataVersion;
     this->totalPageCount = other.totalPageCount;
     this->chapterCount = other.chapterCount;
     this->chapterPageCounts = other.chapterPageCounts;
+    this->chapterEstimated = other.chapterEstimated;
     this->currentPage = other.currentPage;
     this->renderSettings = other.renderSettings;
     this->wordCount = other.wordCount;
     this->parseFingerprint = other.parseFingerprint;
     this->fileFingerprint = other.fileFingerprint;
+    this->partial = other.partial;
 }
 
 Book::~Book()
@@ -185,13 +194,16 @@ void BookHandler::initFilesystem() {
     }
 }
 
-std::string Book::toJSON() const {
+std::string Book::toJSON(bool summary) const {
     cJSON *root = cJSON_CreateObject();
+    if (summary) cJSON_AddTrueToObject(root, "partial");
     cJSON_AddStringToObject(root, "path", path.c_str());
     cJSON_AddStringToObject(root, "fileName", fileName.c_str());
     cJSON_AddStringToObject(root, "title", title.c_str());
     if (sortTitleRead) cJSON_AddStringToObject(root, "sortTitle", sortTitle.c_str());
     if (sortTitleRead) cJSON_AddStringToObject(root, "sortAuthor", sortAuthor.c_str());
+    if (seriesRead) cJSON_AddStringToObject(root, "series", series.c_str());
+    if (seriesRead && !series.empty()) cJSON_AddNumberToObject(root, "seriesIndex", seriesIndex);
     if (metadataVersion) cJSON_AddNumberToObject(root, "metadataVersion", metadataVersion);
     cJSON_AddStringToObject(root, "author", author.c_str());
     cJSON_AddNumberToObject(root, "totalPageCount", totalPageCount);
@@ -206,23 +218,51 @@ std::string Book::toJSON() const {
     cJSON_AddNumberToObject(root, "favorite", favorite);
     cJSON_AddNumberToObject(root, "wordCount", wordCount);
 
-    // chapters
-    cJSON *chapters = cJSON_CreateArray();
-    for (int v : chapterPageCounts) {
-        cJSON_AddItemToArray(chapters, cJSON_CreateNumber(v));
-    }
-    cJSON_AddItemToObject(root, "chapterPageCounts", chapters);
+    // The page counts and bookmarks, which only the book's own record holds (see partial)
+    if (!summary) {
+        cJSON *chapters = cJSON_CreateArray();
+        for (size_t i = 0; i < chapterPageCounts.size(); i++) {
+            bool estimated = i < chapterEstimated.size() && chapterEstimated[i];
+            cJSON_AddItemToArray(chapters, cJSON_CreateNumber(estimated ? -chapterPageCounts[i] : chapterPageCounts[i]));
+        }
+        cJSON_AddItemToObject(root, "chapterPageCounts", chapters);
 
-    // bookmarks (as arrays [page, chapter, element])
-    cJSON *bmArray = cJSON_CreateArray();
-    for (const BookMark &bm : bookMarks) {
-        cJSON *arr = cJSON_CreateArray();
-        cJSON_AddItemToArray(arr, cJSON_CreateNumber(bm.pageIndex));
-        cJSON_AddItemToArray(arr, cJSON_CreateNumber(bm.chapterIndex));
-        cJSON_AddItemToArray(arr, cJSON_CreateNumber(bm.elementIndex));
-        cJSON_AddItemToArray(bmArray, arr);
+        // bookmarks (as arrays [page, chapter, element])
+        cJSON *bmArray = cJSON_CreateArray();
+        for (const BookMark &bm : bookMarks) {
+            cJSON *arr = cJSON_CreateArray();
+            cJSON_AddItemToArray(arr, cJSON_CreateNumber(bm.pageIndex));
+            cJSON_AddItemToArray(arr, cJSON_CreateNumber(bm.chapterIndex));
+            cJSON_AddItemToArray(arr, cJSON_CreateNumber(bm.elementIndex));
+            cJSON_AddItemToArray(bmArray, arr);
+        }
+        cJSON_AddItemToObject(root, "bookMarks", bmArray);
+
+        // Where each page of each chapter laid out begins (pageStarts), so the book reopens
+        // at its position, and the spread before, without laying the chapter out from its
+        // start to find them: three numbers a page, the text node, the characters before the
+        // page in it, and the flags (PAGE_START_FLAGS). They belong to the page counts, and
+        // go with them when the render settings or the layout change.
+        if (!pageStarts.empty()) {
+            cJSON *chaptersStarts = cJSON_CreateArray();
+            for (const auto &starts : pageStarts) {
+                cJSON *flat = cJSON_CreateArray();
+                for (const PageStart &s : starts) {
+                    int flags = (s.forced ? 1 : 0) | (s.usable ? 2 : 0) | (s.firstLetter ? 4 : 0) | (s.leadingSpace ? 8 : 0);
+                    cJSON_AddItemToArray(flat, cJSON_CreateNumber(s.element));
+                    cJSON_AddItemToArray(flat, cJSON_CreateNumber(s.offset));
+                    cJSON_AddItemToArray(flat, cJSON_CreateNumber(flags));
+                }
+                cJSON_AddItemToArray(chaptersStarts, flat);
+            }
+            cJSON_AddItemToObject(root, "pageStarts", chaptersStarts);
+        }
+        if (!tocPages.empty()) {
+            cJSON *pages = cJSON_CreateArray();
+            for (int page : tocPages) cJSON_AddItemToArray(pages, cJSON_CreateNumber(page));
+            cJSON_AddItemToObject(root, "tocPages", pages);
+        }
     }
-    cJSON_AddItemToObject(root, "bookMarks", bmArray);
 
     // render settings
     cJSON *r = cJSON_CreateObject();
@@ -242,16 +282,6 @@ std::string Book::toJSON() const {
     cJSON_AddStringToObject(r, "fontName", renderSettings.fontFamily.c_str());
     cJSON_AddItemToObject(root, "renderSettings", r);
 
-    // cached images
-    cJSON *imgArray = cJSON_CreateArray();
-    for (const cachedImage &img : cachedImages) {
-        cJSON *obj = cJSON_CreateObject();
-        cJSON_AddStringToObject(obj, "filePath", img.filePath.c_str());
-        cJSON_AddNumberToObject(obj, "width", img.width);
-        cJSON_AddNumberToObject(obj, "height", img.height);
-        cJSON_AddItemToArray(imgArray, obj);
-    }
-    cJSON_AddItemToObject(root, "cachedImages", imgArray);
 
     // finalize
     char *jsonStr = cJSON_PrintUnformatted(root);
@@ -293,7 +323,13 @@ Book *Book::fromJSON(const std::string &json) {
     cJSON *jfileFingerprint = cJSON_GetObjectItem(root, "fileFingerprint");
     cJSON *jfavorite = cJSON_GetObjectItem(root, "favorite");
     cJSON *jbookMarks = cJSON_GetObjectItem(root, "bookMarks");
-    cJSON *jcachedImages = cJSON_GetObjectItem(root, "cachedImages");
+    cJSON *jpartial = cJSON_GetObjectItem(root, "partial");
+    cJSON *jstarts = cJSON_GetObjectItem(root, "pageStarts");
+    cJSON *jtocPages = cJSON_GetObjectItem(root, "tocPages");
+    if (cJSON_IsArray(jtocPages)) {
+        cJSON *item;
+        cJSON_ArrayForEach(item, jtocPages) book->tocPages.push_back(cJSON_IsNumber(item) ? item->valueint : -1);
+    }
     cJSON *jwordCount = cJSON_GetObjectItem(root, "wordCount");
     cJSON *jsortTitle = cJSON_GetObjectItem(root, "sortTitle");
     cJSON *jsortAuthor = cJSON_GetObjectItem(root, "sortAuthor");
@@ -301,6 +337,13 @@ Book *Book::fromJSON(const std::string &json) {
         book->sortTitle = jsortTitle->valuestring;
         book->sortAuthor = jsortAuthor->valuestring;
         book->sortTitleRead = true;
+    }
+    cJSON *jseries = cJSON_GetObjectItem(root, "series");
+    if (cJSON_IsString(jseries)) {
+        book->series = jseries->valuestring;
+        cJSON *jseriesIndex = cJSON_GetObjectItem(root, "seriesIndex");
+        book->seriesIndex = cJSON_IsNumber(jseriesIndex) ? (float)jseriesIndex->valuedouble : 0;
+        book->seriesRead = true;
     }
     cJSON *jmetadataVersion = cJSON_GetObjectItem(root, "metadataVersion");
     book->metadataVersion = cJSON_IsNumber(jmetadataVersion) ? jmetadataVersion->valueint : 0;
@@ -317,20 +360,51 @@ Book *Book::fromJSON(const std::string &json) {
     book->favorite = cJSON_IsNumber(jfavorite) ? jfavorite->valueint : false;
     book->wordCount = cJSON_IsNumber(jwordCount) ? jwordCount->valueint : false;
 
+    // The arrays are walked once each: cJSON_GetArrayItem(array, i) follows the list from its
+    // head, so indexing made a book of many chapters or pictures cost the square of their
+    // number, and the library's records took 10 s to read rather than 1.
+
     // chapterPageCounts
     if (jchapterPages && cJSON_IsArray(jchapterPages)) {
-        int chapterLen = cJSON_GetArraySize(jchapterPages);
-        for (int i = 0; i < chapterLen; ++i) {
-            cJSON *item = cJSON_GetArrayItem(jchapterPages, i);
-            book->chapterPageCounts.push_back(cJSON_IsNumber(item) ? item->valueint : 0);
+        cJSON *item;
+        bool anyEstimated = false;
+        cJSON_ArrayForEach(item, jchapterPages) {
+            int count = cJSON_IsNumber(item) ? item->valueint : 0;
+            book->chapterPageCounts.push_back(count < 0 ? -count : count);
+            book->chapterEstimated.push_back(count < 0);
+            anyEstimated |= count < 0;
+        }
+        if (!anyEstimated) book->chapterEstimated.clear();
+    }
+
+    // pageStarts, a chapter's starts in threes; kept only for a book whose chapters they fit
+    if (cJSON_IsArray(jstarts) && cJSON_GetArraySize(jstarts) <= (int)book->chapterPageCounts.size()) {
+        cJSON *chapter;
+        cJSON_ArrayForEach(chapter, jstarts) {
+            std::vector<PageStart> starts;
+            int n = cJSON_IsArray(chapter) ? cJSON_GetArraySize(chapter) / 3 : 0;
+            starts.reserve(n);
+            cJSON *item = cJSON_IsArray(chapter) ? chapter->child : nullptr;
+            for (int i = 0; i < n && item && item->next && item->next->next; i++) {
+                PageStart s;
+                s.element = item->valueint;
+                s.offset = item->next->valueint;
+                int flags = item->next->next->valueint;
+                s.forced = flags & 1;
+                s.usable = flags & 2;
+                s.firstLetter = flags & 4;
+                s.leadingSpace = flags & 8;
+                starts.push_back(s);
+                item = item->next->next->next;
+            }
+            book->pageStarts.push_back(std::move(starts));
         }
     }
 
     // bookmarks (supports both new array and old int formats)
     if (jbookMarks && cJSON_IsArray(jbookMarks)) {
-        int bmLen = cJSON_GetArraySize(jbookMarks);
-        for (int i = 0; i < bmLen; ++i) {
-            cJSON *item = cJSON_GetArrayItem(jbookMarks, i);
+        cJSON *item;
+        cJSON_ArrayForEach(item, jbookMarks) {
             BookMark bm{};
             if (cJSON_IsArray(item)) {
                 // new format [page, chapter, element]
@@ -347,26 +421,7 @@ Book *Book::fromJSON(const std::string &json) {
         }
     }
 
-    // cachedImages
-    if (jcachedImages && cJSON_IsArray(jcachedImages)) {
-        int imgLen = cJSON_GetArraySize(jcachedImages);
-        for (int i = 0; i < imgLen; ++i) {
-            cJSON *item = cJSON_GetArrayItem(jcachedImages, i);
-            if (!cJSON_IsObject(item)) continue;
-
-            cachedImage img{};
-
-            cJSON *jp = cJSON_GetObjectItem(item, "filePath");
-            cJSON *jw = cJSON_GetObjectItem(item, "width");
-            cJSON *jh = cJSON_GetObjectItem(item, "height");
-
-            if (cJSON_IsString(jp)) img.filePath = jp->valuestring;
-            if (cJSON_IsNumber(jw)) img.width = jw->valueint;
-            if (cJSON_IsNumber(jh)) img.height = jh->valueint;
-
-            book->cachedImages.push_back(img);
-        }
-    }
+    book->partial = cJSON_IsTrue(jpartial);
 
     // renderSettings
     if (jrender && cJSON_IsObject(jrender)) {
@@ -405,6 +460,13 @@ Book *Book::fromJSON(const std::string &json) {
 }
 
 
+
+bool Book::pagesKnownBefore(int chapter) const
+{
+    for (int i = 0; i < chapter && i < (int)chapterEstimated.size(); i++)
+        if (chapterEstimated[i]) return false;
+    return true;
+}
 
 bool Book::matchesRenderSettings(const RenderSettings &current) const {
     return renderSettings.fontSize == current.fontSize &&
@@ -466,25 +528,41 @@ static const char *bookDataPath()
     return Device::getInstance().deviceSettings.storeDataOnSD ? "/sdcard/book_data" : "/littlefs/books";
 }
 
+
 #define INDEX_NAME "library.idx"
 #define JOURNAL_NAME "library.log"
 #define POSITION_NAME "position"
-#define INDEX_MAGIC "DIPTYX-LIBRARY 1"
+// The index's version, in its first line ("DIPTYX-LIBRARY 2"). Raise it when the index's
+// format changes, or how records are written into it, as LAYOUT_VERSION is raised for
+// layout: an index of another version is not read, and the books' own records are read
+// instead. A change to what records hold is not one; records check that themselves
+// (metadataVersion, parseFingerprint, render settings), from the index or their files.
+// It was the firmware build's ELF SHA-256 prefix until 2026-12-09, which read every
+// record again (a minute for 671 books) at each update.
+// An index is kept current through the journal, which upstream's firmware does not keep:
+// after it has run, positions it saved may be lost to the index.
+// Version 3 (2026-12-11) holds summaries (Book::partial): 2's whole records, every
+// chapter's page count and every picture's size among them, took 2.8 s to parse and 5 s to
+// write for 671 books.
+#define INDEX_VERSION 3
 
-// The index starts with a line naming its format and the firmware that wrote it, by its
-// ELF SHA-256 prefix. Each book's JSON record follows, after a line holding its length.
+// The index starts with its version line. Each book's JSON record follows, after a line
+// holding its length.
 bool BookHandler::loadIndex()
 {
     std::string path = std::string(bookDataPath()) + "/" INDEX_NAME;
     FILE *f = fopen(path.c_str(), "r");
     if (!f) return false;
-    char firmware[9];
-    esp_app_get_elf_sha256(firmware, sizeof(firmware));
-    std::string header = std::string(INDEX_MAGIC " ") + firmware + "\n";
+    // picolibc gives a file a 128-byte buffer (BUFSIZ), and reads through it: 1.3 s for the
+    // index's 1.5 MB, against 0.9 s through one of 32 KB.
+    char *buffer = (char *)heap_caps_malloc(32768, MALLOC_CAP_SPIRAM);
+    if (buffer) setvbuf(f, buffer, _IOFBF, 32768);
+    struct FreeAfter { char *p; ~FreeAfter() { heap_caps_free(p); } } freeBuffer{buffer};
+    std::string header = "DIPTYX-LIBRARY " + std::to_string(INDEX_VERSION) + "\n";
     char line[64];
     if (!fgets(line, sizeof line, f) || header != line) {
         fclose(f);
-        ESP_LOGI(TAG, "Library index missing, damaged, or from other firmware: reading each book");
+        ESP_LOGI(TAG, "Library index missing, damaged, or of another version: reading each book");
         return false;
     }
     // A record at a time, in one buffer reused for each. Reading the whole index at once
@@ -494,15 +572,25 @@ bool BookHandler::loadIndex()
     std::map<std::string, Book*> books;
     std::string record;
     bool ok = true;
-    while (fgets(line, sizeof line, f)) {
+    int64_t started = esp_timer_get_time(), reading = 0, parsing = 0;
+    while (true) {
+        int64_t t0 = esp_timer_get_time();
+        if (!fgets(line, sizeof line, f)) break;
         unsigned long length = strtoul(line, nullptr, 10);
         if (!length || !strchr(line, '\n')) { ok = false; break; }
         record.resize(length);
         if (fread(&record[0], 1, length, f) != length || fgetc(f) != '\n') { ok = false; break; }
+        int64_t t1 = esp_timer_get_time();
         Book *book = Book::fromJSON(record);
         if (!book) { ok = false; break; }
         books[book->path] = book;
+        int64_t t2 = esp_timer_get_time();
+        reading += t1 - t0;
+        parsing += t2 - t1;
     }
+    snprintf(indexTimings, sizeof indexTimings, "index %lld ms reading, %lld ms parsing, %lld ms in all",
+             (long long)(reading / 1000), (long long)(parsing / 1000), (long long)((esp_timer_get_time() - started) / 1000));
+    ESP_LOGI(TAG, "Library %s", indexTimings);
     fclose(f);
     if (!ok) {
         ESP_LOGW(TAG, "Library index damaged: reading each book");
@@ -565,6 +653,101 @@ void BookHandler::journal(const std::string &fileName)
     fclose(j);
 }
 
+static std::string recordPath(const std::string &fileName)
+{
+    return std::string(bookDataPath()) + "/" + fileName + ".json";
+}
+
+static Book *readRecord(const std::string &file)
+{
+    FILE *f = fopen(file.c_str(), "r");
+    if (!f) return nullptr;
+    fseek(f, 0, SEEK_END);
+    long length = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    std::string json(length > 0 ? length : 0, '\0');
+    bool got = length > 0 && fread(&json[0], 1, length, f) == (size_t)length;
+    fclose(f);
+    return got ? Book::fromJSON(json) : nullptr;
+}
+
+bool BookHandler::indexReady()
+{
+    if (refreshMagic == REFRESH_MAGIC) return false; // to be read afresh
+    FILE *f = fopen((std::string(bookDataPath()) + "/" INDEX_NAME).c_str(), "r");
+    if (!f) return false;
+    char line[64];
+    bool ready = fgets(line, sizeof line, f) && std::string(line) == "DIPTYX-LIBRARY " + std::to_string(INDEX_VERSION) + "\n";
+    fclose(f);
+    return ready;
+}
+
+// The page counts and bookmarks come from the record; what the book holds otherwise is kept,
+// as it may be newer (a position, metadata read again). A record that cannot be read leaves
+// the book without page counts, so it is paginated when it opens.
+void BookHandler::complete(Book *book)
+{
+    if (!book || !book->partial) return;
+    book->partial = false;
+    Book *record = readRecord(recordPath(book->fileName));
+    if (!record) {
+        ESP_LOGW(TAG, "No record to complete %s from", book->path.c_str());
+        return;
+    }
+    book->chapterPageCounts.swap(record->chapterPageCounts);
+    book->chapterEstimated.swap(record->chapterEstimated);
+    book->bookMarks.swap(record->bookMarks);
+    book->pageStarts.swap(record->pageStarts);
+    book->tocPages.swap(record->tocPages);
+    delete record;
+}
+
+void BookHandler::release(Book *book)
+{
+    if (!book || book->partial) return;
+    saveBook(book);
+    // Swapped with empty vectors rather than cleared, so their storage is freed.
+    decltype(book->chapterPageCounts)().swap(book->chapterPageCounts);
+    decltype(book->chapterEstimated)().swap(book->chapterEstimated);
+    decltype(book->bookMarks)().swap(book->bookMarks);
+    decltype(book->pageStarts)().swap(book->pageStarts);
+    decltype(book->tocPages)().swap(book->tocPages);
+    decltype(book->cachedImages)().swap(book->cachedImages);
+    book->locatedPage = -1;
+    book->partial = true;
+}
+
+Book *BookHandler::openBeforeListing(const std::string &path)
+{
+    std::string name = path.substr(path.find_last_of('/') + 1);
+    Book *book = readRecord(recordPath(name));
+    struct stat st;
+    if (!book || book->path != path || book->partial || book->badParse || stat(path.c_str(), &st) != 0) {
+        delete book;
+        return nullptr;
+    }
+    // The position file may be ahead of the record.
+    FILE *f = fopen((std::string(bookDataPath()) + "/" POSITION_NAME).c_str(), "r");
+    if (f) {
+        int page, chapter, element;
+        char bookPath[512];
+        bool read = fscanf(f, "%d %d %d\n", &page, &chapter, &element) == 3 && fgets(bookPath, sizeof bookPath, f);
+        fclose(f);
+        if (read) {
+            bookPath[strcspn(bookPath, "\n")] = 0;
+            for (size_t end = strlen(bookPath); end > 0 && bookPath[end - 1] == ' '; end--) bookPath[end - 1] = 0;
+            if (path == bookPath && page >= 0 && (book->totalPageCount <= 0 || page < book->totalPageCount)) {
+                book->currentPage = page;
+                book->currentPageChapterIndex = chapter;
+                book->currentPageElementIndex = element;
+                positionPath = path;
+            }
+        }
+    }
+    openedEarly = book;
+    return book;
+}
+
 // The index is written to a temporary file, then renamed, so a power cut leaves either the
 // old index or none.
 void BookHandler::writeIndex()
@@ -577,11 +760,13 @@ void BookHandler::writeIndex()
         ESP_LOGE(TAG, "Failed to write the library index");
         return;
     }
-    char firmware[9];
-    esp_app_get_elf_sha256(firmware, sizeof(firmware));
-    bool ok = fprintf(f, INDEX_MAGIC " %s\n", firmware) > 0;
+    // Through a buffer of 32 KB, as it is read: picolibc's 128 bytes took 2.5 s for 671 books.
+    char *buffer = (char *)heap_caps_malloc(32768, MALLOC_CAP_SPIRAM);
+    if (buffer) setvbuf(f, buffer, _IOFBF, 32768);
+    struct FreeAfter { char *p; ~FreeAfter() { heap_caps_free(p); } } freeBuffer{buffer};
+    bool ok = fprintf(f, "DIPTYX-LIBRARY %d\n", INDEX_VERSION) > 0;
     for (auto &kv : indexedBooks) {
-        std::string json = kv.second->toJSON();
+        std::string json = kv.second->toJSON(true);
         ok = ok && fprintf(f, "%u\n", (unsigned)json.size()) > 0 &&
              fwrite(json.data(), 1, json.size(), f) == json.size() && fputc('\n', f) != EOF;
     }
@@ -598,6 +783,12 @@ void BookHandler::writeIndex()
     indexCurrent = true;
     indexMayExist = true;
     ESP_LOGI(TAG, "Wrote the library index: %d books", (int)indexedBooks.size());
+}
+
+void BookHandler::refreshAtRestart()
+{
+    invalidateIndex();
+    refreshMagic = REFRESH_MAGIC;
 }
 
 // The book files changed, or may change (on the computer, during file transfer), so delete
@@ -620,8 +811,20 @@ void BookHandler::loadBooks()
         delete kv.second;
     }
     indexedBooks.clear();
-    if (loadIndex()) return;
-    indexCurrent = false;
+    bool loaded = loadIndex();
+    if (!loaded) indexCurrent = false;
+    // The book already open stands for its path.
+    struct TakeOpened {
+        BookHandler *handler;
+        ~TakeOpened() {
+            Book *open = handler->openedEarly;
+            if (!open) return;
+            auto it = handler->indexedBooks.find(open->path);
+            if (it != handler->indexedBooks.end() && it->second != open) delete it->second;
+            handler->indexedBooks[open->path] = open;
+        }
+    } takeOpened{this};
+    if (loaded) return;
 
     bool loadFromSD = Device::getInstance().deviceSettings.storeDataOnSD;
     const char *basePath = loadFromSD ? "/sdcard/book_data" : "/littlefs/books";
@@ -639,8 +842,11 @@ void BookHandler::loadBooks()
     NotificationHandler *notices = Device::getInstance().notificationHandler;
 
     struct dirent *entry;
+    int64_t tOpen = 0, tRead = 0, tParse = 0, tProgress = 0, tStart = esp_timer_get_time();
     while ((entry = readdir(dir)) != nullptr) {
+        int64_t p0 = esp_timer_get_time();
         if (notices) notices->drawSplashProgress(10 + 40 * done++ / std::max(1, total));
+        tProgress += esp_timer_get_time() - p0;
         if (entry->d_type == DT_DIR) continue;
 
         std::string filename(entry->d_name);
@@ -648,7 +854,9 @@ void BookHandler::loadBooks()
 
         std::string fullPath = std::string(basePath) + "/" + filename;
 
+        int64_t o0 = esp_timer_get_time();
         FILE *f = fopen(fullPath.c_str(), "r");
+        tOpen += esp_timer_get_time() - o0;
         if (!f) {
             ESP_LOGW(TAG, "Failed to open %s", fullPath.c_str());
             continue;
@@ -663,12 +871,16 @@ void BookHandler::loadBooks()
             continue;
         }
 
+        int64_t r0 = esp_timer_get_time();
         std::vector<char> buffer(size + 1);
         fread(buffer.data(), 1, size, f);
         fclose(f);
         buffer[size] = '\0';
+        int64_t r1 = esp_timer_get_time();
+        tRead += r1 - r0;
 
         Book *book = Book::fromJSON(buffer.data());
+        tParse += esp_timer_get_time() - r1;
         if (book) {
             indexedBooks[book->path] = book;
         } else {
@@ -677,6 +889,9 @@ void BookHandler::loadBooks()
     }
 
     closedir(dir);
+    ESP_LOGI(TAG, "Book records: %lld ms opening, %lld ms reading, %lld ms parsing, %lld ms on progress, %lld ms in all",
+             (long long)(tOpen / 1000), (long long)(tRead / 1000), (long long)(tParse / 1000), (long long)(tProgress / 1000),
+             (long long)((esp_timer_get_time() - tStart) / 1000));
 
     ESP_LOGI(
         TAG,
@@ -729,6 +944,7 @@ void BookHandler::restorePosition()
     for (size_t end = strlen(bookPath); end > 0 && bookPath[end - 1] == ' '; end--) bookPath[end - 1] = 0;
     Book *book = findBookByPath(bookPath);
     if (!book || page < 0 || (book->totalPageCount > 0 && page >= book->totalPageCount)) return;
+    if (book == openedEarly) return; // open, and ahead of the file
     ESP_LOGI(TAG, "Reading position %d (was %d) for %s", page, book->currentPage, bookPath);
     book->currentPage = page;
     book->currentPageChapterIndex = chapter;
@@ -739,6 +955,7 @@ void BookHandler::restorePosition()
 void BookHandler::saveBook(Book *book)
 {
     if (!book) return;
+    complete(book); // or its page counts and bookmarks would be lost from its record
     if (book->path == positionPath) savePosition(book); // so the position file is never behind
 
     const char *basePath = Device::getInstance().deviceSettings.storeDataOnSD ? "/sdcard/book_data" : "/littlefs/books";
@@ -924,11 +1141,15 @@ void BookHandler::transferDataToFlash()
 
 
 // A fingerprint of a book file: its size and modification time.
+static std::string fileFingerprint(uint64_t size, time_t modified)
+{
+    return std::to_string((long long)size) + ":" + std::to_string((long long)modified);
+}
 static std::string fileFingerprint(const std::string &path)
 {
     struct stat st;
     if (stat(path.c_str(), &st) != 0) return "";
-    return std::to_string((long long)st.st_size) + ":" + std::to_string((long long)st.st_mtime);
+    return fileFingerprint(st.st_size, st.st_mtime);
 }
 
 // A fingerprint of what parsing a book depended on: the firmware build, and the file's size
@@ -970,15 +1191,23 @@ static void refreshMetadata(Book *book, const std::string &path)
             book->sortTitle = fresh.sortTitle;
             book->sortAuthor = fresh.sortAuthor;
             book->sortTitleRead = fresh.sortTitleRead;
+            book->series = fresh.series;
+            book->seriesIndex = fresh.seriesIndex;
+            book->seriesRead = fresh.seriesRead;
             book->metadataVersion = fresh.metadataVersion;
         }
         rtc_clearCurrentlyParsing();
     }
+    // This firmware has tried, whether or not the book could be read: it is not tried again
+    // until a new file or different firmware, rather than at every boot.
+    book->sortTitleRead = true;
+    book->seriesRead = true;
+    book->metadataVersion = Book::METADATA_VERSION;
     book->parseFingerprint = incompleteMetadata(book) ? parseFingerprint(path) : "";
     book->fileFingerprint = fileFingerprint(path);
 }
 
-void BookHandler::listBooks(void)
+void BookHandler::listBooks(bool loaded, bool writeIndexNow)
 {
     //if(authorList.empty()) authorList.emplace_back("Favorite books");
     const char *sdPath = "/sdcard";
@@ -988,12 +1217,23 @@ void BookHandler::listBooks(void)
         ESP_LOGE(TAG, "Failed to open directory: %s", sdPath);
         return;
     }
+    closedir(dir);
 
     Device &dev = Device::getInstance();
     // if (dev.activeBookPath.empty()) dev.activeBookIndex = 0;
 
     // Step 1: Load all cached books from LittleFS
-    loadBooks();  // fills indexedBooks with any JSON files found
+    // Refreshing the library: the index unread, so every record comes from its own file, and
+    // every book's details read again below.
+    bool refreshAll = refreshMagic == REFRESH_MAGIC;
+    refreshMagic = 0;
+    if (refreshAll) {
+        ESP_LOGI(TAG, "Refreshing the library: every record from its file, every book read again");
+        unlink((std::string(bookDataPath()) + "/" INDEX_NAME).c_str());
+    }
+    int64_t tStart = esp_timer_get_time();
+    if (!loaded) loadBooks();  // fills indexedBooks with any JSON files found
+    int64_t tLoaded = esp_timer_get_time();
 
     // Build current render settings snapshot
     Book::RenderSettings currentRS {
@@ -1014,50 +1254,33 @@ void BookHandler::listBooks(void)
 
     scanDirectory = [&](const std::string& directoryPath)
     {
-        uint32_t cluster = dev.sd ? dev.sd->directoryCluster(directoryPath) : 0;
+        // The directory read in one pass through FatFS, its entries with their sizes and
+        // times: opening it through the VFS as well, and a stat of each book, each searched
+        // the card again (about 1.3 s of a 2 s scan of 671 books in 78 folders).
+        uint32_t cluster = 0;
+        std::vector<SDCard::DirectoryEntry> entries;
+        if (!dev.sd || !dev.sd->readDirectory(directoryPath, cluster, entries))
+        {
+            ESP_LOGE(TAG, "Failed to open directory: %s", directoryPath.c_str());
+            return;
+        }
         if (cluster && !scannedClusters.insert(cluster).second)
         {
             ESP_LOGE(TAG, "Not scanning %s: already scanned (cluster %lu); the filesystem may be damaged",
                      directoryPath.c_str(), cluster);
             return;
         }
-        DIR* dir = opendir(directoryPath.c_str());
 
-        if (dir == nullptr)
+        for (const SDCard::DirectoryEntry &entry : entries)
         {
-            ESP_LOGE(TAG, "Failed to open directory: %s", directoryPath.c_str());
-            return;
-        }
-
-        struct dirent* entry;
-
-        while ((entry = readdir(dir)) != nullptr)
-        {
-            std::string entryName(entry->d_name);
+            const std::string &entryName = entry.name;
 
             // Skip the current and parent directory entries
             if (entryName == "." || entryName == "..")
                 continue;
 
             std::string fullPath = directoryPath + "/" + entryName;
-
-            // Determine whether this entry is a directory
-            bool isDirectory = (entry->d_type == DT_DIR);
-
-            // DT_UNKNOWN can occur on filesystems that don't provide d_type.
-            // Fall back to stat() to determine the entry type.
-            if (entry->d_type == DT_UNKNOWN)
-            {
-                struct stat entryStat;
-
-                if (stat(fullPath.c_str(), &entryStat) != 0)
-                {
-                    ESP_LOGW(TAG, "Failed to stat: %s", fullPath.c_str());
-                    continue;
-                }
-
-                isDirectory = S_ISDIR(entryStat.st_mode);
-            }
+            bool isDirectory = entry.directory;
 
             if (isDirectory)
             {
@@ -1091,9 +1314,9 @@ void BookHandler::listBooks(void)
             auto it = indexedBooks.find(fullPath);
 
             // A failure cached by a different firmware version, or for a different copy of
-            // the file, gets another try.
+            // the file, gets another try, as every one does when the library is refreshed.
             auto staleFailure = [&](const Book *cached) {
-                return cached->badParse && cached->parseFingerprint != parseFingerprint(fullPath);
+                return cached->badParse && (refreshAll || cached->parseFingerprint != parseFingerprint(fullPath));
             };
             if (it != indexedBooks.end() && staleFailure(it->second))
             {
@@ -1109,7 +1332,7 @@ void BookHandler::listBooks(void)
                 book = it->second;
                 // A replaced file is read again, and paginated again when opened. Metadata
                 // cached before files were fingerprinted is read again, once.
-                std::string file = fileFingerprint(fullPath);
+                std::string file = fileFingerprint(entry.size, entry.modified);
                 if (book->fileFingerprint != file && !book->badParse)
                 {
                     ESP_LOGI(TAG, "Refreshing metadata of a changed file: %s", fullPath.c_str());
@@ -1118,14 +1341,17 @@ void BookHandler::listBooks(void)
                     saveBook(book);
                 }
                 // Incomplete metadata is read again under different firmware, and metadata
-                // cached before sort titles were read is read again, once, as is a book
-                // without a sort name read by earlier firmware.
-                else if ((incompleteMetadata(book) && book->parseFingerprint != parseFingerprint(fullPath)) ||
+                // cached before sort titles or series were read is read again, once, as is a
+                // book without a sort name read by earlier firmware.
+                else if (refreshAll || (incompleteMetadata(book) && book->parseFingerprint != parseFingerprint(fullPath)) ||
                          (!book->sortTitleRead && !book->badParse) ||
+                         (!book->seriesRead && !book->badParse) ||
                          ((book->sortAuthor.empty() || book->sortTitle.empty()) && !book->badParse &&
                           book->metadataVersion < Book::METADATA_VERSION))
                 {
-                    ESP_LOGI(TAG, "Refreshing incomplete metadata: %s", fullPath.c_str());
+                    ESP_LOGI(TAG, "Refreshing metadata (incomplete %d, sort titles read %d, series read %d, version %d): %s",
+                             (int)incompleteMetadata(book), (int)book->sortTitleRead, (int)book->seriesRead, book->metadataVersion,
+                             fullPath.c_str());
                     refreshMetadata(book, fullPath);
                     saveBook(book);
                 }
@@ -1150,7 +1376,7 @@ void BookHandler::listBooks(void)
                 if (rtc_isCurrentlyParsing(fullPath))
                 {
                     // The previous attempt to parse this book crashed.
-                    dev.notificationHandler->drawErrorNotification(fileName);
+                    if (!quietListing) dev.notificationHandler->drawErrorNotification(fileName);
 
                     book = new Book(
                         fullPath,
@@ -1201,7 +1427,7 @@ void BookHandler::listBooks(void)
                     {
                         // Show each book's indexing notice, except at boot, where the
                         // splash's progress bar stands for it.
-                        if (!dev.notificationHandler->splashShown)
+                        if (!dev.notificationHandler->splashShown && !dev.notificationHandler->splashDueAt && !quietListing)
                             dev.notificationHandler->drawIndexingNotification(book->title);
 
                         // Force re-indexing when the book is opened
@@ -1220,7 +1446,7 @@ void BookHandler::listBooks(void)
                     else
                     {
                         // Parsing failed; retain the entry as malformed
-                        dev.notificationHandler->drawErrorNotification(fileName, book->parseError);
+                        if (!quietListing) dev.notificationHandler->drawErrorNotification(fileName, book->parseError);
 
                         book->title = fileName;
                         book->author = "error during parsing";
@@ -1244,12 +1470,11 @@ void BookHandler::listBooks(void)
             if (dev.activeBookPath.empty())
                 dev.activeBookPath = fullPath;
         }
-
-        closedir(dir);
     };
 
     // Start scanning from the SD card root
     scanDirectory(sdPath);
+    int64_t tScanned = esp_timer_get_time();
 
 
 
@@ -1262,7 +1487,7 @@ void BookHandler::listBooks(void)
     for (auto it = indexedBooks.begin(); it != indexedBooks.end();)
     {
         // The map key is now the full book path
-        if (std::find(foundPaths.begin(), foundPaths.end(), it->first) == foundPaths.end())
+        if (std::find(foundPaths.begin(), foundPaths.end(), it->first) == foundPaths.end() && it->second != openedEarly)
         {
             Book* book = it->second;
 
@@ -1292,9 +1517,17 @@ void BookHandler::listBooks(void)
         }
     }
 
+    int64_t tPruned = esp_timer_get_time();
     organize();
-    writeIndex();
+    int64_t tOrganized = esp_timer_get_time();
+    if (writeIndexNow) writeIndex();
+    int64_t tWritten = esp_timer_get_time();
     restorePosition();
+    snprintf(listTimings, sizeof listTimings, "records %lld ms, scan %lld ms, prune %lld ms, organize %lld ms, index written %lld ms, position %lld ms",
+             (long long)((tLoaded - tStart) / 1000), (long long)((tScanned - tLoaded) / 1000), (long long)((tPruned - tScanned) / 1000),
+             (long long)((tOrganized - tPruned) / 1000), (long long)((tWritten - tOrganized) / 1000),
+             (long long)((esp_timer_get_time() - tWritten) / 1000));
+    ESP_LOGI(TAG, "Library listed: %s", listTimings);
 
     // Step 5: Restore the active folder and book
 

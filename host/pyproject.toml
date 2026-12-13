@@ -30,3 +30,12 @@ diptyx = ["collections.json"]
 
 [tool.setuptools.dynamic]
 version = {attr = "diptyx.__version__"}
+
+[tool.pytest.ini_options]
+markers = [
+    "device: needs a connected Diptyx (run with --device)",
+    "smoke: quick checks of the device, minutes",
+    "functional: longer checks of the device, tens of minutes",
+    "corpus: every book of a corpus, hours",
+    "destructive: full installs and settings resets",
+]

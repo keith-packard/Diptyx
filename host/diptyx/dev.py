@@ -1,7 +1,27 @@
 # SPDX-License-Identifier: MIT
+#
+# Copyright © 2026 Keith Packard
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy of this
+# software and associated documentation files (the "Software"), to deal in the Software
+# without restriction, including without limitation the rights to use, copy, modify, merge,
+# publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+# to whom the Software is furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all copies or
+# substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+# INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+# PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+# FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+# OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+# DEALINGS IN THE SOFTWARE.
+
 """Developer commands: diptyx dev COMMAND [ARGUMENTS]
 
   flash       write a firmware build or an image to flash, or read flash
+  core        read the core dump the firmware saved at its last crash, and decode it
   press NAME...
               press buttons in turn, a second apart: pageleft, pageright, up, down,
               left, right, or middle (the joystick pressed in)
@@ -17,9 +37,15 @@ answered from the main loop, so they wait while it is busy, as while a book is i
 """
 
 import argparse
+import glob
 import json
 import os
+import shutil
+import struct
+import subprocess
 import sys
+import tempfile
+import time
 
 from . import console, rom
 
@@ -117,9 +143,114 @@ def flash_main(argv=None):
     print("the Diptyx is running its firmware")
     return 0
 
+# The core dump partition (partitions.csv): after "assets", so the others keep their offsets.
+CORE_ADDRESS = 0xa10000
+CORE_SIZE = 0x80000
+CORE_PIECE = 0x10000
+
+
+def catch_bootloader(wait):
+    """Bring the Diptyx to its ROM bootloader: at once if it is there, else as soon as its
+    firmware appears on USB (within wait seconds), before a crash early in startup takes it
+    away again."""
+    deadline = time.monotonic() + wait
+    while True:
+        products = rom.usb_products()
+        if rom.ROM_PRODUCT in products:
+            break
+        if products and console.find_port():
+            try:
+                rom.enter_bootloader()
+                break
+            except SystemExit:
+                pass  # gone again before the touch: wait for the next start
+        if time.monotonic() > deadline:
+            sys.exit("no Diptyx on USB: plug it in, or turn it on")
+        time.sleep(0.05)
+    if not rom.wait_for(lambda: os.path.exists(console.find_port() or ""), 10):
+        sys.exit("the ROM bootloader's serial port did not appear")
+
+
+def read_piece(address, size, path, tries=3):
+    """Read flash, waiting for the ROM bootloader again when the device drops off USB."""
+    for attempt in range(tries):
+        with open(os.devnull, "w") as quiet:
+            command = [sys.executable, "-m", "esptool", "--chip", "esp32s3", "--port",
+                       console.require_port(), "--before", "no_reset", "--after", "no_reset",
+                       "read_flash", hex(address), hex(size), path]
+            if subprocess.call(command, stdout=quiet, stderr=quiet) == 0:
+                return
+        print(f"reading {hex(address)} failed; trying again", file=sys.stderr, flush=True)
+        catch_bootloader(60)
+    sys.exit(f"could not read {hex(address)} after {tries} tries")
+
+
+def core_main(argv=None):
+    ap = argparse.ArgumentParser(
+        prog="diptyx dev core",
+        description="Read the core dump the firmware saved at its last crash, from the ROM "
+                    "bootloader, and decode it against the build's firmware.elf. A device "
+                    "that crashes as it starts is caught as soon as it appears on USB.")
+    ap.add_argument("output", nargs="?", default="core.bin", help="where to save the dump (default core.bin)")
+    ap.add_argument("--build", metavar="DIR", default=os.environ.get("DIPTYX_BUILD"),
+                    help="the PlatformIO build folder holding firmware.elf (default $DIPTYX_BUILD, "
+                         f"else {BUILD} here or under firmware_source)")
+    ap.add_argument("--elf", help="decode against this ELF instead of the build's")
+    ap.add_argument("--wait", type=float, default=600, help="seconds to wait for the Diptyx (default 600)")
+    ap.add_argument("--no-reset", action="store_true", help="stay in the ROM bootloader afterward")
+    args = ap.parse_args(argv)
+
+    catch_bootloader(args.wait)
+    with tempfile.TemporaryDirectory() as scratch:
+        piece = os.path.join(scratch, "piece")
+        read_piece(CORE_ADDRESS, 0x1000, piece)
+        with open(piece, "rb") as f:
+            data = f.read()
+        length = struct.unpack("<I", data[:4])[0]
+        if length in (0, 0xffffffff) or length > CORE_SIZE:
+            print("no core dump saved")
+            length = 0
+        address = CORE_ADDRESS + len(data)
+        while len(data) < length:
+            size = min(CORE_PIECE, CORE_ADDRESS + length - address + 0xfff & ~0xfff)
+            read_piece(address, size, piece)
+            with open(piece, "rb") as f:
+                data += f.read()
+            address += size
+    if length:
+        with open(args.output, "wb") as f:
+            f.write(data[:length])
+        print(f"saved {length} bytes in {args.output}", flush=True)
+    if not args.no_reset:
+        try:
+            rom.restart()
+            print("the Diptyx is running its firmware", flush=True)
+        except SystemExit as e:  # entered by hand: the decode is still worth having
+            print(e, file=sys.stderr, flush=True)
+    if not length:
+        return 1
+
+    elf = args.elf
+    if not elf:
+        build = args.build or next((b for b in (BUILD, os.path.join("firmware_source", BUILD))
+                                    if os.path.isdir(b)), None)
+        elf = build and os.path.join(build, "firmware.elf")
+    if not elf or not os.path.exists(elf):
+        print("no firmware.elf to decode it with: give --elf or --build", file=sys.stderr)
+        return 0
+    env = dict(os.environ)
+    # esp-coredump runs the Xtensa gdb, which PlatformIO keeps among its packages.
+    for gdb in glob.glob(os.path.expanduser("~/.platformio/packages/tool-xtensa-esp-elf-gdb/bin")):
+        env["PATH"] = gdb + os.pathsep + env.get("PATH", "")
+    tool = shutil.which("esp-coredump", path=env["PATH"] + os.pathsep + os.path.dirname(sys.executable))
+    command = [tool] if tool else [sys.executable, "-m", "esp_coredump"]
+    return subprocess.call(command + ["--chip", "esp32s3", "info_corefile", "--core", args.output,
+                                      "--core-format", "raw", elf], env=env)
+
 
 COMMANDS = {
     "flash": flash_main,
+    "core": core_main,
     "press": touch_main("press", "Press the Diptyx's buttons in turn, as its console takes them."),
     "screen": screen_main,
     "standby": touch_main("standby", "Put the Diptyx in standby, waking three seconds later (600 bps)."),

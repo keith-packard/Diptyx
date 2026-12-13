@@ -1,3 +1,4 @@
+#include "frame.h"
 #include "simpleReader.h"
 #include "esp_log.h"
 #include <stdio.h>
@@ -144,9 +145,6 @@ void SimpleReader::openPage()
          static_cast<int>(fileParser->pageImagePresent[1]),
          static_cast<int>(fileParser->pageImagePresent[2]));
     
-    if(Device::getInstance().buttonLatchedStates[MIDDLE_BUTTON]) {middleButtonAction(); return;}
-    if(Device::getInstance().buttonLatchedStates[PAGE_RIGHT_BUTTON]) {rightPageAction(); return;}
-    if(Device::getInstance().buttonLatchedStates[PAGE_LEFT_BUTTON]) {leftPageAction(); return;}
 }
 
 void SimpleReader::nextPage()
@@ -199,10 +197,10 @@ void SimpleReader::nextPage()
         leftPageFrameBufferNext,
         rightPageFrameBufferNext,
         [this]() {
-            memcpy(leftPageFrameBufferPrevious, leftPageFrameBuffer, EPD_WIDTH * EPD_HEIGHT / 8);
-            memcpy(rightPageFrameBufferPrevious, rightPageFrameBuffer, EPD_WIDTH * EPD_HEIGHT / 8);
-            memcpy(leftPageFrameBuffer, leftPageFrameBufferNext, EPD_WIDTH * EPD_HEIGHT / 8);
-            memcpy(rightPageFrameBuffer, rightPageFrameBufferNext, EPD_WIDTH * EPD_HEIGHT / 8);
+            memcpy(leftPageFrameBufferPrevious, leftPageFrameBuffer, FRAME_BYTES);
+            memcpy(rightPageFrameBufferPrevious, rightPageFrameBuffer, FRAME_BYTES);
+            memcpy(leftPageFrameBuffer, leftPageFrameBufferNext, FRAME_BYTES);
+            memcpy(rightPageFrameBuffer, rightPageFrameBufferNext, FRAME_BYTES);
             book->currentPage += 2;
             renderPages(leftPageFrameBufferNext, rightPageFrameBufferNext,2);
             book->currentPage -= 2;
@@ -215,9 +213,6 @@ void SimpleReader::nextPage()
          static_cast<int>(fileParser->pageImagePresent[1]),
          static_cast<int>(fileParser->pageImagePresent[2]));
 
-    if(Device::getInstance().buttonLatchedStates[MIDDLE_BUTTON]) {middleButtonAction(); return;}
-    if(Device::getInstance().buttonLatchedStates[PAGE_RIGHT_BUTTON]) {rightPageAction(); return;}
-    if(Device::getInstance().buttonLatchedStates[PAGE_LEFT_BUTTON]) {leftPageAction(); return;}
 }
 
 void SimpleReader::prevPage()
@@ -258,10 +253,10 @@ void SimpleReader::prevPage()
             leftPageFrameBufferPrevious,
             rightPageFrameBufferPrevious,
             [this]() {
-                memcpy(leftPageFrameBufferNext, leftPageFrameBuffer, EPD_WIDTH * EPD_HEIGHT / 8);
-                memcpy(rightPageFrameBufferNext, rightPageFrameBuffer, EPD_WIDTH * EPD_HEIGHT / 8);
-                memcpy(leftPageFrameBuffer, leftPageFrameBufferPrevious, EPD_WIDTH * EPD_HEIGHT / 8);
-                memcpy(rightPageFrameBuffer, rightPageFrameBufferPrevious, EPD_WIDTH * EPD_HEIGHT / 8);
+                memcpy(leftPageFrameBufferNext, leftPageFrameBuffer, FRAME_BYTES);
+                memcpy(rightPageFrameBufferNext, rightPageFrameBuffer, FRAME_BYTES);
+                memcpy(leftPageFrameBuffer, leftPageFrameBufferPrevious, FRAME_BYTES);
+                memcpy(rightPageFrameBuffer, rightPageFrameBufferPrevious, FRAME_BYTES);
                 if(book->currentPage>=2)
                 {
                     book->currentPage -= 2;
@@ -281,9 +276,6 @@ void SimpleReader::prevPage()
     {
     }
 
-    if(Device::getInstance().buttonLatchedStates[MIDDLE_BUTTON]) {middleButtonAction(); return;}
-    if(Device::getInstance().buttonLatchedStates[PAGE_RIGHT_BUTTON]) {rightPageAction(); return;}
-    if(Device::getInstance().buttonLatchedStates[PAGE_LEFT_BUTTON]) {leftPageAction(); return;}
 }
 
 void SimpleReader::indexPages(void)

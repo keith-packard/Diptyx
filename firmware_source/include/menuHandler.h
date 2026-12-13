@@ -44,6 +44,21 @@ class MenuHandler
         // The menu shown, as one line of JSON for the console's "screen": its title, which
         // item is selected and which are drawn, and each item's text and value.
         std::string screenJson();
+        // Apply a value item's value as confirming it in the menu does.
+        void applyValue(const std::shared_ptr<ValueElement> &value);
+        // The font picker: a family picker's families as a menu filling both pages, grouped
+        // by what they are for, each name set in its own face (FontEntryElement).
+        void openFontPicker(const std::shared_ptr<ValueElement> &value);
+        std::shared_ptr<MenuElement> fontPicker; // the picker last opened, held while it is in use
+        // The console's "set NAME=VALUE": find the value item of that name anywhere in the
+        // menus and give it the value whose label (or number) is VALUE. Returns what was done.
+        std::string setByName(const std::string &name, const std::string &value);
+        // The console's "set NAME": the value that item shows.
+        std::string valueByName(const std::string &name);
+        // The first value item of that name, depth first from the main menu, or null.
+        std::shared_ptr<ValueElement> findValue(const std::string &name);
+        std::shared_ptr<ValueElement> findSetting(const std::string &name);
+        int selectByName(const std::string &name);
         // What the web server last did, shown under its menu item.
         std::string webActivity;
         // Offer the families again, after the fonts were indexed anew.
@@ -54,16 +69,30 @@ class MenuHandler
         
         bool spread() const;
         void renderMenu();
+        // Draw the whole menu, the selection's move, or the selected value; while the main
+        // loop acts on input (Device::deferDraws), each is recorded, the most it asks for
+        // kept, and drawn by drawOwed once no input waits.
         void drawMenu();
         void drawValuePartial();
-        void redrawAfterRepeat();
         void drawMenuSelection();
+        // A change in the open text box or choice bar, drawn as the selection's move is.
+        void drawEntry();
+        enum class Owed { None, Value, Selection, Menu };
+        Owed owed = Owed::None;
+        void drawOwed();
         void openBook(Book *book);
         void openBookSettings(Book *book);
         bool buzzDisabled = false;
         std::function<void()> displayIdleCallbackReturn;
 
         Renderer *renderer;
+    private:
+        void owe(Owed what);
+        bool drafting() const;
+        void showMenu();
+        void showValue();
+        void showSelection();
+    public:
         std::shared_ptr<UIElement> currentElement;
         std::shared_ptr<MenuElement> mainMenu;
         std::shared_ptr<MenuElement> settingsMenu;
@@ -112,12 +141,15 @@ class MenuHandler
         // Whether the keyboard panel is open, and a key of a Bluetooth keyboard typed into it.
         bool typingText() const { return textEntry != nullptr; }
         void textKey(const Bluetooth::KeyEvent &event);
+        // A character typed on the soft keyboard, into the open text box.
+        void textCharacter(int character);
         bool wifiScanning = false, wifiScanWasConnected = false;
         std::vector<Wifi::Network> wifiNetworks;
         void layoutWifiMenu();
         std::shared_ptr<MenuElement> librariesMenu;
         // Notes: a new one, then those on the card, most recently changed first.
         std::shared_ptr<MenuElement> notesMenu;
+        std::vector<std::string> notePaths; // each note listed, in the notes menu's order after New note
         void openNotes();
         // Show the notes, as a note closes.
         void showNotes();

@@ -1,4 +1,23 @@
 # SPDX-License-Identifier: MIT
+#
+# Copyright © 2026 Keith Packard
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy of this
+# software and associated documentation files (the "Software"), to deal in the Software
+# without restriction, including without limitation the rights to use, copy, modify, merge,
+# publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+# to whom the Software is furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all copies or
+# substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+# INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+# PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+# FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+# OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+# DEALINGS IN THE SOFTWARE.
+
 """Install the font and hyphenation collections on the Diptyx's card.
 
   diptyx install --list                 list the collections
@@ -105,6 +124,11 @@ def collection_files(collection, base, local, offline):
     here = [n for n in names if n in local]
     missing = [n for n in names if n not in local]
     files = []
+    # What its families are, where their fonts do not say, for the font picker: carried in
+    # the index, so it is written whether the fonts come from here or from the zip.
+    classes = collection.get("classes")
+    if classes:
+        files.append(("fonts", classes["file"], classes["text"].encode()))
     licenses = {}
     for name in here:
         files.append(("fonts", name, local[name].read_bytes()))
@@ -126,6 +150,8 @@ def collection_files(collection, base, local, offline):
         for name in z.namelist():
             folder, _, base_name = name.rpartition("/")
             if not base_name or not folder or folder.startswith("/") or ".." in folder.split("/"):
+                continue
+            if classes and base_name == classes["file"]:
                 continue
             if folder.endswith("licenses") or base_name not in local:
                 files.append((folder, base_name, z.read(name)))

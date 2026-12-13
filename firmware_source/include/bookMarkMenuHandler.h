@@ -27,9 +27,6 @@ class BookMarkMenuHandler
             PrevChapt,
             AddMark,
             GotoMark,
-            ToggleNightMode,
-            ToggleSunlightMode,
-            pageDisplay,
             GotoChapter
         };
 
@@ -39,19 +36,20 @@ class BookMarkMenuHandler
             std::string text;
         };
 
+        // ✕ (selected as the bar opens) returns to the book; \uE000 is the dog-ear a bookmarked
+        // page shows. The chapters are a double press of a page button away, so
+        // they are not here. Contents is a press to the right of ✕, and Settings, at the far
+        // end, a press to the left, as the bar wraps around; Add is last of the bookmark pair,
+        // as Down adds a bookmark while reading. Each label is its icon and word (label()), the icon alone when
+        // the bar is too narrow for them all; text holds the full label, for the console.
         std::vector<MenuElement> menuElements = {
-            MenuElement(MenuElementID::Return,"Return to book"),
-            MenuElement(MenuElementID::BookSettings,"Book settings"),
-            MenuElement(MenuElementID::NextChapt,"Next chapter"),
-            MenuElement(MenuElementID::GotoChapter,"Go to chapter"),
-            MenuElement(MenuElementID::PrevChapt,"Previous chapter"),
-            MenuElement(MenuElementID::ToggleNightMode,"Toggle Dark mode"),
-            MenuElement(MenuElementID::ToggleSunlightMode,"Sunlight mode"),
-            MenuElement(MenuElementID::pageDisplay,"Display pagecount"),
-            MenuElement(MenuElementID::AddMark,"Add bookmark"),
-            MenuElement(MenuElementID::GotoMark,"Go to bookmark"),
-            
+            MenuElement(MenuElementID::Return,"✕"),
+            MenuElement(MenuElementID::GotoChapter,"\uE8DE Contents"),
+            MenuElement(MenuElementID::GotoMark,"\uE000 Go to"),
+            MenuElement(MenuElementID::AddMark,"\uE000 Add"),
+            MenuElement(MenuElementID::BookSettings,"⚙ Settings"),
         };
+        std::string label(int index, bool brief) const;
 
         int currentTocIndex = 0;
         int currentMenuElementIndex = 0;
@@ -61,9 +59,14 @@ class BookMarkMenuHandler
 
 
         void drawMenu();
-        // Move through the chapter or bookmark list, wrapping around at either end. A press
-        // moves one item, a held button more, and a double press a tenth of the list.
+        // Move through the chapter or bookmark list, which reads downward to the bar below
+        // it: direction 1 is down, to later items and then the bar, -1 up; it wraps around.
+        // A press moves one item, a held button more, and a double press a tenth of the list.
         void moveVertical(int direction, gpio_num_t pin);
+        // The first item the list shows, kept as the selection moves; -1 until it is drawn,
+        // when it is centered on the selection.
+        int listFirst = -1;
+        MenuElementID listShown = MenuElementID::Return;
 
         Renderer *renderer;
         Book *book;

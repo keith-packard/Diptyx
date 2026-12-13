@@ -1,6 +1,31 @@
+/*
+ * SPDX-License-Identifier: MIT
+ *
+ * Copyright © 2026 Keith Packard
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of this
+ * software and associated documentation files (the "Software"), to deal in the Software
+ * without restriction, including without limitation the rights to use, copy, modify, merge,
+ * publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+ * to whom the Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all copies or
+ * substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+ * PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+ * FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+ * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+ * DEALINGS IN THE SOFTWARE.
+ */
+
+#include "frame.h"
 #include "choiceBar.h"
 #include <string.h>
 #include "UIElements.h"
+#include "device.h"
+#include "menuHandler.h"
 
 static const int MARGIN = 16; // pixels around the message and the buttons, as for the keyboard
 
@@ -12,7 +37,7 @@ ChoiceBar::ChoiceBar(Renderer *renderer, unsigned char *leftPage, std::string me
 
 // The buttons are as tall as the keyboard's keys, 2.5 em, and share the width, half an em
 // apart; the message is above them, under a rule.
-void ChoiceBar::draw()
+void ChoiceBar::draw(bool draft)
 {
     MenuMetrics m = menuMetrics(renderer);
     int key = m.pixels * 5 / 2, gap = m.pixels / 2, width = EPD_HEIGHT - 2 * MARGIN;
@@ -37,6 +62,7 @@ void ChoiceBar::draw()
         renderer->drawUiText(x + (buttonWidth - labelWidth) / 2, MARGIN + (key - m.ascent) / 2, label, m.pixels, false,
                              i != selected);
     }
+    if (draft) { renderer->epd.draftPicture(true, leftPage); return; }
     renderer->epd.deferFullRefresh = true;
     renderer->epd.DisplayPicturePartial(true, leftPage, 0, 0, EPD_HEIGHT, EPD_WIDTH);
     renderer->epd.deferFullRefresh = false;
@@ -44,18 +70,18 @@ void ChoiceBar::draw()
 
 void ChoiceBar::show()
 {
-    under.assign(leftPage, leftPage + EPD_WIDTH * EPD_HEIGHT / 8);
+    under.assign(leftPage, leftPage + FRAME_BYTES);
     draw();
 }
 
 void ChoiceBar::left()
 {
     selected = (selected + choices.size() - 1) % choices.size();
-    draw();
+    Device::getInstance().menuHandler->drawEntry();
 }
 
 void ChoiceBar::right()
 {
     selected = (selected + 1) % choices.size();
-    draw();
+    Device::getInstance().menuHandler->drawEntry();
 }

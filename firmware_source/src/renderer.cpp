@@ -1,10 +1,16 @@
+#include "profile.h"
+#include "frame.h"
 #include <cmath>
+#include "lineBreak.h"
 #include "ninep.h"
+#include "bluetooth.h"
+#include <map>
 #include "renderer.h"
 #include "engravings.h"
 #include "esp_log.h"
 #include <string>
 #include <vector>
+#include <memory>
 #include <cstdint>
 #include <unordered_map>
 #include <cctype>
@@ -290,8 +296,15 @@ void decodeHtmlEntities(const std::vector<int>& input, std::vector<int>& output,
 
     size_t i = 0;
     bool lastWasSpace = false;
+    // Collapsed spaces that held a source line break: between two East Asian wide characters
+    // one is no space at all (CSS Text 3's segment break transformation).
+    std::vector<size_t> segmentBreaks;
     // Handle white space as the white-space property asks: kept as is, or collapsed.
     auto space = [&](int cp) {
+        if (cp == '\n' && !keepNewlines && !keepSpaces && !output.empty() && lastWasSpace && output.back() == ' ')
+            segmentBreaks.push_back(output.size() - 1);
+        else if (cp == '\n' && !keepNewlines && !keepSpaces && !lastWasSpace)
+            segmentBreaks.push_back(output.size());
         if (cp == 0x00A0) {
             output.push_back(cp);
             lastWasSpace = false;
@@ -373,6 +386,14 @@ void decodeHtmlEntities(const std::vector<int>& input, std::vector<int>& output,
         i++;
     }
 
+    // Drop each collapsed line break that stands between two East Asian wide characters,
+    // from the last so the earlier positions stay put.
+    for (auto at = segmentBreaks.rbegin(); at != segmentBreaks.rend(); ++at) {
+        size_t k = *at;
+        if (k > 0 && k + 1 < output.size() && output[k] == ' ' &&
+            eastAsianWide(output[k - 1]) && eastAsianWide(output[k + 1]))
+            output.erase(output.begin() + k);
+    }
 }
 
 std::vector<int> decodeHtmlEntities(const std::vector<int>& input, bool keepSpaces, bool keepNewlines) {
@@ -580,6 +601,7 @@ int Renderer::drawCharacter(int x, int y, int UTF8Index, bool bold,bool italics,
 
 int Renderer::drawTextCharacter(int x, int baseline, int index, const FontHandler::TextStyle &style, bool color)
 {
+    ProfileSpan span(PROFILE_TEXT);
     if (index == ' ' || index == 0x00A0) return fontHandler.textWidth(' ', style);
     if (index == 0x2003) return style.pixels > 0 ? style.pixels : fontHandler.currentFont.pixels; // an em space
     if (!fontHandler.hasTextGlyph(index, style))
@@ -604,16 +626,46 @@ int Renderer::drawTextCharacter(int x, int baseline, int index, const FontHandle
     bool realBold, realItalic;
     int scale;
     OutlineFont &face = fontHandler.textFace(style, realBold, realItalic, scale);
-    const OutlineFont::Glyph &glyph = face.glyph(index);
+    // Text in gray, but a bitmap strike scaled up, drawn in whole pixels of its own.
+    bool gray = scale == 1;
+    const OutlineFont::Glyph &glyph = face.glyph(index, gray);
     int height = face.ascender - face.descender;
     bool overstrike = style.bold && !realBold;
     for (int r = 0; r < glyph.rows; r++)
     {
         int k = glyph.top - 1 - r; // row above the baseline
         int slant = (style.italic && !realItalic) ? (k - face.descender - height / 2) / 2 : 0;
+        if (glyph.depth == 2)
+        {
+            // As inkLevel for each pixel, with the row's bit worked out once: a row of the
+            // glyph is one bit of each byte row it crosses (drawLevel's layout), in the low
+            // plane for dark gray and black and the high plane for light gray and black.
+            int y = baseline + k;
+            if (y < 0 || y >= EPD_WIDTH) continue;
+            int bitY = (EPD_WIDTH - 1) - y;
+            unsigned char bit = 1 << (7 - (bitY & 7));
+            const uint8_t *bits = glyph.bits + r * glyph.pitch;
+            for (int c = 0; c < glyph.width; c++)
+            {
+                int level = (bits[c >> 2] >> (6 - 2 * (c & 3))) & 3;
+                if (!level) continue;
+                for (int pass = 0; pass <= overstrike; pass++)
+                {
+                    int px = x + glyph.left + c + slant + pass;
+                    if (px < 0 || px >= EPD_HEIGHT) continue;
+                    unsigned char *low = framebuffer + (bitY >> 3) + ((EPD_HEIGHT - 1) - px) * (EPD_WIDTH / 8);
+                    unsigned char *high = low + PLANE_BYTES;
+                    int now = (*low & bit) ? ((*high & bit) ? 3 : 2) : ((*high & bit) ? 1 : 0);
+                    int want = color ? std::max(now, level) : std::min(now, 3 - level);
+                    if (want >= 2) *low |= bit; else *low &= ~bit;
+                    if (want & 1) *high |= bit; else *high &= ~bit;
+                }
+            }
+            continue;
+        }
         for (int c = 0; c < glyph.width; c++)
         {
-            if (!glyph.pixel(r, c)) continue;
+            if (!glyph.level(r, c)) continue;
             for (int pass = 0; pass <= overstrike; pass++)
                 drawRectangle(x + (glyph.left + c + slant + pass) * scale, baseline + k * scale, scale, scale, color);
         }
@@ -683,14 +735,21 @@ int Renderer::uiTextWidth(const std::string &utf8String, bool bold, int pixels)
 int Renderer::drawUiCharacter(int x, int baseline, int codepoint, int pixels, bool bold, bool color)
 {
     bool realBold;
-    const OutlineFont::Glyph *glyph = fontHandler.uiGlyph(codepoint, bold, pixels, realBold);
+    const OutlineFont::Glyph *glyph = fontHandler.uiGlyph(codepoint, bold, pixels, realBold, true);
     if(glyph)
     {
         bool overstrike = bold && !realBold;
         for(int r=0;r<glyph->rows;r++)
             for(int c=0;c<glyph->width;c++)
-                if(glyph->pixel(r,c))
-                    for(int pass=0;pass<=overstrike;pass++) drawPixel(x + glyph->left + c + pass, baseline + glyph->top - 1 - r, color);
+            {
+                int level = glyph->level(r, c);
+                if (!level) continue;
+                for(int pass=0;pass<=overstrike;pass++)
+                {
+                    if (glyph->depth == 2) inkLevel(x + glyph->left + c + pass, baseline + glyph->top - 1 - r, level, color);
+                    else drawPixel(x + glyph->left + c + pass, baseline + glyph->top - 1 - r, color);
+                }
+            }
         return glyph->advance + overstrike;
     }
     const OutlineFont::Glyph &fallback = fontHandler.fallbackGlyph(codepoint);
@@ -699,6 +758,44 @@ int Renderer::drawUiCharacter(int x, int baseline, int codepoint, int pixels, bo
         for(int c=0;c<fallback.width;c++)
             if(fallback.pixel(r,c)) drawRectangle(x + (fallback.left + c)*scale, baseline + (fallback.top - 1 - r)*scale, scale, scale, color);
     return fontHandler.fallbackWidth(codepoint)*scale;
+}
+
+int Renderer::faceTextWidth(OutlineFont &face, const std::string &utf8String)
+{
+    int width = 0;
+    for (int c : utf8ToCodePoints(utf8String)) {
+        if (c != ' ' && !face.hasGlyph(c)) return -1;
+        width += face.advance(c);
+    }
+    return width;
+}
+
+int Renderer::drawFaceText(OutlineFont &face, int x, int baseline, const std::string &utf8String, bool color)
+{
+    std::vector<int> text = utf8ToCodePoints(utf8String);
+    for (int c : text)
+        if (c != ' ' && !face.hasGlyph(c)) return -1;
+    int start = x;
+    for (int c : text) {
+        const OutlineFont::Glyph &glyph = face.glyph(c, true);
+        for (int r = 0; r < glyph.rows; r++)
+            for (int col = 0; col < glyph.width; col++) {
+                int level = glyph.level(r, col);
+                if (level) inkLevel(x + glyph.left + col, baseline + glyph.top - 1 - r, level, color);
+            }
+        x += glyph.advance;
+    }
+    return x - start;
+}
+
+void Renderer::drawNamePicture(const FontHandler::NamePicture &picture, int x, int baseline, bool color)
+{
+    // Rows run down from the top, as a glyph's do: row r is at baseline + top - 1 - r.
+    for (int r = 0; r < picture.rows; r++)
+        for (int col = 0; col < picture.width; col++) {
+            int level = picture.level(r, col);
+            if (level) inkLevel(x + picture.left + col, baseline + picture.top - 1 - r, level, color);
+        }
 }
 
 void Renderer::drawUiText(int x, int baseline, const std::string &utf8String, int pixels, bool bold, bool color)
@@ -713,7 +810,7 @@ int Renderer::uiPixels()
 
 int Renderer::bookPixels()
 {
-    return std::max(8, fontHandler.currentFont.pixels);
+    return bookTextSize > 0 ? bookTextSize : std::max(8, fontHandler.currentFont.pixels);
 }
 
 std::string Renderer::fitUiText(std::string text, bool bold, int pixels, int width)
@@ -771,10 +868,18 @@ static const OutlineFont::Glyph *bookTextGlyph(Renderer *renderer, int codepoint
     overstrike = false;
     if (!renderer->bookTextInBookFont()) return nullptr;
     bool realBold, realItalic;
-    OutlineFont &face = renderer->fontHandler.outlineFace(bold, false, realBold, realItalic);
-    if (!face.hasGlyph(codepoint)) return nullptr;
+    OutlineFont *face = &renderer->fontHandler.outlineFace(bold, false, realBold, realItalic);
+    if (renderer->bookTextSize > 0 && renderer->bookTextSize != renderer->fontHandler.currentFont.pixels) {
+        int scale;
+        FontHandler::TextStyle sized;
+        sized.pixels = renderer->bookTextSize;
+        sized.bold = bold;
+        OutlineFont &smaller = renderer->fontHandler.textFace(sized, realBold, realItalic, scale);
+        if (scale == 1) face = &smaller;
+    }
+    if (!face->hasGlyph(codepoint)) return nullptr;
     overstrike = bold && !realBold;
-    return &face.glyph(codepoint);
+    return &face->glyph(codepoint);
 }
 
 int Renderer::bookTextWidth(const std::string &utf8String, bool bold)
@@ -838,29 +943,35 @@ struct StatusText {
         }
         else renderer->fontHandler.uiLineMetrics(pixels, ascender, descender, lineHeight);
     }
-    int width(const std::string &text)
+    // Italics, over a book only (the interface font has none).
+    int width(const std::string &text, bool italic = false)
     {
         if (!book) return renderer->uiTextWidth(text, false, pixels);
+        FontHandler::TextStyle shape = style;
+        shape.italic = italic;
         int width = 0;
-        for (int codepoint : utf8ToCodePoints(text)) width += renderer->fontHandler.textWidth(codepoint, style);
+        for (int codepoint : utf8ToCodePoints(text)) width += renderer->fontHandler.textWidth(codepoint, shape);
         return width;
     }
-    void draw(int x, int baseline, const std::string &text, bool color = true)
+    int draw(int x, int baseline, const std::string &text, bool color = true, bool italic = false)
     {
         if (!book) {
             renderer->drawUiText(x, baseline, text, pixels, false, color);
-            return;
+            return x + width(text);
         }
-        for (int codepoint : utf8ToCodePoints(text)) x += renderer->drawTextCharacter(x, baseline, codepoint, style, color);
+        FontHandler::TextStyle shape = style;
+        shape.italic = italic;
+        for (int codepoint : utf8ToCodePoints(text)) x += renderer->drawTextCharacter(x, baseline, codepoint, shape, color);
+        return x;
     }
-    // Draw the text outlined in white, to stand out over an image.
-    void drawOutlined(int x, int baseline, const std::string &text)
+    // Draw the text outlined in white, to stand out over an image; returns where it ends.
+    int drawOutlined(int x, int baseline, const std::string &text, bool italic = false)
     {
-        draw(x - 1, baseline, text, false);
-        draw(x + 1, baseline, text, false);
-        draw(x, baseline - 1, text, false);
-        draw(x, baseline + 1, text, false);
-        draw(x, baseline, text);
+        draw(x - 1, baseline, text, false, italic);
+        draw(x + 1, baseline, text, false, italic);
+        draw(x, baseline - 1, text, false, italic);
+        draw(x, baseline + 1, text, false, italic);
+        return draw(x, baseline, text, true, italic);
     }
     // Returns the height of the digits, which the battery matches.
     int digitHeight()
@@ -886,15 +997,25 @@ int Renderer::statusHeight()
 
 // Draw a message centered in a white band across the bottom of the page, like the notices
 // over the engravings. width and height return the band's size.
+// Standby's band, laid out as the power-off notice's is: across the bottom of the page, a rule
+// along its top, its message, and below it a key over the power button, which leaves standby,
+// named for what it does there.
 void Renderer::drawStandbyBand(const std::string &message, int &width, int &height)
 {
     int pixels = uiPixels(), ascender, descender, lineHeight;
     fontHandler.uiLineMetrics(pixels, ascender, descender, lineHeight);
     int pad = std::max(4, pixels / 2);
+    int side = 2 * GLYPH_WIDTH;   // the notices' margin
+    static const char *const key = "Resume";
+    int keyWidth = uiTextWidth(key, true, pixels) + 4 * pad, keyHeight = lineHeight + 2 * pad;
     width = EPD_HEIGHT;
-    height = lineHeight + 2 * pad;
+    height = 2 * pad + lineHeight + keyHeight + pad;
     drawRectangle(0, 0, width, height, false);
+    drawRectangle(side, height - 1, width - 2 * side, 1, true);
     drawUiText((width - uiTextWidth(message, true, pixels)) / 2, height - pad - ascender, message, pixels, true);
+    int x = POWER_BUTTON_X - keyWidth / 2;   // centered over the button, as power-off's key is
+    drawPaddedBox(x, pad, keyWidth, keyHeight, 1, true);
+    drawUiText(x + 2 * pad, 2 * pad - descender, key, pixels, true);
 }
 
 void Renderer::drawString(int x, int y,std::string textString, int size, bool bold,bool italics,bool color)
@@ -952,23 +1073,56 @@ void Renderer::drawPaddedBox(int startx, int starty, int lengthx, int lengthy, i
     }
 }
 
-void Renderer::drawBitmap(const uint8_t *bits)
+void Renderer::drawBitmap(const Engraving *engraving)
 {
-    for (int row = 0; row < EPD_WIDTH; row++)
-        for (int x = 0; x < EPD_HEIGHT; x++)
-            drawPixel(x, EPD_WIDTH - 1 - row, bits[row * (EPD_HEIGHT / 8) + x / 8] & (0x80 >> (x % 8)));
+    drawBitmap(engraving, 0, EPD_WIDTH - 1);
 }
 
-void Renderer::drawBitmap(const uint8_t *bits, int x, int top, int width, int height)
+// Where an engraving's rows go as PNGdec decodes them.
+struct EngravingDraw {
+    Renderer *renderer;
+    int x, top;
+};
+
+static void drawEngravingRow(PNGDRAW *row)
 {
-    for (int row = 0; row < height; row++)
-        for (int column = 0; column < width; column++)
-            drawPixel(x + column, top - row, bits[row * (width / 8) + column / 8] & (0x80 >> (column % 8)));
+    auto *at = static_cast<EngravingDraw *>(row->pUser);
+    int depth = row->iBpp, perByte = 8 / depth, white = (1 << depth) - 1;
+    for (int column = 0; column < row->iWidth; column++) {
+        int shift = (perByte - 1 - column % perByte) * depth;
+        int sample = (row->pPixels[column / perByte] >> shift) & white;
+        // PNG gray runs from black (0) to white; levels from white (0) to black (3).
+        int level = (white - sample) * 3 / white;
+        int x = at->x + column, y = at->top - row->y;
+        if (level == 0 || level == 3) at->renderer->drawPixel(x, y, level == 3);
+        else at->renderer->drawLevel(x, y, level);
+    }
 }
 
-void Renderer::drawInset(const uint8_t *bits)
+void Renderer::drawBitmap(const Engraving *engraving, int x, int top)
 {
-    drawBitmap(bits, (EPD_HEIGHT - INSET_WIDTH) / 2, (EPD_WIDTH + INSET_HEIGHT) / 2, INSET_WIDTH, INSET_HEIGHT);
+    ProfileSpan span(PROFILE_ENGRAVING);
+    // The decoder holds its inflate window and buffers, about 50 KB, too much for a stack.
+    std::unique_ptr<PNG> png(new (std::nothrow) PNG);
+    if (!png) {
+        ESP_LOGE(TAG, "engraving: no memory for the decoder");
+        return;
+    }
+    int rc = png->openFLASH(const_cast<uint8_t *>(engraving->start), engraving->end - engraving->start, drawEngravingRow);
+    if (rc != PNG_SUCCESS) {
+        ESP_LOGE(TAG, "engraving: cannot open (%d)", rc);
+        return;
+    }
+    EngravingDraw at {this, x, top};
+    if (png->decode(&at, 0) != PNG_SUCCESS) ESP_LOGE(TAG, "engraving: decode failed (%d)", png->getLastError());
+    png->close();
+}
+
+void Renderer::drawInset(const Engraving *engraving)
+{
+    // A menu without one, such as a level of the font picker, leaves the right page empty.
+    if (!engraving) return;
+    drawBitmap(engraving, (EPD_HEIGHT - INSET_WIDTH) / 2, (EPD_WIDTH + INSET_HEIGHT) / 2);
 }
 
 void Renderer::drawPixel(int x, int y, bool ink)
@@ -982,35 +1136,85 @@ void Renderer::drawPixel(int x, int y, bool ink)
     int byteLoc = (flippedY / 8) + flippedX * (EPD_WIDTH / 8);
     int bitLoc = 7 - (flippedY % 8);
 
-    if (ink)
+    // Both planes: black or white.
+    if (ink) {
         framebuffer[byteLoc] |= (1 << bitLoc);
-    else
+        framebuffer[PLANE_BYTES + byteLoc] |= (1 << bitLoc);
+    } else {
         framebuffer[byteLoc] &= ~(1 << bitLoc);
+        framebuffer[PLANE_BYTES + byteLoc] &= ~(1 << bitLoc);
+    }
 }
+
+int Renderer::levelAt(int x, int y) const
+{
+    if (x < 0 || x >= EPD_HEIGHT || y < 0 || y >= EPD_WIDTH) return 0;
+    int flippedX = (EPD_HEIGHT - 1) - x;
+    int flippedY = (EPD_WIDTH  - 1) - y;
+    int byteLoc = (flippedY / 8) + flippedX * (EPD_WIDTH / 8);
+    unsigned char bit = 1 << (7 - (flippedY % 8));
+    bool low = framebuffer[byteLoc] & bit, high = framebuffer[PLANE_BYTES + byteLoc] & bit;
+    return low ? (high ? 3 : 2) : (high ? 1 : 0);
+}
+
+void Renderer::inkLevel(int x, int y, int level, bool color)
+{
+    if (level <= 0) return;
+    int now = levelAt(x, y);
+    drawLevel(x, y, color ? std::max(now, level) : std::min(now, 3 - level));
+}
+
+void Renderer::drawLevel(int x, int y, int level)
+{
+    if (x < 0 || x >= EPD_HEIGHT) return;
+    if (y < 0 || y >= EPD_WIDTH) return;
+    int flippedX = (EPD_HEIGHT - 1) - x;
+    int flippedY = (EPD_WIDTH  - 1) - y;
+    int byteLoc = (flippedY / 8) + flippedX * (EPD_WIDTH / 8);
+    unsigned char bit = 1 << (7 - (flippedY % 8));
+    // Low plane: dark gray and black; high plane: light gray and black.
+    bool low = level >= 2, high = level == 1 || level == 3;
+    if (low) framebuffer[byteLoc] |= bit; else framebuffer[byteLoc] &= ~bit;
+    if (high) framebuffer[PLANE_BYTES + byteLoc] |= bit; else framebuffer[PLANE_BYTES + byteLoc] &= ~bit;
+}
+
+// A bookmarked page's dog-ear: the interface font's U+E001, the flap of the bar's U+E000
+// without its page edges, which the bezel stands in for, drawn large with the glyph's
+// corner on the page's top right corner. Its square is DOG_EAR_SIDE ems,
+// centered DOG_EAR_CENTER ems above the baseline, a twentieth of an em in from the left,
+// and folded DOG_EAR_FOLD of the way along its edges (make_ui_fonts.py's draw_dog_ear).
+// The fold's square is cleared first, so no text shows through the flap or the corner
+// folded away; removing the mark draws the page again.
+static const float DOG_EAR_SIDE = 0.72f, DOG_EAR_CENTER = 0.36f, DOG_EAR_FOLD = 0.6f;
+static const int DOG_EAR_PIXELS = 112; // a fold of about 48 pixels
 
 void Renderer::drawBookMark(unsigned char* framebuffer,bool ink)
 {
     this->framebuffer = framebuffer;
-    int size = 50;
-    for(int x=0;x<size;x++)
-    {
-        for(int y=0;y<size;y++)
-        {
-            if(y<x) drawPixel(x+EPD_HEIGHT-size,EPD_WIDTH-y,ink);
-        }
-    }
-
+    if (!ink) return;
+    const int em = DOG_EAR_PIXELS;
+    int fold = lroundf(DOG_EAR_SIDE * DOG_EAR_FOLD * em);
+    drawRectangle(EPD_HEIGHT - fold, EPD_WIDTH - fold, fold, fold, false);
+    int x = EPD_HEIGHT - lroundf((DOG_EAR_SIDE + 0.05f) * em);
+    int baseline = EPD_WIDTH - lroundf((DOG_EAR_CENTER + DOG_EAR_SIDE / 2) * em);
+    drawUiCharacter(x, baseline, 0xE001, em, false, true);
 }
 
-void Renderer::drawPageOverlay(unsigned char* framebuffer,int currentPage,int totalPages)
+void Renderer::drawPageOverlay(unsigned char* framebuffer,int currentPage,int totalPages,bool pageEstimated,bool totalEstimated)
 {
     this->framebuffer = framebuffer;
-    std::string pageString;
     if(totalPages < 2 || fullBleed.count(framebuffer)) return;
-    if(!Device::getInstance().deviceSettings.showPagePercentage) pageString = std::to_string(currentPage) + "/" + std::to_string(totalPages);
-    else pageString = std::to_string(((currentPage-1)*100) / (totalPages-1)) + "%";
+    // The parts, each upright or in italics.
+    std::vector<std::pair<std::string, bool>> parts;
+    if(!Device::getInstance().deviceSettings.showPagePercentage)
+        parts = {{std::to_string(currentPage), pageEstimated}, {"/", false}, {std::to_string(totalPages), totalEstimated}};
+    else
+        parts = {{std::to_string(((currentPage-1)*100) / (totalPages-1)) + "%", pageEstimated || totalEstimated}};
     StatusText text(this, true);
-    text.drawOutlined((EPD_HEIGHT - text.width(pageString)) / 2, 1 - text.descender, pageString);
+    int width = 0;
+    for(const auto &[part, italic] : parts) width += text.width(part, italic);
+    int x = (EPD_HEIGHT - width) / 2;
+    for(const auto &[part, italic] : parts) x = text.drawOutlined(x, 1 - text.descender, part, italic);
 }
 
 void Renderer::drawVoltage(unsigned char* framebuffer,float voltage)
@@ -1037,7 +1241,8 @@ void Renderer::drawBattery(unsigned char* framebuffer,int level,bool overBook)
     // On USB power, a plug; while a computer is using the card, the USB trident.
     std::string mark = Ninep::inUse() ? "\uE1E0" : "🔌";
     // At the right, from the edge inward, equally spaced: the percentage, a battery filled
-    // to the level, and, when USB is connected, the USB mark. Over
+    // to the level, when USB is connected, the USB mark, and while Bluetooth runs, its
+    // rune. Over
     // a menu, while Wi-Fi is online, its signal follows, a dot under three arcs filled as
     // far as its strength, and ⇅ while the web server runs.
     Device::usbState usb = Device::getInstance().usb_state;
@@ -1056,9 +1261,20 @@ void Renderer::drawBattery(unsigned char* framebuffer,int level,bool overBook)
         batteryX = place(width + nub);
     }
     if (plugged) markX = place(uiTextWidth(mark, false, pixels));
+    // While Bluetooth runs (listening for a keyboard or connected to one), its rune.
+    bool bluetooth = Bluetooth::running();
+    int bluetoothX = 0;
+    if (bluetooth) bluetoothX = place(uiTextWidth("\uE1A7", false, pixels));
     if (wifi) fanX = place(2 * fanHalf + 1) + fanHalf;
     if (serving) servingX = place(uiTextWidth("⇅", false, pixels));
-    drawRectangle(x, 0, EPD_HEIGHT - x, band, false);
+    // Cleared from the leftmost the items reached when last drawn on this page too: an item
+    // gone (the USB mark on unplugging) moves the rest right, and the place it left would
+    // otherwise keep the old drawing (a second Bluetooth rune).
+    static std::map<const unsigned char *, int> lastLeft;
+    auto last = lastLeft.find(framebuffer);
+    int clearFrom = last == lastLeft.end() ? x : std::min(x, last->second);
+    lastLeft[framebuffer] = x;
+    drawRectangle(clearFrom, 0, EPD_HEIGHT - clearFrom, band, false);
     if (serving) drawUiText(servingX, baseline, "⇅", pixels, false);
     if (wifi) {
         // The arcs span a right angle, opening upward from the dot, each pixel inked by
@@ -1095,13 +1311,14 @@ void Renderer::drawBattery(unsigned char* framebuffer,int level,bool overBook)
         drawRectangle(batteryX + width, y + height / 4, nub, height - 2 * (height / 4), true);
     }
     if (plugged) drawUiText(markX, baseline, mark, pixels, false);
+    if (bluetooth) drawUiText(bluetoothX, baseline, "\uE1A7", pixels, false);
     if(Device::getInstance().deviceSettings.sunlightMode) drawUiCharacter(GLYPH_WIDTH/2, baseline, 0x263C, pixels, false); // ☼
 }
 
 void Renderer::clearScreenBuffer(void)
 {
     fullBleed.erase(this->framebuffer);
-    for(int i=0;i<EPD_WIDTH*EPD_HEIGHT/8;i++)
+    for(int i=0;i<FRAME_BYTES;i++)
     {
         this->framebuffer[i] = 0x00;
     }
@@ -1110,7 +1327,7 @@ void Renderer::clearScreenBuffer(void)
 void Renderer::clearScreenBuffer(unsigned char* framebuffer)
 {
     fullBleed.erase(framebuffer);
-    for(int i=0;i<EPD_WIDTH*EPD_HEIGHT/8;i++)
+    for(int i=0;i<FRAME_BYTES;i++)
     {
         framebuffer[i] = 0x00;
     }
@@ -1136,15 +1353,27 @@ void Renderer::drawImage(Image& image,int startX, int startY)
     int w = image.imageWidth;
     int h = image.imageHeight;
     if (w >= EPD_HEIGHT && h >= EPD_WIDTH) fullBleed.insert(this->framebuffer);
-    std::vector<uint8_t> pixels = image.imageData;
-    for(int x=0;x<w;x++)
+    imagePixels += (long)w * h;
+    // As drawLevel(x + startX, EPD_WIDTH - y - startY, level) for each pixel, clipped once:
+    // a column of the image is a run of bits in one row of the frame's bytes, its pixel y at
+    // bit y + startY - 1 of the row.
+    const uint8_t *pixels = image.imageData.data();
+    int firstX = std::max(0, -startX), endX = std::min(w, EPD_HEIGHT - startX);
+    int firstY = std::max(0, 1 - startY), endY = std::min(h, EPD_WIDTH - startY + 1);
+    for (int x = firstX; x < endX; x++)
     {
-        for(int y=0;y<h;y++)
+        unsigned char *low = framebuffer + ((EPD_HEIGHT - 1) - (x + startX)) * (EPD_WIDTH / 8);
+        unsigned char *high = low + PLANE_BYTES;
+        for (int y = firstY; y < endY; y++)
         {
-            bool pixelVal = !(pixels[x+y*w]>250);
-            this->drawPixel(x+startX,EPD_WIDTH-y-startY,pixelVal);
+            int bitY = y + startY - 1;
+            unsigned char bit = 1 << (7 - (bitY & 7));
+            // The dither's levels: white 255, light gray 170, dark gray 85, black 0; the low
+            // plane holds dark gray and black, the high plane light gray and black.
+            int level = (255 - pixels[x + y * w] + 42) / 85;
+            if (level >= 2) low[bitY >> 3] |= bit; else low[bitY >> 3] &= ~bit;
+            if (level & 1) high[bitY >> 3] |= bit; else high[bitY >> 3] &= ~bit;
         }
-
     }
 }
 

@@ -37,11 +37,24 @@ public:
     std::vector<uint8_t> imageData;
     int imageWidth = 0;
     int imageHeight = 0;
+    // The picture within the page fillPage made, around which its margins are one solid
+    // gray: the dither sets them to the gray nearest their fill, carrying no error into or out
+    // of them. The whole image when there are no margins (contentWidth 0).
+    int contentX = 0, contentY = 0, contentWidth = 0, contentHeight = 0;
     bool cached = false;
     ZipFile* zip = nullptr;
     bool zipOwned = false;
 
     bool cover = false;  // a book's cover, drawn to fill the page (decodeToPage)
+    // Pictures dithered lately, kept in PSRAM by book, picture, size, and the panel's picture
+    // settings: a spread laid out again (the one before, or one a press stopped) found its
+    // pictures decoded, resized, and dithered again, 0.3 to 0.6 s each on the device.
+    // takeDithered fills imageData from the cache if it holds this picture at this size;
+    // keepDithered adds it once it is dithered.
+    bool takeDithered(int width, int height, bool page);
+    void keepDithered(int width, int height, bool page);
+    // Empties that cache, when another book opens.
+    static void forgetDithered();
     const std::string &path() const { return imagePath; }
     const std::string &base() const { return basePath; }
 private:

@@ -1,3 +1,4 @@
+#include "frame.h"
 #include "bookMarkMenuHandler.h"
 #include "esp_log.h"
 #include "device.h"
@@ -10,8 +11,8 @@ BookMarkMenuHandler::BookMarkMenuHandler(Book *book, Renderer *renderer,FilePars
     this->fileParser = fileParser;
     this->leftPageFrameBuffer = leftPageFrameBuffer;
     this->rightPageFrameBuffer = rightPageFrameBuffer;
-    this->preservedFramebuffer = (unsigned char*)calloc(EPD_WIDTH * EPD_HEIGHT / 8,sizeof(unsigned char));
-    memcpy(preservedFramebuffer, leftPageFrameBuffer, EPD_WIDTH * EPD_HEIGHT / 8);
+    this->preservedFramebuffer = (unsigned char*)calloc(FRAME_BYTES,sizeof(unsigned char));
+    memcpy(preservedFramebuffer, leftPageFrameBuffer, FRAME_BYTES);
 }
 
 BookMarkMenuHandler::~BookMarkMenuHandler()
@@ -29,21 +30,30 @@ void BookMarkMenuHandler::moveVertical(int direction, gpio_num_t pin)
                                          : device.listSteps(maxVerticalElements);
     if (maxVerticalElements <= 0)
         currentVerticalElementIndex = 0;
-    else if (direction > 0) {
-        // Past the end, up continues from the first item, skipping the menu row.
-        currentVerticalElementIndex += steps;
-        while (currentVerticalElementIndex > maxVerticalElements) currentVerticalElementIndex -= maxVerticalElements;
-    } else {
-        currentVerticalElementIndex -= steps;
-        while (currentVerticalElementIndex < 0) currentVerticalElementIndex += maxVerticalElements + 1;
+    else {
+        // Places from the top: the items in order, then the bar (index 0) below them.
+        int places = maxVerticalElements + 1;
+        int place = currentVerticalElementIndex == 0 ? maxVerticalElements : currentVerticalElementIndex - 1;
+        place = ((place + (direction > 0 ? steps : -steps)) % places + places) % places;
+        currentVerticalElementIndex = place == maxVerticalElements ? 0 : place + 1;
     }
     device.clearDoubleTap();
     device.monitorDoubleTap(pin);
 }
 
+// An action's label: its icon and word, or (brief) its icon alone, \uE000+ and \uE000− for adding
+// and removing a bookmark.
+std::string BookMarkMenuHandler::label(int index, bool brief) const
+{
+    const std::string &full = menuElements[index].text;
+    if (!brief) return full;
+    if (menuElements[index].ID == MenuElementID::AddMark) return bookMarkOnPage ? "\uE000−" : "\uE000+";
+    return full.substr(0, full.find(' '));
+}
+
 void BookMarkMenuHandler::drawMenu()
 {
-    memcpy(leftPageFrameBuffer, preservedFramebuffer, EPD_WIDTH * EPD_HEIGHT / 8);
+    memcpy(leftPageFrameBuffer, preservedFramebuffer, FRAME_BYTES);
 
     renderer->framebuffer = leftPageFrameBuffer;
     int ascender, descender, lineHeight;
@@ -51,71 +61,63 @@ void BookMarkMenuHandler::drawMenu()
     int pad = std::max(3, renderer->bookPixels() / 3);
 
     for(auto &element : menuElements)
-    {
-        if(bookMarkOnPage && element.text=="Add bookmark")  element.text="Remove bookmark";
-        if(!bookMarkOnPage && element.text=="Remove bookmark")  element.text="Add bookmark";
-        if(!Device::getInstance().deviceSettings.showPagePercentage && element.text=="Display pagecount")  element.text="Display percentage";
-        if(Device::getInstance().deviceSettings.showPagePercentage && element.text=="Display percentage")  element.text="Display pagecount";
-    }
+        if(element.ID==MenuElementID::AddMark) element.text = bookMarkOnPage ? "\uE000 Remove" : "\uE000 Add";
     int menuElementWidth = 0; // the widest action, which sizes the lists
     for(const auto &element : menuElements) menuElementWidth = std::max(menuElementWidth, renderer->bookTextWidth(element.text, true) + 2 * pad);
     menuElementWidth = std::min(menuElementWidth, EPD_HEIGHT * 2 / 3);
     int menuElementHeight = lineHeight + 2 * pad;
 
-    // A rule runs above the bar. Each action is as wide as its label. The selected one is
-    // centered and inverted, and the others go outward from it with bars between, wrapping
-    // around.
+    // A rule runs above the bar, and the selected action is inverted. The bar holds every
+    // action, spread across the page, with bars between: each an icon and a word, in the
+    // book font, when they all fit; else the icons alone (\uE000+ and \uE000− for adding and removing
+    // a bookmark), at the book's size or, with a font too large even for them, the largest
+    // size of the interface font at which they fit.
     renderer->drawRectangle(0,0,EPD_HEIGHT,menuElementHeight+2,false);
     renderer->drawRectangle(0,menuElementHeight+1,EPD_HEIGHT,1,true);
     int n = static_cast<int>(menuElements.size());
-    auto labelOf = [&](int i) { return renderer->fitBookText(menuElements[i].text, true, EPD_HEIGHT * 2 / 3); };
-    auto widthOf = [&](int i) { return renderer->bookTextWidth(labelOf(i), true) + 2 * pad; };
-    auto drawAction = [&](int i, int left) {
-        bool selected = (i==currentMenuElementIndex);
-        int width = widthOf(i);
-        if (selected) renderer->drawRectangle(left, 0, width, menuElementHeight + 1, true);
-        renderer->drawBookText(left + pad, pad - descender, labelOf(i), true, !selected);
-    };
-    int selectedWidth = widthOf(currentMenuElementIndex);
-    int left = (EPD_HEIGHT - selectedWidth) / 2;
-    drawAction(currentMenuElementIndex, left);
-    int right = left + selectedWidth;
-    int rightBar = EPD_HEIGHT, leftBar = -1; // the outermost separators drawn
-    int k;
-    for (k = 1; k <= n / 2 && right < EPD_HEIGHT; k++) {
-        int i = (currentMenuElementIndex + k) % n;
-        if (k > 1) { renderer->drawRectangle(right, pad, 1, menuElementHeight - 2 * pad, true); rightBar = right; }
-        drawAction(i, right + 1);
-        right += 1 + widthOf(i);
-    }
-    bool moreRight = right > EPD_HEIGHT || k <= n / 2;
-    for (k = 1; k <= (n - 1) / 2 && left > 0; k++) {
-        int i = (currentMenuElementIndex - k + n) % n;
-        int width = widthOf(i);
-        if (k > 1) { renderer->drawRectangle(left - 1, pad, 1, menuElementHeight - 2 * pad, true); leftBar = left - 1; }
-        left -= 1 + width;
-        drawAction(i, left);
-    }
-    bool moreLeft = left < 0 || k <= (n - 1) / 2;
-
-    // ❬ and ❭ on white mark the ends of the bar where actions continue past the page edge.
-    // They cover a separator that would show less than an em of the action beyond it.
     int pixels = renderer->bookPixels();
-    int chevronWidth = renderer->uiTextWidth("❭", false, pixels) + 2 * pad;
-    if (moreLeft) {
-        int strip = leftBar < chevronWidth + pixels ? std::max(chevronWidth, leftBar + 1) : chevronWidth;
-        renderer->drawRectangle(0, 0, strip, menuElementHeight + 1, false);
-        renderer->drawUiCharacter(pad, pad - descender, 0x276C, pixels, false);
+    // The words are measured with the wider of Add and Remove, so a page's bookmark never
+    // changes which form the bar takes. When they do not fit at the book's size, they are set
+    // a little smaller, to 85% of it, before the bar gives them up for icons.
+    auto wordsWidth = [&]() {
+        int full = n - 1; // the bars between
+        for (int i = 0; i < n; i++)
+            full += (menuElements[i].ID == MenuElementID::AddMark
+                         ? std::max(renderer->bookTextWidth("\uE000 Add", true), renderer->bookTextWidth("\uE000 Remove", true))
+                         : renderer->bookTextWidth(label(i, false), true)) + 2 * pad;
+        return full;
+    };
+    bool brief = wordsWidth() > EPD_HEIGHT;
+    for (int size = pixels - 1; brief && renderer->bookTextInBookFont() && size * 100 >= pixels * 85; size--) {
+        renderer->bookTextSize = size;
+        brief = wordsWidth() > EPD_HEIGHT;
     }
-    if (moreRight) {
-        int strip = rightBar > EPD_HEIGHT - chevronWidth - pixels ? std::max(chevronWidth, EPD_HEIGHT - rightBar) : chevronWidth;
-        renderer->drawRectangle(EPD_HEIGHT - strip, 0, strip, menuElementHeight + 1, false);
-        renderer->drawUiCharacter(EPD_HEIGHT - chevronWidth + pad, pad - descender, 0x276D, pixels, false);
+    if (brief) renderer->bookTextSize = 0;
+    int iconPixels = pixels;
+    auto width = [&](int i) {
+        return (brief ? renderer->uiTextWidth(label(i, true), true, iconPixels) : renderer->bookTextWidth(label(i, false), true)) + 2 * pad;
+    };
+    auto total = [&]() { int sum = n - 1; for (int i = 0; i < n; i++) sum += width(i); return sum; };
+    if (brief)
+        while (iconPixels > 8 && total() > EPD_HEIGHT) iconPixels--;
+    // The width left over is shared among the actions.
+    int spare = std::max(0, EPD_HEIGHT - total()), left = 0;
+    for (int i = 0; i < n; i++) {
+        int textWidth = width(i) - 2 * pad;
+        int cell = width(i) + spare / n + (i < spare % n ? 1 : 0);
+        if (i == n - 1) cell = EPD_HEIGHT - left;
+        bool selected = i == currentMenuElementIndex;
+        if (i > 0) renderer->drawRectangle(left - 1, pad, 1, menuElementHeight - 2 * pad, true);
+        if (selected) renderer->drawRectangle(left, 0, cell, menuElementHeight + 1, true);
+        int x = left + (cell - textWidth) / 2;
+        if (brief) renderer->drawUiText(x, pad - descender, label(i, true), iconPixels, true, !selected);
+        else renderer->drawBookText(x, pad - descender, label(i, false), true, !selected);
+        left += cell + 1;
     }
+    renderer->bookTextSize = 0;   // the lists above in the book's size
 
     int subElementHeight = 0;
     int listWidth = std::max(menuElementWidth, EPD_HEIGHT * 3 / 4);
-    int scrollOffset = 0;
     if(menuElements[currentMenuElementIndex].ID==MenuElementID::GotoChapter || menuElements[currentMenuElementIndex].ID==MenuElementID::GotoMark)
     {
         // Show as many rows as fit above the bar, less one for the arrows.
@@ -125,56 +127,59 @@ void BookMarkMenuHandler::drawMenu()
         if(menuElements[currentMenuElementIndex].ID==MenuElementID::GotoChapter) maxVerticalElements = chapterCount;
         if(menuElements[currentMenuElementIndex].ID==MenuElementID::GotoMark) maxVerticalElements = book->bookMarks.size();
 
-        // Calculate scroll offset based on current selection
-        scrollOffset = 0;
-        if (maxVerticalElements > MAX_VISIBLE_ITEMS) {
-            // ensure the selected item is visible
-            if (currentVerticalElementIndex > MAX_VISIBLE_ITEMS-1)
-                scrollOffset = currentVerticalElementIndex - MAX_VISIBLE_ITEMS+1;
-        }
-        if(currentVerticalElementIndex==maxVerticalElements && scrollOffset!=0) scrollOffset -= 1;
+        // The list reads downward to the bar: the first item at the top. Its window keeps
+        // the selection in view, centered on it when the list opens, with a row for ⌃ above
+        // and ⌄ below when there are items beyond.
+        if (menuElements[currentMenuElementIndex].ID != listShown) listFirst = -1;
+        listShown = menuElements[currentMenuElementIndex].ID;
+        int rowsFree = MAX_VISIBLE_ITEMS - 1;    // room for the items, less one for an arrow
+        int selected = currentVerticalElementIndex - 1;
+        if (listFirst < 0) listFirst = selected >= 0 ? selected - rowsFree / 2 : 0;
+        if (selected >= 0 && selected < listFirst) listFirst = selected;
+        if (selected >= rowsFree + listFirst) listFirst = selected - rowsFree + 1;
+        listFirst = std::max(0, std::min(listFirst, maxVerticalElements - rowsFree));
+        bool above = listFirst > 0;
+        int shown = std::min(rowsFree, maxVerticalElements - listFirst);
+        bool below = listFirst + shown < maxVerticalElements;
+        int rows = shown + above + below;
 
-        // Determine how many items to display in this window
-        int visibleCount = std::min(maxVerticalElements - scrollOffset, MAX_VISIBLE_ITEMS);
-
-        subElementHeight = (visibleCount + 1) * lineHeight;
+        subElementHeight = (rows + 1) * lineHeight;
         int listLeft = EPD_HEIGHT / 2 - listWidth / 2;
 
         renderer->drawRectangle(listLeft - 4, menuElementHeight, listWidth + 8, subElementHeight - 2, false);
         renderer->drawPaddedBox(listLeft - 2, menuElementHeight + 1, listWidth + 4, subElementHeight - 3, 1, true);
 
+        // Row r from the top, in the page's coordinates, which run upward from the bar.
+        auto rowY = [&](int r) { return menuElementHeight + (rows - 1 - r) * lineHeight + 6; };
         int arrowX = EPD_HEIGHT / 2 - renderer->uiTextWidth("⌃", false, pixels) / 2;
-        // Draw ⌃ if there are items above.
-        if (scrollOffset+MAX_VISIBLE_ITEMS < maxVerticalElements)
-            renderer->drawUiCharacter(arrowX, menuElementHeight + (MAX_VISIBLE_ITEMS-1) * lineHeight + 6 - descender, 0x2303, pixels, false);
-
-        // Draw visible chapters
-        for (int i = 0; i < visibleCount - (scrollOffset+MAX_VISIBLE_ITEMS < maxVerticalElements); i++) {
-            int chapterIndex = i + scrollOffset;
-            if(scrollOffset!=0 && i==0) continue;
-            bool selected = (chapterIndex == currentVerticalElementIndex - 1);
-
+        if (above) renderer->drawUiCharacter(arrowX, rowY(0) - descender, 0x2303, pixels, false);
+        if (below) renderer->drawUiCharacter(arrowX, rowY(rows - 1) - descender, 0x2304, pixels, false);
+        for (int i = 0; i < shown; i++) {
+            int item = listFirst + i;
+            bool isSelected = item == selected;
             std::string itemString;
-            if(menuElements[currentMenuElementIndex].ID==MenuElementID::GotoChapter) itemString = fileParser->getTOCItemTitle(chapterIndex);
-            if(menuElements[currentMenuElementIndex].ID==MenuElementID::GotoMark) itemString = "Page: " + std::to_string(book->bookMarks[chapterIndex].pageIndex+1) + "-" + std::to_string(book->bookMarks[chapterIndex].pageIndex+2);
+            if(menuElements[currentMenuElementIndex].ID==MenuElementID::GotoChapter) itemString = fileParser->getTOCItemTitle(item);
+            if(menuElements[currentMenuElementIndex].ID==MenuElementID::GotoMark) itemString = "Page: " + std::to_string(book->bookMarks[item].pageIndex+1) + "-" + std::to_string(book->bookMarks[item].pageIndex+2);
             itemString = renderer->fitBookText(itemString, false, listWidth - 2 * pad);
 
             // Items are left-aligned, with the selection across the list.
-            int y = menuElementHeight + i * lineHeight + 6;
-            if (selected) renderer->drawRectangle(listLeft + 1, y, listWidth - 2, lineHeight, true);
-            renderer->drawBookText(listLeft + pad, y - descender, itemString, false, !selected);
+            int y = rowY(i + above);
+            if (isSelected) renderer->drawRectangle(listLeft + 1, y, listWidth - 2, lineHeight, true);
+            renderer->drawBookText(listLeft + pad, y - descender, itemString, false, !isSelected);
         }
-
-        // Draw ⌄ if there are items below.
-        if (scrollOffset!=0)
-            renderer->drawUiCharacter(arrowX, menuElementHeight + 6 - descender, 0x2304, pixels, false);
     }
 
     // Refresh only what the menu covers now or covered before, partially however often.
-    // Returning to the book refreshes fully.
+    // Returning to the book refreshes fully. The bar's first drawing, over the page, is in
+    // gray; the moves after it are drafts, in black and white (Epd::draftPicture), which the
+    // main loop finishes in gray after a pause, as the menus' are, but in Sunlight mode.
     int top = std::max(menuElementHeight + 2, menuElementHeight + subElementHeight);
-    renderer->epd.deferFullRefresh = true;
-    renderer->epd.DisplayPicturePartial(true, leftPageFrameBuffer, 0, 0, EPD_HEIGHT, std::max(top, drawnTop));
-    renderer->epd.deferFullRefresh = false;
+    if (drawnTop != 0 && !Device::getInstance().deviceSettings.sunlightMode)
+        renderer->epd.draftPicture(true, leftPageFrameBuffer);
+    else {
+        renderer->epd.deferFullRefresh = true;
+        renderer->epd.DisplayPicturePartial(true, leftPageFrameBuffer, 0, 0, EPD_HEIGHT, std::max(top, drawnTop));
+        renderer->epd.deferFullRefresh = false;
+    }
     drawnTop = top;
 }

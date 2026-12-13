@@ -11,7 +11,20 @@ public:
     virtual ~FileParser() = default;;
     virtual bool load(Book *activeBook) = 0;
     virtual bool renderPageToBuffers(int pageNumber, unsigned char *leftScreenBuffer, unsigned char *rightScreenBuffer, int pageCacheIndex=1) = 0;
+    // While set, drawing a spread stops for a press waiting, returning false, as the
+    // reader's prerendering of the spreads beside the one shown does.
+    bool giveWayToInput = false;
     virtual bool indexChapters() = 0;
+    // Paginating in the background: beginIndexing gives every chapter an estimated page
+    // count (or, for formats that paginate quickly, counts them all), then countChapter lays
+    // out one chapter for its real count, shifting the position and bookmarks after it by
+    // the difference. With abandonOnInput, a press waiting stops it, leaving the chapter's
+    // estimate; it returns whether the chapter was counted.
+    virtual void beginIndexing() { indexChapters(); }
+    virtual bool countChapter(int chapter, bool abandonOnInput) { return true; }
+    // Find the reading position's spread in its chapter, laying it out only as far as the
+    // position, so the book opens before the chapter is counted (Book::locatedPage).
+    virtual void locatePosition(int chapter) { countChapter(chapter, false); }
 
     virtual int getCurrentChapter(int currentPage) = 0;
     virtual int getCurrentPageInChapter(int currentPage) = 0;
@@ -22,6 +35,15 @@ public:
     virtual int getChapterIndexFromTOCindex(int TOCitemIndex) = 0;
     virtual int getTocIndexFromChapterindex(int chapterIndex) = 0;
     virtual std::string getTOCItemTitle(int TOCitemIndex) = 0;
+    // The book-wide page a table of contents entry begins on: its chapter's start, or, for an
+    // entry naming an element in its chapter, the page it was found on while the chapter was
+    // counted. With count, a chapter whose entries have not been looked for is counted first;
+    // without, such an entry stands at its chapter's start. -1 for no such entry.
+    virtual int tocEntryPage(int tocIndex, bool count)
+    {
+        int chapter = getChapterIndexFromTOCindex(tocIndex);
+        return chapter < 0 ? -1 : getCurrentPageAbsolute(chapter, 0);
+    }
 
     virtual std::string getCoverImagePath() = 0;
     virtual std::string getPath() = 0;
@@ -29,6 +51,8 @@ public:
     std::vector <int> pageChapterIndex {0,0,0};
     std::vector <int> pageElementIndex {0,0,0};
     std::vector <bool> pageImagePresent {false,false,false};
+    // The picture pixels each spread draws, to tell a picture page from a decoration.
+    std::vector <long> pageImagePixels {0,0,0};
     // Where each spread's right page begins, as a text node of its chapter and a character
     // in that node. The element is -1 when the right page has no text.
     std::vector <int> pageRightElement {-1,-1,-1};

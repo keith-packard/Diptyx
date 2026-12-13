@@ -1,4 +1,24 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+#
+# Copyright © 2026 Keith Packard
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy of this
+# software and associated documentation files (the "Software"), to deal in the Software
+# without restriction, including without limitation the rights to use, copy, modify, merge,
+# publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+# to whom the Software is furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all copies or
+# substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+# INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+# PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+# FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+# OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+# DEALINGS IN THE SOFTWARE.
+
 """Make the engravings shown across both pages, or on one, in src/images, from their artwork.
 
   conspicilla  Conspicilla, spectacle sellers and readers, plate 15 of Stradanus's Nova
@@ -49,20 +69,24 @@ include/engravings.h says where the firmware shows each.
 Each file in art/ holds both pages side by side (960 by 648), except those in PAGES, which
 hold one page (480 by 648), and those in INSETS, which hold a smaller image at its size. Each print is cropped to its
 scene, without the plate border, caption, or verse, and its tones are mapped to the printing
-shop's so that all of them dither alike. Each image is dithered (Floyd-Steinberg), which on
-the panel keeps more of its shading than thresholding, though thresholding keeps its lines
-crisper. --threshold NAME thresholds that image instead, for comparison. Each page is
-written as NAME_left.bin and NAME_right.bin, packed 1-bit rows (480 by 648 pixels, top
-row first, leftmost pixel in the high bit, 1 for black), which Renderer::drawBitmap
-draws.
+shop's so that all of them dither alike. Each image is dithered (Floyd-Steinberg). The
+spreads of IMAGES are dithered to the panels' four measured grays, each page
+written as NAME_left.png and NAME_right.png, 2-bit grayscale PNGs (480 by 648 pixels), and
+so are INSETS, at their own sizes, as NAME.png: in black and white, an inset's fine dither,
+replacing a list's items in a turn, had neighboring pixels driven to black and to white at
+once, which the panels' drivers do not settle. PAGES stay black and white, 1-bit grayscale
+PNGs, 1 for white. Renderer::drawBitmap and drawInset draw them. Dithered as they are, deflate makes them about a fifth
+smaller than their bare bits.
 
-    make_splash.py [--threshold NAME]...
+    make_splash.py
 
 It needs Pillow.
 """
 
 import argparse
 import os
+import struct
+import zlib
 
 from PIL import Image
 
@@ -71,7 +95,6 @@ CARD = os.path.join(HERE, "..", "sd-card_files")
 ART = os.path.join(HERE, "art")
 OUTPUT = os.path.join(HERE, "src", "images")
 WIDTH, HEIGHT = 480, 648
-THRESHOLD = 128
 IMAGES = {"conspicilla": "conspicilla.png", "casse": "casse.png", "impressio": None, "sculptura": "sculptura.png",
           "luyken_binder": "luyken-binder.png", "luyken_paper": "luyken-paper.png"}
 PAGES = {"schlosser": "schlosser.png"}
@@ -89,41 +112,84 @@ def pages(name):
                  for side in ("left", "right"))
 
 
-def convert(image, output, threshold, size=(WIDTH, HEIGHT)):
+def write_png(output, width, height, depth, rows):
+    """Write a grayscale PNG of the given bit depth from its packed rows. Every row is
+    unfiltered: dithering leaves nothing for PNG's predictors, and with them the files are
+    larger (Pillow's choice made the apprentice half again the size of its bare bits)."""
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    raw = b"".join(b"\0" + row for row in rows)
+    with open(output, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, depth, 0, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
+    print(f"{os.path.basename(output)}: {os.path.getsize(output)} bytes")
+
+
+def convert(image, output, size=(WIDTH, HEIGHT)):
     width, height = size
     if image.size != size:
         image = image.resize(size, Image.LANCZOS)
-    if not threshold:
-        image = image.convert("1", dither=Image.Dither.FLOYDSTEINBERG).convert("L")
-    pixels = image.load()
-    data = bytearray()
+    bits = image.convert("1", dither=Image.Dither.FLOYDSTEINBERG).tobytes()
+    write_png(output, width, height, 1, [bits[y * width // 8:(y + 1) * width // 8] for y in range(height)])
+
+
+# The panels' grays as fine dither shows them (imageHandler.cpp's grayReflectance): white,
+# light gray, dark gray, black.
+REFLECTANCE = (1.0, 0.67, 0.33, 0.0)
+# The exponent taking the artwork's values to reflectance for the gray dither. sRGB's own, about
+# 2.2, the linear light a photograph is decoded to, made every engraving darker than the
+# black-and-white one, whose tones were chosen by eye with the values taken as they are; 1, as
+# that dither takes them, blew out the highlights in gray.
+GAMMA = 1.5
+
+
+def convert_gray(image, output, size=(WIDTH, HEIGHT)):
+    """Write a page in four levels of gray: each value to a reflectance by GAMMA, then each
+    pixel to the nearest level, the error spread by Floyd and Steinberg's weights on
+    serpentine rows, written as a 2-bit grayscale PNG."""
+    width, height = size
+    if image.size != size:
+        image = image.resize(size, Image.LANCZOS)
+    src = image.load()
+    value = [[(v / 255) ** GAMMA for v in (src[x, y] for x in range(width))] for y in range(height)]
+    level = [[0] * width for _ in range(height)]
     for y in range(height):
-        for x0 in range(0, width, 8):
+        xs = range(width) if y % 2 == 0 else range(width - 1, -1, -1)
+        step = 1 if y % 2 == 0 else -1
+        for x in xs:
+            v = value[y][x]
+            k = min(range(4), key=lambda k: abs(v - REFLECTANCE[k]))
+            level[y][x] = k
+            error = v - REFLECTANCE[k]
+            for dx, dy, weight in ((step, 0, 7), (-step, 1, 3), (0, 1, 5), (step, 1, 1)):
+                if 0 <= x + dx < width and y + dy < height:
+                    value[y + dy][x + dx] += error * weight / 16
+    # PNG gray runs from black to white: 3 is white, 0 black.
+    rows = []
+    for y in range(height):
+        row = bytearray()
+        for x0 in range(0, width, 4):
             byte = 0
-            for bit in range(8):
-                if pixels[x0 + bit, y] < THRESHOLD:
-                    byte |= 0x80 >> bit
-            data.append(byte)
-    with open(output, "wb") as f:
-        f.write(data)
-    print(f"{os.path.basename(output)}: {len(data)} bytes")
+            for k in range(4):
+                byte |= (3 - level[y][x0 + k]) << (6 - 2 * k)
+            row.append(byte)
+        rows.append(bytes(row))
+    write_png(output, width, height, 2, rows)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--threshold", action="append", choices=list(IMAGES) + list(PAGES) + list(INSETS), default=[],
-                        help="threshold this image rather than dither it")
-    args = parser.parse_args()
+    parser.parse_args()
     os.makedirs(OUTPUT, exist_ok=True)
     for name in IMAGES:
         for side, page in zip(("left", "right"), pages(name)):
-            convert(page, os.path.join(OUTPUT, f"{name}_{side}.bin"), name in args.threshold)
+            convert_gray(page, os.path.join(OUTPUT, f"{name}_{side}.png"))
     for name, file in PAGES.items():
         page = Image.open(os.path.join(ART, file)).convert("L")
-        convert(page, os.path.join(OUTPUT, f"{name}.bin"), name in args.threshold)
+        convert(page, os.path.join(OUTPUT, f"{name}.png"))
     for name, file in INSETS.items():
         inset = Image.open(os.path.join(ART, file)).convert("L")
-        convert(inset, os.path.join(OUTPUT, f"{name}.bin"), name in args.threshold, inset.size)
+        convert_gray(inset, os.path.join(OUTPUT, f"{name}.png"), inset.size)
 
 
 if __name__ == "__main__":

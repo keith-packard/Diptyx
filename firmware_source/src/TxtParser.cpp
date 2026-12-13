@@ -64,6 +64,7 @@ bool TxtParser::load(Book *activeBook)
     activeBook->author = "Text Files";
     activeBook->title = activeBook->fileName;
     activeBook->sortTitleRead = true;
+    activeBook->seriesRead = true;
     activeBook->metadataVersion = Book::METADATA_VERSION;
     activeBook->path = filePath;
     return true;
@@ -110,6 +111,7 @@ bool TxtParser::renderPageToBuffers(int pageNumber, unsigned char *leftScreenBuf
         //pageElementIndex[pageCacheIndex] = parser->currentElementIndex;
         pageChapterIndex[pageCacheIndex] = this->currentLineIndex;
         pageImagePresent[pageCacheIndex] = false;
+        pageImagePixels[pageCacheIndex] = 0;
         delete[] content;
         return true;
     }

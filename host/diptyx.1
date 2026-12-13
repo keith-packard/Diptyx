@@ -1,5 +1,23 @@
 .\" SPDX-License-Identifier: MIT
-.TH DIPTYX 1 2026-12-08 "diptyx 1.2.0+keithp3" "User Commands"
+.\"
+.\" Copyright © 2026 Keith Packard
+.\"
+.\" Permission is hereby granted, free of charge, to any person obtaining a copy of this
+.\" software and associated documentation files (the "Software"), to deal in the Software
+.\" without restriction, including without limitation the rights to use, copy, modify, merge,
+.\" publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+.\" to whom the Software is furnished to do so, subject to the following conditions:
+.\"
+.\" The above copyright notice and this permission notice shall be included in all copies or
+.\" substantial portions of the Software.
+.\"
+.\" THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+.\" INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+.\" PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+.\" FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+.\" OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+.\" DEALINGS IN THE SOFTWARE.
+.TH DIPTYX 1 2026-12-12 "diptyx 1.2.0+keithp4" "User Commands"
 .SH NAME
 diptyx \- work with a Diptyx e-reader
 .SH SYNOPSIS
@@ -242,6 +260,37 @@ captures numbered spreads into
 .I dir
 each time Enter is pressed.
 .TP
+.BR panel " [\fIname\fB=\fIvalue\fR...] [" \-\-reset "] [" \-\-calibrate " [\fBfull\fR|\fBturn\fR]] [" \-\-test " \fBfull\fR|\fBturn\fR|\fBstripes\fR [" \-\-cells " \fIp\fR...]]"
+Show or change the panel tuning: how the e-paper panels are driven to draw their four
+levels (see
+.B PANEL TUNING
+below).
+Alone, it lists every setting with its value and default, marking those changed.
+.IB name = value
+changes a setting, and
+.IB name =default
+puts it back;
+.B \-\-reset
+puts them all back.
+Changes are saved with the Diptyx's settings and take effect at the next page drawn; only
+changed settings are saved, so the others follow the defaults of later firmware.
+.B \-\-test
+draws a test page until Enter is pressed, then redraws what was shown:
+.B full
+and
+.B turn
+the gray calibration page, by a full update or by a page turn from white, and
+.B stripes
+a page of fine stripes and checkerboards.
+.B \-\-cells
+gives the calibration page's twenty dither cells, in percent white: ten for light gray,
+then ten for dark gray.
+.B \-\-calibrate
+tunes the grays, full updates' and page turns' (or only those named), drawing the
+calibration page and asking which cell each gray matches until each is as near its target
+as whole frames allow, then sets the pictures' dither to the grays found, where they
+differ from it by more than 2%.
+.TP
 .BR log " [" \-\-seconds \fIn\fR]
 Print the firmware's log as it runs, reconnecting when the Diptyx restarts.
 .TP
@@ -257,6 +306,16 @@ or
 or with
 .B \-\-read
 reads flash;
+.B dev core
+.RI [ file ]
+reads the core dump saved at the firmware's last crash into
+.I file
+.RB ( core.bin ),
+catching a Diptyx that crashes as it starts as soon as it appears on USB, and decodes it
+against the build's
+.I firmware.elf
+.RB ( \-\-elf
+names another);
 .B dev press
 .IR button ...
 presses buttons
@@ -271,6 +330,137 @@ and
 .B dev sd\-record
 put the Diptyx in standby for three seconds, reboot it into its ROM bootloader, and print
 its SD card mount record.
+.SH PANEL TUNING
+The panels show white, light gray, dark gray, and black.
+A gray is a pixel driven part way: its ink particles moved for a number of frames toward
+black or toward white.
+Each frame lasts one period of the panel's frame rate, so at 100 Hz a frame is 10 ms, and
+one frame moves a gray by about 2 to 4 percent.
+The defaults give light gray about 67% of white's reflectance and dark gray about 33%,
+even steps, as the text's antialiasing and pictures' dither expect.
+Panels vary, so another Diptyx may need other values.
+.PP
+A
+.B full update
+(on opening a book, every few page turns as Device settings' refresh setting says, and
+leaving a large picture) first flashes every pixel black, white, and black again, each for
+.B flash
+frames, which erases what was shown.
+White and light gray pixels end the flash white, dark gray and black ones black.
+Then light gray is pulled toward black for
+.B fullLight
+frames, dark gray toward white for
+.BR fullDark ,
+and each is pushed back the other way, for
+.B fullLightBack
+and
+.B fullDarkBack
+frames.
+The return pulse evens the pixels out; without it the grays come out grainy.
+Its frames run at
+.B fullHz
+(50 to 100 in steps of 10).
+.PP
+A
+.B page turn
+drives only the pixels that change, in two passes, at
+.BR turnHz .
+The first drives pixels becoming black toward black for
+.B turnBlack
+frames, while pixels leaving black are driven toward white for
+.B clearBlack
+frames and pixels leaving either gray for
+.BR clearGray .
+The second brings pixels becoming gray from white: light gray toward black for
+.B turnLight
+frames, then back toward white for
+.BR turnLightBack ,
+and dark gray for
+.B turnDark
+and
+.BR turnDarkBack .
+.PP
+Pictures are dithered to the grays as their reflectances in thousandths of white's:
+.B ditherLight
+and
+.BR ditherDark .
+A picture's values are raised to the power
+.BR pictureExponent ,
+in tenths, to give their light (18, the default, for 1.8; 0 takes them as sRGB, about
+2.2, as a screen shows them).
+The panels show midtones darker than a screen does, so a lower exponent lightens them,
+and flattens them too.
+In a picture made of flat areas (a screenshot or a drawing, whose three most common grays
+cover half of it),
+.B pictureDeadZone
+sets a pixel to a gray outright, carrying no error on to its neighbors, when both it and
+the error it carries are within that many thousandths of white of the gray (15 by
+default): flat areas then come out as one clean gray, without stray specks.
+Photographs and gradients are dithered without it, as it would draw bands across them.
+The margins around a picture that fills the page are one solid gray.
+Setting any of these four draws the page shown again, so pictures can be compared on it.
+.PP
+.B "diptyx panel \-\-calibrate"
+does the tuning described next, asking only which cells match: answer with a cell's
+percentage, two it falls between (such as
+.BR 64\-68 ),
+.B <
+or
+.B >
+for darker or lighter than every cell, or
+.B q
+to stop and put the settings back.
+It changes one frame count for each gray, and leaves the return frames, the flash, and
+the clearing frames, which need the judgments below, alone.
+.PP
+To tune a Diptyx by hand, first draw the calibration page with
+.BR "diptyx panel \-\-test full" :
+the left page shows light gray, the right dark gray, each as a large patch and as the right
+halves of ten cells whose left halves are dithers of black and white at the percentages
+labeled.
+From a little way off, find the cell whose halves match, or the two it falls between.
+More
+.B fullLight
+frames make light gray darker, more
+.B fullLightBack
+frames lighter; more
+.B fullDark
+frames make dark gray lighter, more
+.B fullDarkBack
+darker.
+Change one by a frame at a time, draw the page again, and aim for 67 and 33.
+Then do the same for turns with
+.BR "diptyx panel \-\-test turn" ,
+where more
+.B turnLight
+or
+.B turnDark
+frames make a gray darker and more return frames lighter.
+Whole frames may not reach the target exactly; finally, set
+.B ditherLight
+and
+.B ditherDark
+to the grays measured (67% as 670), so pictures' tones come out right.
+.PP
+Other signs on the panels:
+the old page faintly visible after a full update means
+.B flash
+is too short;
+traces of old text after a turn mean
+.B clearBlack
+or
+.B clearGray
+is too short, and old strokes showing whiter than the paper mean they are too long;
+thin strokes faint in patches mean
+.B turnBlack
+is too short.
+.B "diptyx panel \-\-test stripes"
+draws one-pixel stripes and checkerboards, black and white on the left page and the grays
+on the right, each between solid bands: they should be even across both panels.
+Patterns garbled, or a panel dimmer than the other, mean the panel's drivers cannot keep up
+at that frame rate; lower
+.B fullHz
+and scale the frame counts down to match (half the rate, about half the frames).
 .SH OPTIONS
 .TP
 .BR \-\-port " \fIport\fR"
@@ -340,7 +530,10 @@ at
 or the folder named by
 .B DIPTYX_MOUNT
 in
-.IR /etc/default/diptyx ;
+.IR /etc/default/diptyx ,
+or for the user named there by
+.BI DIPTYX_OWNER= USER\fR[\fP: GROUP\fR]\fP
+whoever is at the seat;
 .B systemctl mask diptyx\-mount.service
 turns it off.
 .TP
@@ -387,6 +580,24 @@ Copy a folder of books to the card over Wi-Fi, and the book fonts:
 .nf
 diptyx cp \-r ~/books/Pratchett :
 diptyx install standins
+.fi
+.RE
+.PP
+Tune the grays of a Diptyx whose panels differ, then check a page turn's:
+.PP
+.RS
+.nf
+diptyx panel \-\-calibrate
+diptyx panel \-\-test turn
+.fi
+.RE
+.PP
+Make light gray a little lighter on full updates, then check it:
+.PP
+.RS
+.nf
+diptyx panel fullLight=8
+diptyx panel \-\-test full
 .fi
 .RE
 .SH SEE ALSO

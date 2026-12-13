@@ -1,5 +1,31 @@
+#include "profile.h"
 #include "imageHandler.h"
+#include "device.h"
 #include "esp_heap_caps.h"  // for heap_caps_get_free_size
+
+// The light and dark grays' reflectance, in thousandths of white's, as dithering takes them:
+// measured on the panels against black-and-white dither (the console's "graytest"), light
+// gray matching 67% white pixels and dark 33%, as the gray frames (Epd::GrayTiming) were
+// tuned to give. As fine dither, which is what a picture is,
+// black pixels spread less than solid black, so these are the grays' worth in a picture
+// rather than their reflectance as large areas. The console's "grayreflect" changes them.
+// The grays' reflectances, in thousandths, that pictures are dithered to (the panel tuning's
+// ditherLight and ditherDark).
+extern const int GRAY_REFLECTANCE_DEFAULT[2] = {670, 330};
+int grayReflectance[2] = {670, 330};
+// How a picture's values become light (the panel tuning's pictureExponent): 0 takes them as
+// sRGB, as a screen shows them; otherwise they are raised to this power, in tenths, as the
+// engravings are (make_splash.py's 1.5, chosen by eye on the panels, which show sRGB's
+// midtones and shadows darker than a screen does). And how near, in thousandths of white, a
+// pixel and the error it carries must both be to a level for it to take that level and carry
+// nothing on (pictureDeadZone), so a flat area, a screenshot's window say, is one clean level
+// rather than a scatter of two; 0 for none.
+// 1.8 and 15 were chosen by eye on the panels (2026-12-11): sRGB's curve (about 2.2) left a
+// dark painting murky, and 1.5 blew it out; a dead zone of 4% flattened gradients into bands,
+// and none left light specks in dark areas.
+extern const int PICTURE_EXPONENT_DEFAULT = 18, PICTURE_DEAD_ZONE_DEFAULT = 15;
+int pictureExponent = PICTURE_EXPONENT_DEFAULT;
+int pictureDeadZone = PICTURE_DEAD_ZONE_DEFAULT;
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include <algorithm>
@@ -10,6 +36,14 @@
 #include "stb_image.h"
 
 static const char *TAG = "Image";
+
+// Without C++ exceptions, a std::vector that cannot be allocated aborts, so a picture's large
+// buffers are checked first: whether bytes fit in the largest free block, with room left for
+// the rest of the page.
+static bool fits(size_t bytes)
+{
+    return heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) >= bytes + 64 * 1024;
+}
 
 // Resampling. Images are resized by a Lanczos filter of three lobes, widened by the
 // reduction when shrinking so that every source pixel contributes (as Pillow and
@@ -22,46 +56,76 @@ namespace {
 constexpr int WEIGHT_BITS = 14;
 constexpr int LINEAR_MAX = 32767;
 
+// The filter's own small buffers (its weights, a source line, a row of sums) in internal
+// RAM while there is some to spare, else PSRAM: they are read for every tap, and from PSRAM
+// a resize of 600 by 479 pixels to 464 by 370 took 400 ms on the device.
+constexpr size_t INTERNAL_SPARE = 64 * 1024;
+void *fastAlloc(size_t bytes)
+{
+    void *p = nullptr;
+    if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) > bytes + INTERNAL_SPARE)
+        p = heap_caps_malloc(bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    return p ? p : heap_caps_malloc(bytes, MALLOC_CAP_8BIT);
+}
+
+template <typename T> struct FastAllocator {
+    using value_type = T;
+    FastAllocator() = default;
+    template <typename U> FastAllocator(const FastAllocator<U> &) {}
+    T *allocate(size_t n)
+    {
+        T *p = (T *)fastAlloc(n * sizeof(T));
+        if (!p) abort(); // as operator new does when memory runs out
+        return p;
+    }
+    void deallocate(T *p, size_t) { heap_caps_free(p); }
+    bool operator==(const FastAllocator &) const { return true; }
+    bool operator!=(const FastAllocator &) const { return false; }
+};
+template <typename T> using FastVector = std::vector<T, FastAllocator<T>>;
+
 struct Taps {
     int span = 0;              // taps per output pixel, the most any needs
-    std::vector<int> first;    // the first source pixel of each output pixel's taps
-    std::vector<int> count;    // and how many it has, fewer at the edges
-    std::vector<int16_t> weight; // span weights per output pixel, summing to 1 << WEIGHT_BITS
+    FastVector<int> first;     // the first source pixel of each output pixel's taps
+    FastVector<int> count;     // and how many it has, fewer at the edges
+    FastVector<int16_t> weight; // span weights per output pixel, summing to 1 << WEIGHT_BITS
 };
 
-double lanczos3(double x)
+// In single precision, which the ESP32-S3 has in hardware: its double-precision sin, in
+// software, made working out the weights most of a resize's time.
+float lanczos3(float x)
 {
-    x = fabs(x);
-    if (x < 1e-9) return 1;
+    x = fabsf(x);
+    if (x < 1e-6f) return 1;
     if (x >= 3) return 0;
-    double px = M_PI * x;
-    return 3 * sin(px) * sin(px / 3) / (px * px);
+    float px = (float)M_PI * x;
+    return 3 * sinf(px) * sinf(px / 3) / (px * px);
 }
 
 Taps lanczosTaps(int source, int target)
 {
     Taps taps;
-    double scale = (double)source / target, widen = std::max(scale, 1.0), support = 3 * widen;
-    taps.span = std::min(source, (int)ceil(support) * 2 + 1);
+    float scale = (float)source / target, widen = std::max(scale, 1.0f), support = 3 * widen;
+    taps.span = std::min(source, (int)ceilf(support) * 2 + 1);
     taps.first.resize(target);
     taps.count.resize(target);
     taps.weight.assign((size_t)target * taps.span, 0);
-    std::vector<double> w(taps.span);
+    std::vector<float> w(taps.span);
     for (int i = 0; i < target; i++) {
-        double center = (i + 0.5) * scale;
-        int lo = std::max(0, (int)floor(center - support));
-        int hi = std::min(source, (int)ceil(center + support));
+        float center = (i + 0.5f) * scale;
+        int lo = std::max(0, (int)floorf(center - support));
+        int hi = std::min(source, (int)ceilf(center + support));
         if (hi - lo > taps.span) {
             // Keep the span centered on the pixel when rounding gives one tap too many.
             lo = std::max(0, std::min(lo + (hi - lo - taps.span + 1) / 2, source - taps.span));
             hi = lo + taps.span;
         }
-        double total = 0;
-        for (int j = lo; j < hi; j++) total += w[j - lo] = lanczos3((j + 0.5 - center) / widen);
+        float total = 0;
+        for (int j = lo; j < hi; j++) total += w[j - lo] = lanczos3((j + 0.5f - center) / widen);
         int16_t *out = &taps.weight[(size_t)i * taps.span];
         int sum = 0, largest = 0;
         for (int j = lo; j < hi; j++) {
-            out[j - lo] = (int16_t)lround(w[j - lo] / total * (1 << WEIGHT_BITS));
+            out[j - lo] = (int16_t)lroundf(w[j - lo] / total * (1 << WEIGHT_BITS));
             sum += out[j - lo];
             if (out[j - lo] > out[largest]) largest = j - lo;
         }
@@ -73,8 +137,8 @@ Taps lanczosTaps(int source, int target)
     return taps;
 }
 
-// sRGB to linear light, and back by searching the same table, so a gray that is not
-// resized comes back unchanged.
+// sRGB to linear light, and back through a table made by searching the same one, so a gray
+// that is not resized comes back unchanged.
 const uint16_t *toLinear()
 {
     static uint16_t table[256];
@@ -87,11 +151,9 @@ const uint16_t *toLinear()
     return table;
 }
 
-uint8_t toSRGB(int linear)
+uint8_t searchSRGB(int linear)
 {
     const uint16_t *table = toLinear();
-    if (linear <= 0) return 0;
-    if (linear >= LINEAR_MAX) return 255;
     int lo = 0, hi = 255;
     while (hi - lo > 1) {
         int mid = (lo + hi) / 2;
@@ -100,50 +162,116 @@ uint8_t toSRGB(int linear)
     return linear - table[lo] <= table[hi] - linear ? lo : hi;
 }
 
-// Filter a row or column whose values are sourceStride apart into one whose values are
-// targetStride apart.
-void resampleLine(const uint8_t *source, int sourceStride, uint8_t *target, int targetStride, const Taps &taps)
+// Every linear value's sRGB value, 32 KB in PSRAM, made once: the search took eight steps
+// for each pixel a resize wrote. Null if it cannot be allocated, when each is searched.
+const uint8_t *srgbTable()
+{
+    static uint8_t *table;
+    static bool tried;
+    if (!tried) {
+        tried = true;
+        table = (uint8_t *)heap_caps_malloc(LINEAR_MAX + 1, MALLOC_CAP_SPIRAM);
+        if (table) {
+            // Walking up the linear table: the nearest of the two values each lies between,
+            // as the search finds it.
+            const uint16_t *linear = toLinear();
+            int lo = 0;
+            for (int v = 0; v <= LINEAR_MAX; v++) {
+                while (lo < 254 && linear[lo + 1] <= v) lo++;
+                table[v] = v - linear[lo] <= linear[lo + 1] - v ? lo : lo + 1;
+            }
+        }
+    }
+    return table;
+}
+
+uint8_t toSRGB(int linear)
+{
+    if (linear <= 0) return 0;
+    if (linear >= LINEAR_MAX) return 255;
+    const uint8_t *table = srgbTable();
+    return table ? table[linear] : searchSRGB(linear);
+}
+
+void linearizeRow(const uint8_t *source, int width, uint16_t *target)
 {
     const uint16_t *linear = toLinear();
+    for (int x = 0; x < width; x++) target[x] = linear[source[x]];
+}
+
+// Filter a row of linear values to the taps' width. The image stays in linear light, 16 bits
+// a pixel, between the two passes: converting each pixel to sRGB and back, as it did, cost a
+// search and a lookup for every tap.
+void filterRow(const uint16_t *source, uint16_t *target, const Taps &taps)
+{
     int count = taps.first.size();
     for (int i = 0; i < count; i++) {
         const int16_t *w = &taps.weight[(size_t)i * taps.span];
-        const uint8_t *s = source + (size_t)taps.first[i] * sourceStride;
+        const uint16_t *s = source + taps.first[i];
         int32_t sum = 0;
-        for (int k = 0; k < taps.count[i]; k++) sum += linear[s[(size_t)k * sourceStride]] * w[k];
-        target[(size_t)i * targetStride] = toSRGB((sum + (1 << (WEIGHT_BITS - 1))) >> WEIGHT_BITS);
+        for (int k = 0; k < taps.count[i]; k++) sum += s[k] * w[k];
+        sum = (sum + (1 << (WEIGHT_BITS - 1))) >> WEIGHT_BITS;
+        target[i] = (uint16_t)std::min(std::max(sum, (int32_t)0), (int32_t)LINEAR_MAX);
     }
+}
+
+// Filter the columns of a linear image of width by sourceH pixels into sRGB values,
+// targetH rows of them. An output row is the weighted sum of whole source rows, so memory is
+// read in order: down a column, each pixel was a separate line of the PSRAM's cache.
+bool filterColumns(const uint16_t *rows, int width, int sourceH, uint8_t *target, int targetH)
+{
+    if (targetH == sourceH) {
+        for (size_t i = 0; i < (size_t)width * sourceH; i++) target[i] = toSRGB(rows[i]);
+        return true;
+    }
+    Taps taps = lanczosTaps(sourceH, targetH);
+    int32_t *sums = (int32_t *)fastAlloc(width * sizeof(int32_t));
+    if (!sums) return false;
+    for (int i = 0; i < targetH; i++) {
+        const int16_t *w = &taps.weight[(size_t)i * taps.span];
+        memset(sums, 0, width * sizeof(int32_t));
+        for (int k = 0; k < taps.count[i]; k++) {
+            const uint16_t *row = rows + (size_t)(taps.first[i] + k) * width;
+            int32_t weight = w[k];
+            for (int x = 0; x < width; x++) sums[x] += row[x] * weight;
+        }
+        uint8_t *out = target + (size_t)i * width;
+        for (int x = 0; x < width; x++) out[x] = toSRGB((sums[x] + (1 << (WEIGHT_BITS - 1))) >> WEIGHT_BITS);
+    }
+    heap_caps_free(sums);
+    return true;
 }
 
 // Resize a whole gray image; null when the result cannot be allocated.
 uint8_t *resample(const uint8_t *source, int sourceW, int sourceH, int targetW, int targetH)
 {
-    uint8_t *wide = nullptr;
-    const uint8_t *rows = source;
-    if (targetW != sourceW) {
-        wide = (uint8_t *)heap_caps_malloc((size_t)targetW * sourceH, MALLOC_CAP_8BIT);
-        if (!wide) return nullptr;
-        Taps taps = lanczosTaps(sourceW, targetW);
-        for (int y = 0; y < sourceH; y++)
-            resampleLine(source + (size_t)y * sourceW, 1, wide + (size_t)y * targetW, 1, taps);
-        rows = wide;
-    }
+    uint16_t *rows = (uint16_t *)heap_caps_malloc((size_t)targetW * sourceH * sizeof(uint16_t), MALLOC_CAP_8BIT);
+    uint16_t *line = (uint16_t *)fastAlloc((size_t)sourceW * sizeof(uint16_t));
     uint8_t *out = (uint8_t *)heap_caps_malloc((size_t)targetW * targetH, MALLOC_CAP_8BIT);
-    if (out) {
-        if (targetH == sourceH) memcpy(out, rows, (size_t)targetW * targetH);
-        else {
-            Taps taps = lanczosTaps(sourceH, targetH);
-            for (int x = 0; x < targetW; x++) resampleLine(rows + x, targetW, out + x, targetW, taps);
+    bool ok = rows && line && out;
+    if (ok) {
+        Taps taps;
+        if (targetW != sourceW) taps = lanczosTaps(sourceW, targetW);
+        for (int y = 0; y < sourceH; y++) {
+            uint16_t *row = rows + (size_t)y * targetW;
+            linearizeRow(source + (size_t)y * sourceW, sourceW, targetW != sourceW ? line : row);
+            if (targetW != sourceW) filterRow(line, row, taps);
         }
+        ok = filterColumns(rows, targetW, sourceH, out, targetH);
     }
-    free(wide);
+    free(rows);
+    heap_caps_free(line);
+    if (!ok) {
+        free(out);
+        return nullptr;
+    }
     return out;
 }
 
 } // namespace
 
 struct PNGContext {
-    uint8_t* out;
+    uint16_t* out;        // the rows at the target width, in linear light
     int outW;
     int outH;
 
@@ -155,6 +283,9 @@ struct PNGContext {
 
     const Taps* taps;     // the horizontal filter, when the width changes
     uint8_t* row;         // a row at the source's width
+    uint16_t* line;       // and in linear light
+    int paletteSize;      // entries of paletteGray made, from the first row, or 0
+    uint8_t paletteGray[256]; // each palette entry's pixel as pngPixel gives it
 };
 
 static PNGContext* s_pngCtx = nullptr;
@@ -247,10 +378,36 @@ void pngLineCallback(PNGDRAW* pDraw)
     int y = pDraw->y;
     if (y >= ctx->outH) return;
 
-    uint8_t* out = &ctx->out[(size_t)y * ctx->outW];
-    uint8_t* gray = ctx->taps ? ctx->row : out;
-    for (int x = 0; x < ctx->srcW; x++) gray[x] = pngPixel(pDraw, ctx, x);
-    if (ctx->taps) resampleLine(gray, 1, out, 1, *ctx->taps);
+    uint16_t* out = &ctx->out[(size_t)y * ctx->outW];
+    // The common kinds without the general case's work for each pixel: a palette's entries
+    // looked up (a pixel of each made once, through pngPixel), and 8-bit gray or color
+    // without transparency.
+    const uint8_t* pixels = pDraw->pPixels;
+    if (pDraw->iPixelType == PNG_PIXEL_INDEXED) {
+        int entries = 1 << std::min(pDraw->iBpp, 8);
+        if (ctx->paletteSize != entries) {
+            PNGDRAW one = *pDraw;
+            uint8_t sample[1];
+            one.pPixels = sample;
+            for (int i = 0; i < entries; i++) {
+                sample[0] = pDraw->iBpp >= 8 ? i : i << (8 - pDraw->iBpp);
+                ctx->paletteGray[i] = pngPixel(&one, ctx, 0);
+            }
+            ctx->paletteSize = entries;
+        }
+        if (pDraw->iBpp == 8)
+            for (int x = 0; x < ctx->srcW; x++) ctx->row[x] = ctx->paletteGray[pixels[x]];
+        else
+            for (int x = 0; x < ctx->srcW; x++) ctx->row[x] = ctx->paletteGray[pngSample(pixels, x, pDraw->iBpp)];
+    } else if (pDraw->iPixelType == PNG_PIXEL_GRAYSCALE && pDraw->iBpp == 8 && !ctx->hasAlpha)
+        memcpy(ctx->row, pixels, ctx->srcW);
+    else if (pDraw->iPixelType == PNG_PIXEL_TRUECOLOR && pDraw->iBpp == 8 && !ctx->hasAlpha)
+        for (int x = 0; x < ctx->srcW; x++, pixels += 3)
+            ctx->row[x] = (pixels[0] * 299 + pixels[1] * 587 + pixels[2] * 114) / 1000;
+    else
+        for (int x = 0; x < ctx->srcW; x++) ctx->row[x] = pngPixel(pDraw, ctx, x);
+    linearizeRow(ctx->row, ctx->srcW, ctx->taps ? ctx->line : out);
+    if (ctx->taps) filterRow(ctx->line, out, *ctx->taps);
 }
 
 
@@ -270,11 +427,6 @@ struct JpegContext {
     MemJpeg src;
     OutCtx out;
 };
-
-static int jpegDrawDiscard(JPEGDRAW* pDraw)
-{
-    return 1;
-}
 
 struct JpegDecodeContext {
     uint8_t* output;
@@ -373,165 +525,122 @@ int Image::out_func(JDEC* jd, void* bitmap, JRECT* rect) {
     return 1; // success
 }
 
+// A picture's size from its first bytes, read as they arrive: a PNG's from its IHDR chunk,
+// 24 bytes in, and a JPEG's from its frame header (SOFn, baseline or progressive), its
+// markers' segments before it skipped by their lengths, so an Exif block costs nothing to
+// pass. Done once the size is known, failed if the bytes are not the format's.
+struct ImageGeometry {
+    ImageFormat format;
+    int width = 0, height = 0;
+    bool done = false, failed = false;
+    uint8_t head[24];
+    size_t got = 0;           // bytes of head (a PNG's) or of a JPEG segment's fields read
+    enum { SIGNATURE, FILL, MARKER, LENGTH, SKIP, FRAME } state = SIGNATURE;
+    uint32_t left = 0;        // bytes of the segment still to skip or read
+    uint8_t field[7];
+
+    explicit ImageGeometry(ImageFormat f) : format(f) {}
+
+    // Take the next n bytes; returns false once nothing more is needed.
+    bool feed(const uint8_t *p, size_t n)
+    {
+        for (size_t i = 0; i < n && !done && !failed; i++) take(p[i]);
+        return !done && !failed;
+    }
+
+    void take(uint8_t c)
+    {
+        if (format == ImageFormat::PNG) {
+            head[got++] = c;
+            if (got < 24) return;
+            static const uint8_t signature[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+            if (memcmp(head, signature, 8) != 0 || memcmp(head + 12, "IHDR", 4) != 0) { failed = true; return; }
+            width = (head[16] << 24) | (head[17] << 16) | (head[18] << 8) | head[19];
+            height = (head[20] << 24) | (head[21] << 16) | (head[22] << 8) | head[23];
+            done = true;
+            return;
+        }
+        switch (state) {
+        case SIGNATURE:   // FF D8
+            head[got++] = c;
+            if (got == 2) {
+                if (head[0] != 0xFF || head[1] != 0xD8) failed = true;
+                state = FILL;
+            }
+            return;
+        case FILL:        // the next marker's FF
+            if (c != 0xFF) { failed = true; return; }
+            state = MARKER;
+            return;
+        case MARKER:
+            if (c == 0xFF) return;   // fill bytes before the marker
+            // Markers without a segment: restarts, TEM, and SOI.
+            if ((c >= 0xD0 && c <= 0xD8) || c == 0x01) { state = FILL; return; }
+            if (c == 0xD9 || c == 0xDA) { failed = true; return; }   // the image ended or its scan began first
+            // SOF0 to SOF15, other than DHT (C4), JPG (C8), and DAC (CC)
+            field[0] = (c >= 0xC0 && c <= 0xCF && c != 0xC4 && c != 0xC8 && c != 0xCC);
+            got = 0;
+            state = LENGTH;
+            return;
+        case LENGTH:
+            head[got++] = c;
+            if (got < 2) return;
+            left = ((head[0] << 8) | head[1]) - 2;
+            got = 0;
+            state = field[0] ? FRAME : SKIP;
+            if (state == SKIP && left == 0) state = FILL;
+            return;
+        case SKIP:
+            if (--left == 0) state = FILL;
+            return;
+        case FRAME:       // precision, height, width
+            field[1 + got++] = c;
+            if (got < 5) return;
+            height = (field[2] << 8) | field[3];
+            width = (field[4] << 8) | field[5];
+            done = true;
+            return;
+        }
+    }
+};
+
 void Image::prepare()
 {
     format = detectFormat(imagePath);
-
-    if (format == ImageFormat::UNKNOWN) {
+    if (format != ImageFormat::JPEG && format != ImageFormat::PNG) {
         ESP_LOGE(TAG, "Unsupported image format: %s", imagePath.c_str());
         return;
     }
-
-    // ---- Load minimal data ----
-    char* data = nullptr;
-    size_t size = 0;
-
-    auto loadData = [&](size_t minSize) -> bool {
-        if (basePath.empty()) {
-            FILE* file = fopen(imagePath.c_str(), "rb");
-            if (!file) return false;
-
-            fseek(file, 0, SEEK_END);
-            size = ftell(file);
-            fseek(file, 0, SEEK_SET);
-
-            if (size < minSize) {
-                fclose(file);
-                return false;
-            }
-
-            data = (char*)malloc(size);
-            if (!data) {
-                fclose(file);
-                return false;
-            }
-
-            fread(data, 1, size, file);
-            fclose(file);
-        } else {
-            
-            if(zip==nullptr) 
-            {
-                zipOwned = true;
-                zip = new ZipFile(basePath.c_str());
-            }
-                data = (char*)zip->read_file_to_memory(imagePath.c_str(), &size);
-                if (!data || size < minSize) {
-                    return false;
-                }
+    ProfileSpan span(PROFILE_IMAGE_SIZE);
+    ImageGeometry geometry(format);
+    if (basePath.empty()) {
+        FILE *file = fopen(imagePath.c_str(), "rb");
+        if (!file) return;
+        uint8_t chunk[512];
+        size_t n;
+        while ((n = fread(chunk, 1, sizeof chunk, file)) > 0 && geometry.feed(chunk, n)) {}
+        fclose(file);
+    } else {
+        if (zip == nullptr) {
+            zipOwned = true;
+            zip = new ZipFile(basePath.c_str());
         }
-        return true;
-    };
-
-    // // ============================
-    // // JPEG
-    // // ============================
-    // if (format == ImageFormat::JPEG) {
-    //     constexpr size_t WORK_BUF_SIZE = 8000;
-    //     uint8_t work_buf[WORK_BUF_SIZE];
-    //     JDEC jd;
-
-    //     if (!loadData(256)) {
-    //         ESP_LOGE(TAG, "Failed to load JPEG header");
-    //         return;
-    //     }
-
-    //     JpegContext ctx {
-    //         { reinterpret_cast<const uint8_t*>(data), size, 0 },
-    //         { nullptr, 0, 0 }
-    //     };
-
-    //     JRESULT res = jd_prepare(&jd, in_func, work_buf, WORK_BUF_SIZE, &ctx);
-    //     free(data);
-
-    //     if (res != JDR_OK) {
-    //         ESP_LOGE(TAG, "JPEG prepare failed: %d", res);
-    //         return;
-    //     }
-
-    //     imageWidth  = jd.width;
-    //     imageHeight = jd.height;
-
-    //     ESP_LOGI(TAG, "JPEG dimensions: %dx%d", imageWidth, imageHeight);
-    //     return;
-    // }
-
-    // ============================
-// JPEG
-// ============================
-    if (format == ImageFormat::JPEG) {
-
-        if (!loadData(256)) {
-            ESP_LOGE(TAG, "Failed to load JPEG");
-            return;
-        }
-
-        JPEGDEC jpeg;
-
-        if (!jpeg.openRAM(
-                reinterpret_cast<uint8_t*>(data),
-                static_cast<int>(size),
-                jpegDrawDiscard)) {
-
-            ESP_LOGE(TAG, "JPEGDEC open failed");
-            free(data);
-            return;
-        }
-
-        imageWidth  = jpeg.getWidth();
-        imageHeight = jpeg.getHeight();
-
-        ESP_LOGI(TAG, "JPEG dimensions: %dx%d",
-                imageWidth, imageHeight);
-
-        jpeg.close();
-        free(data);
-
+        // Stopped by the callback once the size is known, which extract_to reports as failing.
+        zip->extract_to(imagePath.c_str(), [&](size_t, const uint8_t *data, size_t n) { return geometry.feed(data, n); });
+    }
+    if (!geometry.done || geometry.width <= 0 || geometry.height <= 0 || geometry.width > 10000 || geometry.height > 10000) {
+        ESP_LOGE(TAG, "No size read from %s", imagePath.c_str());
         return;
     }
-
-    // ============================
-    // PNG
-    // ============================
-    if (format == ImageFormat::PNG) {
-        // Only need first 24 bytes
-        if (!loadData(24)) {
-            ESP_LOGE(TAG, "Failed to load PNG header");
-            return;
-        }
-
-        const uint8_t* p = reinterpret_cast<const uint8_t*>(data);
-
-        // PNG signature check
-        static const uint8_t pngSig[8] =
-            { 0x89, 'P','N','G', 0x0D,0x0A,0x1A,0x0A };
-
-        if (memcmp(p, pngSig, 8) != 0) {
-            ESP_LOGE(TAG, "Invalid PNG signature");
-            free(data);
-            return;
-        }
-
-        // IHDR width/height (big-endian)
-        imageWidth  = (p[16] << 24) | (p[17] << 16) | (p[18] << 8) | p[19];
-        imageHeight = (p[20] << 24) | (p[21] << 16) | (p[22] << 8) | p[23];
-
-        free(data);
-
-        if (imageWidth <= 0 || imageHeight <= 0 ||
-            imageWidth > 10000 || imageHeight > 10000) {
-            ESP_LOGE(TAG, "Invalid PNG dimensions: %dx%d", imageWidth, imageHeight);
-            return;
-        }
-
-        ESP_LOGI(TAG, "PNG dimensions: %dx%d", imageWidth, imageHeight);
-        return;
-    }
+    imageWidth = geometry.width;
+    imageHeight = geometry.height;
+    ESP_LOGI(TAG, "%s dimensions: %dx%d", format == ImageFormat::JPEG ? "JPEG" : "PNG", imageWidth, imageHeight);
 }
 
 
 void Image::decodeAndScale(int targetW, int targetH)
 {
+    ProfileSpan span(PROFILE_IMAGE);
     format = detectFormat(imagePath);
     switch (format) {
         case ImageFormat::JPEG:
@@ -646,6 +755,14 @@ ESP_LOGI(TAG, "timestamp 03 %d %d",1,esp_timer_get_time());
         scale++;
     }
 
+    // When the decoded picture would not fit in memory, decode it smaller, as JPEGDEC scales
+    // as it decodes, and resize it up: a softer picture rather than none.
+    auto decodedBytes = [&](int s) {
+        int d = 1 << s;
+        return (size_t)((srcW + d - 1) / d) * ((srcH + d - 1) / d);
+    };
+    while (scale < 3 && !fits(decodedBytes(scale))) scale++;
+
     const int divisor = 1 << scale;
     const int decodeOptions = (scale == 0) ? 0 : divisor;
 
@@ -663,6 +780,12 @@ ESP_LOGI(TAG, "timestamp 03 %d %d",1,esp_timer_get_time());
     }
 ESP_LOGI(TAG, "timestamp 05 %d %d",1,esp_timer_get_time());
     // ---------- Allocate output ----------
+    if (!fits((size_t)outW * outH)) {
+        ESP_LOGE(TAG, "JPEG of %dx%d left out: %dx%d does not fit in memory", srcW, srcH, outW, outH);
+        jpeg.close();
+        free(data);
+        return;
+    }
     std::vector<uint8_t> decodeBuffer(outW * outH);
 
     JpegDecodeContext ctx {
@@ -888,6 +1011,11 @@ void Image::decodePNGAndScale(int targetW, int targetH)
             ESP_LOGE(TAG, "Interlaced PNG decode failed: %s", stbi_failure_reason());
             return;
         }
+        if (!fits((size_t)width * height)) {
+            ESP_LOGE(TAG, "Interlaced PNG of %dx%d left out: it does not fit in memory", width, height);
+            stbi_image_free(pixels);
+            return;
+        }
         std::vector<uint8_t> gray((size_t)width * height);
         for (size_t i = 0; i < gray.size(); i++) {
             unsigned v = pixels[2 * i], a = pixels[2 * i + 1];
@@ -910,9 +1038,9 @@ void Image::decodePNGAndScale(int targetW, int targetH)
         return;
     }
 
-    // --- Output buffer ---
-    size_t outSize = targetW * imageHeight; // temporary: original height
-    uint8_t* out = (uint8_t*)heap_caps_malloc(outSize, MALLOC_CAP_8BIT);
+    // --- Output buffer: the rows at the target width, in linear light ---
+    size_t outSize = (size_t)targetW * imageHeight; // temporary: original height
+    uint16_t* out = (uint16_t*)heap_caps_malloc(outSize * sizeof(uint16_t), MALLOC_CAP_8BIT);
     if (!out) {
         ESP_LOGE(TAG, "PNG output alloc failed");
         free(data);
@@ -940,15 +1068,20 @@ void Image::decodePNGAndScale(int targetW, int targetH)
         .hasAlpha = 0,
         .transparent = 0,
         .taps     = nullptr,
-        .row      = nullptr
+        .row      = nullptr,
+        .line     = nullptr,
+        .paletteSize = 0,
+        .paletteGray = {}
     };
     Taps taps;
-    std::vector<uint8_t> row;
+    FastVector<uint8_t> row(imageWidth);
+    FastVector<uint16_t> line;
+    ctx.row = row.data();
     if (targetW != imageWidth) {
         taps = lanczosTaps(imageWidth, targetW);
-        row.resize(imageWidth);
+        line.resize(imageWidth);
         ctx.taps = &taps;
-        ctx.row = row.data();
+        ctx.line = line.data();
     }
 
     s_pngCtx = &ctx;
@@ -970,16 +1103,17 @@ void Image::decodePNGAndScale(int targetW, int targetH)
     s_pngCtx = nullptr;
     free(data);
 
-    // --- Copy decoded horizontal scale into imageData ---
-    imageWidth  = targetW;
-    imageHeight = ctx.outH;
-    imageData.assign(out, out + targetW * ctx.outH);
-    free(out);
-
-    // --- Now scale vertically to targetH if needed ---
-    if (imageHeight != targetH) {
-        scaleImage(targetW, targetH);
+    // --- The columns filtered to the target height, into imageData ---
+    imageData.resize((size_t)targetW * targetH);
+    if (!filterColumns(out, targetW, ctx.outH, imageData.data(), targetH)) {
+        ESP_LOGE(TAG, "PNG column filter alloc failed");
+        imageData.clear();
+        free(out);
+        return;
     }
+    free(out);
+    imageWidth  = targetW;
+    imageHeight = targetH;
 
     ESP_LOGI(TAG, "PNG decoded %dx%d (final target %dx%d)", imageWidth, ctx.outH, targetW, targetH);
 }
@@ -1058,10 +1192,18 @@ void Image::fillPage(int width, int height)
     uint8_t fill = 0;
     for (long seen = 0; fill < 255 && (seen += histogram[fill]) <= count / 2; fill++);
     int left = (width - std::min(imageWidth, width)) / 2, top = (height - std::min(imageHeight, height)) / 2;
+    if (!fits((size_t)width * height)) {
+        ESP_LOGE(TAG, "Page of %dx%d for the picture does not fit in memory", width, height);
+        return;
+    }
     std::vector<uint8_t> page(width * height, fill);
     for (int y = 0; y < std::min(imageHeight, height); y++)
         memcpy(&page[(top + y) * width + left], &imageData[y * imageWidth], std::min(imageWidth, width));
     imageData.swap(page);
+    contentX = left;
+    contentY = top;
+    contentWidth = std::min(imageWidth, width);
+    contentHeight = std::min(imageHeight, height);
     imageWidth = width;
     imageHeight = height;
 }
@@ -1078,13 +1220,54 @@ void Image::floydSteinbergDither() {
     }
 
     constexpr int WHITE = 4095;
+    // Four levels: the panels' grays, as reflectances in linear light, by level of ink
+    // (frame.h), as grayReflectance gives them.
+    const int REFLECTANCE[4] = {WHITE, WHITE * grayReflectance[0] / 1000, WHITE * grayReflectance[1] / 1000, 0};
+    const int BETWEEN[3] = {REFLECTANCE[0] + REFLECTANCE[1], REFLECTANCE[1] + REFLECTANCE[2], REFLECTANCE[2] + REFLECTANCE[3]};
     static int16_t linear[256];
-    if (linear[255] == 0)
+    static int madeFor = -1;
+    if (madeFor != pictureExponent) {
+        madeFor = pictureExponent;
         for (int v = 0; v < 256; v++) {
             float c = v / 255.0f;
-            c = c <= 0.04045f ? c / 12.92f : powf((c + 0.055f) / 1.055f, 2.4f);
+            if (pictureExponent) c = powf(c, pictureExponent / 10.0f);
+            else c = c <= 0.04045f ? c / 12.92f : powf((c + 0.055f) / 1.055f, 2.4f);
             linear[v] = (int16_t)lroundf(c * WHITE);
         }
+    }
+    // The dead zone is for pictures made of flat areas, screenshots and line art, whose most
+    // common few grays (each with its neighbors, for a JPEG's noise) cover half the picture;
+    // in a photograph or a gradient it would set runs of near grays alike, drawing bands.
+    bool flat = false;
+    {
+        int x0 = contentWidth ? contentX : 0, y0 = contentWidth ? contentY : 0;
+        int w = contentWidth ? contentWidth : imageWidth, h = contentWidth ? contentHeight : imageHeight;
+        long histogram[256] = {};
+        for (int y = y0; y < y0 + h; y++)
+            for (int x = x0; x < x0 + w; x++) histogram[imageData[y * imageWidth + x]]++;
+        long covered = 0;
+        for (int peak = 0; peak < 3; peak++) {
+            int best = 0;
+            long most = -1;
+            for (int v = 0; v < 256; v++) {
+                long around = histogram[v] + (v > 0 ? histogram[v - 1] : 0) + (v < 255 ? histogram[v + 1] : 0);
+                if (around > most) { most = around; best = v; }
+            }
+            covered += most;
+            for (int v = std::max(0, best - 1); v <= std::min(255, best + 1); v++) histogram[v] = 0;
+        }
+        flat = covered * 2 >= (long)w * h;
+        ESP_LOGI(TAG, "dither %dx%d: %ld%% in three grays, %s", w, h, covered * 100 / std::max(1L, (long)w * h),
+                 flat ? "flat, with the dead zone" : "without the dead zone");
+    }
+    const int deadZone = flat ? WHITE * pictureDeadZone / 1000 : 0;
+    // The margins fillPage made: one solid gray, the nearest their fill's light.
+    bool margins = contentWidth > 0 && (contentWidth < imageWidth || contentHeight < imageHeight);
+    int marginLevel = 0;
+    if (margins) {
+        int twice = 2 * linear[imageData[0]];
+        marginLevel = twice >= BETWEEN[0] ? 0 : twice >= BETWEEN[1] ? 1 : twice > BETWEEN[2] ? 2 : 3;
+    }
 
     const int width = imageWidth;
     const int height = imageHeight;
@@ -1099,12 +1282,22 @@ void Image::floydSteinbergDither() {
         for (int i = 0; i < width; i++) {
             int x = reverse ? width - 1 - i : i;
             uint8_t &pixel = imageData[y * width + x];
-            int value = linear[pixel] + currLine[x + 1];
-            int quantized = value < WHITE / 2 ? 0 : WHITE;
-            pixel = quantized ? 255 : 0;
+            if (margins && (x < contentX || x >= contentX + contentWidth || y < contentY || y >= contentY + contentHeight)) {
+                pixel = 255 - marginLevel * 85;
+                continue;   // no error into the margin, nor out of it
+            }
+            int own = linear[pixel], value = own + currLine[x + 1];
+            // Its ink, 0 white to 3 black: the nearest level, by the midpoints between them
+            // (twice the value against their sums), a tie going to the lighter level, but
+            // between dark gray and black to black.
+            int twice = 2 * value;
+            int level = twice >= BETWEEN[0] ? 0 : twice >= BETWEEN[1] ? 1 : twice > BETWEEN[2] ? 2 : 3;
+            int quantized = REFLECTANCE[level];
+            pixel = 255 - level * 85;   // white 255, light gray 170, dark gray 85, black 0
 
             // Spread the error, in sixteenths, ahead on this row and to the row below.
             int error = value - quantized;
+            if (abs(error) < deadZone && abs(own - quantized) < deadZone) error = 0;
             currLine[x + 1 + step] += (error * 7 + 8) >> 4;
             nextLine[x + 1 - step] += (error * 3 + 8) >> 4;
             nextLine[x + 1]        += (error * 5 + 8) >> 4;
@@ -1115,6 +1308,71 @@ void Image::floydSteinbergDither() {
         std::fill(nextLine.begin(), nextLine.end(), 0);
     }
     ESP_LOGI(TAG, "timestamp 011 %d %d",1,esp_timer_get_time());
+}
+
+namespace {
+struct DitheredPicture {
+    std::string key;
+    std::vector<uint8_t> data;
+    int width, height;
+    uint32_t used;
+};
+std::vector<DitheredPicture> ditheredPictures;
+uint32_t ditheredUse = 0;
+// At most this much, and only while PSRAM keeps this much free besides; least recently used
+// first out.
+const size_t DITHERED_BYTES = 1536 * 1024, DITHERED_SPARE = 2048 * 1024;
+
+std::string ditheredKey(const std::string &book, const std::string &picture, int width, int height, bool page)
+{
+    char settings[64];
+    snprintf(settings, sizeof settings, "|%d|%d|%d|%d|%d|%d|%d", width, height, (int)page, pictureExponent, pictureDeadZone,
+             grayReflectance[0], grayReflectance[1]);
+    return book + "|" + picture + settings;
+}
+} // namespace
+
+bool Image::takeDithered(int width, int height, bool page)
+{
+    std::string key = ditheredKey(basePath, imagePath, width, height, page);
+    for (auto &picture : ditheredPictures)
+        if (picture.key == key) {
+            // Copying it needs a block that large, as keeping it did.
+            if (heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < picture.data.size() + DITHERED_SPARE / 4) return false;
+            imageData = picture.data;
+            imageWidth = picture.width;
+            imageHeight = picture.height;
+            picture.used = ++ditheredUse;
+            return true;
+        }
+    return false;
+}
+
+void Image::keepDithered(int width, int height, bool page)
+{
+    size_t bytes = imageData.size();
+    if (!bytes || bytes > DITHERED_BYTES) return;
+    size_t held = 0;
+    for (auto &picture : ditheredPictures) held += picture.data.size();
+    while (!ditheredPictures.empty() &&
+           (held + bytes > DITHERED_BYTES || heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < DITHERED_SPARE + bytes)) {
+        auto oldest = std::min_element(ditheredPictures.begin(), ditheredPictures.end(),
+                                       [](const DitheredPicture &a, const DitheredPicture &b) { return a.used < b.used; });
+        held -= oldest->data.size();
+        ditheredPictures.erase(oldest);
+    }
+    if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < DITHERED_SPARE + bytes) return;
+    // The copy needs one block that large, and PSRAM can have room in all but no such block
+    // after a chapter of pictures: a failed allocation aborts (no C++ exceptions), so the
+    // picture is not kept unless the largest free block holds it with room to spare. Found
+    // turning back to Pride and Prejudice's page-high Chapter I picture.
+    if (heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < bytes + DITHERED_SPARE / 4) return;
+    ditheredPictures.push_back({ditheredKey(basePath, imagePath, width, height, page), imageData, imageWidth, imageHeight, ++ditheredUse});
+}
+
+void Image::forgetDithered()
+{
+    std::vector<DitheredPicture>().swap(ditheredPictures);
 }
 
 Image::~Image()

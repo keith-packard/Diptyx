@@ -1798,6 +1798,13 @@ public:
     	would stop. A document that turns out to be malformed has been visited up
     	to the error.
     */
+    /*
+        Whether every element now visited has all its siblings: true unless a streaming
+        parse (ParseVisiting) is visiting an element as its start tag is read, whose later
+        siblings are yet to come; inside an element parsed whole, it is true.
+    */
+    bool SiblingsComplete() const { return !_streamVisitor || _streamWholeDepth > 0; }
+
     XMLError ParseVisiting( char* xml, size_t nBytes, XMLVisitor* visitor,
                             bool (*whole)( const XMLElement& ) = 0 );
 
@@ -2018,6 +2025,7 @@ private:
     DynArray<StreamLevel, 16> _streamLevels;
     XMLNode* _streamParent = 0;     // the node whose children are being parsed
     bool _streamDone = false;       // the walk has ended, so parsing stops
+    int _streamWholeDepth = 0;      // elements parsed whole being visited
     void StreamOpen( XMLElement* element );
     void StreamClose( XMLElement* element );
     bool StreamChild( XMLNode* node );
