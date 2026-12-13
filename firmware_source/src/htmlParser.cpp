@@ -441,7 +441,7 @@ void HtmlParser::layoutFloat()
   if (onlySpace && captured.images == 0) return;
   if (captured.images == 0 && !captured.block)
   {
-    ContentParser::FloatResult result = contentParser->parseFloatText(captured.text, captured.style, drawingPage());
+    ContentParser::FloatResult result = contentParser->parseFloatText(captured.text, captured.style, drawingPage(), &captured.around);
     if (result == ContentParser::FLOAT_NO_ROOM)
     {
       // The page ends before it: its line, and the float, begin the next. That page begins
@@ -455,7 +455,7 @@ void HtmlParser::layoutFloat()
       textNodeIndex = node;
       textNodeLength = length;
       if (doneParsing) return;
-      result = contentParser->parseFloatText(captured.text, captured.style, drawingPage());
+      result = contentParser->parseFloatText(captured.text, captured.style, drawingPage(), &captured.around);
     }
     if (result == ContentParser::FLOAT_PLACED) return;
   }
@@ -519,7 +519,8 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
     if (matches(tag_name, IMAGE_TAGS))
     {
       const char *src = element.Attribute("src");
-      std::string path = src ? resolve_relative_path(base_path, attributePath(src), epub->get_base_path()) : "";
+      // A page without a book (Book settings' example) has no pictures to find.
+      std::string path = src && epub ? resolve_relative_path(base_path, attributePath(src), epub->get_base_path()) : "";
       if (!path.empty())
       {
         floatCapture.images++;
@@ -746,7 +747,7 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
       fitFigure(element);
       if (doneParsing) return false;
     }
-    if (!hidden && style.floatSide != FLOAT_NONE && epub && !list && !table)
+    if (!hidden && style.floatSide != FLOAT_NONE && !list && !table)
     {
       // A floated element, such as a drop cap or a figure, is gathered whole and set when it
       // ends: an image in it floats as the image, a few letters float as a box of text.
@@ -755,6 +756,7 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
       floatCapture.element = &element;
       floatCapture.block = block;
       floatCapture.flow = style;
+      floatCapture.around = styleHierarchy.back();
       bool asBlock;
       floatCapture.style = elementStyle(element, asBlock, true);
       block = false;
@@ -1048,7 +1050,7 @@ void HtmlParser::layoutFirstLetter(std::vector<int> &text, bool newLine, bool dr
   if (firstLetterStyle.floatSide != FLOAT_NONE)
   {
     // A drop cap. Should the page have no room left for it, it is set in the line.
-    if (contentParser->parseFloatText(letter, firstLetterStyle, draw) == ContentParser::FLOAT_PLACED) return;
+    if (contentParser->parseFloatText(letter, firstLetterStyle, draw, styleHierarchy.empty() ? nullptr : &styleHierarchy.back()) == ContentParser::FLOAT_PLACED) return;
   }
   contentParser->parseTextBlock(letter, newLine, firstLetterStyle, draw);
 }

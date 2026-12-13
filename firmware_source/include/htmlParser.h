@@ -60,6 +60,7 @@ private:
         int firstTextNode = -1;  // the first text node in it
         bool block = false;      // it is a block (a figure, say), set as one if it cannot float
         Style flow;              // its style as it is set when it does not float
+        Style around;            // the style of the lines it begins (an initial letter's)
     };
     FloatCapture floatCapture;
     // A block whose first letter has a style of its own (::first-letter), until its first

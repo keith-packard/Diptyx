@@ -35,7 +35,9 @@ public:
     // room left for it, or FLOAT_UNSUITED when it is too wide to float (it is then set in the
     // lines, as an inline element).
     enum FloatResult { FLOAT_PLACED, FLOAT_NO_ROOM, FLOAT_UNSUITED };
-    FloatResult parseFloatText(const std::vector<int> &text, const Style &style, bool draw);
+    // An initial letter (style.initialLetter) is sized and placed by the lines of around, the
+    // paragraph it begins.
+    FloatResult parseFloatText(const std::vector<int> &text, const Style &style, bool draw, const Style *around = nullptr);
     // Move what follows below the floats on the sides given (Clear).
     void clearFloats(int sides);
     void parseOverflowedImage(Style style,bool draw);

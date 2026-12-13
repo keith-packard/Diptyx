@@ -863,7 +863,7 @@ void ContentParser::clearFloats(int sides)
     if (lineStarted && line.empty()) fitLine();
 }
 
-ContentParser::FloatResult ContentParser::parseFloatText(const std::vector<int> &text, const Style &style, bool draw)
+ContentParser::FloatResult ContentParser::parseFloatText(const std::vector<int> &text, const Style &style, bool draw, const Style *around)
 {
     updateMetrics();
     size_t from = 0, to = text.size();
@@ -888,11 +888,55 @@ ContentParser::FloatResult ContentParser::parseFloatText(const std::vector<int> 
         descent = std::max(descent, -descender + leading - leading / 2);
         characters.push_back(c);
     }
+    // An initial letter (CSS Inline 3's initial-letter: size, sink) is sized by the lines
+    // around it: its capitals reach from the top of the first line's capitals to the baseline
+    // of line sink, size lines below, and the lines beside it run on until they clear the
+    // foot of its glyphs, a Q's tail say. Otherwise its box is its own line's.
+    int letterBaseline = -1; // from the box's top, for an initial letter
+    if (style.initialLetter > 0 && around) {
+        bool wordStartAround = true;
+        Character body = character('H', *around, wordStartAround);
+        int ascender, descender, height;
+        renderer->fontHandler.textMetrics(body.style, ascender, descender, height);
+        int line = spacingRounded(Device::getInstance().renderSettings.lineHeight, body.lineHeight >= 0 ? body.lineHeight : height);
+        int leading = line - (ascender - descender);
+        int firstBaseline = ascender + leading / 2;
+        auto capHeight = [&](const FontHandler::TextStyle &textStyle) {
+            bool realBold, realItalic;
+            int scale;
+            OutlineFont &face = renderer->fontHandler.textFace(textStyle, realBold, realItalic, scale);
+            int units = face.capHeightUnits(), em = face.unitsPerEm();
+            return units > 0 && em > 0 ? (int)((int64_t)units * textStyle.pixels / em) : textStyle.pixels * 7 / 10;
+        };
+        int bodyCap = capHeight(body.style);
+        int sink = std::max(1, style.initialSink);
+        // The letter's capitals span size lines: the first line's capitals and size - 1 lines.
+        int wanted = bodyCap + (style.initialLetter - 100) * line / 100;
+        int own = std::max(1, capHeight(characters.front().style));
+        int pixels = std::max(1, (int)((int64_t)characters.front().style.pixels * wanted / own));
+        width = 0;
+        int below = 0;
+        for (Character &c : characters) {
+            c.style.pixels = pixels;
+            c.width = measure(c);
+            width += characterWidth(c);
+            bool realBold, realItalic;
+            int scale;
+            OutlineFont &face = renderer->fontHandler.textFace(c.style, realBold, realItalic, scale);
+            const OutlineFont::Glyph &glyph = face.glyph(c.index);
+            below = std::max(below, (glyph.rows - glyph.top) * scale);
+        }
+        letterBaseline = firstBaseline + (sink - 1) * line;
+        // Lines are set beside it through line sink, and on until one clears its foot.
+        ascent = letterBaseline;
+        descent = std::max(sink * line - letterBaseline, below + line / 8);
+    }
     // A float of a few letters is a drop cap or a number; longer text, such as a pull quote,
     // is set in the lines as before, since a float's own lines are not laid out.
     if (width * 3 > column) return FLOAT_UNSUITED;
     int outerW = width + style.ownLeft + style.ownRight;
-    int outerH = std::max(1, std::max(1, ascent + descent) + style.floatTop + style.floatBottom);
+    int boxTop = letterBaseline >= 0 ? 0 : style.floatTop, boxBottom = letterBaseline >= 0 ? 0 : style.floatBottom;
+    int outerH = std::max(1, std::max(1, ascent + descent) + boxTop + boxBottom);
     int x, y;
     int top = floatTop();
     if (!placeFloat(style.floatSide == FLOAT_RIGHT, outerW, outerH, containerLeft, containerRight, top, x, y)) {
@@ -904,7 +948,7 @@ ContentParser::FloatResult ContentParser::parseFloatText(const std::vector<int> 
     }
     if (draw) {
         int px = x + style.ownLeft;
-        int baseline = EPD_WIDTH - (y + style.floatTop + ascent);
+        int baseline = EPD_WIDTH - (y + boxTop + ascent);
         for (const Character &c : characters)
             px += c.advance >= 0 ? c.advance : renderer->drawTextCharacter(px, baseline + c.rise, c.index, c.style);
     }

@@ -307,6 +307,21 @@ void Style::apply(const StyleMap &declarations, bool block)
         } else if (property == "float") {
             floatSide = value == "left" || value == "inline-start" ? FLOAT_LEFT :
                         value == "right" || value == "inline-end" ? FLOAT_RIGHT : FLOAT_NONE;
+        } else if (property == "initial-letter" || property == "-webkit-initial-letter") {
+            // normal | <number> [<integer> | drop | raise]
+            initialLetter = initialSink = 0;
+            std::istringstream words(value);
+            std::string size, sink;
+            words >> size >> sink;
+            char *end = nullptr;
+            double lines = size.empty() ? 0 : strtod(size.c_str(), &end);
+            if (end && *end == 0 && lines >= 1) {
+                initialLetter = (int)lround(lines * 100);
+                if (sink.empty() || sink == "drop") initialSink = (int)lines;
+                else if (sink == "raise") initialSink = 1;
+                else if (isdigit((unsigned char)sink[0])) initialSink = std::max(1, atoi(sink.c_str()));
+                else initialLetter = 0;
+            }
         } else if (property == "float-reference") {
             floatPage = value == "page";
         } else if (property == "shape-outside" || property == "-webkit-shape-outside") {
@@ -361,6 +376,8 @@ void Style::apply(const StyleMap &declarations, bool block)
         }
     }
 
+    // An initial letter is set at the start of its lines, which run beside it.
+    if (initialLetter && floatSide == FLOAT_NONE) floatSide = FLOAT_LEFT;
     if (!block) return;
     if (widthSet) contentWidth = width;
     autoLeft = margin[3] == "auto";
