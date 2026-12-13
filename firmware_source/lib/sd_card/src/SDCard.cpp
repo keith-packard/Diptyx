@@ -23,8 +23,12 @@ SDCard::SDCard(const char *mount_point,
     // Mount options
     esp_vfs_fat_sdmmc_mount_config_t mount_config = {
         .format_if_mount_failed = false,
-        // a book, the two files book fonts read through, and the book data being saved
-        .max_files = 8,
+        // The firmware's own, about ten at most: the book being read and another briefly (a
+        // cover, a new book's details), the two files fonts are read through, Unifont's two
+        // card files, a record or index being saved, and a web or Calibre transfer; and the
+        // 9P server's eight (ninep.cpp's MAX_OPEN_FILES). With 512-byte sectors each costs
+        // about 1 KB.
+        .max_files = 20,
         .allocation_unit_size = 16 * 1024};
 
     ESP_LOGI(TAG, "Initializing SD card using SDMMC 1-bit mode");

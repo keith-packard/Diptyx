@@ -76,7 +76,8 @@ enum : uint8_t {
 // Linux's error numbers
 enum : uint32_t {
     L_EPERM = 1, L_ENOENT = 2, L_EIO = 5, L_EBADF = 9, L_EACCES = 13, L_EBUSY = 16,
-    L_EEXIST = 17, L_EXDEV = 18, L_ENOTDIR = 20, L_EISDIR = 21, L_EINVAL = 22, L_EFBIG = 27,
+    L_EEXIST = 17, L_EXDEV = 18, L_ENOTDIR = 20, L_EISDIR = 21, L_EINVAL = 22, L_ENFILE = 23,
+    L_EMFILE = 24, L_EFBIG = 27,
     L_ENOSPC = 28, L_EROFS = 30, L_ENAMETOOLONG = 36, L_ENOTEMPTY = 39, L_EPROTO = 71,
     L_EOPNOTSUPP = 95,
 };
@@ -89,6 +90,8 @@ static uint32_t linuxErrno(int e)
     case EBADF: return L_EBADF;
     case EACCES: return L_EACCES;
     case EBUSY: return L_EBUSY;
+    case ENFILE: return L_ENFILE;
+    case EMFILE: return L_EMFILE;
     case EEXIST: return L_EEXIST;
     case EXDEV: return L_EXDEV;
     case ENOTDIR: return L_ENOTDIR;
@@ -302,6 +305,18 @@ static void release(Fid &f)
 // that handle to write stale entries over the change, pointing the file at freed
 // clusters. So a file open through some fid is truncated through that fid's handle, and
 // is not removed or renamed until it is closed.
+// The card's open files are shared with the firmware, which needs about ten of them at once
+// (SDCard.cpp's max_files): the server keeps to its own share, answering EMFILE past it.
+// Before, the host could take every one: the device's own opens failed, and its fonts drew
+// letters as blanks, and the host saw EIO for the server's.
+static const int MAX_OPEN_FILES = 8;
+static int openFiles()
+{
+    int count = 0;
+    for (auto &[id, f] : fids) count += f.fd >= 0;
+    return count;
+}
+
 static int openFd(const std::string &path)
 {
     for (auto &[id, f] : fids)
@@ -796,6 +811,7 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
         } else {
             bool moved = false;
             if (writes(flags) && isProtected(f->path) && !(moved = moveAside(f->path))) return fail(L_EBUSY);
+            if (openFiles() >= MAX_OPEN_FILES) return fail(L_EMFILE);
             f->fd = open(f->path.c_str(), (localFlags(flags) & ~(O_CREAT | O_EXCL)) | (moved ? O_CREAT : 0), 0644);
             if (f->fd < 0) return fail(linuxErrno(errno));
             if (flags & 01000) f->wrote = true;
@@ -816,6 +832,7 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
         if (!visible(f->path, name.c_str())) return fail(L_EACCES);
         std::string path = f->path + "/" + name;
         if (isProtected(path) && !moveAside(path)) return fail(L_EBUSY);
+        if (openFiles() >= MAX_OPEN_FILES) return fail(L_EMFILE);
         int fd = open(path.c_str(), localFlags(flags) | O_CREAT, 0644);
         if (fd < 0) return fail(linuxErrno(errno));
         struct stat st;
