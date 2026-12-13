@@ -2513,9 +2513,9 @@ void MenuHandler::showMenu()
         }
         if(!shown)
         {
-            const char *html = pageShowcase.getPage();
+            std::string page = showcasePage();
             HtmlParser *parser = nullptr;
-            parser = new HtmlParser(html, pageShowcase.size(), "",0,nullptr,rightPageFrameBuffer,Device::getInstance().reader->leftPageFrameBuffer); //dump the right page into the readers framebuffer
+            parser = new HtmlParser(page.data(), page.size(), "",0,nullptr,rightPageFrameBuffer,Device::getInstance().reader->leftPageFrameBuffer); //dump the right page into the readers framebuffer
             parser->parse();
             delete parser;
         }
@@ -2523,6 +2523,36 @@ void MenuHandler::showMenu()
     if(!spread() && !bookPage) this->renderer->drawBattery(rightPageFrameBuffer,Device::getInstance().getBatteryPercentage(),true);
     renderer->epd.DisplayPictureBoth(leftPageFrameBuffer,rightPageFrameBuffer);
 
+}
+
+// The example page beside Book settings, its table filled with the settings' values as the
+// menu shows them: each {Name} is the value of the setting of that name, and {Margins} the
+// horizontal and vertical margins, one value when they are equal.
+std::string MenuHandler::showcasePage()
+{
+    std::string page(pageShowcase.getPage(), pageShowcase.size());
+    auto escaped = [](const std::string &text) {
+        std::string out;
+        for (char c : text) out += c == '&' ? "&amp;" : c == '<' ? "&lt;" : std::string(1, c);
+        return out;
+    };
+    for (size_t open = page.find('{'); open != std::string::npos; open = page.find('{', open + 1)) {
+        size_t close = page.find('}', open);
+        if (close == std::string::npos) break;
+        std::string name = page.substr(open + 1, close - open - 1);
+        if (name.empty() || name.find_first_of("{};:\n") != std::string::npos) continue; // CSS, not a name
+        std::string value;
+        if (name == "Margins") {
+            std::string across = valueByName("Horizontal margin"), down = valueByName("Vertical margin");
+            value = across == down ? across : across + " and " + down;
+        } else {
+            value = valueByName(name);
+        }
+        value = escaped(value);
+        page.replace(open, close - open + 1, value);
+        open += value.size() ? value.size() - 1 : 0;
+    }
+    return page;
 }
 
 // Moving the selection changes only the menu's pages, so redraw them as a turn. A spread's

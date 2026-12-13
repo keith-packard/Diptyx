@@ -92,6 +92,7 @@ class MenuHandler
         void showMenu();
         void showValue();
         void showSelection();
+        std::string showcasePage();
     public:
         std::shared_ptr<UIElement> currentElement;
         std::shared_ptr<MenuElement> mainMenu;
