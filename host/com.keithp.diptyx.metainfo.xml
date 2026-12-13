@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- SPDX-License-Identifier: MIT -->
 <component type="console-application">
-  <id>io.github.keith_packard.diptyx</id>
+  <id>com.keithp.diptyx</id>
   <metadata_license>MIT</metadata_license>
   <project_license>MIT</project_license>
   <name>diptyx</name>
@@ -14,7 +14,7 @@
       is in use.
     </p>
   </description>
-  <developer id="io.github.keith_packard">
+  <developer id="com.keithp">
     <name>Keith Packard</name>
   </developer>
   <content_rating type="oars-1.1"/>
