@@ -89,10 +89,12 @@ void NotificationHandler::drawIndexingNotification(std::string bookTitle)
 // The notice is drawn at 0 percent, with the bar below the title. Later calls for the
 // same book redraw only the bar, at most once a second (and when it is full), refreshing it
 // partially and without waiting for the panel.
-// The manual's reader paginates every chapter at once, with this progress.
-void NotificationHandler::drawIndexingNotification(std::string bookTitle, int percent)
+// The manual's reader paginates every chapter at once, with this progress. atOnce draws the
+// bar without the first second's wait, for the console's "show indexing".
+void NotificationHandler::drawIndexingNotification(std::string bookTitle, int percent, bool atOnce)
 {
     if(bookTitle != indexingTitle || indexingBarY < 0) drawBookOpeningNotification(bookTitle);
+    if(atOnce) indexingBarAt = esp_timer_get_time() - 1000000;
     bookProgress(bookTitle, percent);
 }
 

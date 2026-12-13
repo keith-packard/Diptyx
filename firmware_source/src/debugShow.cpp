@@ -45,7 +45,7 @@ bool showNotice(const std::string &name)
     else if (name == "transfer") notices->drawFileTransferNotification(true);
     else if (name == "transfer-uncabled") notices->drawFileTransferNotification(false);
     else if (name == "loading-book") notices->drawIndexingNotification(title);
-    else if (name == "indexing") notices->drawIndexingNotification(title, 40);
+    else if (name == "indexing") notices->drawIndexingNotification(title, 40, true);
     else if (name == "opening") notices->drawBookOpeningNotification(title);
     else if (name == "opening-band") notices->drawBookOpeningNotification(title, false);
     else if (name == "error") notices->drawErrorNotification(title);

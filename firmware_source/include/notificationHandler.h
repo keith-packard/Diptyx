@@ -31,7 +31,7 @@ class NotificationHandler
         int splashBarY = 0;
         int64_t splashBarAt = 0;
         void drawIndexingNotification(std::string bookTitle);
-        void drawIndexingNotification(std::string bookTitle,int percent);
+        void drawIndexingNotification(std::string bookTitle,int percent,bool atOnce=false);
         // Opening a book, with room below its title for a progress bar, which bookProgress
         // draws once laying out the book's first page has taken a second. Over its engraving
         // when the book is to be paginated, which takes a while; otherwise only the band,
