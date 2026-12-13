@@ -2,7 +2,6 @@
 #pragma once
 #include <string>
 #include "reader.h"
-#include "simpleReader.h"
 #include "bookHandler.h"
 #include "spacing.h"
 #include "notificationHandler.h"
@@ -105,7 +104,7 @@ public:
         Reading,
         Menu,
         USB_FileTransfer,
-        simpleReader,
+        retiredManual,  // upstream's manual reader: a saved state of it opens the manual in the reader
         Notes
         };
 
@@ -122,7 +121,6 @@ public:
     RenderSettings renderSettings;
     DeviceSettings deviceSettings;
     Reader *reader = nullptr;
-    SimpleReader *simpleReader = nullptr;
     MenuHandler *menuHandler = nullptr;
     BookHandler *bookHandler = nullptr;
     Renderer *renderer = nullptr;

@@ -719,6 +719,9 @@ void BookHandler::release(Book *book)
 
 Book *BookHandler::openBeforeListing(const std::string &path)
 {
+    // The manual is opened after the listing, as findBookByPath finds it: the caller deletes
+    // a book it cannot show, and the manual is never the library's.
+    if (path == MANUAL_PATH) return nullptr;
     std::string name = path.substr(path.find_last_of('/') + 1);
     Book *book = readRecord(recordPath(name));
     struct stat st;
@@ -1735,8 +1738,41 @@ Folder* BookHandler::getParentFolder(Book* book)
     return nullptr;
 }
 
+Book *BookHandler::manualBook()
+{
+    if (manual) return manual;
+    std::string fingerprint = fileFingerprint(MANUAL_PATH);
+    Book *book = readRecord(recordPath(MANUAL_RECORD));
+    if (book && (book->path != MANUAL_PATH || book->fileFingerprint != fingerprint || book->badParse)) {
+        ESP_LOGI(TAG, "The manual has changed: its record is set aside");
+        delete book;
+        book = nullptr;
+    }
+    if (!book) {
+        Device &dev = Device::getInstance();
+        Book::RenderSettings rs {
+            dev.renderSettings.fontSize,
+            dev.renderSettings.fontBold,
+            dev.renderSettings.marginsHorizontal,
+            dev.renderSettings.marginsVertical
+        };
+        book = new Book(MANUAL_PATH, MANUAL_RECORD, "", "", 0, 0, std::vector<int>{}, rs);
+        std::unique_ptr<FileParser> parser = createFileParser(MANUAL_PATH);
+        if (!parser || !parser->load(book)) {
+            ESP_LOGE(TAG, "The manual cannot be read");
+            delete book;
+            return nullptr;
+        }
+        book->renderSettings.fontSize = -1; // paginated when it opens
+        book->fileFingerprint = fingerprint;
+    }
+    manual = book;
+    return manual;
+}
+
 Book* BookHandler::findBookByPath(std::string bookPath)
 {
+    if (bookPath == MANUAL_PATH) return manualBook();
     auto it = indexedBooks.find(bookPath);
 
     if (it != indexedBooks.end())

@@ -52,7 +52,7 @@ bool showNotice(const std::string &name)
     else if (name == "sd-error") notices->drawSDcardErrorNotification();
     else if (name == "storage") notices->drawStorageAccessNotication();
     else if (name == "power-off") notices->drawPowerOffNotification();
-    else if (name == "notice") notices->drawNotification("Opening userManual.epub");
+    else if (name == "notice") notices->drawNotification("Opening the manual");
     else if (name == "standby") device.displayOffScreen("Standby");
     else if (name == "back") {
         device.renderer->epd.forceRefresh();

@@ -1175,8 +1175,7 @@ bool EpubParser::indexChapters()
         if(esp_timer_get_time() - shownAt >= 2000000)
         {
             shownAt = esp_timer_get_time();
-            if(!(Device::getInstance().state == Device::State::simpleReader))
-                Device::getInstance().notificationHandler->drawIndexingNotification(activeBook->title, 100 * i / chapters);
+            Device::getInstance().notificationHandler->drawIndexingNotification(activeBook->title, 100 * i / chapters);
         }
         countChapter(i, false);
     }

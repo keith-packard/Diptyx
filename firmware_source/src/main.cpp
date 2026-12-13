@@ -14,7 +14,6 @@
 #include <dirent.h>
 #include "esp_task_wdt.h"
 #include "reader.h"
-#include "simpleReader.h"
 #include "renderer.h"
 #include "esp_sleep.h"
 #include "soc/rtc.h"
@@ -418,7 +417,6 @@ static SDCard *sd = nullptr;
 BookHandler *bookHandler = nullptr;
 MenuHandler *menuHandler = nullptr;
 Reader *reader = nullptr;
-SimpleReader *simpleReader = nullptr;
 NotificationHandler *notificationHandler = nullptr;
 Renderer *renderer = nullptr;
 
@@ -604,8 +602,6 @@ void main_task(void *param) {
     reader = new Reader();
     memoryCheckpoint("reader");
     device.reader = reader;
-    simpleReader = new SimpleReader();
-    device.simpleReader = simpleReader;
     renderer->framebuffer = reader->leftPageFrameBuffer; //set it to something, just to be sure
     notificationHandler = new NotificationHandler(renderer);
     device.notificationHandler = notificationHandler;
@@ -862,10 +858,6 @@ void main_task(void *param) {
                 device.state=Device::State::Menu; // the book cannot be read any more
                 menuHandler->drawMenu();
             }
-        }
-        else if(device.state==Device::State::simpleReader) //or boot into the simplereader
-        {
-            simpleReader->init(Device::getInstance().activeBookPath,renderer);
         }
     }
 
@@ -1385,26 +1377,15 @@ void main_task(void *param) {
                 vTaskDelay(pdMS_TO_TICKS(20));
                 tud_connect();
             }
-            if(device.state!=Device::State::simpleReader)
-            {
-                // The question is drawn once the grace period passes without a computer
-                // attaching to the card (below).
-                device.usb_state=Device::usbState::Query;
-                usbPluggedAt = esp_timer_get_time();
-                usbQuestionShown = false;
-                gpio_wakeup_disable(USB_POWER_TRIGGER);
-                gpio_wakeup_enable(USB_POWER_TRIGGER,GPIO_INTR_HIGH_LEVEL);
-                esp_sleep_enable_gpio_wakeup();
-                continue;
-            }
-            else
-            {
-                device.usb_state=Device::usbState::Charging;
-                gpio_wakeup_disable(USB_POWER_TRIGGER);
-                gpio_wakeup_enable(USB_POWER_TRIGGER,GPIO_INTR_HIGH_LEVEL);
-                esp_sleep_enable_gpio_wakeup();
-                continue;
-            }
+            // The question is drawn once the grace period passes without a computer
+            // attaching to the card (below).
+            device.usb_state=Device::usbState::Query;
+            usbPluggedAt = esp_timer_get_time();
+            usbQuestionShown = false;
+            gpio_wakeup_disable(USB_POWER_TRIGGER);
+            gpio_wakeup_enable(USB_POWER_TRIGGER,GPIO_INTR_HIGH_LEVEL);
+            esp_sleep_enable_gpio_wakeup();
+            continue;
         }
 
         if(!gpio_get_level(GPIO_NUM_16) && device.usb_state!=Device::usbState::Unconnected) //check if the usb cable is now disconnected
@@ -1422,7 +1403,7 @@ void main_task(void *param) {
             {
                 NoteEditor::instance().redraw();
             }
-            else if(device.state!=Device::State::simpleReader)
+            else
             {
                 menuHandler->drawMenu();
             }
@@ -1690,10 +1671,6 @@ void main_task(void *param) {
             {
                 reader->leftPageAction();
             }
-            else if(device.state==Device::State::simpleReader)
-            {
-                simpleReader->leftPageAction();
-            }
         }
         if(device.buttonFires(MIDDLE_BUTTON))
         {
@@ -1708,10 +1685,6 @@ void main_task(void *param) {
             else if(device.state==Device::State::Reading)
             {
                 reader->middleButtonAction();
-            }
-            else if(device.state==Device::State::simpleReader)
-            {
-                simpleReader->middleButtonAction();
             }
         }
         if(device.buttonFires(ARROW_UP_BUTTON))
@@ -1763,10 +1736,6 @@ void main_task(void *param) {
             else if(device.state==Device::State::Reading)
             {
                 reader->rightPageAction();
-            }
-            else if(device.state==Device::State::simpleReader)
-            {
-                simpleReader->rightPageAction();
             }
         }
         }

@@ -930,17 +930,6 @@ void Device::displayOffScreen(std::string message)
         renderer->drawImage(cover_image,0,0);
         standbyCover(renderer, message);
     }
-    else if(Device::getInstance().deviceSettings.standbyScreen==1 && Device::getInstance().state==Device::State::simpleReader) //Idle screen 2: the cover of the current book
-    {
-        //ESP_LOGI(TAG, "data: %s",simpleReader->epub->get_cover_image_item().c_str());
-        //ESP_LOGI(TAG, "data: %s",simpleReader->epub->get_path().c_str());
-        renderer->framebuffer = reader->leftPageFrameBuffer; //set the renderer framebuffer to the current left page, just in case the cover can't be loaded
-        Image cover_image = Image(simpleReader->fileParser->getCoverImagePath(),simpleReader->fileParser->getPath());
-        cover_image.decodeToPage(EPD_HEIGHT,EPD_WIDTH);
-        cover_image.floydSteinbergDither();
-        renderer->drawImage(cover_image,0,0);
-        standbyCover(renderer, message);
-    }
     else { // Idle screen 3: a standby band at the bottom of the right page
         // Over what the right panel shows, whatever drew it: the renderer's buffer may be
         // none of the pages (nullptr after a start into the menus).
@@ -1018,6 +1007,11 @@ void Device::loadAppState() {
             }
             if (cJSON_IsNumber(jstate)) {
                 Device::getInstance().state = (Device::State) jstate->valueint;  
+            }
+            // The manual was read by a reader of its own; it is now a book like any other.
+            if (Device::getInstance().state == State::retiredManual) {
+                Device::getInstance().state = State::Reading;
+                Device::getInstance().activeBookPath = BookHandler::MANUAL_PATH;
             }
             if (cJSON_IsString(jrecent)) {
                 Device::getInstance().recentBookPath = jrecent->valuestring;  

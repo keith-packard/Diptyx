@@ -230,6 +230,14 @@ public:
     void refreshFavorites();
     Folder* getParentFolder(Book* book);
     Book* findBookByPath(std::string bookPath);
+    // The built-in manual, read in the reader as any book is, with a record of its own (its
+    // place, page counts, and bookmarks) but no place in the library. Its record has a name
+    // no book on the card has, and is discarded when the manual's file changes. Null if the
+    // manual cannot be read.
+    static constexpr const char *MANUAL_PATH = "/assets/userManual.epub";
+    static constexpr const char *MANUAL_RECORD = ".diptyx-manual";
+    Book *manualBook();
+    Book *manual = nullptr;
 
     std::vector<Book*> bookList;
 

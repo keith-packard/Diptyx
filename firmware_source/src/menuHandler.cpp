@@ -192,11 +192,10 @@ MenuHandler::MenuHandler(Renderer *renderer)
     renderer,
     "Device Manual",
     "Review the Diptyx manual",
-    []() {
-        Device::getInstance().state = Device::State::simpleReader;
-        Device::getInstance().activeBookPath = "userManual.epub";
-        Device::getInstance().simpleReader->init("userManual.epub",Device::getInstance().renderer);
-        Device::getInstance().saveAppState();
+    [this]() {
+        // Read in the reader as any book is, its place kept; leaving it returns here.
+        Book *manual = Device::getInstance().bookHandler->manualBook();
+        if (manual) openBook(manual);
     }
 ));
 
