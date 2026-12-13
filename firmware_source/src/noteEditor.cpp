@@ -1,3 +1,26 @@
+/*
+ * SPDX-License-Identifier: MIT
+ *
+ * Copyright © 2026 Keith Packard
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of this
+ * software and associated documentation files (the "Software"), to deal in the Software
+ * without restriction, including without limitation the rights to use, copy, modify, merge,
+ * publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+ * to whom the Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all copies or
+ * substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+ * PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+ * FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+ * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+ * DEALINGS IN THE SOFTWARE.
+ */
+
+#include "frame.h"
 #include "noteEditor.h"
 
 #include <stdio.h>
@@ -18,11 +41,13 @@ static const char *TAG = "NOTES";
 
 // A page, upright: the panels are 648 by 480, turned.
 static const int PAGE_W = EPD_HEIGHT, PAGE_H = EPD_WIDTH;
-static const int PAGE_BYTES = EPD_WIDTH * EPD_HEIGHT / 8;
+static const int PAGE_BYTES = FRAME_BYTES;
 static const int MARGIN_X = 28, MARGIN_TOP = 28, MARGIN_BOTTOM = 44;  // the bottom holds the page number
 static const int TEXT_W = PAGE_W - 2 * MARGIN_X;
 static const int64_t SAVE_PAUSE_US = 5 * 1000000LL;
 static const int64_t REPEAT_DELAY_US = 500 * 1000LL, REPEAT_US = 60 * 1000LL;
+// How long typing pauses before its drafts are finished in gray.
+static const int64_t FINISH_PAUSE_US = 1000 * 1000LL;
 // Character sizes, in percent of their paragraph's.
 static const int SIZES[] = {50, 67, 75, 83, 100, 117, 133, 150, 175, 200, 250, 300};
 static const int SPACINGS[] = {100, 110, 115, 120, 130, 150, 175, 200, 250, 300};
@@ -42,6 +67,14 @@ enum { MENU_FILE, MENU_EDIT, MENU_FORMAT, MENU_STYLE, MENU_FONT, MENU_SIZE, MENU
 static const char *const BAR[] = {"File", "Edit", "Format"};
 static const char BAR_KEYS[] = {'f', 'e', 'o'};
 static const char *const SUBMENU_NAMES[] = {"", "", "", "Paragraph style", "Font", "Size", "Align", "Line spacing", "Indent"};
+// A group of the font picker's (FontHandler::FontGroup), when the families do not all fit in
+// the Font menu: MENU_FONT_GROUP plus the group.
+static const int MENU_FONT_GROUP = 100;
+static const char *submenuName(int menu)
+{
+    if (menu >= MENU_FONT_GROUP) return FontHandler::GROUP_NAMES[menu - MENU_FONT_GROUP];
+    return menu < 3 ? BAR[menu] : SUBMENU_NAMES[menu];
+}
 
 static Renderer &renderer() { return *Device::getInstance().renderer; }
 
@@ -66,7 +99,20 @@ static FontHandler::TextStyle textStyle(const Note &note, const NoteStyle &s, ui
     t.pixels = std::max(4, pixelsFor(s) * percent / 100);
     t.family = FontHandler::BOOK_FAMILY;
     if (!family.empty()) {
-        int f = fonts.findFamily(family);
+        // The family is looked up by name for every character, through every family, so the
+        // last found (or not found, or built in) is remembered while the list of families is
+        // the same one: a rescan builds it anew.
+        static std::string lastName;
+        static int lastIndex = -1;
+        static const void *lastList = nullptr;
+        static size_t lastCount = 0;
+        if (family != lastName || fonts.families.data() != lastList || fonts.families.size() != lastCount) {
+            lastName = family;
+            lastIndex = fonts.findFamily(family);
+            lastList = fonts.families.data();
+            lastCount = fonts.families.size();
+        }
+        int f = lastIndex;
         if (f >= 0 && f < (int)fonts.families.size()) {
             t.family = f;
             t.pixels = fonts.families[f].nearestPixels(t.pixels);
@@ -85,11 +131,12 @@ NoteEditor &NoteEditor::instance()
 
 NoteEditor::NoteEditor()
 {
-    keys = xQueueCreate(64, sizeof(Bluetooth::KeyEvent));
 }
 
 bool NoteEditor::open(const std::string &path)
 {
+    // A keyboard is mostly for notes: Bluetooth, when on, starts again if it stopped idle.
+    if (Device::getInstance().deviceSettings.bluetooth && !Bluetooth::running()) Bluetooth::start();
     if (path.empty()) {
         note = Note::fresh(NoteStyle());
         unsaved = false;  // an empty note is written once something is typed in it
@@ -112,7 +159,7 @@ bool NoteEditor::open(const std::string &path)
     redos.clear();
     lastEdit_ = MOVING;
     held = {};
-    xQueueReset(keys);
+    keyed = altArmed = false;
     if (!soft) soft = new SoftKeyboard(&renderer(), "Menu", "return");
     softShown = !Bluetooth::keyboardConnected();
     opened = true;
@@ -149,10 +196,60 @@ void NoteEditor::deleteNote()
     close();
 }
 
-bool NoteEditor::queueKey(const Bluetooth::KeyEvent &event)
+int64_t NoteEditor::saveDue() const
+{
+    return opened && unsaved ? lastEdit + SAVE_PAUSE_US + 1000 : INT64_MAX;
+}
+
+bool NoteEditor::takeText(int character)
 {
     if (!opened) return false;
-    xQueueSend(keys, &event, 0);
+    EditorInput in;
+    in.command = EditorInput::TYPE;
+    in.character = character;
+    input(in);
+    keyed = true;
+    return true;
+}
+
+bool NoteEditor::takeKey(const Bluetooth::KeyEvent &e)
+{
+    if (!opened) return false;
+    // Tapping Alt alone opens the menus, or closes them; any other key with it is a chord.
+    bool alt = e.page == 7 && (e.usage == 0xE2 || e.usage == 0xE6);
+    if (alt && e.down) { altArmed = true; return true; }
+    if (alt && altArmed) {
+        altArmed = false;
+        if (menuOpen) menuOpen = false;
+        else openMenu(MENU_FILE);
+        keyed = true;
+        return true;
+    }
+    if (e.down) altArmed = false;
+    if (e.page == 7 && e.usage >= 0xE0 && e.usage <= 0xE7) return true;  // the other modifiers alone do nothing
+    if (!e.down) {
+        if (e.page == held.page && e.usage == held.usage) held = {};
+        return true;
+    }
+    bool escape = (e.page == 7 && e.usage == K_ESCAPE) || (e.page == 0x0C && (e.usage == 0x223 || e.usage == 0x224));
+    bool repeats = e.page == 7 && e.usage != K_ENTER && e.usage != K_KEYPAD_ENTER && !escape &&
+                   !(e.modifiers & Bluetooth::CTRL);
+    held = repeats ? e : Bluetooth::KeyEvent{};
+    heldSince = lastRepeat = esp_timer_get_time();
+    keyed = true;
+    if (escape && !(e.modifiers & (Bluetooth::CTRL | Bluetooth::ALT))) {
+        // Escape leaves, as it does wherever nothing else needs it: the menus, then the
+        // selection, then the note.
+        if (menuOpen) menuOpen = false;
+        else if (selecting) { selecting = false; dirty = true; }
+        else {
+            EditorInput in;
+            in.command = EditorInput::CLOSE;
+            input(in);
+        }
+        return true;
+    }
+    input(translate(e));
     return true;
 }
 
@@ -467,25 +564,6 @@ EditorInput NoteEditor::translate(const Bluetooth::KeyEvent &e)
     return in;
 }
 
-EditorInput NoteEditor::translate(const SoftKeyboard::Pressed &pressed)
-{
-    EditorInput in;
-    switch (pressed.kind) {
-    case SoftKeyboard::Kind::Character:
-    case SoftKeyboard::Kind::Space: {
-        std::vector<int> code = utf8ToCodePoints(pressed.text);
-        if (!code.empty()) { in.command = EditorInput::TYPE; in.character = code[0]; }
-        break;
-    }
-    case SoftKeyboard::Kind::Delete: in.command = EditorInput::BACKSPACE; break;
-    case SoftKeyboard::Kind::Back: in.command = EditorInput::LEFT; break;
-    case SoftKeyboard::Kind::Forward: in.command = EditorInput::RIGHT; break;
-    case SoftKeyboard::Kind::Cancel: in.command = EditorInput::MENU; break;
-    case SoftKeyboard::Kind::Done: in.command = EditorInput::ENTER; break;
-    default: break;
-    }
-    return in;
-}
 
 // An item of a menu: its label, the letter that chooses it, the shortcut it shows, whether it
 // is the choice in force, and either the submenu it opens or what it does.
@@ -496,10 +574,58 @@ struct NoteEditor::MenuItem {
     bool chosen = false;
     int submenu = -1;
     std::function<void()> act;
+    bool heading = false;   // a group's name over its items, which the selection passes over
+    int family = -1;        // a font's family, whose name is shown in its own face
 };
 
 // The items of a menu, made as it is shown, so its choices say what is in force: the
 // selection's first character, or what is typed next, and the cursor's paragraph.
+// The Font menu's items (group -1), or one group's, when the groups are menus of their own.
+void NoteEditor::fontItems(std::vector<MenuItem> &items, uint32_t shown, int group)
+{
+    FontHandler &fonts = renderer().fontHandler;
+    // The paragraph's own font, then the card's families; each sets the characters' font.
+    int index = CharFormat::font(shown);
+    std::string current = index && index <= (int)note.fonts.size() ? note.fonts[index - 1] : "";
+    auto setFont = [this](const std::string &family) {
+        return [this, family]() {
+            format([&](uint32_t f, const NoteStyle &) { return CharFormat::withFont(f, note.fontIndex(family)); });
+            edited();
+        };
+    };
+    if (group < 0) items.push_back({"The book font", 0, "", current.empty(), -1, setFont("")});
+    // The families by the font picker's groups: all of them under the groups' names when
+    // they fit the menu's page, else the groups, each a menu of its families.
+    std::vector<int> members[FontHandler::GROUPS];
+    for (int i = 0; i < (int)fonts.families.size(); i++) members[FontHandler::familyGroup(fonts.families[i])].push_back(i);
+    int rows = 1;
+    for (const auto &m : members) if (!m.empty()) rows += 1 + m.size();
+    bool together = rows <= menuRows();
+    for (int g = 0; g < FontHandler::GROUPS; g++) {
+        if (members[g].empty() || (group >= 0 && g != group)) continue;
+        std::sort(members[g].begin(), members[g].end(), [&](int a, int b) {
+            return strcasecmp(fonts.families[a].label.c_str(), fonts.families[b].label.c_str()) < 0;
+        });
+        bool holds = false;
+        for (int f : members[g])
+            holds |= !current.empty() && strcasecmp(current.c_str(), fonts.families[f].fontName.c_str()) == 0;
+        if (group < 0 && !together) {
+            items.push_back({FontHandler::GROUP_NAMES[g], 0, "", holds, MENU_FONT_GROUP + g, nullptr});
+            continue;
+        }
+        if (group < 0) {
+            MenuItem heading{FontHandler::GROUP_NAMES[g], 0, "", false, -1, nullptr};
+            heading.heading = true;
+            items.push_back(heading);
+        }
+        for (int f : members[g]) {
+            items.push_back({fonts.families[f].label, 0, "", !current.empty() && strcasecmp(current.c_str(), fonts.families[f].fontName.c_str()) == 0,
+                             -1, setFont(fonts.families[f].fontName)});
+            items.back().family = f;
+        }
+    }
+}
+
 std::vector<NoteEditor::MenuItem> NoteEditor::menuItems(int menu)
 {
     std::vector<MenuItem> items;
@@ -512,6 +638,10 @@ std::vector<NoteEditor::MenuItem> NoteEditor::menuItems(int menu)
         return [this, c, value]() { EditorInput in; in.command = c; in.value = value; input(in); };
     };
     FontHandler &fonts = renderer().fontHandler;
+    if (menu >= MENU_FONT_GROUP) {
+        fontItems(items, shown, menu - MENU_FONT_GROUP);
+        return items;
+    }
     switch (menu) {
     case MENU_FILE:
         items.push_back({"New note", 'n', "", false, -1, [this]() { save(); open(""); }});
@@ -546,22 +676,9 @@ std::vector<NoteEditor::MenuItem> NoteEditor::menuItems(int menu)
                              command(EditorInput::PARAGRAPH_STYLE, k)});
         break;
     }
-    case MENU_FONT: {
-        // The paragraph's own font, then the card's families; each sets the characters' font.
-        int index = CharFormat::font(shown);
-        std::string current = index && index <= (int)note.fonts.size() ? note.fonts[index - 1] : "";
-        auto setFont = [this](const std::string &family) {
-            return [this, family]() {
-                format([&](uint32_t f, const NoteStyle &) { return CharFormat::withFont(f, note.fontIndex(family)); });
-                edited();
-            };
-        };
-        items.push_back({"The book font", 0, "", current.empty(), -1, setFont("")});
-        for (const FontHandler::fontFamily &family : fonts.families)
-            items.push_back({family.label, 0, "", !current.empty() && strcasecmp(current.c_str(), family.fontName.c_str()) == 0,
-                             -1, setFont(family.fontName)});
+    case MENU_FONT:
+        fontItems(items, shown, -1);
         break;
-    }
     case MENU_SIZE: {
         // In percent of the paragraph's size, as CSS em are; 100% is the paragraph's own.
         int percent = CharFormat::size(shown) ? CharFormat::size(shown) : 100;
@@ -671,18 +788,22 @@ void NoteEditor::menuInput(const EditorInput &in)
         if (onBar || in.command != EditorInput::TYPE) return;
         for (int step = 1; step <= count; step++) {
             int k = (at + step) % count;
-            if (!items[k].label.empty() && tolower((unsigned char)items[k].label[0]) == letter) { at = k; break; }
+            if (!items[k].heading && !items[k].label.empty() && tolower((unsigned char)items[k].label[0]) == letter) { at = k; break; }
         }
         return;
     }
     case EditorInput::UP:
         if (onBar) return;
         if (at == 0 && menuPath.size() == 1) onBar = true;
-        else at = (at + count - 1) % count;
+        else {
+            do at = (at + count - 1) % count; while (items[at].heading);   // a group's name is passed over
+        }
         break;
     case EditorInput::DOWN:
         if (onBar) { onBar = false; at = 0; }
-        else at = (at + 1) % count;
+        else {
+            do at = (at + 1) % count; while (items[at].heading);
+        }
         break;
     case EditorInput::LEFT:
         if (menuPath.size() > 1) { menuPath.pop_back(); menuSelected.pop_back(); }
@@ -694,7 +815,7 @@ void NoteEditor::menuInput(const EditorInput &in)
         break;
     case EditorInput::ENTER:
         if (onBar) menuOpen = false;
-        else activate(items[at]);
+        else if (!items[at].heading) activate(items[at]);
         break;
     case EditorInput::MENU:
         if (menuPath.size() > 1) { menuPath.pop_back(); menuSelected.pop_back(); }
@@ -997,7 +1118,11 @@ void NoteEditor::button(gpio_num_t pin)
         else if (pin == ARROW_DOWN_BUTTON) soft->down();
         else if (pin == PAGE_LEFT_BUTTON) soft->left();
         else if (pin == PAGE_RIGHT_BUTTON) soft->right();
-        else if (pin == MIDDLE_BUTTON) input(translate(soft->press()));
+        else if (pin == MIDDLE_BUTTON) {
+            // Typed as a keyboard's keys are, its Menu key a tap of Alt.
+            SoftKeyboard::deliver(soft->press(), 0xE2, Bluetooth::ALT & 0x0F);
+            keyed = false;   // drawn below
+        }
         else return;
         if (opened) draw();
         return;
@@ -1016,41 +1141,15 @@ void NoteEditor::button(gpio_num_t pin)
 bool NoteEditor::poll()
 {
     if (!opened) return false;
-    bool any = false, changed = false;
-    Bluetooth::KeyEvent e;
+    bool any = keyed, changed = keyed;
+    keyed = false;
     int64_t now = esp_timer_get_time();
-    while (xQueueReceive(keys, &e, 0) == pdTRUE) {
-        any = true;
-        // Tapping Alt alone opens the menus, or closes them; any other key with it is a chord.
-        bool alt = e.page == 7 && (e.usage == 0xE2 || e.usage == 0xE6);
-        if (alt && e.down) { altArmed = true; continue; }
-        if (alt && altArmed) {
-            altArmed = false;
-            if (menuOpen) menuOpen = false;
-            else openMenu(MENU_FILE);
-            changed = true;
-            continue;
-        }
-        if (e.down) altArmed = false;
-        if (e.page == 7 && e.usage >= 0xE0 && e.usage <= 0xE7) continue;  // the other modifiers alone do nothing
-        if (!e.down) {
-            if (e.page == held.page && e.usage == held.usage) {
-                held = {};
-                cleanupOwed = true;  // after the draw below, if the key repeated
-            }
-            continue;
-        }
-        bool repeats = e.page == 7 && e.usage != K_ENTER && e.usage != K_KEYPAD_ENTER && e.usage != K_ESCAPE &&
-                       !(e.modifiers & Bluetooth::CTRL);
-        held = repeats ? e : Bluetooth::KeyEvent{};
-        heldSince = lastRepeat = now;
-        input(translate(e));
-        changed = true;
-        if (!opened) return true;
-    }
     // A held key repeats, as keyboards leave that to the computer. Every repeat due since the
     // last is applied before the page is drawn again, so the repeat rate is the key's, not the
     // display's: a held Backspace deletes as fast while the panel catches up.
+    // The keyboard's latest report decides whether the key is still down: a release lost on
+    // the way, or a connection dropped, stops the repeat too.
+    if (held.usage && !Bluetooth::keyHeld(held.page, held.usage)) held = {};
     if (held.usage && now - heldSince > REPEAT_DELAY_US && now - lastRepeat > REPEAT_US) {
         int64_t due = std::min<int64_t>((now - lastRepeat) / REPEAT_US, 30);
         lastRepeat += due * REPEAT_US;
@@ -1067,10 +1166,9 @@ bool NoteEditor::poll()
         dirty = changed = true;
     }
     if (changed) draw();
-    if (cleanupOwed && !held.usage) {
-        cleanupOwed = false;
-        cleanup();
-    }
+    else if (drafting && !owed && now >= finishAt && !Device::getInstance().pressWaiting() &&
+             !renderer().epd.updating())
+        finishDrafts();
     if (unsaved && now - lastEdit > SAVE_PAUSE_US) save();
     return any;
 }
@@ -1097,9 +1195,10 @@ static uint16_t usageFor(int c, bool &shift)
 
 void NoteEditor::console(const char *line)
 {
-    auto send = [this](uint16_t usage, uint8_t modifiers) {
-        queueKey({7, usage, modifiers, true});
-        queueKey({7, usage, modifiers, false});
+    // Into the input events, as a keyboard's keys: they go where a keyboard's would.
+    auto send = [](uint16_t usage, uint8_t modifiers) {
+        Bluetooth::deliver({7, usage, modifiers, true});
+        Bluetooth::deliver({7, usage, modifiers, false});
     };
     if (strncmp(line, "type ", 5) == 0) {
         for (const char *c = line + 5; *c; c++) {
@@ -1126,8 +1225,8 @@ void NoteEditor::console(const char *line)
     for (const auto &k : keys)
         if (name == k.name) { send(k.usage, modifiers); return; }
     if (name == "alt") {  // a tap of Alt alone
-        queueKey({7, 0xE2, (uint8_t)(Bluetooth::ALT & 0x0F), true});
-        queueKey({7, 0xE2, 0, false});
+        Bluetooth::deliver({7, 0xE2, (uint8_t)(Bluetooth::ALT & 0x0F), true});
+        Bluetooth::deliver({7, 0xE2, 0, false});
         return;
     }
     bool shift;
@@ -1161,7 +1260,7 @@ std::string NoteEditor::screenJson()
     if (menuOpen) {
         cJSON *menu = cJSON_AddObjectToObject(root, "menu");
         cJSON *path = cJSON_AddArrayToObject(menu, "path");
-        for (int m : menuPath) cJSON_AddItemToArray(path, cJSON_CreateString(m < 3 ? BAR[m] : SUBMENU_NAMES[m]));
+        for (int m : menuPath) cJSON_AddItemToArray(path, cJSON_CreateString(submenuName(m)));
         cJSON_AddNumberToObject(menu, "selected", menuSelected.back());
         cJSON_AddBoolToObject(menu, "bar", onBar);
         cJSON *labels = cJSON_AddArrayToObject(menu, "items");
@@ -1179,21 +1278,6 @@ std::string NoteEditor::screenJson()
     cJSON_free(out);
     cJSON_Delete(root);
     return json;
-}
-
-void NoteEditor::cleanup()
-{
-    if (!opened || !fastPages) return;
-    Renderer &r = renderer();
-    MenuHandler *menu = Device::getInstance().menuHandler;
-    unsigned char *pageBuffers[2] = {menu->leftPageFrameBuffer, menu->rightPageFrameBuffer};
-    r.epd.deferFullRefresh = true;
-    r.epd.cleanupPartial = true;
-    for (int side = 0; side < 2; side++)
-        if (fastPages & 1 << side) r.epd.DisplayPicturePartial(side == 0, pageBuffers[side], 0, 0, PAGE_W, PAGE_H);
-    r.epd.cleanupPartial = false;
-    r.epd.deferFullRefresh = false;
-    fastPages = 0;
 }
 
 void NoteEditor::redraw()
@@ -1220,6 +1304,18 @@ static void drawKeyed(int x, int top, int ascender, const std::string &text, cha
 // The menus fill the right page: the menu bar, the open submenu's name, and
 // its items, each with its letter underlined, a bullet when it is the choice in force, and
 // at the right its shortcut, what is set, or ❭ for a submenu. A long list scrolls.
+// The items a submenu shows at once on the menu's page, below the bar and the submenu's path,
+// as drawMenu lays them out.
+int NoteEditor::menuRows() const
+{
+    Renderer &r = renderer();
+    int ascender, descender, lineHeight;
+    r.fontHandler.uiLineMetrics(r.uiPixels(), ascender, descender, lineHeight);
+    int row = lineHeight + 8;
+    int top = MARGIN_TOP - 8 + row + 6 + 10 + row;
+    return std::max(1, (PAGE_H - MARGIN_BOTTOM - top) / row);
+}
+
 void NoteEditor::drawMenu(unsigned char *page)
 {
     Renderer &r = renderer();
@@ -1244,7 +1340,7 @@ void NoteEditor::drawMenu(unsigned char *page)
     top += 10;
     if (menuPath.size() > 1) {
         std::string heading = BAR[menuPath[0]];
-        for (size_t k = 1; k < menuPath.size(); k++) heading += " › " + std::string(SUBMENU_NAMES[menuPath[k]]);
+        for (size_t k = 1; k < menuPath.size(); k++) heading += " › " + std::string(submenuName(menuPath[k]));
         r.drawUiText(MARGIN_X, up(top + ascender), heading, pixels, true);
         top += row;
     }
@@ -1256,6 +1352,12 @@ void NoteEditor::drawMenu(unsigned char *page)
     for (int i = first; i < (int)items.size() && i < first + fits; i++) {
         const MenuItem &item = items[i];
         int y = top + (i - first) * row;
+        if (item.heading) {
+            // A group's name, in bold, ruled beneath, over its items.
+            r.drawUiText(MARGIN_X, up(y + 4 + ascender), item.label, pixels, true);
+            fill(MARGIN_X, y + row - 3, TEXT_W, 1, true);
+            continue;
+        }
         bool selected = i == at && !onBar;
         if (selected) fill(MARGIN_X - 8, y, TEXT_W + 16, row, true);
         if (item.chosen) r.drawUiText(MARGIN_X, up(y + 4 + ascender), "•", pixels, false, !selected);
@@ -1270,9 +1372,19 @@ void NoteEditor::drawMenu(unsigned char *page)
             r.drawUiText(right - width, up(y + 4 + ascender), item.shortcut, pixels, false, !selected);
             right -= width + 12;
         }
+        // A font's name in its own face, from the picture the font picker keeps of it, where
+        // there is one and it fits; otherwise in the menu's.
+        if (item.family >= 0) {
+            const FontHandler::NamePicture *picture = fonts.namePicture(item.family, item.label, fonts.uiCapHeight(pixels));
+            if (picture && picture->left + picture->width <= right - MARGIN_X - bullet) {
+                r.drawNamePicture(*picture, MARGIN_X + bullet, up(y + 4 + ascender), !selected);
+                continue;
+            }
+        }
         std::string label = r.fitUiText(item.label, false, pixels, right - MARGIN_X - bullet);
         drawKeyed(MARGIN_X + bullet, y + 4, ascender, label, item.key, pixels, !selected);
     }
+    fonts.saveNamePictures();   // names drawn for the first time are kept for the next showing
     if (first > 0) r.drawUiCharacter(PAGE_W - MARGIN_X / 2 - 6, up(top + ascender), 0x2303, pixels, false);
     if (first + fits < (int)items.size()) r.drawUiCharacter(PAGE_W - MARGIN_X / 2 - 6, up(PAGE_H - MARGIN_BOTTOM), 0x2304, pixels, false);
 }
@@ -1309,6 +1421,32 @@ void NoteEditor::drawFormatBar(int page)
 
 void NoteEditor::draw()
 {
+    owed = true;
+    if (Device::getInstance().deferDraws) Device::getInstance().drawOwed = true;
+    else drawOwed();
+}
+
+// Typing paused: the drafted pages in gray, in one update, which powers the panels down.
+void NoteEditor::finishDrafts()
+{
+    drafting = false;
+    Epd &epd = renderer().epd;
+    bool left = epd.drafted(true), right = epd.drafted(false);
+    epd.deferFullRefresh = true;
+    if (left && right) epd.DisplayPictureBoth(shown[0], shown[1]);
+    else if (left || right) epd.DisplayPicture(left, shown[left ? 0 : 1]);
+    epd.deferFullRefresh = false;
+}
+
+void NoteEditor::drawOwed()
+{
+    bool was = owed;
+    owed = false;
+    if (was && opened && Device::getInstance().state == Device::State::Notes) show();
+}
+
+void NoteEditor::show()
+{
     layout();
     Renderer &r = renderer();
     MenuHandler *menu = Device::getInstance().menuHandler;
@@ -1326,12 +1464,23 @@ void NoteEditor::draw()
             if (line.page != page) continue;
             const NoteParagraph &p = note.paragraphs[line.paragraph];
             int drawn = line.last || line.next == line.start || p.text[line.next - 1] != ' ' ? line.next : line.next - 1;
+            // Each character's x is the last's plus its width, as xOf adds them up, measured
+            // once: xOf for each character measured its line again from its start.
+            bool justify = p.style.align == NoteStyle::JUSTIFY && !line.last && line.spaces > 0;
+            int indent = line.start == 0 ? pixelsFor(p.style) * p.style.indent / 100 : 0;
+            int extra = justify ? TEXT_W - indent - line.width : 0, space = 0;
+            int x = lineX(line);
             for (int i = line.start; i < drawn; i++) {
+                FontHandler::TextStyle style = textStyle(note, p.style, p.marks[i]);
+                int next = x + fonts.textWidth(p.text[i], style);
+                if (justify && p.text[i] == ' ') {
+                    next += extra / line.spaces + (space < extra % line.spaces ? 1 : 0);
+                    space++;
+                }
                 bool inverted = selected(line.paragraph, i);
-                int x = xOf(line, i);
-                if (inverted) fill(x, line.y, xOf(line, i + 1) - x, line.height, true);
-                if (p.text[i] == ' ') continue;
-                r.drawTextCharacter(x, up(line.y + line.baseline), p.text[i], textStyle(note, p.style, p.marks[i]), !inverted);
+                if (inverted) fill(x, line.y, next - x, line.height, true);
+                if (p.text[i] != ' ') r.drawTextCharacter(x, up(line.y + line.baseline), p.text[i], style, !inverted);
+                x = next;
             }
         }
         if (page == cursorPage) {
@@ -1351,23 +1500,19 @@ void NoteEditor::draw()
     if (softShown && !menuOpen) soft->draw(pageBuffers[0], pageBuffers[1]);
     r.framebuffer = pageBuffers[0];
     if (spread != shownSpread) {
+        drafting = false;   // the turn sets every pixel of both pages
         r.epd.DisplayPictureBoth(pageBuffers[0], pageBuffers[1]);
         for (int side = 0; side < 2; side++) memcpy(shown[side], pageBuffers[side], PAGE_BYTES);
         shownSpread = spread;
         return;
     }
-    // While a key or button repeats, the pages take the fast waveform, as long lists do, and are
-    // cleaned up once the repeats end.
-    bool repeating = (held.usage && esp_timer_get_time() - heldSince > REPEAT_DELAY_US) || Device::getInstance().buttonRepeating();
-    r.epd.deferFullRefresh = true;
-    r.epd.fastRepeat = repeating;
+    // A change on the spread shown is a draft, finished in gray once typing pauses.
     for (int side = 0; side < 2; side++) {
         if (memcmp(shown[side], pageBuffers[side], PAGE_BYTES) == 0) continue;
-        r.epd.DisplayPicturePartial(side == 0, pageBuffers[side], 0, 0, PAGE_W, PAGE_H);
         memcpy(shown[side], pageBuffers[side], PAGE_BYTES);
-        if (repeating) fastPages |= 1 << side;
+        r.epd.draftPicture(side == 0, shown[side]);
+        drafting = true;
     }
-    r.epd.fastRepeat = false;
-    r.epd.deferFullRefresh = false;
+    if (drafting) finishAt = esp_timer_get_time() + FINISH_PAUSE_US;
     (void)fonts;
 }

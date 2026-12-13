@@ -1,4 +1,23 @@
 # SPDX-License-Identifier: MIT
+#
+# Copyright © 2026 Keith Packard
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy of this
+# software and associated documentation files (the "Software"), to deal in the Software
+# without restriction, including without limitation the rights to use, copy, modify, merge,
+# publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+# to whom the Software is furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all copies or
+# substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+# INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+# PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+# FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+# OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+# DEALINGS IN THE SOFTWARE.
+
 """The Diptyx firmware's console: finding the device, and the commands it takes.
 
 The firmware takes commands as line coding (baud rate) changes on the CDC port (RATES);
@@ -21,6 +40,8 @@ VENDOR = 0x303a  # Espressif; the firmware is 303a:4003, the ROM bootloader 303a
 
 CONSOLE_INTERFACE = 0  # the firmware's USB interfaces: the console, then the 9P file server
 FILES_INTERFACE = 2
+# The names the firmware gives those interfaces (its USB string descriptors)
+INTERFACE_NAMES = {"Diptyx serial debug": CONSOLE_INTERFACE, "Diptyx files": FILES_INTERFACE}
 
 
 def _interface(tty):
@@ -32,13 +53,36 @@ def _interface(tty):
         return None
 
 
+def _port_interface(info):
+    """The USB interface number of a port pyserial lists, on any system, or None.
+
+    By the name the firmware gives the interface, which pyserial reads on Linux and macOS;
+    from sysfs on Linux; from the location, which ends in ":CONFIG.INTERFACE" on Linux and
+    Windows (on macOS it names only the device); and, on macOS, from the device's name,
+    /dev/cu.usbmodemSERIALN, where N is the interface's number plus one."""
+    if info.interface in INTERFACE_NAMES:
+        return INTERFACE_NAMES[info.interface]
+    number = _interface(info.device)
+    if number is not None:
+        return number
+    if info.location and ":" in info.location:
+        tail = info.location.rsplit(":", 1)[1]
+        if "." in tail and tail.rsplit(".", 1)[1].isdigit():
+            return int(tail.rsplit(".", 1)[1])
+    name = os.path.basename(info.device)
+    if name.startswith("cu.usbmodem") and name[-1:].isdigit():
+        return int(name[-1]) - 1
+    return None
+
+
 def _port_for(interface):
     """The Diptyx's serial port on the given USB interface.
 
     $DIPTYX_PORT names a port, perhaps a link in a directory of mirrored device nodes;
     when the node it names is another of the Diptyx's interfaces, its sibling in the same
     directory on the interface wanted is used. Without it, the Espressif port on that
-    interface; firmware before the 9P server has only the console."""
+    interface; firmware before the 9P server has only the console, and the ROM bootloader
+    one port, which serves as the console."""
     named = os.environ.get("DIPTYX_PORT")
     if named:
         real = os.path.realpath(named)
@@ -51,14 +95,13 @@ def _port_for(interface):
                 return os.path.join(folder, name)
         return None
     from serial.tools import list_ports
-    for info in list_ports.comports():
-        if info.vid != VENDOR:
-            continue
-        number = _interface(info.device)
-        if number is None and info.location and "." in info.location:
-            number = int(info.location.rsplit(".", 1)[1])
-        if number == interface or (number is None and interface == CONSOLE_INTERFACE):
+    ports = [info for info in list_ports.comports() if info.vid == VENDOR]
+    for info in sorted(ports, key=lambda info: info.device):
+        number = _port_interface(info)
+        if number == interface:
             return info.device
+    if interface == CONSOLE_INTERFACE and len(ports) == 1:
+        return ports[0].device  # the ROM bootloader's port, or firmware with only the console
     return None
 
 
@@ -173,26 +216,36 @@ def png(path, rows):
                 + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
 
 
+# A pixel's level of ink, from its low and high planes' bits, drawn at the grays the panels
+# showed: white, light gray, dark gray, black.
+GRAYS = {(0, 0): 255, (0, 1): 170, (1, 0): 85, (1, 1): 0}
+
+
 def pages(log):
-    """Decode the FBDUMP lines' pages, returning {"L": rows, "R": rows} for those present."""
+    """Decode the FBDUMP lines' pages, returning {"L": rows, "R": rows} for those present:
+    in black and white, or in four levels when the firmware also sent the high planes (l, r)."""
     size = WIDTH * HEIGHT // 8
-    bufs = {"L": bytearray(size), "R": bytearray(size)}
+    bufs = {name: bytearray(size) for name in "LRlr"}
     seen = set()
+    gray = False   # FBDUMP GRAY: the high planes follow, blank where they send no lines
     for line in log.decode("ascii", "replace").splitlines():
         p = line.split()
+        if p == ["FBDUMP", "GRAY"]:
+            gray = True
         if len(p) == 4 and p[0] == "FBDUMP" and p[1] in bufs:
             offset, data = int(p[2]), bytes.fromhex(p[3])
             bufs[p[1]][offset:offset + len(data)] = data
             seen.add(p[1])
     out = {}
-    for name in sorted(seen):
-        buf = bufs[name]
+    for name in sorted(seen & {"L", "R"}):
+        low, high = bufs[name], bufs[name.lower()] if gray else bufs[name]
         rows = []
         for y in range(HEIGHT):
             row = bytearray(WIDTH)
             for x in range(WIDTH):
                 fx = WIDTH - 1 - x
-                row[x] = 0 if buf[y // 8 + fx * (HEIGHT // 8)] & (1 << (7 - y % 8)) else 255
+                at, bit = y // 8 + fx * (HEIGHT // 8), 1 << (7 - y % 8)
+                row[x] = GRAYS[(1 if low[at] & bit else 0, 1 if high[at] & bit else 0)]
             rows.append(row)
         out[name] = rows
     return out
@@ -246,6 +299,36 @@ def status(port, timeout=2.0):
                 for line in out.decode("utf-8", "replace").splitlines():
                     if line.startswith("status: "):
                         return dict(f.split("=", 1) for f in line[8:].split() if "=" in f)
+    except (OSError, serial.SerialException):
+        pass
+    finally:
+        s.close()
+    return None
+
+
+def ask(port, line, prefix, timeout=4.0, tries=2):
+    """Send a console line and return the first line of the answer starting with prefix (its
+    rest), or None if nothing answers. The line is sent again once (tries), as the first line
+    after opening is sometimes lost: only for commands that may safely run twice."""
+    try:
+        s = serial.Serial()
+        s.port, s.baudrate, s.timeout = port, 115200, 0.2
+        s.open()
+    except (OSError, serial.SerialException):
+        return None
+    try:
+        time.sleep(0.3)
+        s.read(1 << 20)  # the log so far
+        for attempt in range(tries):
+            s.write(f"{line}\n".encode())
+            s.flush()
+            out = b""
+            deadline = time.monotonic() + timeout / tries
+            while time.monotonic() < deadline:
+                out += s.read(4096)
+                for answer in out.decode("utf-8", "replace").splitlines():
+                    if answer.startswith(prefix):
+                        return answer[len(prefix):]
     except (OSError, serial.SerialException):
         pass
     finally:

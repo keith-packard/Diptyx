@@ -34,6 +34,8 @@ private:
   std::vector<std::pair<std::string, std::string>> m_obfuscated; // files encryption.xml lists, and their algorithms
   std::string m_sortTitle; // empty when the book gives none
   std::string m_sortAuthor; // likewise
+  std::string m_series;     // the series the book belongs to, or empty
+  float m_seriesIndex = 0;  // its place in the series
   // the author
   std::string m_author;
   int m_language = -1; // dc:language, as a Hyphenator::languageId, which its chapters' text takes
@@ -47,6 +49,9 @@ private:
   std::string m_path;
   // the spine of the EPUB file
   std::vector<std::pair<std::string, std::string>> m_spine;
+  // The page each spine item asks to begin on, from its itemref's properties
+  // (page-spread-left or -right, or rendition:page-spread-*): 0 any, 1 left, 2 right.
+  std::vector<int> m_spineSides;
   // the toc of the EPUB file
   std::vector<EpubTocEntry> m_toc;
   // the base path for items in the EPUB file
@@ -69,7 +74,7 @@ public:
   const StyleSheet *styleSheetAfter(const std::string &sequence) const;
   void keepStyleSheet(const std::string &sequence, const StyleSheet &sheet);
   EpubParser(const std::string& m_path);
-  ~EpubParser() {}
+  ~EpubParser();
   std::string &get_base_path() { return m_base_path; }
   int getCurrentPageInChapter(int currentPage) override;
   int getCurrentChapter(int currentPage) override;
@@ -77,12 +82,34 @@ public:
   bool renderPageToBuffers(int pageNumber, unsigned char *leftScreenBuffer, unsigned char *rightScreenBuffer, int pageCacheIndex=1) override;
   bool renderPreview(int chapter, int element, int offset, bool forced, unsigned char *buffer) override;
   bool indexChapters() override;
+  void beginIndexing() override;
+  bool countChapter(int chapter, bool abandonOnInput) override;
+  // Whether spreads are drawn from their pages' starts (Book::pageStarts); off, for testing.
+  static bool drawFromPageStarts;
+  void locatePosition(int chapter) override;
+  // The spine items' sizes, for estimating their page counts.
+  std::vector<size_t> m_chapterSizes;
+  // The files read last, inflated, for get_item_contents to copy rather than read and inflate
+  // again: a spread laid out again, or the next, reads its chapter's file once more.
+  struct CachedItem { std::string path; uint8_t *data; size_t size; uint32_t used; };
+  std::vector<CachedItem> m_itemCache;
+  uint32_t m_itemUse = 0;
+  const std::vector<size_t> &chapterSizes();
+  // Set a chapter's page count, moving the reading position and the bookmarks after it.
+  void setChapterPages(int chapter, int pages);
   int getTOCLength() override; 
   int getChapterIndexFromTOCindex(int TOCitemIndex) override;
   int getTocIndexFromChapterindex(int chapterIndex) override;
   std::string getPath() override;
   std::string getCoverImagePath() override;
   std::string getTOCItemTitle(int chapterIndex) override;
+  int tocEntryPage(int tocIndex, bool count) override;
+  // The page the spine item at this path asks to begin on: 0 any, 1 left (verso), 2 right.
+  int pageSpread(const std::string &path) const;
+  // The entries naming elements in a chapter, by id, to their indexes.
+  std::unordered_map<std::string, int> tocAnchors(int chapter);
+  // Whether a chapter has entries naming its elements that have not been looked for.
+  bool tocUnplaced(int chapter);
   
 
   const std::string &get_path() const { return m_path; }

@@ -4,12 +4,12 @@ This is the `keithp` branch of a fork of the [Diptyx](https://www.diptyx.dev/) e
 firmware. It adds to upstream's firmware, and releases of it are made from this branch.
 
 [![The first page of Alice's Adventures in Wonderland on the Diptyx: the chapter's heading
-low on the left page, its first word in capitals, and Tenniel's White Rabbit on the right
-with the text running past him](docs/alice.jpg)](docs/alice.png)
+low on the left page, its first word in capitals, and Tenniel's White Rabbit at the foot of
+the right page with the text running past him](docs/alice-photo.png)](docs/alice.png)
 
-*Standard Ebooks' Alice, placed as Macmillan's 1866 edition sets it, captured from the
-device and set into a photograph from [diptyx.dev](https://www.diptyx.dev/); select it for
-[the screens alone](docs/alice.png), pixel for pixel.*
+*Standard Ebooks' Alice, placed as Macmillan's 1866 edition sets it, in Georgia at 10 points,
+captured from the device and set into a photograph from [diptyx.dev](https://www.diptyx.dev/);
+select it for [the screens alone](docs/alice.png), pixel for pixel.*
 
 ## What it adds
 

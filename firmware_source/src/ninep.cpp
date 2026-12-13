@@ -1,3 +1,26 @@
+/*
+ * SPDX-License-Identifier: MIT
+ *
+ * Copyright © 2026 Keith Packard
+ * Copyright (c) 2019 Ha Thach (tinyusb.org)
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of this
+ * software and associated documentation files (the "Software"), to deal in the Software
+ * without restriction, including without limitation the rights to use, copy, modify, merge,
+ * publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+ * to whom the Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all copies or
+ * substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+ * PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+ * FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+ * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+ * DEALINGS IN THE SOFTWARE.
+ */
+
 // The SD card served as 9P2000.L on the second USB serial port (see ninep.h).
 //
 // One request at a time: the task reads a whole message (size[4] type[1] tag[2] ...), acts
@@ -6,6 +29,7 @@
 // instead of losing data. Error numbers in replies are Linux's, as v9fs expects, mapped from
 // picolibc's where they differ.
 
+#include "device.h"
 #include "ninep.h"
 
 #include <algorithm>
@@ -33,6 +57,7 @@
 #include "tusb.h"
 #include "device/usbd_pvt.h"
 
+static void readAname(const std::string &aname);
 static const char *TAG = "9P";
 static const char *ROOT = "/sdcard";
 static const uint8_t ITF_FILES_COMM = 2;     // the descriptor's second CDC function (main.cpp)
@@ -83,15 +108,51 @@ static uint32_t linuxErrno(int e)
 static std::mutex lock;
 static std::vector<Ninep::Change> changes;
 static bool fontsChanged = false;
+static std::atomic<int64_t> writtenAt{0};
 static std::string protectedPath;
 static volatile int64_t lastRequestTime = 0;
 static volatile bool isAttached = false;
 static volatile bool holdsFiles = false;     // whether the session has any fid open
 
+const char *const Ninep::REPLACED_COPY = "/sdcard/book_data/replaced-open-book";
+static std::string replacedPath;
+
+// The open book's file, which a host may not change under the reader: once it has been moved
+// aside, the name holds a new file, which it may.
 static bool isProtected(const std::string &path)
 {
     std::lock_guard<std::mutex> guard(lock);
-    return !protectedPath.empty() && strcasecmp(path.c_str(), protectedPath.c_str()) == 0;
+    return !protectedPath.empty() && strcasecmp(path.c_str(), protectedPath.c_str()) == 0 &&
+           strcasecmp(path.c_str(), replacedPath.c_str()) != 0;
+}
+
+// Writing over the open book moves it aside first. FatFs's open file follows its clusters,
+// not its name (and FF_FS_LOCK is 0, so an open file may be renamed), so the reader goes on
+// reading it; the main loop reopens the book once the new file is written.
+static bool moveAside(const std::string &path)
+{
+    unlink(Ninep::REPLACED_COPY);
+    if (rename(path.c_str(), Ninep::REPLACED_COPY) != 0) {
+        ESP_LOGW(TAG, "could not move the open book aside: %s", strerror(errno));
+        return false;
+    }
+    std::lock_guard<std::mutex> guard(lock);
+    replacedPath = path;
+    ESP_LOGI(TAG, "moved the open book aside to be replaced: %s", path.c_str());
+    return true;
+}
+
+std::string Ninep::replaced()
+{
+    std::lock_guard<std::mutex> guard(lock);
+    return replacedPath;
+}
+
+void Ninep::replacedDone()
+{
+    unlink(REPLACED_COPY);
+    std::lock_guard<std::mutex> guard(lock);
+    replacedPath.clear();
 }
 
 static bool isBook(const std::string &path)
@@ -118,17 +179,21 @@ static void noteChange(const std::string &path, bool removed, bool isDir)
         return;
     }
     std::lock_guard<std::mutex> guard(lock);
+    writtenAt = esp_timer_get_time();
     if (inFonts(path)) fontsChanged = true;
     else if (isBook(path)) changes.push_back({path, removed});
 }
 
 // --- Paths ---
 
-// Whether a name may be seen: not hidden, not Windows' volume information, and not the
-// firmware's own data (passwords and logins live there) at the card's top level.
+// Whether a name may be seen: not Windows' volume information, and not the firmware's own
+// data (passwords and logins live there) at the card's top level. Names starting with a dot
+// are ordinary files to a mounting system (rsync's temporary files, editors' backups, a
+// desktop's trash), unlike over Wi-Fi, so they are shown; the library skips them anyway.
 static bool visible(const std::string &dir, const char *name)
 {
-    if (!name[0] || name[0] == '.' || strcasecmp(name, "System Volume Information") == 0) return false;
+    if (!name[0] || !strcmp(name, ".") || !strcmp(name, "..") ||
+        strcasecmp(name, "System Volume Information") == 0) return false;
     if (dir == ROOT && strcasecmp(name, "book_data") == 0) return false;
     return !strchr(name, '/') && !strchr(name, '\\');
 }
@@ -349,11 +414,14 @@ static void driverReset(uint8_t)
     epOut = epIn = 0;
     isAttached = false;     // TinyUSB resets the drivers when the cable is pulled, and at a bus reset
     holdsFiles = false;
+    Device::wake();         // the main loop looks at USB power
     generation++;
     if (received) xSemaphoreGive(received);
     if (sentSem) xSemaphoreGive(sentSem);
 }
 
+// Adapted from TinyUSB's cdcd_open (src/class/cdc/cdc_device.c), Ha Thach's, whose
+// copyright is at the top of this file.
 static uint16_t driverOpen(uint8_t rhport, const tusb_desc_interface_t *itf, uint16_t maxLen)
 {
     // Claim the second CDC function only; the console's goes to TinyUSB's CDC class
@@ -530,8 +598,27 @@ static int localFlags(uint32_t l)
 
 static bool writes(uint32_t l) { return (l & 3) != 0 || (l & (01000 | 00100)); }
 
+// Requests served, by type, and bytes read and written, for the console's "status".
+static std::atomic<uint32_t> requestCounts[128];
+static std::atomic<uint64_t> bytesRead, bytesWritten;
+
+void Ninep::printStats()
+{
+    static const struct { uint8_t type; const char *name; } names[] = {
+        {Twalk, "walk"}, {Tgetattr, "getattr"}, {Tlopen, "open"}, {Tread, "read"}, {Treaddir, "readdir"},
+        {Tclunk, "clunk"}, {Twrite, "write"}, {Tlcreate, "create"}, {Tsetattr, "setattr"}, {Tmkdir, "mkdir"},
+        {Trenameat, "rename"}, {Trename, "rename"}, {Tunlinkat, "unlink"}, {Tremove, "remove"}, {Tfsync, "fsync"},
+        {Tstatfs, "statfs"}, {Tattach, "attach"}, {Txattrwalk, "xattrwalk"}, {Tlock, "lock"}, {Tgetlock, "getlock"},
+    };
+    printf("9p:");
+    for (const auto &n : names)
+        if (uint32_t count = requestCounts[n.type / 2 % 128]) printf(" %s %u", n.name, (unsigned)count);
+    printf("; %llu bytes read, %llu written\n", (unsigned long long)bytesRead, (unsigned long long)bytesWritten);
+}
+
 static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
 {
+    requestCounts[type / 2 % 128]++;
     CardJob done = finishCardWork();
     auto fidOf = [&](uint32_t id) -> Fid * {
         auto it = fids.find(id);
@@ -581,7 +668,9 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
         fids[id] = f;
         struct stat st;
         describe(ROOT, st);
+        readAname(aname);
         isAttached = true;
+        Device::wake();   // the attach answers the USB question, and sets the clock
         ESP_LOGI(TAG, "attached as %s (%u)", uname.c_str(), (unsigned)uid);
         begin(o, type + 1, tag);
         o.qid(qidOf(ROOT, st));
@@ -656,9 +745,14 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
         uint64_t mtime = in.u64(); in.u64();
         if (!f) return fail(L_EBADF);
         if (!in.ok) return fail(L_EPROTO);
-        if ((valid & 0x8) || (valid & 0x20)) {
-            if (isProtected(f->path)) return fail(L_EBUSY);
+        // Truncating the open book moves it aside, as writing over it does; its times alone
+        // stay as they are.
+        bool moved = false;
+        if (isProtected(f->path)) {
+            if (!(valid & 0x8) && (valid & 0x20)) return fail(L_EBUSY);
+            if ((valid & 0x8) && !(moved = moveAside(f->path))) return fail(L_EBUSY);
         }
+        if (moved) close(open(f->path.c_str(), O_WRONLY | O_CREAT, 0644));   // the name's new file
         if (valid & 0x8) {
             int fd = openFd(f->path);
             if ((fd >= 0 ? ftruncate(fd, size) : truncate(f->path.c_str(), size)) != 0)
@@ -687,8 +781,9 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
             f->dirOffset = 0;
             f->hasPending = false;
         } else {
-            if (writes(flags) && isProtected(f->path)) return fail(L_EBUSY);
-            f->fd = open(f->path.c_str(), localFlags(flags) & ~(O_CREAT | O_EXCL));
+            bool moved = false;
+            if (writes(flags) && isProtected(f->path) && !(moved = moveAside(f->path))) return fail(L_EBUSY);
+            f->fd = open(f->path.c_str(), (localFlags(flags) & ~(O_CREAT | O_EXCL)) | (moved ? O_CREAT : 0), 0644);
             if (f->fd < 0) return fail(linuxErrno(errno));
             if (flags & 01000) f->wrote = true;
         }
@@ -707,7 +802,7 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
         if (!f->isDir || f->fd >= 0 || f->dir) return fail(L_EINVAL);
         if (!visible(f->path, name.c_str())) return fail(L_EACCES);
         std::string path = f->path + "/" + name;
-        if (isProtected(path)) return fail(L_EBUSY);
+        if (isProtected(path) && !moveAside(path)) return fail(L_EBUSY);
         int fd = open(path.c_str(), localFlags(flags) | O_CREAT, 0644);
         if (fd < 0) return fail(linuxErrno(errno));
         struct stat st;
@@ -743,6 +838,7 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
             if (n < 0) return fail(linuxErrno(errno));
         }
         o.pos += n;
+        bytesRead += n;
         uint8_t *c = o.buf + at;
         c[0] = n; c[1] = n >> 8; c[2] = n >> 16; c[3] = n >> 24;
         if (n == (ssize_t)count && count) startCardWork(false, id, f->fd, offset + n, count);
@@ -760,6 +856,8 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
             f->lateError = 0;
             return fail(e);
         }
+        bytesWritten += count;
+        writtenAt = esp_timer_get_time();
         if (count && roomToDefer(count)) {
             memcpy(jobBuf, data, count);
             startCardWork(true, id, f->fd, offset, count);
@@ -909,8 +1007,8 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
             to = nd->path + "/" + newname;
         }
         if (!in.ok) return fail(L_EPROTO);
-        if (isProtected(from) || isProtected(to) || openFd(from) >= 0 || openFd(to) >= 0)
-            return fail(L_EBUSY);
+        if (isProtected(from) || openFd(from) >= 0 || openFd(to) >= 0) return fail(L_EBUSY);
+        if (isProtected(to) && !moveAside(to)) return fail(L_EBUSY);
         struct stat st;
         if (!describe(from, st)) return fail(linuxErrno(errno));
         bool dir = S_ISDIR(st.st_mode);
@@ -981,7 +1079,10 @@ static void serve(void *)
             resetSession();
         }
         if (!epOut) {
-            vTaskDelay(pdMS_TO_TICKS(100));
+            // Until a computer configures the port: the driver's open (and a bus reset) gives
+            // this. It looked every 100 ms, which woke the chip from light sleep ten times a
+            // second on battery, with no computer to look for.
+            xSemaphoreTake(received, portMAX_DELAY);
             continue;
         }
         uint32_t size = readMessage(gen);
@@ -999,7 +1100,10 @@ static void serve(void *)
         uint16_t tag = inBuf[5] | inBuf[6] << 8;
         Out out{outBuf, 0, MAX_MSIZE};
         handle(in, out, type, tag);
-        holdsFiles = !fids.empty();
+        if (holdsFiles != !fids.empty()) {
+            holdsFiles = !fids.empty();
+            Device::wake();   // the status line's USB mark changes
+        }
         consumeMessage(size);
         if (!out.ok) error(out, tag, L_EIO);
         uint32_t n = out.pos;
@@ -1027,12 +1131,75 @@ void Ninep::start()
         ESP_LOGE(TAG, "no memory for the 9P server");
         return;
     }
-    xTaskCreatePinnedToCore(cardWorker, "9p-card", 6144, nullptr, 4, nullptr, 1);
-    xTaskCreatePinnedToCore(serve, "9p", 8192, nullptr, 4, nullptr, 0);
+    // Stacks are internal RAM: these used at most 1.6 KB and 2.8 KB walking and reading the card.
+    xTaskCreatePinnedToCore(cardWorker, "9p-card", 3072, nullptr, 4, nullptr, 1);
+    xTaskCreatePinnedToCore(serve, "9p", 4608, nullptr, 4, nullptr, 0);
     ESP_LOGI(TAG, "serving the card on the second USB serial port");
 }
 
 bool Ninep::attached() { return isAttached; }
+
+static portMUX_TYPE clockLock = portMUX_INITIALIZER_UNLOCKED;
+static bool clockOffered = false;
+static time_t offeredTime = 0;
+static std::string offeredZone;
+
+bool Ninep::takeClock(time_t &seconds, std::string &zone)
+{
+    portENTER_CRITICAL(&clockLock);
+    bool offered = clockOffered;
+    clockOffered = false;
+    portEXIT_CRITICAL(&clockLock);
+    if (!offered) return false;
+    // The 9P task writes these only before it sets clockOffered again, for the next attach.
+    seconds = offeredTime;
+    zone = offeredZone;
+    return true;
+}
+
+static int hexDigit(char c)
+{
+    return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+}
+
+// The aname's key=value pairs, separated by ";", each value percent-encoded (so a time zone
+// rule's commas survive the comma-separated mount options). Unknown keys are ignored.
+static void readAname(const std::string &aname)
+{
+    time_t seconds = 0;
+    std::string zone;
+    size_t at = 0;
+    while (at < aname.size()) {
+        size_t end = aname.find(';', at);
+        if (end == std::string::npos) end = aname.size();
+        std::string pair = aname.substr(at, end - at), key, value;
+        at = end + 1;
+        size_t equals = pair.find('=');
+        if (equals == std::string::npos) continue;
+        key = pair.substr(0, equals);
+        for (size_t i = equals + 1; i < pair.size(); i++) {
+            int high, low;
+            if (pair[i] == '%' && i + 2 < pair.size() + 0 && (high = hexDigit(pair[i + 1])) >= 0 && (low = hexDigit(pair[i + 2])) >= 0) {
+                value += (char)(high * 16 + low);
+                i += 2;
+            }
+            else value += pair[i];
+        }
+        if (key == "time") seconds = (time_t)strtoll(value.c_str(), nullptr, 10);
+        else if (key == "tz") zone = value;
+    }
+    // A time before 2026 is no computer's clock.
+    if (seconds < 1767225600) return;
+    portENTER_CRITICAL(&clockLock);
+    bool pending = clockOffered;
+    portEXIT_CRITICAL(&clockLock);
+    if (pending) return;   // the last not yet taken; this one is moments later
+    offeredTime = seconds;
+    offeredZone = zone;
+    portENTER_CRITICAL(&clockLock);
+    clockOffered = true;
+    portEXIT_CRITICAL(&clockLock);
+}
 bool Ninep::inUse() { return holdsFiles; }
 
 int64_t Ninep::lastRequest() { return lastRequestTime; }
@@ -1043,6 +1210,11 @@ std::vector<Ninep::Change> Ninep::takeChanges()
     std::vector<Change> taken;
     taken.swap(changes);
     return taken;
+}
+
+int64_t Ninep::lastWrite()
+{
+    return writtenAt;
 }
 
 bool Ninep::takeFontsChanged()

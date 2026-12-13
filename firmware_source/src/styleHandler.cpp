@@ -82,6 +82,7 @@ Style::Style(const Style *parent)
     paragraph = parent->paragraph;
     hyphens = parent->hyphens;
     language = parent->language;
+    containerWidth = parent->contentWidth ? parent->contentWidth : parent->containerWidth;
     width = parent->width;
     height = parent->height;
     parentPixels = parent->pixels;
@@ -232,8 +233,11 @@ void Style::apply(const StyleMap &declarations, bool block)
     // Apply the font size first, since other lengths are in its ems.
     auto found = declarations.find("font-size");
     if (found != declarations.end()) pixels = fontPixels(found->second, parentPixels ? parentPixels : pixels);
-    // The width a line can hold is what % margins, indents, and widths are relative to.
+    // The width a line can hold is what % margins, indents, and widths are relative to: the
+    // column's, or an enclosing block's set width when that is narrower. (Text inside such a
+    // block still wraps to the column: books set widths for wide screens.)
     int lineWidth = EPD_HEIGHT - 2 * pageMargin() - left - right;
+    if (containerWidth > 0) lineWidth = std::min(lineWidth, containerWidth);
 
     std::string margin[4], padding[4];
     for (const auto &[property, rawValue] : declarations)
@@ -294,6 +298,8 @@ void Style::apply(const StyleMap &declarations, bool block)
                 breakSide = value == "left" || value == "verso" ? 1 : value == "right" || value == "recto" ? 2 : 0;
             }
             else breakAfter = page;
+        } else if (property == "break-inside" || property == "page-break-inside") {
+            keepTogether = value == "avoid" || value == "avoid-page";
         } else if (property == "display") {
             display = value == "none" ? DISPLAY_NONE : value == "inline" || value == "inline-block" ? DISPLAY_INLINE :
                       value == "block" || value == "list-item" || value == "table" || value == "table-row" ||
@@ -356,6 +362,7 @@ void Style::apply(const StyleMap &declarations, bool block)
     }
 
     if (!block) return;
+    if (widthSet) contentWidth = width;
     autoLeft = margin[3] == "auto";
     autoRight = margin[1] == "auto";
     // Add up a block's margins and padding. The vertical ones collapse with its neighbors'

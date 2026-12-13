@@ -1,3 +1,5 @@
+#include "profile.h"
+#include "lineBreak.h"
 #include "contentParser.h"
 #include "hyphenator.h"
 #include "esp_log.h"
@@ -183,6 +185,7 @@ int ContentParser::characterWidth(const Character &c) const
 
 int ContentParser::measure(const Character &c) const
 {
+    ProfileSpan span(PROFILE_MEASURE);
     if (c.index == 0x00AD) return 0; // a soft hyphen
     if (c.index == 0x2003) return c.style.pixels; // an em space
     return renderer->fontHandler.textWidth(c.index == 0x00A0 ? ' ' : c.index, c.style);
@@ -210,6 +213,7 @@ void ContentParser::addCharacter(const Character &c)
 
 void ContentParser::finishLine(bool draw, int align, bool wrapped)
 {
+    ProfileSpan span(PROFILE_LINE);
     // A line's trailing spaces are not set.
     int width = lineBufferWidth;
     size_t end = line.size();
@@ -271,9 +275,10 @@ int ContentParser::lineRoom(const Style &style) const
     return EPD_HEIGHT - 2 * horizontalMargin() - style.left - style.right;
 }
 
-void ContentParser::tabTo(int x, const Style &style)
+void ContentParser::tabTo(int x, const Style &style, bool fresh)
 {
-    if(line.empty() || lineBufferWidth >= x) return;
+    if(fresh && !lineStarted) startLine(style, false);
+    if((!fresh && line.empty()) || lineBufferWidth >= x) return;
     bool wordStart = false;
     Character tab = character('\t', style, wordStart);
     tab.advance = x - lineBufferWidth;
@@ -411,6 +416,12 @@ void ContentParser::parseImage(Image& image, Style& style,bool draw)
     ESP_LOGI(TAG, "Image height: %d",image.imageHeight);
     ESP_LOGI(TAG, "Image width: %d",image.imageWidth);
     imageSize(image, style);
+    images++;
+    imageHeight = style.height;
+    if (imageHeightLimit > 0 && style.height > imageHeightLimit) {
+        style.width = std::max(1, (int)((int64_t)style.width * imageHeightLimit / style.height));
+        style.height = imageHeightLimit;
+    }
 
     int y= (currentLine*fontHeight)+pageSpacing;
     // A cover fills its page, margins and all: this one if nothing is on it yet, or the next.
@@ -450,9 +461,12 @@ void ContentParser::parseImage(Image& image, Style& style,bool draw)
     if(draw)
     {
         // The decoders scale from the image's own size, which prepare() left in it.
-        if (image.cover) image.decodeToPage(style.width, style.height);
-        else image.decodeAndScale(style.width,style.height);
-        image.floydSteinbergDither();
+        if (!image.takeDithered(style.width, style.height, image.cover)) {
+            if (image.cover) image.decodeToPage(style.width, style.height);
+            else image.decodeAndScale(style.width,style.height);
+            image.floydSteinbergDither();
+            image.keepDithered(style.width, style.height, image.cover);
+        }
         renderer->drawImage(image,x,y);
     }
     else
@@ -480,9 +494,12 @@ void ContentParser::parseOverflowedImage(Style style,bool draw)
         }
         shapeFloat(style, floats.back());
         if (draw) {
-            image.prepare();
-            image.decodeAndScale(w, h);
-            image.floydSteinbergDither();
+            if (!image.takeDithered(w, h, false)) {
+                image.prepare();
+                image.decodeAndScale(w, h);
+                image.floydSteinbergDither();
+                image.keepDithered(w, h, false);
+            }
             renderer->drawImage(image, x + style.ownLeft, y + style.marginTop);
         }
         this->imageOverflowBuffer = nullptr;
@@ -494,10 +511,13 @@ void ContentParser::parseOverflowedImage(Style style,bool draw)
     currentLine += h/fontHeight+1;
     if(draw)
     {
-        image.prepare();
-        if (image.cover) image.decodeToPage(style.width, style.height);
-        else image.decodeAndScale(style.width,style.height);
-        image.floydSteinbergDither();
+        if (!image.takeDithered(style.width, style.height, image.cover)) {
+            image.prepare();
+            if (image.cover) image.decodeToPage(style.width, style.height);
+            else image.decodeAndScale(style.width,style.height);
+            image.floydSteinbergDither();
+            image.keepDithered(style.width, style.height, image.cover);
+        }
         renderer->drawImage(image,x,y);
     }
     this->imageOverflowBuffer= nullptr;
@@ -562,7 +582,10 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
         }
         if(!lineStarted) startLine(style, false);
 
-        bool startsWord = index != ' ' && (wordStart || line.empty());
+        // A word starts after a space, at a line's start, and where East Asian text may
+        // break between two characters.
+        int previous = textBlockIndex > 0 ? textBlock[textBlockIndex - 1] : (line.empty() ? ' ' : line.back().index);
+        bool startsWord = index != ' ' && (wordStart || line.empty() || breakBetween(previous, index));
         bool capitalize = wordStart;
         Character c;
         if(!startsWord && textBlockIndex >= wordFrom && textBlockIndex < wordFrom + (int)word.size())
@@ -582,7 +605,8 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
             bool nextWordStart = capitalize;
             word.clear();
             wordFrom = textBlockIndex + 1;
-            for(int i = textBlockIndex + 1; i < textBlockSize && textBlock[i] != ' ' && textBlock[i] != '\n'; i++)
+            for(int i = textBlockIndex + 1; i < textBlockSize && textBlock[i] != ' ' && textBlock[i] != '\n' &&
+                    !breakBetween(textBlock[i - 1], textBlock[i]); i++)
             {
                 word.push_back(character(textBlock[i], style, nextWordStart, family));
                 wordWidth += characterWidth(word.back());
@@ -590,7 +614,7 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
         }
         // Punctuation closing a word that ended a line hangs into the margin rather than
         // beginning the next line alone. The word may have come in an earlier text node.
-        bool hangs = !startsWord && closingPunctuation(index);
+        bool hangs = !startsWord && (closingPunctuation(index) || hangingEastAsian(index));
         // A gap beside a float narrower than four ems takes no text, so a picture made
         // narrower than the column to fit the page leaves no strip of single words beside it;
         // CSS sets text in any gap a word fits, but a reader's page is small.
@@ -657,7 +681,8 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
             if(!startsWord)
             {
                 size_t start = line.size();
-                while(start > 0 && line[start - 1].index != ' ') start--;
+                while(start > 0 && line[start - 1].index != ' ' &&
+                      !(start < line.size() && breakBetween(line[start - 1].index, line[start].index))) start--;
                 if(start > 0 && start < line.size())
                 {
                     carried.assign(line.begin() + start, line.end());
@@ -936,8 +961,11 @@ void ContentParser::parseFloatImage(Image &image, Style &style, bool draw)
     style.width = w;
     style.height = h;
     if (draw && w > 0 && h > 0) {
-        image.decodeAndScale(w, h);
-        image.floydSteinbergDither();
+        if (!image.takeDithered(w, h, false)) {
+            image.decodeAndScale(w, h);
+            image.floydSteinbergDither();
+            image.keepDithered(w, h, false);
+        }
         renderer->drawImage(image, x + style.ownLeft, y + style.marginTop);
     } else {
         image.imageWidth = w;
@@ -954,6 +982,7 @@ void ContentParser::parseFloatImage(Image &image, Style &style, bool draw)
 // characters, counting first, before the latest break whose part and hyphen fit room.
 int ContentParser::hyphenation(const Character &first, const std::vector<Character> &rest, int room, const Style &style, int family)
 {
+    ProfileSpan span(PROFILE_HYPHEN);
     int setting = Device::getInstance().renderSettings.hyphenation;
     if (setting == HYPHENATE_OFF || style.hyphens == HYPHENS_NONE) return 0;
     bool patterns = setting == HYPHENATE_ALWAYS || style.hyphens == HYPHENS_AUTO;

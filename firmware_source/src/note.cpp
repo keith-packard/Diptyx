@@ -1,3 +1,25 @@
+/*
+ * SPDX-License-Identifier: MIT
+ *
+ * Copyright © 2026 Keith Packard
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of this
+ * software and associated documentation files (the "Software"), to deal in the Software
+ * without restriction, including without limitation the rights to use, copy, modify, merge,
+ * publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+ * to whom the Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all copies or
+ * substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+ * PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+ * FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+ * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+ * DEALINGS IN THE SOFTWARE.
+ */
+
 #include "note.h"
 
 #include <dirent.h>
@@ -13,6 +35,7 @@
 #include "miniz_custom.h"
 #include "renderer.h"
 #include "tinyxml2.h"
+#include "wifi.h"
 
 static const char *TAG = "NOTE";
 static const char *CHAPTER = "OEBPS/note.xhtml";
@@ -67,6 +90,9 @@ Note Note::fresh(const NoteStyle &style)
              (unsigned long)esp_random(), (unsigned long)(esp_random() & 0xFFFF));
     note.identifier = id;
     note.created = isoTime(now);
+    // A note is its owner's: the device's name (the Wi-Fi menu's), else the device
+    note.author = Wifi::deviceName();
+    if (note.author.empty()) note.author = "Diptyx";
     NoteParagraph first;
     first.style = style;
     note.paragraphs.push_back(first);
@@ -291,6 +317,7 @@ bool Note::save() const
         "<metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\">\n"
         "<dc:identifier id=\"id\">" + escaped(identifier) + "</dc:identifier>\n"
         "<dc:title>" + title + "</dc:title>\n"
+        "<dc:creator>" + escaped(author.empty() ? std::string("Diptyx") : author) + "</dc:creator>\n"
         "<dc:language>" + lang + "</dc:language>\n"
         "<dc:date>" + escaped(created) + "</dc:date>\n"
         "<meta property=\"dcterms:modified\">" + modified + "</meta>\n"
@@ -422,6 +449,7 @@ bool Note::load(const std::string &path)
                 if (!text) continue;
                 if (name == "dc:identifier") identifier = text;
                 else if (name == "dc:date") created = text;
+                else if (name == "dc:creator") author = text;
                 else if (name == "dc:language") language = text;
             }
         }

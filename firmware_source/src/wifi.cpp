@@ -1,3 +1,25 @@
+/*
+ * SPDX-License-Identifier: MIT
+ *
+ * Copyright © 2026 Keith Packard
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of this
+ * software and associated documentation files (the "Software"), to deal in the Software
+ * without restriction, including without limitation the rights to use, copy, modify, merge,
+ * publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+ * to whom the Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all copies or
+ * substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+ * PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+ * FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+ * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+ * DEALINGS IN THE SOFTWARE.
+ */
+
 #include "wifi.h"
 #include <ctype.h>
 #include <string.h>
@@ -11,6 +33,8 @@
 #include "esp_netif.h"
 #include "esp_netif_sntp.h"
 #include "esp_sntp.h"
+#include "esp_system.h"
+#include "esp_attr.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
@@ -31,6 +55,18 @@ static const char *NETWORKS_PATH = "/sdcard/book_data/wifi-networks.json";
 static bool started = false;
 static bool isConnected = false;
 static bool sntpStarted = false;
+static std::string lastClockSource;   // what last set the clock (Wifi::clockSource)
+// Whether the clock holds the real time, set by NTP since the device was last off. The RTC
+// keeps the time, and this mark, through every reset but a power-on (or a brownout); after
+// one, the time restored from NVS is only a lower bound, which later resets would keep too.
+static const uint32_t CLOCK_KNOWN = 0x7153c10c;
+static RTC_NOINIT_ATTR uint32_t clockMark;
+static volatile bool clockKnown = false;
+static void markClockKnown()
+{
+    clockKnown = true;
+    clockMark = CLOCK_KNOWN;
+}
 static int mdnsUsers = 0; // what uses mDNS (Wifi::mdnsAcquire)
 static std::string hostName = "diptyx"; // what mDNS answers to, with .local
 static int64_t nameCheckedAt = 0;
@@ -40,6 +76,14 @@ static EventGroupHandle_t events = nullptr;
 static const EventBits_t CONNECTED = BIT0;
 static const EventBits_t FAILED = BIT1;
 static volatile int disconnectReason = 0;
+// Why the last attempt to start the radio, scan, or join failed, for the Wi-Fi status; empty
+// once a join succeeds.
+static std::string lastFailure;
+static void failed(const std::string &why)
+{
+    lastFailure = why;
+    ESP_LOGW(TAG, "%s", why.c_str());
+}
 // The time zone options of the last DHCP reply, in lwIP's thread: a POSIX TZ rule (option
 // 100) and a time zone database name (option 101), RFC 4833.
 static char offeredRule[64], offeredName[64];
@@ -134,7 +178,10 @@ bool Wifi::start()
     if (err == ESP_OK) err = esp_wifi_set_mode(WIFI_MODE_STA);
     if (err == ESP_OK) err = esp_wifi_start();
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Could not start: %s", esp_err_to_name(err));
+        // Out of memory is the likely cause: the driver needs about 50 KB of internal RAM.
+        unsigned internal = heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024;
+        failed(err == ESP_ERR_NO_MEM ? "Out of memory (" + std::to_string(internal) + " KB free)"
+                                     : std::string("Radio failed: ") + esp_err_to_name(err));
         esp_wifi_deinit();
         return false;
     }
@@ -181,8 +228,9 @@ bool Wifi::startScan()
 {
     if (!start()) return false;
     scanFinished = false;
-    if (esp_wifi_scan_start(nullptr, false) != ESP_OK) {
-        ESP_LOGE(TAG, "The scan failed");
+    esp_err_t err = esp_wifi_scan_start(nullptr, false);
+    if (err != ESP_OK) {
+        failed(std::string("Scan failed: ") + esp_err_to_name(err));
         return false;
     }
     scanning = true;
@@ -225,6 +273,7 @@ Wifi::Result Wifi::connect(const std::string &ssid, const std::string &password,
         config.renew_servers_after_new_IP = true;
         config.ip_event_to_renew = IP_EVENT_STA_GOT_IP;
         config.index_of_first_server = 1;
+        config.sync_cb = [](struct timeval *) { markClockKnown(); }; // and at each later sync
         sntpStarted = esp_netif_sntp_init(&config) == ESP_OK;
     }
     wifi_config_t config = {};
@@ -237,13 +286,21 @@ Wifi::Result Wifi::connect(const std::string &ssid, const std::string &password,
     // miss a weak one; scan them all, starting from where it was seen, and try twice.
     config.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
     config.sta.channel = channel;
-    if (esp_wifi_set_config(WIFI_IF_STA, &config) != ESP_OK) return Result::Failed;
+    esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &config);
+    if (err != ESP_OK) {
+        failed(std::string("Setup failed: ") + esp_err_to_name(err));
+        return Result::Failed;
+    }
     EventBits_t bits = 0;
     for (int attempt = 0; attempt < 2; attempt++) {
         xEventGroupClearBits(events, CONNECTED | FAILED);
         disconnectReason = 0;
         offeredRule[0] = offeredName[0] = 0;
-        if (esp_wifi_connect() != ESP_OK) return Result::Failed;
+        err = esp_wifi_connect();
+        if (err != ESP_OK) {
+            failed(std::string("Connect failed: ") + esp_err_to_name(err));
+            return Result::Failed;
+        }
         bits = xEventGroupWaitBits(events, CONNECTED | FAILED, pdTRUE, pdFALSE, pdMS_TO_TICKS(timeoutMs));
         if ((bits & CONNECTED) || disconnectReason != WIFI_REASON_NO_AP_FOUND) break;
         ESP_LOGI(TAG, "%s was not found; looking again", ssid.c_str());
@@ -251,6 +308,7 @@ Wifi::Result Wifi::connect(const std::string &ssid, const std::string &password,
     if (bits & CONNECTED) {
         ESP_LOGI(TAG, "Connected to %s as " IPSTR, ssid.c_str(), IP2STR(&ip));
         saveOfferedTimeZone();
+        lastFailure.clear();
         return Result::Connected;
     }
     // Disconnecting reports a disconnection of its own, with another reason.
@@ -262,10 +320,27 @@ Wifi::Result Wifi::connect(const std::string &ssid, const std::string &password,
     case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
     case WIFI_REASON_HANDSHAKE_TIMEOUT:
     case WIFI_REASON_MIC_FAILURE:
+        failed("Wrong password for " + ssid);
         return Result::WrongPassword;
     case WIFI_REASON_NO_AP_FOUND:
+        failed(ssid + " not found");
         return Result::NotFound;
+    case WIFI_REASON_NO_AP_FOUND_IN_RSSI_THRESHOLD:
+        failed(ssid + " too weak");
+        return Result::NotFound;
+    case WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY:
+    case WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD:
+        failed(ssid + ": unsupported security");
+        return Result::Failed;
+    case 0:
+        // No disconnection reported: it joined but got no address in time
+        failed("No address from " + ssid);
+        return Result::Failed;
+    case WIFI_REASON_BEACON_TIMEOUT:
+        failed("Lost " + ssid);
+        return Result::Failed;
     default:
+        failed(ssid + " refused (reason " + std::to_string(reason) + ")");
         return Result::Failed;
     }
 }
@@ -345,16 +420,20 @@ Wifi::Result Wifi::join(int timeoutMs, std::string *network)
 Wifi::Result Wifi::joinKnown(std::string &network, int timeoutMs)
 {
     std::vector<KnownNetwork> known = knownNetworks();
-    if (known.empty()) return Result::NotFound;
+    if (known.empty()) {
+        failed("No saved networks");
+        return Result::NotFound;
+    }
     // With one network known, the scan would only delay joining it.
     std::vector<Network> candidates;
+    lastFailure.clear(); // so a failed scan's reason stands
     if (known.size() == 1) candidates.push_back({known[0].ssid, 0, 0, false});
     else
         for (const Network &seen : scan())
             if (std::any_of(known.begin(), known.end(), [&](const KnownNetwork &k) { return k.ssid == seen.ssid; }))
                 candidates.push_back(seen);
     if (candidates.empty()) {
-        ESP_LOGI(TAG, "None of the %u known networks is in range", (unsigned)known.size());
+        if (lastFailure.empty()) failed("No saved network in range");
         return Result::NotFound;
     }
     // The strongest first; the first failure is the one reported.
@@ -447,16 +526,62 @@ bool Wifi::setClock(int timeoutMs, std::string &server)
             server = serverIn(i);
             break;
         }
+    markClockKnown();
     time_t now = time(nullptr);
     saveClock(now);
     char text[32];
     strftime(text, sizeof text, "%Y-%m-%d %H:%M:%S", gmtime(&now));
     ESP_LOGI(TAG, "The clock is set by %s: %s UTC", server.c_str(), text);
+    lastClockSource = server;
     return true;
+}
+
+std::string Wifi::clockSource()
+{
+    return lastClockSource;
+}
+
+void Wifi::setClockFromComputer(time_t seconds, const std::string &zone)
+{
+    struct timeval now = {seconds, 0};
+    settimeofday(&now, nullptr);
+    markClockKnown();
+    saveClock(seconds);
+    lastClockSource = "the computer";
+    if (!zone.empty()) {
+        nvs_handle_t nvs;
+        if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs) == ESP_OK) {
+            nvs_set_str(nvs, "zone", zone.c_str());
+            nvs_commit(nvs);
+            nvs_close(nvs);
+        }
+    }
+    char text[32];
+    strftime(text, sizeof text, "%Y-%m-%d %H:%M:%S", gmtime(&seconds));
+    ESP_LOGI(TAG, "The clock is set by the computer: %s UTC%s%s", text, zone.empty() ? "" : ", time zone ", zone.c_str());
+}
+
+std::string Wifi::failure()
+{
+    return lastFailure;
+}
+
+void Wifi::clearFailure()
+{
+    lastFailure.clear();
+}
+
+bool Wifi::clockKnown()
+{
+    return ::clockKnown;
 }
 
 void Wifi::restoreClock()
 {
+    esp_reset_reason_t reason = esp_reset_reason();
+    if (reason == ESP_RST_POWERON || reason == ESP_RST_BROWNOUT || reason == ESP_RST_UNKNOWN) clockMark = 0;
+    ::clockKnown = clockMark == CLOCK_KNOWN && time(nullptr) >= 1700000000;
+    ESP_LOGI(TAG, "The clock is %s", ::clockKnown ? "kept from before the reset" : "not known since the device was off");
     nvs_handle_t nvs;
     int64_t saved = 0;
     if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs) != ESP_OK) return;

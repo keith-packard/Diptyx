@@ -1,4 +1,27 @@
+/*
+ * SPDX-License-Identifier: MIT
+ *
+ * Copyright © 2026 Keith Packard
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of this
+ * software and associated documentation files (the "Software"), to deal in the Software
+ * without restriction, including without limitation the rights to use, copy, modify, merge,
+ * publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+ * to whom the Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all copies or
+ * substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+ * PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+ * FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+ * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+ * DEALINGS IN THE SOFTWARE.
+ */
+
 #pragma once
+#include <ctime>
 #include <stdint.h>
 #include <string>
 #include <vector>
@@ -50,8 +73,23 @@ namespace Wifi {
     // names the one that did.
     bool setClock(int timeoutMs, std::string &server);
     // Set the clock no earlier than the last time it was set, as the clock does not survive
-    // the device turning off. Called at boot.
+    // the device turning off: file times and certificate checks want a plausible time.
+    // Called at boot, before anything else sets the clock.
     void restoreClock();
+    // Whether the clock holds the real time (kept through the last reset, or set by NTP
+    // since), not only the lower bound restoreClock gives after the device was off.
+    bool clockKnown();
+    // Set the clock from a computer that mounted the card (Ninep::takeClock), marking it
+    // known as NTP does, with the computer's time zone rule, if it gave one, as the one
+    // Automatic uses (as a network's is).
+    void setClockFromComputer(time_t seconds, const std::string &zone);
+    // What last set the clock: an NTP server's name, or "the computer"; empty if nothing has.
+    std::string clockSource();
+    // Why the last attempt to start the radio, scan, or join a network failed, short enough
+    // for a menu line, such as "Wrong password for keithp"; empty once a join succeeds.
+    std::string failure();
+    // Forget it, as when the reader chooses to disconnect, which is no failure.
+    void clearFailure();
     // The POSIX TZ rule of the time zone a network last gave by DHCP, as a rule (option
     // 100) or a time zone database name in TIME_ZONES (option 101), or an empty string.
     std::string networkTimeZone();

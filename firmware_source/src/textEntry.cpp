@@ -1,9 +1,33 @@
+/*
+ * SPDX-License-Identifier: MIT
+ *
+ * Copyright © 2026 Keith Packard
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of this
+ * software and associated documentation files (the "Software"), to deal in the Software
+ * without restriction, including without limitation the rights to use, copy, modify, merge,
+ * publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+ * to whom the Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all copies or
+ * substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+ * PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+ * FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+ * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+ * DEALINGS IN THE SOFTWARE.
+ */
+
+#include "frame.h"
 #include "textEntry.h"
 #include <ctype.h>
 #include <string.h>
 #include <algorithm>
 #include "UIElements.h"
 #include "device.h"
+#include "menuHandler.h"
 
 static const int MARGIN = 16;  // pixels around the keys and the text
 
@@ -96,27 +120,39 @@ void TextEntry::redraw(bool text, bool keys)
 // The panel rises over the page as it is, keeping a copy of the page to draw it on.
 void TextEntry::show()
 {
-    leftUnder.assign(leftPage, leftPage + EPD_WIDTH * EPD_HEIGHT / 8);
-    rightUnder.assign(rightPage, rightPage + EPD_WIDTH * EPD_HEIGHT / 8);
+    leftUnder.assign(leftPage, leftPage + FRAME_BYTES);
+    rightUnder.assign(rightPage, rightPage + FRAME_BYTES);
     redraw(true, true);
 }
 
-// After a repeat, redraw with the cleanup table, restoring what the fast updates left faint.
-void TextEntry::cleanup()
+// A change is owed to the menus' drawing (MenuHandler::drawEntry), which draws it once no
+// press waits, so presses made during an update are all shown by the next.
+void TextEntry::owe(bool keys)
 {
-    renderer->epd.cleanupPartial = true;
-    redraw(true, true);
-    renderer->epd.cleanupPartial = false;
+    owedKeys |= keys;
+    Device::getInstance().menuHandler->drawEntry();
 }
 
 void TextEntry::updateText()
 {
-    redraw(true, false);
+    owe(false);
 }
 
 void TextEntry::updateKeys()
 {
-    redraw(false, true);
+    owe(true);
+}
+
+void TextEntry::drawChange(bool draft)
+{
+    bool keys = owedKeys;
+    owedKeys = false;
+    if (!draft) { redraw(true, keys); return; }
+    Panel p = panel();
+    drawGround(p);
+    drawText(p);
+    renderer->epd.draftPicture(true, leftPage);
+    if (keys && keyboard.spread()) renderer->epd.draftPicture(false, rightPage);
 }
 
 TextEntry::Outcome TextEntry::up() { keyboard.up(); updateKeys(); return Outcome::Typing; }
@@ -144,36 +180,11 @@ void TextEntry::moveInsertion(int step)
     updateText();
 }
 
-TextEntry::Outcome TextEntry::press()
+void TextEntry::press()
 {
     SoftKeyboard::Pressed pressed = keyboard.press();
-    switch (pressed.kind) {
-    case SoftKeyboard::Kind::Character:
-    case SoftKeyboard::Kind::Space:
-        typed.insert(cursor, pressed.text);
-        cursor += pressed.text.size();
-        // A letter typed after Shift lowers the keys again, so they are drawn too.
-        redraw(true, true);
-        return Outcome::Typing;
-    case SoftKeyboard::Kind::Shift:
-    case SoftKeyboard::Kind::Layout:
-        updateKeys();
-        return Outcome::Typing;
-    case SoftKeyboard::Kind::Delete:
-        if (cursor > 0) typed.erase(--cursor, 1);
-        updateText();
-        return Outcome::Typing;
-    case SoftKeyboard::Kind::Back:
-        if (cursor > 0) cursor--;
-        updateText();
-        return Outcome::Typing;
-    case SoftKeyboard::Kind::Forward:
-        if (cursor < typed.size()) cursor++;
-        updateText();
-        return Outcome::Typing;
-    case SoftKeyboard::Kind::Cancel:
-        return Outcome::Cancelled;
-    default:
-        return Outcome::Done;
-    }
+    bool typing = pressed.kind == SoftKeyboard::Kind::Character || pressed.kind == SoftKeyboard::Kind::Space;
+    // Done and Cancel finish the entry, deleting it, so nothing of it is touched after.
+    if (!SoftKeyboard::deliver(pressed, 0x29)) updateKeys();   // Shift or Layout: the keys change
+    else if (typing) updateKeys();   // a letter typed after Shift lowers the keys again
 }

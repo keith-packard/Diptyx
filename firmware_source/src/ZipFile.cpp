@@ -1,3 +1,4 @@
+#include "profile.h"
 
 #include <esp_log.h>
 #include <ctype.h>
@@ -72,8 +73,33 @@ ZipFile::~ZipFile()
 }
 
 // read a file from the zip file allocating the required memory for the data
+#ifdef DIPTYX_PROFILE
+int64_t profileUs[PROFILE_COUNT];
+uint32_t profileCalls[PROFILE_COUNT];
+
+void profileReport(const char *phase)
+{
+  static int64_t lastUs[PROFILE_COUNT];
+  static uint32_t lastCalls[PROFILE_COUNT];
+  static const char *const names[PROFILE_COUNT] = {"card", "zip", "font reads", "glyphs", "text", "styles",
+                                                   "pictures", "picture sizes", "visits", "measuring", "hyphens",
+                                                   "lines", "chapter reads", "parse", "engravings"};
+  char line[600];
+  int length = snprintf(line, sizeof line, "%s:", phase);
+  for (int i = 0; i < PROFILE_COUNT && length < (int)sizeof line; i++)
+  {
+    length += snprintf(line + length, sizeof line - length, " %s %lld ms/%u", names[i],
+                       (long long)((profileUs[i] - lastUs[i]) / 1000), (unsigned)(profileCalls[i] - lastCalls[i]));
+    lastUs[i] = profileUs[i];
+    lastCalls[i] = profileCalls[i];
+  }
+  ESP_LOGI("profile", "%s", line);
+}
+#endif
+
 uint8_t *ZipFile::read_file_to_memory(const char *filename, size_t *size)
 {
+  ProfileSpan span(PROFILE_ZIP);
   // open up the epub file using miniz
   uint64_t t0 = esp_timer_get_time();
   // find the file
@@ -206,6 +232,7 @@ bool ZipFile::file_info(const char *filename, uint32_t &crc, size_t &size)
 
 bool ZipFile::extract_to(const char *filename, const std::function<bool(size_t, const uint8_t *, size_t)> &write)
 {
+  ProfileSpan span(PROFILE_ZIP);
   mz_uint32 index;
   if (!locate(m_zip_archive, filename, index)) return false;
   auto callback = [](void *opaque, mz_uint64 offset, const void *data, size_t n) -> size_t {

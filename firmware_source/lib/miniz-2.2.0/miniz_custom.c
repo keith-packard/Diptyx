@@ -1,3 +1,4 @@
+#include "profile.h"
 #include "miniz_custom.h"
 /**************************************************************************
  *
@@ -3926,10 +3927,13 @@ static size_t mz_zip_file_read_func(void *pOpaque, mz_uint64 file_ofs, void *pBu
 
     file_ofs += pZip->m_pState->m_file_archive_start_ofs;
 
+    int64_t profileFrom = PROFILE_NOW();
     if (((mz_int64)file_ofs < 0) || (((cur_ofs != (mz_int64)file_ofs)) && (MZ_FSEEK64(pZip->m_pState->m_pFile, (mz_int64)file_ofs, SEEK_SET))))
         return 0;
 
-    return MZ_FREAD(pBuf, 1, n, pZip->m_pState->m_pFile);
+    size_t got = MZ_FREAD(pBuf, 1, n, pZip->m_pState->m_pFile);
+    PROFILE_ADD(PROFILE_CARD, profileFrom);
+    return got;
 }
 
 mz_bool mz_zip_reader_init_file(mz_zip_archive *pZip, const char *pFilename, mz_uint32 flags)

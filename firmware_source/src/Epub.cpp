@@ -1,3 +1,4 @@
+#include "profile.h"
 #include "mbedtls/sha1.h"
 #include <strings.h>
 #include <sys/types.h>
@@ -240,6 +241,35 @@ bool EpubParser::parse_content_opf(std::string &content_opf_file)
     }
   }
   
+  // The book's series and its place in it: Calibre's series metas, else EPUB 3's
+  // belongs-to-collection, when refined as a series (or not refined at all) and given a
+  // group-position.
+  m_series.clear();
+  m_seriesIndex = 0;
+  for (auto meta = metadata->FirstChildElementIgnoreNamespace("meta"); meta; meta = meta->NextSiblingElementIgnoreNamespace("meta"))
+  {
+    const char *name = meta->Attribute("name"), *content = meta->Attribute("content");
+    if (name && content && strcmp(name, "calibre:series") == 0) m_series = content;
+    else if (name && content && strcmp(name, "calibre:series_index") == 0) m_seriesIndex = strtof(content, nullptr);
+  }
+  for (auto meta = metadata->FirstChildElementIgnoreNamespace("meta"); meta && m_series.empty(); meta = meta->NextSiblingElementIgnoreNamespace("meta"))
+  {
+    const char *property = meta->Attribute("property"), *id = meta->Attribute("id");
+    if (!property || strcmp(property, "belongs-to-collection") != 0 || !meta->GetText()) continue;
+    std::string kind;
+    float position = 0;
+    for (auto refine = metadata->FirstChildElementIgnoreNamespace("meta"); refine && id; refine = refine->NextSiblingElementIgnoreNamespace("meta"))
+    {
+      const char *refines = refine->Attribute("refines"), *what = refine->Attribute("property");
+      if (!refines || refines[0] != '#' || strcmp(refines + 1, id) != 0 || !what || !refine->GetText()) continue;
+      if (strcmp(what, "collection-type") == 0) kind = refine->GetText();
+      else if (strcmp(what, "group-position") == 0) position = strtof(refine->GetText(), nullptr);
+    }
+    if (!kind.empty() && kind != "series") continue;
+    m_series = meta->GetText();
+    m_seriesIndex = position;
+  }
+
   // The book's language, for hyphenation; its first dc:language.
   auto languages = dublinCore(package, "language");
   m_language = !languages.empty() && languages[0]->GetText() ? Hyphenator::languageId(languages[0]->GetText()) : -1;
@@ -397,6 +427,10 @@ while (cover)
     if (items.find(id) != items.end())
     {
       m_spine.push_back(std::make_pair(id, items[id]));
+      const char *value = itemref->Attribute("properties");
+      std::string properties = std::string(" ") + (value ? value : "") + " ";
+      m_spineSides.push_back(properties.find("page-spread-left ") != std::string::npos ? 1
+                             : properties.find("page-spread-right ") != std::string::npos ? 2 : 0);
     }
     itemref = itemref->NextSiblingElementIgnoreNamespace("itemref");
   }
@@ -786,6 +820,9 @@ bool EpubParser::load(Book *activeBook)
   activeBook->sortTitle = m_sortTitle;
   activeBook->sortAuthor = m_sortAuthor;
   activeBook->sortTitleRead = true;
+  activeBook->series = m_series;
+  activeBook->seriesIndex = m_seriesIndex;
+  activeBook->seriesRead = true;
   activeBook->metadataVersion = Book::METADATA_VERSION;
   activeBook->path = get_path();
 
@@ -825,10 +862,34 @@ int EpubParser::getCurrentChapter(int currentPage)
     return 0;
 }
 
+bool EpubParser::drawFromPageStarts = true;
+
 bool EpubParser::renderPageToBuffers(int pageNumber, unsigned char *leftScreenBuffer, unsigned char *rightScreenBuffer, int pageCacheIndex)
 {
   int currentPageInChapter = getCurrentPageInChapter(pageNumber);
   int currentChapter = getCurrentChapter(pageNumber);
+  // The spread is laid out from its left page's start when that is known.
+  const Book::PageStart *start = nullptr;
+  if(drawFromPageStarts && currentPageInChapter > 0 && currentChapter < (int)activeBook->pageStarts.size() &&
+     currentPageInChapter < (int)activeBook->pageStarts[currentChapter].size())
+  {
+    start = &activeBook->pageStarts[currentChapter][currentPageInChapter];
+    if(!start->usable) start = nullptr;
+  }
+  // Else from the nearest usable start before it in its chapter, laying out the pages between
+  // without drawing them: a usable start holds all layout needs from there on, so the pages
+  // after it come out as they do from the chapter's start (layout-check --check-starts).
+  int startPage = currentPageInChapter;
+  if(drawFromPageStarts && !start && currentPageInChapter > 0 && currentChapter < (int)activeBook->pageStarts.size())
+  {
+    const auto &starts = activeBook->pageStarts[currentChapter];
+    for(int page = std::min<int>(currentPageInChapter, starts.size()) - 1; page > 0; page--)
+      if(starts[page].usable) { start = &starts[page]; startPage = page; break; }
+  }
+  PROFILE_LOG(TAG, "timing: page %d (chapter %d, page %d of it) drawn from %s", pageNumber, currentChapter, currentPageInChapter,
+              start ? (startPage == currentPageInChapter ? "its start" : "an earlier page's start") : currentPageInChapter == 0 ? "the chapter's start, where it begins"
+              : currentChapter >= (int)activeBook->pageStarts.size() || currentPageInChapter >= (int)activeBook->pageStarts[currentChapter].size()
+                  ? "the chapter's start, its start unknown" : "the chapter's start, its start unusable");
   std::string currentChapterPath = get_spine_item(currentChapter);
   char *html = reinterpret_cast<char *>(get_item_contents(currentChapterPath));
   if(html)
@@ -839,9 +900,28 @@ bool EpubParser::renderPageToBuffers(int pageNumber, unsigned char *leftScreenBu
         Style::bookLanguage = m_language;
         parser = new HtmlParser(html, strlen(html), currentChapterPath,currentPageInChapter,this,leftScreenBuffer,rightScreenBuffer);
         parser->parseInPlace = true; // html is freed after parsing
+        if(start)
+        {
+            parser->previewElement = start->element;
+            parser->previewOffset = start->offset;
+            parser->previewForcedBreak = start->forced;
+            parser->previewSpread = true;
+            parser->previewFirstLetter = start->firstLetter;
+            parser->previewLeadingSpace = start->leadingSpace;
+            if(startPage != currentPageInChapter) parser->previewPage = startPage;
+        }
         parser->cachedImages = activeBook->cachedImages;
         parser->zip = &(this->zip);
+        Device::getInstance().renderer->imagePixels = 0;
+        parser->abandonOnInput = giveWayToInput;
         parser->parse();
+        if(parser->abandoned)
+        {
+            free(html);
+            delete parser;
+            return false;
+        }
+        pageImagePixels[pageCacheIndex] = Device::getInstance().renderer->imagePixels;
         pageElementIndex[pageCacheIndex] = parser->currentElementIndex;
         pageChapterIndex[pageCacheIndex] = currentChapter;
         pageImagePresent[pageCacheIndex] = parser->imagePresentOnPage;
@@ -874,72 +954,231 @@ bool EpubParser::renderPreview(int chapter, int element, int offset, bool forced
   return parser.previewStarted;
 }
 
-bool EpubParser::indexChapters()
+// A chapter's estimated page count, from its size, before it is laid out: two pages, a
+// spread, per this many bytes of XHTML, about what the library's books average at the
+// default font size. Only the order of the estimates matters much: no page is drawn from one.
+static const size_t ESTIMATED_BYTES_PER_SPREAD = 4096;
+
+const std::vector<size_t> &EpubParser::chapterSizes()
+{
+    if(m_chapterSizes.empty() && get_spine_items_count() > 0)
+    {
+        std::vector<std::string> paths;
+        for(int i=0;i<get_spine_items_count();i++) paths.push_back(normalise_path(get_spine_item(i)));
+        // Through the archive held open: the book's name may hold a new file, written over the
+        // open book by a host (Ninep::replaced).
+        m_chapterSizes = zip.file_sizes(paths);
+        m_chapterSizes.resize(get_spine_items_count(), 0);
+    }
+    return m_chapterSizes;
+}
+
+// Two pages, a spread, per so many bytes; a readable chapter has at least one spread.
+static int estimatePages(size_t size, double bytesPerSpread)
+{
+    if(!size) return 0;
+    return 2 * std::max(1, (int)(size / bytesPerSpread + 0.5));
+}
+
+void EpubParser::setChapterPages(int chapter, int pages)
+{
+    Book *book = activeBook;
+    int delta = pages - book->chapterPageCounts[chapter];
+    if(!delta) return;
+    int positionChapter = getCurrentChapter(book->currentPage);
+    int locatedChapter = book->locatedPage >= 0 ? getCurrentChapter(book->locatedPage) : -1;
+    book->chapterPageCounts[chapter] = pages;
+    book->totalPageCount += delta;
+    if(positionChapter > chapter) book->currentPage += delta;
+    if(locatedChapter > chapter) book->locatedPage += delta;
+    for(Book::BookMark &mark : book->bookMarks)
+        if(mark.chapterIndex > chapter) mark.pageIndex += delta;
+}
+
+void EpubParser::beginIndexing()
 {
     activeBook->wordCount = 0;
     activeBook->chapterPageCounts.clear();
+    activeBook->chapterEstimated.clear();
+    activeBook->pageStarts.clear();
+    activeBook->tocPages.assign(m_toc.size(), -1);
     activeBook->cachedImages.clear();
     activeBook->totalPageCount = 0;
     activeBook->chapterCount = get_spine_items_count();
-    ESP_LOGI(TAG, "indexing %d chapters", activeBook->chapterCount);
-    // Progress counts the chapters' sizes, which vary widely. It is shown every two
-    // seconds, since each update holds up indexing.
-    std::vector<std::string> paths;
-    for(int i=0;i<get_spine_items_count();i++) paths.push_back(normalise_path(get_spine_item(i)));
-    std::vector<size_t> sizes = ZipFile(m_path.c_str()).file_sizes(paths);
-    size_t total = 0, done = 0;
-    for(size_t size : sizes) total += size;
-    int64_t shownAt = esp_timer_get_time();
+    const std::vector<size_t> &sizes = chapterSizes();
     for(int i=0;i<get_spine_items_count();i++)
     {
-        int percent = total ? int(100 * done / total) : 100 * i / get_spine_items_count();
-        done += sizes[i];
+        int pages = estimatePages(sizes[i], ESTIMATED_BYTES_PER_SPREAD);
+        activeBook->chapterPageCounts.push_back(pages);
+        activeBook->chapterEstimated.push_back(true);
+        activeBook->totalPageCount += pages;
+    }
+    if(activeBook->chapterPageCounts.empty()) activeBook->chapterEstimated.clear();
+    ESP_LOGI(TAG, "%d chapters, about %d pages", activeBook->chapterCount, activeBook->totalPageCount);
+}
+
+bool EpubParser::countChapter(int chapter, bool abandonOnInput)
+{
+    Book *book = activeBook;
+    if(chapter < 0 || chapter >= (int)book->chapterPageCounts.size()) return true;
+    // A chapter counted already is laid out again only for its pages' starts, and for its
+    // table of contents entries' pages.
+    bool estimated = chapter < (int)book->chapterEstimated.size() && book->chapterEstimated[chapter];
+    if(!estimated && chapter < (int)book->pageStarts.size() && !book->pageStarts[chapter].empty() && !tocUnplaced(chapter)) return true;
+    std::unordered_map<std::string, int> anchors = tocAnchors(chapter);
+    // The chapter holding the reading position, before this chapter's count moves it.
+    int positionChapter = getCurrentChapter(book->currentPage);
+    int start = getCurrentPageAbsolute(chapter, 0);
+    int64_t began = esp_timer_get_time();
+    int pages = 0, words = 0;
+    int position = book->currentPage;   // the reading position's page, found by its element
+    std::string path = get_spine_item(chapter);
+    char *html = reinterpret_cast<char *>(get_item_contents(path));
+    if(html)
+    {
+        Style::bookLanguage = m_language;
+        HtmlParser *parser = new HtmlParser(html, strlen(html), path, -2, this, nullptr, nullptr);
+        parser->parseInPlace = true; // html is freed after parsing
+        parser->zip = &(this->zip);
+        parser->indexingMode = true;
+        parser->abandonOnInput = abandonOnInput;
+        if(!abandonOnInput) parser->progressTitle = book->title;
+        parser->currentChapterIndex = chapter;
+        parser->currentChapterStartPageIndex = start;
+        parser->bookMarks = book->bookMarks;
+        parser->cachedImages = book->cachedImages;
+        // The reading position, found by its element when this is its chapter.
+        parser->bookMarks.push_back(Book::BookMark(book->currentPage, book->currentPageChapterIndex, book->currentPageElementIndex));
+        std::vector<Book::PageStart> starts(1);
+        parser->pageStarts = &starts;
+        if(!anchors.empty()) parser->tocAnchors = &anchors;
+        parser->parse();
+        if(parser->abandoned)
+        {
+            ESP_LOGI(TAG, "chapter %d: set aside after %d ms for a press", chapter, (int)((esp_timer_get_time() - began) / 1000));
+            free(html);
+            delete parser;
+            return false;
+        }
+        if(book->currentPageChapterIndex == chapter) position = parser->bookMarks.back().pageIndex;
+        parser->bookMarks.pop_back();
+        book->bookMarks = parser->bookMarks;
+        book->cachedImages = parser->cachedImages;
+        pages = parser->pageReturn + 1;
+        if(pages % 2) pages++;
+        words = parser->contentParser->wordCount;
+        if((int)book->pageStarts.size() < (int)book->chapterPageCounts.size()) book->pageStarts.resize(book->chapterPageCounts.size());
+        book->pageStarts[chapter] = std::move(starts);
+        // The entries' pages: the first place each was found, else not found.
+        parser->placeTocEntries();
+        if(book->tocPages.size() != m_toc.size()) book->tocPages.assign(m_toc.size(), -1);
+        for(const auto &anchor : anchors) book->tocPages[anchor.second] = -2;
+        for(auto it = parser->tocFound.rbegin(); it != parser->tocFound.rend(); ++it) book->tocPages[it->first] = it->second;
+        free(html);
+        delete parser;
+    }
+    // A chapter that cannot be read has no pages, but keeps its place; its starts are its
+    // beginning alone, so it is not laid out again for them.
+    if(!html)
+    {
+        if((int)book->pageStarts.size() < (int)book->chapterPageCounts.size()) book->pageStarts.resize(book->chapterPageCounts.size());
+        book->pageStarts[chapter].assign(1, Book::PageStart());
+        if(!estimated) return true;
+    }
+    if(book->locatedPage >= 0 && getCurrentChapter(book->locatedPage) == chapter) book->locatedPage = -1;
+    int estimate = book->chapterPageCounts[chapter];
+    setChapterPages(chapter, pages);
+    // A reading position in this chapter is found by its element when it was recorded here,
+    // and kept within the chapter, in case its element is no longer there; in a chapter
+    // counted already, it stays where it is.
+    if(positionChapter == chapter && estimated)
+        book->currentPage = std::clamp(position - position % 2, start, start + std::max(0, pages - 2));
+    if(estimated) book->chapterEstimated[chapter] = false;
+    book->wordCount += words;
+    ESP_LOGI(TAG, "chapter %d: %d pages (estimated %d), %d ms", chapter, pages, estimate,
+             (int)((esp_timer_get_time() - began) / 1000));
+    // The chapters still estimated are estimated again, at the pages per byte of those
+    // counted, which follows the book and the font and size it is set in.
+    const std::vector<size_t> &sizes = chapterSizes();
+    size_t countedBytes = 0;
+    int countedPages = 0;
+    bool remaining = false;
+    for(size_t i = 0; i < book->chapterEstimated.size() && i < sizes.size(); i++)
+    {
+        if(book->chapterEstimated[i]) remaining = true;
+        else if(sizes[i] && book->chapterPageCounts[i]) { countedBytes += sizes[i]; countedPages += book->chapterPageCounts[i]; }
+    }
+    if(!remaining) book->chapterEstimated.clear();
+    else if(countedPages)
+    {
+        double bytesPerSpread = 2.0 * countedBytes / countedPages;
+        for(size_t i = 0; i < book->chapterEstimated.size() && i < sizes.size(); i++)
+            if(book->chapterEstimated[i]) setChapterPages(i, estimatePages(sizes[i], bytesPerSpread));
+    }
+    return true;
+}
+
+void EpubParser::locatePosition(int chapter)
+{
+    Book *book = activeBook;
+    if(chapter < 0 || chapter >= (int)book->chapterPageCounts.size()) return;
+    int start = getCurrentPageAbsolute(chapter, 0);
+    book->currentPage = start;
+    book->locatedPage = -1;
+    if(chapter >= (int)book->chapterEstimated.size() || !book->chapterEstimated[chapter]) return;
+    int page = 0;   // the position's page within the chapter
+    if(book->currentPageChapterIndex == chapter && book->currentPageElementIndex > 0)
+    {
+        std::string path = get_spine_item(chapter);
+        char *html = reinterpret_cast<char *>(get_item_contents(path));
+        if(!html) return;
+        int64_t began = esp_timer_get_time();
+        Style::bookLanguage = m_language;
+        HtmlParser parser(html, strlen(html), path, -2, this, nullptr, nullptr);
+        parser.parseInPlace = true;
+        parser.zip = &(this->zip);
+        parser.indexingMode = true;
+        parser.progressTitle = book->title;
+        parser.currentChapterIndex = chapter;
+        parser.currentChapterStartPageIndex = 0;
+        parser.cachedImages = book->cachedImages;
+        parser.bookMarks.push_back(Book::BookMark(0, chapter, book->currentPageElementIndex));
+        parser.stopAtElement = book->currentPageElementIndex;
+        // The starts of the pages up to the position: the position's page is drawn from its
+        // own, rather than by laying the chapter out to it again. Counting the chapter
+        // replaces them with all of them.
+        std::vector<Book::PageStart> starts(1);
+        parser.pageStarts = &starts;
+        parser.parse();
+        free(html);
+        if((int)book->pageStarts.size() < (int)book->chapterPageCounts.size()) book->pageStarts.resize(book->chapterPageCounts.size());
+        book->pageStarts[chapter] = std::move(starts);
+        // Not reached, the element is gone (a changed file): the chapter's start.
+        if(parser.reachedStop) page = parser.bookMarks.back().pageIndex & ~1;
+        ESP_LOGI(TAG, "chapter %d: position on page %d, found in %d ms", chapter, page,
+                 (int)((esp_timer_get_time() - began) / 1000));
+    }
+    // The estimate is raised to cover the spread found, so its book-wide number falls in it.
+    if(book->chapterPageCounts[chapter] < page + 2) setChapterPages(chapter, page + 2);
+    book->currentPage = start + page;
+    book->locatedPage = book->currentPage;
+}
+
+// Every chapter at once, with the progress shown: for the manual's reader.
+bool EpubParser::indexChapters()
+{
+    beginIndexing();
+    int64_t shownAt = esp_timer_get_time();
+    int chapters = (int)activeBook->chapterPageCounts.size();
+    for(int i=0;i<chapters;i++)
+    {
         if(esp_timer_get_time() - shownAt >= 2000000)
         {
             shownAt = esp_timer_get_time();
-            if(!(Device::getInstance().state == Device::State::simpleReader)) Device::getInstance().notificationHandler->drawIndexingNotification(activeBook->title,percent);
+            if(!(Device::getInstance().state == Device::State::simpleReader))
+                Device::getInstance().notificationHandler->drawIndexingNotification(activeBook->title, 100 * i / chapters);
         }
-        std::string currentChapterPath = get_spine_item(i);
-        char *html = reinterpret_cast<char *>(get_item_contents(currentChapterPath));
-        if(html)
-        {
-            HtmlParser *parser = nullptr;
-            ESP_LOGI(TAG, "render Chapter: %s", currentChapterPath.c_str());
-            Style::bookLanguage = m_language;
-            parser = new HtmlParser(html, strlen(html), currentChapterPath,-2,this,nullptr,nullptr);
-            parser->parseInPlace = true; // html is freed after parsing
-            parser->zip = &(this->zip);
-            parser->indexingMode = true;
-            parser->currentChapterIndex = i;
-            parser->currentChapterStartPageIndex = activeBook->totalPageCount;
-            parser->bookMarks = activeBook->bookMarks;
-            parser->cachedImages = activeBook->cachedImages;
-            Book::BookMark currentPageData = Book::BookMark(activeBook->currentPage,activeBook->currentPageChapterIndex,activeBook->currentPageElementIndex);
-            parser->bookMarks.push_back(currentPageData);
-            ESP_LOGI(TAG, "requested element: %d", activeBook->currentPageElementIndex);
-            parser->parse();
-            if(activeBook->currentPageChapterIndex==i) 
-            {
-                activeBook->currentPage = parser->bookMarks[parser->bookMarks.size()-1].pageIndex;
-                if(activeBook->currentPage%2) activeBook->currentPage-=1;
-            }
-            parser->bookMarks.pop_back();
-            activeBook->bookMarks = parser->bookMarks;
-            activeBook->cachedImages = parser->cachedImages;
-            int pageCount = (parser->pageReturn+1);
-            if(pageCount%2) pageCount+=1;
-            activeBook->chapterPageCounts.push_back(pageCount);
-            activeBook->totalPageCount += pageCount;
-            activeBook->wordCount += parser->contentParser->wordCount;
-            free(html);
-            delete parser;
-        }
-        else
-        {
-            // A chapter that cannot be read has no pages, but keeps its place, so the
-            // chapters after it keep their page counts.
-            activeBook->chapterPageCounts.push_back(0);
-        }
+        countChapter(i, false);
     }
     Device::getInstance().notificationHandler->endIndexing();
     return true;
@@ -953,6 +1192,43 @@ int EpubParser::getTOCLength()
 int EpubParser::getChapterIndexFromTOCindex(int TOCitemIndex)
 {
   return get_spine_index_for_toc_index(TOCitemIndex);
+}
+
+int EpubParser::pageSpread(const std::string &path) const
+{
+  for (size_t i = 0; i < m_spine.size() && i < m_spineSides.size(); i++)
+    if (m_spine[i].second == path) return m_spineSides[i];
+  return 0;
+}
+
+std::unordered_map<std::string, int> EpubParser::tocAnchors(int chapter)
+{
+  std::unordered_map<std::string, int> anchors;
+  if (chapter < 0 || chapter >= (int)m_spine.size()) return anchors;
+  for (int i = 0; i < (int)m_toc.size(); i++)
+    if (!m_toc[i].anchor.empty() && m_toc[i].href == m_spine[chapter].second) anchors.emplace(m_toc[i].anchor, i);
+  return anchors;
+}
+
+bool EpubParser::tocUnplaced(int chapter)
+{
+  if (chapter < 0 || chapter >= (int)m_spine.size()) return false;
+  for (int i = 0; i < (int)m_toc.size(); i++)
+    if (!m_toc[i].anchor.empty() && m_toc[i].href == m_spine[chapter].second &&
+        (i >= (int)activeBook->tocPages.size() || activeBook->tocPages[i] == -1))
+      return true;
+  return false;
+}
+
+int EpubParser::tocEntryPage(int tocIndex, bool count)
+{
+  if (tocIndex < 0 || tocIndex >= (int)m_toc.size()) return -1;
+  int chapter = get_spine_index_for_toc_index(tocIndex);
+  if (chapter < 0) return -1;
+  if (m_toc[tocIndex].anchor.empty()) return getCurrentPageAbsolute(chapter, 0);
+  if (count && tocUnplaced(chapter)) countChapter(chapter, false);
+  int page = tocIndex < (int)activeBook->tocPages.size() ? activeBook->tocPages[tocIndex] : -1;
+  return getCurrentPageAbsolute(chapter, page >= 0 ? page : 0);
 }
 
 int EpubParser::getTocIndexFromChapterindex(int chapterIndex)
@@ -1082,14 +1358,58 @@ std::string EpubParser::cache_font(const std::string &item_href, int &fontClass)
   return cached;
 }
 
+// The cache holds at most this much, and only while PSRAM keeps this much free besides, so a
+// picture or a book's fonts still find room; the least recently used file goes first.
+static const size_t ITEM_CACHE_BYTES = 1536 * 1024, ITEM_CACHE_SPARE = 2048 * 1024;
+
+EpubParser::~EpubParser()
+{
+  for (auto &item : m_itemCache) heap_caps_free(item.data);
+}
+
+// The caller frees what it is given and may write into it (the parser does, parsing in place),
+// so a file in the cache is copied, its null terminator with it.
 uint8_t *EpubParser::get_item_contents(const std::string &item_href, size_t *size)
 {
+  ProfileSpan span(PROFILE_CHAPTER);
   std::string path = normalise_path(item_href);
-  auto content = zip.read_file_to_memory(path.c_str(), size);
+  for (auto &item : m_itemCache)
+    if (item.path == path)
+    {
+      uint8_t *copy = (uint8_t *)malloc(item.size + 1);
+      if (!copy) break;
+      memcpy(copy, item.data, item.size + 1);
+      item.used = ++m_itemUse;
+      if (size) *size = item.size;
+      return copy;
+    }
+  size_t length = 0;
+  auto content = zip.read_file_to_memory(path.c_str(), &length);
   if (!content)
   {
     ESP_LOGE(TAG, "Failed to read item %s", path.c_str());
     return nullptr;
+  }
+  if (size) *size = length;
+  if (length + 1 <= ITEM_CACHE_BYTES)
+  {
+    size_t held = 0;
+    for (auto &item : m_itemCache) held += item.size + 1;
+    while (!m_itemCache.empty() && (held + length + 1 > ITEM_CACHE_BYTES ||
+                                    heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < ITEM_CACHE_SPARE + length + 1))
+    {
+      auto oldest = std::min_element(m_itemCache.begin(), m_itemCache.end(),
+                                     [](const CachedItem &a, const CachedItem &b) { return a.used < b.used; });
+      held -= oldest->size + 1;
+      heap_caps_free(oldest->data);
+      m_itemCache.erase(oldest);
+    }
+    if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) >= ITEM_CACHE_SPARE + length + 1)
+      if (uint8_t *kept = (uint8_t *)heap_caps_malloc(length + 1, MALLOC_CAP_SPIRAM))
+      {
+        memcpy(kept, content, length + 1);
+        m_itemCache.push_back({path, kept, length, ++m_itemUse});
+      }
   }
   return content;
 }

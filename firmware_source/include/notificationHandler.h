@@ -22,12 +22,23 @@ class NotificationHandler
         // Draw the splash's progress bar while the splash is shown. It is redrawn at most
         // once a second, without waiting for the panel, so it costs the loading almost nothing.
         void drawSplashProgress(int percent);
+        // The splash waits, as the USB question does, so a start that loads quickly goes
+        // straight to its book or menu: it is drawn only once loading has run until
+        // splashDueAt (0: not wanted), from the progress calls and startup's steps.
+        void splashWhenSlow();
+        int64_t splashDueAt = 0;
         bool splashShown = false;
         int splashBarY = 0;
         int64_t splashBarAt = 0;
         void drawIndexingNotification(std::string bookTitle);
         void drawIndexingNotification(std::string bookTitle,int percent);
-        void drawBookOpeningNotification(std::string bookTitle);
+        // Opening a book, with room below its title for a progress bar, which bookProgress
+        // draws once laying out the book's first page has taken a second. Over its engraving
+        // when the book is to be paginated, which takes a while; otherwise only the band,
+        // over what the left page shows (the library, or a notice's engraving), as decoding
+        // and drawing the two engravings took 0.6 s of every opening.
+        void drawBookOpeningNotification(std::string bookTitle, bool engraved = true);
+        void bookProgress(const std::string &bookTitle, int percent);
         void drawNotification(std::string notificationText);
         // A book that cannot be read; reason says why, when the reader knows.
         void drawErrorNotification(std::string bookTitle, const std::string &reason = "");
@@ -35,26 +46,32 @@ class NotificationHandler
         void drawStorageAccessNotication();
         void drawFileTransferNotification(bool cabled = true);
         void drawPowerOffNotification();
-        int drawSplashNotice(const uint8_t *left, const uint8_t *right,
+        // Without engravings (left null), the band is drawn over what the left page shows,
+        // and only the left page is updated.
+        int drawSplashNotice(const Engraving *left, const Engraving *right,
                              const std::vector<std::pair<std::string, bool>> &lines, int below,
                              bool bandRight = false, bool centered = false);
         void showSplashNotice(bool full = false);
         // Note that indexing is over, so its progress bar is gone from the screen.
-        void endIndexing() { indexingBarY = -1; }
+        void endIndexing();
         Renderer *renderer;
         
     private:
         // The indexing notice on the left page. Later calls update its progress bar alone.
         std::string indexingTitle;
         int indexingBarY = -1;
+        int64_t indexingBarAt = 0;   // when its bar was last drawn
         // The page buffers the last engraving notice was drawn into.
         unsigned char *noticeLeft = nullptr, *noticeRight = nullptr;
         // The engraving last shown and the display update count after it, so a notice over
         // the same engraving redraws only its band. shownBandTop is the top of that band, and
         // redrawTop the top of the area to redraw.
-        const uint8_t *shownArt = nullptr;
+        const Engraving *shownArt = nullptr;
         unsigned shownUpdates = 0;
         int shownBandTop = 0, redrawTop = 0;
         bool bandOnly = false;
+        // The left page's engraving without its band, kept as the engraving is drawn, for a
+        // band drawn later over it: where the new band is smaller, the engraving shows again.
+        unsigned char *artLeft = nullptr;
 
 };

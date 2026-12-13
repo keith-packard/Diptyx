@@ -17,6 +17,9 @@ extern "C" {
 
 class FontHandler {
 public:
+    // Where indexing the fonts at startup spent its time, for the console's "status".
+    char indexTimings[200] = "";
+    char outlineTimings[100] = "";
 
     // The book font in use is a family's faces at one size.
     struct font {
@@ -42,12 +45,26 @@ public:
         std::string stylePaths[4];  // its faces, indexed by bold + 2 * italic; none for Unifont
         std::vector<int> strikes;   // a bitmap family's sizes in pixels, ascending; empty if scalable
         int fontClass = OutlineFont::SERIF; // serif, sans serif, or monospace (OutlineFont::Class)
+        int kind = OutlineFont::TEXT;       // text, script, decorative, or symbol (OutlineFont::Kind)
+        // Whether it has its own regular, italic, bold, and bold italic faces, as a family one
+        // reads books in has; the font picker lists others further away.
+        bool complete() const
+        {
+            for (int style = 1; style < 4; style++)
+                if (stylePaths[style].empty() || stylePaths[style] == stylePaths[0]) return false;
+            return !stylePaths[0].empty();
+        }
         std::string fontName;       // the fonts' own family name, which CSS names it by
         // This returns the sizes the family offers, as pixels per em and tenths of a point.
         std::vector<std::pair<int, int>> sizes() const;
         // This returns the offered size nearest pixels, in pixels.
         int nearestPixels(int pixels) const;
     };
+    // The font pickers' groups of families, in the order they are listed. Serif and Sans serif
+    // hold the families one reads books in: text faces with all four of their faces.
+    enum FontGroup { SERIF_TEXT, SANS_TEXT, MONOSPACE_GROUP, SCRIPT, DISPLAY, SERIF_INCOMPLETE, SANS_INCOMPLETE, BITMAP, GROUPS };
+    static const char *const GROUP_NAMES[GROUPS];
+    static int familyGroup(const fontFamily &family);
 
     // Unifont supplies characters the current font lacks, and serves the user interface. It
     // has full coverage from /sdcard/fonts when present, else the subsets built into the
@@ -68,7 +85,7 @@ public:
     // This returns the interface's glyph for a character at a pixel size, or nullptr when
     // neither its text nor its icon font has one. realBold says whether bold came from a bold
     // face rather than overstriking.
-    const OutlineFont::Glyph *uiGlyph(int index, bool bold, int pixels, bool &realBold);
+    const OutlineFont::Glyph *uiGlyph(int index, bool bold, int pixels, bool &realBold, bool gray = false);
     // Set interface text in a family rather than Vera Sans, a bitmap family at its strike
     // nearest each size. An empty or unknown name restores Vera Sans (or the files
     // overriding it).
@@ -104,9 +121,9 @@ public:
     // The family the open chapter's body text is set in, which the status line (the page
     // number and battery) is set in too, as a printed book's folios are set in its text face.
     int statusFamily = BOOK_FAMILY;
-    // Usage says how much of a book is set in the reader's font ("User specified font used
-    // for"). USE_ALL sets all of it but monospaced text. USE_BODY sets its body text, with text
-    // of other kinds in faces of those kinds. USE_NONE sets none of it, following the book's CSS.
+    // Usage says how much of a book is set in the reader's font ("Use my font for"). USE_ALL
+    // sets all of it but monospaced text. USE_BODY sets its body text, with text of other kinds
+    // in faces of those kinds. USE_NONE sets none of it, following the book's CSS.
     enum Usage { USE_ALL, USE_BODY, USE_NONE };
     static const int NO_CLASS = -1; // text whose CSS names no generic family
     // This returns the family for text whose CSS asks for fontClass (an OutlineFont::Class,
@@ -168,7 +185,10 @@ private:
     } lastFace;
     OutlineFont &chooseTextFace(const TextStyle &style, bool &realBold, bool &realItalic, int &drawScale);
     void openEmbeddedFallbacks();
-    void indexOutlineFonts(const std::vector<std::string> &fileNames);
+    // Each file's size and time come from listing the folder (stats, by name, when unknown).
+    void applyClassFiles(const char *dir, const std::vector<std::string> &fileNames);
+    void indexOutlineFonts(const std::vector<std::string> &fileNames,
+                           const std::map<std::string, std::pair<long, long long>> &listed = {});
     void addBuiltinFamily();
     void addBuiltinSerif();  // Vera Serif, unless the card has it
     struct UiFont {
@@ -183,6 +203,41 @@ private:
     static UiFont uiFonts[3];  // text, bold text, icons
     bool uiBoldSynthetic = false; // the chosen family has no bold face: bold is overstruck
     OutlineFont *uiFont(UiFont &font, int pixels);
+public:
+    // A family's regular face at the size that sets its capital H capHeight pixels tall, for
+    // the font picker to show a family's name in its own face, as large as the menu's text
+    // looks; the last dozen are kept, as a page of names is drawn again. Null for a family
+    // that cannot be opened, or a bitmap family.
+    OutlineFont *previewFace(int family, int capHeight);
+    // The menu font's capital H at a pixel size, in pixels.
+    int uiCapHeight(int pixels);
+    // A family's name drawn in its own regular face with its capital H capHeight pixels tall,
+    // as the font picker shows it: levels 0 to 3, two bits each, rows from the top, each
+    // (width + 3) / 4 bytes; its first row is top pixels above the baseline, its first column
+    // left pixels from the pen. Kept in fonts.names beside the font index, keyed by the
+    // family, the text, the height, and the face file's size and time, so the picker opens
+    // a face only for a name it has not drawn before (each took about 130 ms from the card).
+    struct NamePicture {
+        std::string family, text;
+        int capHeight = 0, left = 0, top = 0, width = 0, rows = 0;
+        long size = 0;
+        long long mtime = 0;
+        std::vector<uint8_t> levels;
+        int level(int row, int col) const { return (levels[row * ((width + 3) / 4) + col / 4] >> (6 - 2 * (col & 3))) & 3; }
+    };
+    // Null for a family that cannot be drawn so: a bitmap family, one that cannot be opened,
+    // or one lacking a character of text.
+    const NamePicture *namePicture(int family, const std::string &text, int capHeight);
+    // This writes fonts.names when pictures were added, keeping those of families still here.
+    void saveNamePictures();
+private:
+    std::map<std::string, std::pair<long, long long>> fontFiles; // each card font's size and time, by path
+    std::vector<NamePicture> namePictures;
+    bool namePicturesRead = false, namePicturesChanged = false;
+    void readNamePictures();
+    struct Preview { int family, capHeight; uint32_t used; std::unique_ptr<OutlineFont> font; };
+    std::vector<Preview> previews;
+    uint32_t previewUse = 0;
     std::unique_ptr<OutlineFont> outlineStyles[4]; // bold, italic, and bold italic faces, opened when first used
     std::map<std::pair<int, int>, std::unique_ptr<OutlineFont>> scaledFaces; // by style and pixel size
     // Faces holds a family's faces other than the book font's, by style. They are opened at
@@ -203,6 +258,9 @@ private:
     OutlineFont *sizedFace(OutlineFont &base, std::map<std::pair<int, int>, std::unique_ptr<OutlineFont>> &sized, int style, int pixels);
     std::vector<std::unique_ptr<OutlineFont>> fallbacks; // tried in order
     size_t embeddedFallbacks = 0; // the built-in subsets, last in the chain
+    // The card's Unifont files, opened only when a character is in no font opened yet: they
+    // took 0.3 s of every start, for characters few books have.
+    std::vector<std::string> cardFallbacks;
 };
 
 

@@ -4,12 +4,16 @@
 #include "cJSON.h"
 #include "esp_log.h"
 #include "device.h"
+#include "frame.h"
 #include <algorithm>
 #include <time.h>
 #include "wifi.h"
+#include "menuHandler.h"
+#include "reader.h"
+#include "noteEditor.h"
 
 const TimeZone TIME_ZONES[] = {
-    {"Automatic (from the network)", nullptr, ""},
+    {"Automatic", nullptr, ""},
     {"UTC", "UTC0", "UTC Etc/UTC"},
     {"US Pacific", "PST8PDT,M3.2.0,M11.1.0", "America/Los_Angeles US/Pacific America/Vancouver"},
     {"US Mountain", "MST7MDT,M3.2.0,M11.1.0", "America/Denver US/Mountain America/Edmonton"},
@@ -31,7 +35,8 @@ const int TIME_ZONE_COUNT = sizeof TIME_ZONES / sizeof TIME_ZONES[0];
 
 bool Device::clockSet()
 {
-    return time(nullptr) >= 1700000000; // after 2023, so set by NTP, or restored from NVS
+    // A time restored after the device was off is stale by however long it was off.
+    return Wifi::clockKnown();
 }
 
 std::string Device::clockText()
@@ -55,6 +60,7 @@ std::string Device::clockText()
 #include "driver/adc.h"
 #include "esp_adc_cal.h"
 #include "esp_timer.h"
+#include "esp_pm.h"
 #include "esp_littlefs.h"
 
 static const char *TAG = "DEVICE_SETTINGS";
@@ -134,11 +140,20 @@ void Device::saveSettings() {
     cJSON_AddNumberToObject(device, "repeatDelay", deviceSettings.repeatDelay);
     cJSON_AddNumberToObject(device, "repeatInterval", deviceSettings.repeatInterval);
     cJSON_AddNumberToObject(device, "bluetooth", deviceSettings.bluetooth);
+    cJSON_AddNumberToObject(device, "bluetoothIdle", deviceSettings.bluetoothIdle);
     cJSON_AddNumberToObject(device, "vcomLeft", deviceSettings.vcomLeft);
     cJSON_AddNumberToObject(device, "vcomRight", deviceSettings.vcomRight);
-    cJSON_AddNumberToObject(device, "doubleTap", deviceSettings.doubleTapActive);
+    cJSON_AddNumberToObject(device, "doubleTapPageMs", deviceSettings.doubleTapMs);
+    cJSON_AddNumberToObject(device, "doubleTapJoystickMs", deviceSettings.doubleTapJoystickMs);
     cJSON_AddNumberToObject(device, "bookSortingMethod", static_cast<int> (deviceSettings.bookSortingMethod));
     cJSON_AddItemToObject(root, "deviceSettings", device);
+
+    // The panel tuning: only what differs from the firmware's defaults, so an untuned device
+    // follows the defaults of firmware to come.
+    cJSON *panel = cJSON_CreateObject();
+    for (const auto &setting : renderer->epd.panelSettings())
+        if (*setting.value != setting.byDefault) cJSON_AddNumberToObject(panel, setting.name, *setting.value);
+    cJSON_AddItemToObject(root, "panel", panel);
 
     
 
@@ -268,15 +283,33 @@ void Device::loadSettings() {
                     deviceSettings.repeatInterval = j->valueint;
                 if ((j = cJSON_GetObjectItem(device, "bluetooth")) && cJSON_IsNumber(j))
                     deviceSettings.bluetooth = j->valueint;
+                if ((j = cJSON_GetObjectItem(device, "bluetoothIdle")) && cJSON_IsNumber(j))
+                    deviceSettings.bluetoothIdle = j->valueint;
                 if ((j = cJSON_GetObjectItem(device, "vcomLeft")) && cJSON_IsNumber(j))
                     deviceSettings.vcomLeft = j->valueint;
                 if ((j = cJSON_GetObjectItem(device, "vcomRight")) && cJSON_IsNumber(j))
                     deviceSettings.vcomRight = j->valueint;
-                if ((j = cJSON_GetObjectItem(device, "doubleTap")) && cJSON_IsNumber(j))
-                    deviceSettings.doubleTapActive = j->valueint;
+                // "doubleTap" was on or off, at a fixed 350 ms, before the time could be chosen;
+                // "doubleTapMs" one time for every button, before the page buttons' and the
+                // joystick's were set apart: off stays off for both, any time takes their own.
+                if ((j = cJSON_GetObjectItem(device, "doubleTapPageMs")) && cJSON_IsNumber(j))
+                    deviceSettings.doubleTapMs = j->valueint;
+                else if ((j = cJSON_GetObjectItem(device, "doubleTapMs")) && cJSON_IsNumber(j) && j->valueint == 0)
+                    deviceSettings.doubleTapMs = deviceSettings.doubleTapJoystickMs = 0;
+                else if ((j = cJSON_GetObjectItem(device, "doubleTap")) && cJSON_IsNumber(j) && j->valueint == 0)
+                    deviceSettings.doubleTapMs = deviceSettings.doubleTapJoystickMs = 0;
+                if ((j = cJSON_GetObjectItem(device, "doubleTapJoystickMs")) && cJSON_IsNumber(j))
+                    deviceSettings.doubleTapJoystickMs = j->valueint;
                 if ((j = cJSON_GetObjectItem(device, "bookSortingMethod")) && cJSON_IsNumber(j))
                     deviceSettings.bookSortingMethod = static_cast<BookSortingMethod> (j->valueint);
                 }
+
+            cJSON *panel = cJSON_GetObjectItem(root, "panel");
+            for (const auto &setting : renderer->epd.panelSettings()) {
+                cJSON *j = panel ? cJSON_GetObjectItem(panel, setting.name) : nullptr;
+                if (j && cJSON_IsNumber(j) && j->valueint >= setting.low && j->valueint <= setting.high)
+                    *setting.value = j->valueint;
+            }
 
             cJSON_Delete(root);
         } else {
@@ -379,7 +412,14 @@ float Device::getBatteryVoltage()
     // Scale up for divider (100k / 100k = ×2)
     gpio_set_level(B_SENSE_CTRL, 0);
     gpio_hold_en(B_SENSE_CTRL);
-    return (voltage_mv / 1000.0f) * 2.0f;
+    float volts = (voltage_mv / 1000.0f) * 2.0f;
+    lastVolts = volts;
+    lastVoltsAt = esp_timer_get_time();
+    if (!gpio_get_level(GPIO_NUM_16)) {   // no USB power
+        lastBatteryVolts = volts;
+        lastBatteryVoltsAt = lastVoltsAt;
+    }
+    return volts;
 }
 
 int Device::getBatteryPercentage()
@@ -400,6 +440,111 @@ int Device::getBatteryPercentage()
     return 0; // below lowest entry
 }
 
+// The buttons interrupt rather than being polled. Light sleep wakes only on a level, and a
+// pin's wakeup level is its interrupt's type, so each pin interrupts on the level opposite to
+// where it rests: low while up, high while held. The interrupt disables itself and wakes the
+// input task, which reads the buttons until they have settled (pollButtons: a change within
+// 25 ms of a button's last is contact bounce), then arms each pin for the other level. While
+// no button changes, nothing runs.
+static TaskHandle_t inputTask = nullptr;
+// From a button's interrupt until the input task has armed the buttons again: the main loop
+// stays awake meanwhile, as light sleep would stop the input task with a change unread.
+static volatile bool inputSettling = false;
+
+static void IRAM_ATTR buttonInterrupt(void *pin)
+{
+    inputSettling = true;
+    gpio_intr_disable((gpio_num_t)(intptr_t)pin);
+    BaseType_t woken = pdFALSE;
+    if (inputTask) vTaskNotifyGiveFromISR(inputTask, &woken);
+    portYIELD_FROM_ISR(woken);
+}
+
+// Each pin waits for the level opposite to where the input task last took it to be, not
+// where it is: a button let go between the task's last reading and this would otherwise wait
+// for its next press, its release never queued, and repeat for good. If a pin has moved on
+// already, its interrupt comes at once, and the task reads it again.
+static void armButtons()
+{
+    Device &device = Device::getInstance();
+    for (int i = 0; i < NUM_BUTTONS; i++) {
+        gpio_num_t pin = button_pins[i];
+        gpio_int_type_t type = device.buttonDown[pin] ? GPIO_INTR_HIGH_LEVEL : GPIO_INTR_LOW_LEVEL;
+        gpio_set_intr_type(pin, type);
+        gpio_wakeup_enable(pin, type);
+        gpio_intr_enable(pin);
+    }
+}
+
+static void inputTaskMain(void *)
+{
+    Device &device = Device::getInstance();
+    // Awake while a change settles: light sleep would stop the debouncing delays.
+    esp_pm_lock_handle_t settlingLock;
+    esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "input", &settlingLock);
+    while (true) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        esp_pm_lock_acquire(settlingLock);
+        // Read until every button is where it was last taken to be and no change is recent.
+        while (true) {
+            device.pollButtons();
+            bool settling = false;
+            int64_t now = esp_timer_get_time();
+            for (int i = 0; i < NUM_BUTTONS; i++) {
+                gpio_num_t pin = button_pins[i];
+                settling |= (!gpio_get_level(pin)) != device.buttonDown[pin] || now - device.buttonEdgeAt[pin] < 30000;
+            }
+            if (!settling) break;
+            vTaskDelay(pdMS_TO_TICKS(5));
+        }
+        armButtons();
+        inputSettling = false;
+        esp_pm_lock_release(settlingLock);
+    }
+}
+
+void Device::rearmButtons()
+{
+    if (!inputTask) return;
+    inputSettling = true;
+    xTaskNotifyGive(inputTask);
+}
+
+bool Device::inputSettlingNow()
+{
+    return inputSettling;
+}
+
+// The main loop waits on this between passes, given as input arrives.
+static SemaphoreHandle_t inputArrived()
+{
+    static SemaphoreHandle_t semaphore = xSemaphoreCreateBinary();
+    return semaphore;
+}
+
+// The power button (GPIO42) wakes the main loop too, which acts on it; it is no button of the
+// input events. USB power's pin (GPIO16) is TinyUSB's to watch (vbus_monitor_io), whose own
+// interrupt handler another would replace, leaving USB never connecting: USB power arriving
+// wakes the chip from light sleep (USB_POWER_TRIGGER), and leaving resets TinyUSB's drivers,
+// whose 9P reset wakes the loop.
+static void IRAM_ATTR wakeInterrupt(void *)
+{
+    BaseType_t woken = pdFALSE;
+    xSemaphoreGiveFromISR(inputArrived(), &woken);
+    portYIELD_FROM_ISR(woken);
+}
+
+void Device::waitForInput(int64_t microseconds)
+{
+    TickType_t ticks = pdMS_TO_TICKS(microseconds / 1000);
+    xSemaphoreTake(inputArrived(), ticks ? ticks : 1);
+}
+
+void Device::wake()
+{
+    xSemaphoreGive(inputArrived());
+}
+
 void Device::configureButtons()
 {
     for (int i = 0; i < NUM_BUTTONS; i++) {
@@ -412,11 +557,16 @@ void Device::configureButtons()
         };
         gpio_config(&io_conf);
     }
-
-    for (int i = 0; i < NUM_BUTTONS; i++) {
-        gpio_wakeup_enable(button_pins[i],GPIO_INTR_LOW_LEVEL);
-    }
-
+    // Interrupts once the pull-ups hold the pins, which float before.
+    if (inputTask) return;
+    gpio_install_isr_service(0);
+    for (int i = 0; i < NUM_BUTTONS; i++) gpio_isr_handler_add(button_pins[i], buttonInterrupt, (void *)(intptr_t)button_pins[i]);
+    inputArrived();   // made before any interrupt gives it
+    gpio_set_intr_type(GPIO_NUM_42, GPIO_INTR_ANYEDGE);
+    gpio_isr_handler_add(GPIO_NUM_42, wakeInterrupt, nullptr);
+    gpio_intr_enable(GPIO_NUM_42);
+    xTaskCreatePinnedToCore(inputTaskMain, "input", 3072, NULL, 5, &inputTask, 0);
+    xTaskNotifyGive(inputTask);   // where the buttons are now, and their interrupts armed
 }
 
 void Device::waitForDisplays()
@@ -452,13 +602,12 @@ void Device::clearDoubleTap()
 }
 
 // Read the buttons, queueing each change, then latch the next press if one is due. Only the
-// poller task reads the buttons; a change within 25 ms of the button's last is contact bounce.
+// input task reads the buttons; a change within 25 ms of the button's last is contact bounce.
 void Device::pollButtons()
 {
     int64_t now = esp_timer_get_time();
-    // The first reading is where the buttons are, not a change: the poller can start before
-    // the buttons' pull-ups are set, and a button held at power on chooses a boot mode rather
-    // than pressing.
+    // The first reading is where the buttons are, not a change: a button held at power on
+    // chooses a boot mode rather than pressing.
     static bool started = false;
     for (int i = 0; i < NUM_BUTTONS && !started; i++) buttonDown[button_pins[i]] = !gpio_get_level(button_pins[i]);
     started = true;
@@ -472,24 +621,27 @@ void Device::pollButtons()
         }
         buttonStates[pin] = buttonDown[pin] || heldByKey[pin];
     }
-    latchQueued();
 }
 
-void Device::queueButton(gpio_num_t pin, bool down, bool jump, int64_t time)
+uint32_t Device::queueButton(gpio_num_t pin, bool down, bool jump, int64_t time)
 {
-    if (pin < 0 || pin >= 7) return;
+    if (pin < 0 || pin >= 7) return 0;
     bool dropped = false;
+    uint32_t number;
     taskENTER_CRITICAL(&buttonEventLock);
     if (buttonEventCount == BUTTON_EVENTS) {
         buttonEventHead = (buttonEventHead + 1) % BUTTON_EVENTS;
         buttonEventCount--;
         dropped = true;
     }
+    number = buttonEventNumber++;
     buttonEvents[(buttonEventHead + buttonEventCount) % BUTTON_EVENTS] =
-        {buttonEventNumber++, time ? time : esp_timer_get_time(), (uint8_t)pin, down, jump};
+        {number, time ? time : esp_timer_get_time(), (uint8_t)pin, down, jump, false, 0, 0, 0};
     buttonEventCount++;
     taskEXIT_CRITICAL(&buttonEventLock);
     if (dropped) ESP_LOGW("Device", "button events full: the oldest dropped");
+    wake();
+    return number;
 }
 
 bool Device::takeQueuedPress(gpio_num_t pin)
@@ -498,7 +650,9 @@ bool Device::takeQueuedPress(gpio_num_t pin)
     taskENTER_CRITICAL(&buttonEventLock);
     for (int k = 0; k < buttonEventCount && !found; k++) {
         ButtonEvent &e = buttonEvents[(buttonEventHead + k) % BUTTON_EVENTS];
-        if (e.pin == pin && e.down) {
+        if (!e.key && e.pin == pin && e.down) {
+            // Taken, it is acted on: its "ready" carries its number.
+            lastPress = e.number;
             // Close the gap it leaves, keeping the others in order.
             for (int j = k; j + 1 < buttonEventCount; j++)
                 buttonEvents[(buttonEventHead + j) % BUTTON_EVENTS] = buttonEvents[(buttonEventHead + j + 1) % BUTTON_EVENTS];
@@ -510,6 +664,37 @@ bool Device::takeQueuedPress(gpio_num_t pin)
     return found;
 }
 
+void Device::drawOwedNow()
+{
+    drawOwed = false;
+    if (menuHandler) {
+        if (state == State::Menu) menuHandler->drawOwed();
+        else menuHandler->owed = MenuHandler::Owed::None;
+    }
+    if (reader) reader->drawOwed();   // only while reading
+    NoteEditor::instance().drawOwed();   // only while the note is open
+}
+
+void Device::dropOwedDraws()
+{
+    drawOwed = false;
+    if (menuHandler) menuHandler->owed = MenuHandler::Owed::None;
+    if (reader) reader->dropOwed();
+    NoteEditor::instance().dropOwed();
+}
+
+bool Device::pressWaiting()
+{
+    for (int i = 0; i < NUM_BUTTONS; i++)
+        if (buttonLatchedStates[button_pins[i]]) return true;
+    bool waiting = false;
+    taskENTER_CRITICAL(&buttonEventLock);
+    for (int k = 0; k < buttonEventCount && !waiting; k++)
+        waiting = buttonEvents[(buttonEventHead + k) % BUTTON_EVENTS].down;
+    taskEXIT_CRITICAL(&buttonEventLock);
+    return waiting;
+}
+
 void Device::clearQueuedButtons()
 {
     taskENTER_CRITICAL(&buttonEventLock);
@@ -519,39 +704,77 @@ void Device::clearQueuedButtons()
 
 // The next queued press is latched once the press before it has been taken (no latch is set)
 // and presses are not held back. A second press of the button that set monitorDoubleTap,
-// within 350 ms of the first, is a double press, timed by when each happened, not by when it
-// is acted on. On this device, deliberate double presses came 90 to 340 ms apart and the
-// quickest single steps 390 ms.
-static const int64_t DOUBLE_PRESS_US = 350000;
+// within the chosen time of the first (Device settings' double press: 1/4, 1/3, or 1/2 s), is
+// a double press, timed by when each happened, not by when it is acted on. On this device,
+// deliberate double presses came 90 to 340 ms apart and the quickest single steps 390 ms, so
+// at 1/2 s quick single steps count as double presses.
+
+uint32_t Device::queueKey(uint16_t page, uint16_t usage, uint8_t modifiers, bool down)
+{
+    bool dropped = false;
+    uint32_t number;
+    taskENTER_CRITICAL(&buttonEventLock);
+    if (buttonEventCount == BUTTON_EVENTS) {
+        buttonEventHead = (buttonEventHead + 1) % BUTTON_EVENTS;
+        buttonEventCount--;
+        dropped = true;
+    }
+    number = buttonEventNumber++;
+    buttonEvents[(buttonEventHead + buttonEventCount) % BUTTON_EVENTS] =
+        {number, esp_timer_get_time(), 0, down, false, true, page, usage, modifiers};
+    buttonEventCount++;
+    taskEXIT_CRITICAL(&buttonEventLock);
+    if (dropped) ESP_LOGW("Device", "input events full: the oldest dropped");
+    wake();
+    return number;
+}
 
 void Device::latchQueued()
 {
     if (esp_timer_get_time() <= latchTimeOut) return;
-    ButtonEvent e;
-    bool found = false;
-    taskENTER_CRITICAL(&buttonEventLock);
-    bool latched = false;
-    for (int i = 0; i < NUM_BUTTONS; i++) latched |= buttonLatchedStates[button_pins[i]] != 0;
-    while (!latched && buttonEventCount > 0) {
-        e = buttonEvents[buttonEventHead];
-        buttonEventHead = (buttonEventHead + 1) % BUTTON_EVENTS;
-        buttonEventCount--;
-        if (!e.down) continue;
-        found = true;
-        if (e.jump) {
-            doubleTapDetected = true;
-            pageKey = true;
+    while (true) {
+        ButtonEvent e;
+        bool got = false;
+        taskENTER_CRITICAL(&buttonEventLock);
+        bool latched = false;
+        for (int i = 0; i < NUM_BUTTONS; i++) latched |= buttonLatchedStates[button_pins[i]] != 0;
+        if (!latched && buttonEventCount > 0) {
+            e = buttonEvents[buttonEventHead];
+            buttonEventHead = (buttonEventHead + 1) % BUTTON_EVENTS;
+            buttonEventCount--;
+            got = true;
         }
-        else if (monitoringDoubleTap && e.pin == doubleTapPin && e.time - doubleTapStart < DOUBLE_PRESS_US && deviceSettings.doubleTapActive)
-            doubleTapDetected = true;
-        pressedAt[e.pin] = e.time;
-        buttonLatchedStates[e.pin] = true;
-        break;
+        taskEXIT_CRITICAL(&buttonEventLock);
+        if (!got) return;
+        if (e.key) {
+            if (keyDispatcher && keyDispatcher(e)) return;
+            continue;
+        }
+        if (!e.down) continue;
+        latchPress((gpio_num_t)e.pin, e.jump, e.number, e.time);
+        return;
     }
-    taskEXIT_CRITICAL(&buttonEventLock);
-    if (!found) return;
-    ESP_LOGI("Device", "Button press %u: %d, %lld ms ago%s", (unsigned)e.number, e.pin,
-             (long long)((esp_timer_get_time() - e.time) / 1000), doubleTapDetected ? ", a double press" : "");
+}
+
+int Device::DeviceSettings::doubleTapWindow(int pin) const
+{
+    return pin == PAGE_LEFT_BUTTON || pin == PAGE_RIGHT_BUTTON ? doubleTapMs : doubleTapJoystickMs;
+}
+
+void Device::latchPress(gpio_num_t pin, bool jump, uint32_t number, int64_t time)
+{
+    if (jump) {
+        doubleTapDetected = true;
+        pageKey = true;
+    }
+    else if (monitoringDoubleTap && pin == doubleTapPin && deviceSettings.doubleTapWindow(pin) > 0 &&
+             time - doubleTapStart < (int64_t)deviceSettings.doubleTapWindow(pin) * 1000)
+        doubleTapDetected = true;
+    pressedAt[pin] = time;
+    buttonLatchedStates[pin] = true;
+    lastPress = number;
+    ESP_LOGI("Device", "Button press %u: %d, %lld ms ago%s", (unsigned)number, pin,
+             (long long)((esp_timer_get_time() - time) / 1000), doubleTapDetected ? ", a double press" : "");
     buzz();
 }
 
@@ -566,14 +789,14 @@ bool Device::buttonFires(gpio_num_t pin)
         return true;
     }
     if (!buttonStates[pin] || deviceSettings.repeatDelay <= 0 || buttonDoneAt[pin] == 0) return false;
+    // A repeat waits for the panels to show the last step, so each starts from what is seen
+    // and letting go stops where the panels stopped: updates are asynchronous, and one still
+    // drawing when the next step was taken showed a step after the button was released.
+    if (renderer && renderer->epd.updating()) return false;
     int64_t now = esp_timer_get_time();
     if (buttonRepeats[pin] == 0 ? now - buttonDoneAt[pin] < deviceSettings.repeatDelay * 1000LL
                                 : now - buttonStartAt[pin] < deviceSettings.repeatInterval * 1000LL) return false;
-    // Step by the intervals since the previous step, at most 10 and at most one more than
-    // the previous step, so a slow redraw does not end in a long jump.
-    actionSteps = buttonRepeats[pin] == 0 ? 1
-                : std::max(1, std::min({10, lastSteps + 1, int((now - buttonStartAt[pin]) / (deviceSettings.repeatInterval * 1000LL))}));
-    lastSteps = actionSteps;
+    actionSteps = REPEAT_STEPS;
     buttonRepeats[pin]++;
     buttonStartAt[pin] = now;
     buttonPending[pin] = true;
@@ -587,25 +810,17 @@ bool Device::repeatUnfinished()
     return false;
 }
 
-bool Device::takeRepeatEnded()
-{
-    bool ended = repeatEnded;
-    repeatEnded = false;
-    return ended;
-}
-
 void Device::restartRepeatTiming()
 {
     int64_t now = esp_timer_get_time();
     for (int i = 0; i < NUM_BUTTONS; i++)
         if (buttonStates[button_pins[i]] && buttonRepeats[button_pins[i]] > 0) buttonStartAt[button_pins[i]] = now;
-    lastSteps = 0;
 }
 
-bool Device::buttonRepeating()
+bool Device::buttonHeld()
 {
     for (int i = 0; i < NUM_BUTTONS; i++)
-        if (buttonStates[button_pins[i]] && buttonRepeats[button_pins[i]] > 0) return true;
+        if (buttonStates[button_pins[i]]) return true;
     return false;
 }
 
@@ -619,7 +834,6 @@ bool Device::finishButtonActions()
         if (buttonPending[pin]) buttonDoneAt[pin] = now;
         else if (!buttonStates[pin]) { // released: no repeat until pressed again
             buttonDoneAt[pin] = 0;
-            if (buttonRepeats[pin] > 0) repeatEnded = true;
             buttonRepeats[pin] = 0;
         }
         buttonPending[pin] = false;
@@ -638,6 +852,37 @@ void Device::resetLatchTimeOut(int duration)
     latchTimeOut = esp_timer_get_time() + duration;
 }
 
+// The right page as its panel shows it, for the standby band to be drawn over, at the bottom
+// of the right page, above the power button that enters standby and leaves it.
+static unsigned char *standbyRightPage(Renderer *renderer)
+{
+    static unsigned char *page = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM);
+    renderer->epd.finishRefresh();
+    const unsigned char *shown = renderer->epd.shown(false);
+    if (!page) return nullptr;
+    if (shown) memcpy(page, shown, FRAME_BYTES);
+    else memset(page, 0, FRAME_BYTES);
+    return page;
+}
+
+// The book's cover, drawn in the renderer's buffer, on the left page, with the standby band
+// over the right page as it is shown.
+static void standbyCover(Renderer *renderer, const std::string &message)
+{
+    unsigned char *cover = renderer->framebuffer;
+    unsigned char *right = standbyRightPage(renderer);
+    renderer->epd.forceRefresh();
+    if (!right) {
+        renderer->epd.DisplayPicture(true, cover);
+        return;
+    }
+    renderer->framebuffer = right;
+    int width, height;
+    renderer->drawStandbyBand(message, width, height);
+    renderer->framebuffer = cover;
+    renderer->epd.DisplayPictureBoth(cover, right);
+}
+
 void Device::displayOffScreen(std::string message)
 {
     //when entering deep sleep, there are 3 possible idle screens. 
@@ -649,7 +894,7 @@ void Device::displayOffScreen(std::string message)
         struct stat st;
         bool custom = stat("/sdcard/idle_screen_left.jpg", &st) == 0 && stat("/sdcard/idle_screen_right.jpg", &st) == 0;
         const char *paths[] = {"/sdcard/idle_screen_left.jpg", "/sdcard/idle_screen_right.jpg"};
-        const uint8_t *engraving[] = {ENGRAVING_STANDBY_LEFT, ENGRAVING_STANDBY_RIGHT};
+        const Engraving *engraving[] = {ENGRAVING_STANDBY_LEFT, ENGRAVING_STANDBY_RIGHT};
         unsigned char *pages[] = {menuHandler->leftPageFrameBuffer, menuHandler->rightPageFrameBuffer};
         for (int side = 0; side < 2; side++) {
             renderer->framebuffer = pages[side];
@@ -664,9 +909,12 @@ void Device::displayOffScreen(std::string message)
             }
         }
 
-        renderer->framebuffer = menuHandler->leftPageFrameBuffer;
+        // The message at the bottom of the right page, above the power button that enters
+        // standby and leaves it, as the power-off notice is placed.
+        renderer->framebuffer = menuHandler->rightPageFrameBuffer;
         int width, height;
         renderer->drawStandbyBand(message, width, height);
+        renderer->framebuffer = menuHandler->leftPageFrameBuffer;
 
         renderer->epd.forceRefresh();
         renderer->epd.DisplayPictureBoth(menuHandler->leftPageFrameBuffer,menuHandler->rightPageFrameBuffer);
@@ -680,11 +928,7 @@ void Device::displayOffScreen(std::string message)
         cover_image.decodeToPage(EPD_HEIGHT,EPD_WIDTH);
         cover_image.floydSteinbergDither();
         renderer->drawImage(cover_image,0,0);
-        
-        int width, height;
-        renderer->drawStandbyBand(message, width, height);
-        renderer->epd.forceRefresh();
-        renderer->epd.DisplayPicture(true,renderer->framebuffer);
+        standbyCover(renderer, message);
     }
     else if(Device::getInstance().deviceSettings.standbyScreen==1 && Device::getInstance().state==Device::State::simpleReader) //Idle screen 2: the cover of the current book
     {
@@ -695,16 +939,17 @@ void Device::displayOffScreen(std::string message)
         cover_image.decodeToPage(EPD_HEIGHT,EPD_WIDTH);
         cover_image.floydSteinbergDither();
         renderer->drawImage(cover_image,0,0);
-        
-        int width, height;
-        renderer->drawStandbyBand(message, width, height);
-        renderer->epd.forceRefresh();
-        renderer->epd.DisplayPicture(true,renderer->framebuffer);
+        standbyCover(renderer, message);
     }
-    else { // Idle screen 3: a standby band at the bottom of the left page
+    else { // Idle screen 3: a standby band at the bottom of the right page
+        // Over what the right panel shows, whatever drew it: the renderer's buffer may be
+        // none of the pages (nullptr after a start into the menus).
+        unsigned char *page = standbyRightPage(renderer);
+        if (!page) return;
+        renderer->framebuffer = page;
         int width, height;
         renderer->drawStandbyBand(message, width, height);
-        renderer->drawScreenPartial(true,0,0,width,height);
+        renderer->drawScreenPartial(false,0,0,width,height);
     }
 }
 

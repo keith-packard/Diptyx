@@ -56,6 +56,7 @@ bool CbzParser::load(Book *activeBook)
     // A comic has no sort names to read; without these, the library would read it again
     // at every boot.
     activeBook->sortTitleRead = true;
+    activeBook->seriesRead = true;
     activeBook->metadataVersion = Book::METADATA_VERSION;
 
     activeBook->chapterPageCounts.clear();
@@ -181,6 +182,7 @@ ESP_LOGI(TAG, "timestamp 2 %d %d",1,esp_timer_get_time());
     int newTime = esp_timer_get_time();
     ESP_LOGI(TAG, "delta time %d",newTime - time);
     pageImagePresent[pageCacheIndex] = true;
+    pageImagePixels[pageCacheIndex] = 2L * EPD_WIDTH * EPD_HEIGHT;
     return true;
 }
 

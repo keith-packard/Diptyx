@@ -1,3 +1,25 @@
+/*
+ * SPDX-License-Identifier: MIT
+ *
+ * Copyright © 2026 Keith Packard
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of this
+ * software and associated documentation files (the "Software"), to deal in the Software
+ * without restriction, including without limitation the rights to use, copy, modify, merge,
+ * publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+ * to whom the Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all copies or
+ * substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+ * PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+ * FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+ * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+ * DEALINGS IN THE SOFTWARE.
+ */
+
 #include "softKeyboard.h"
 #include <ctype.h>
 #include <algorithm>
@@ -207,5 +229,41 @@ SoftKeyboard::Pressed SoftKeyboard::press()
         return {Kind::Space, " "};
     default:
         return {key.kind, ""};
+    }
+}
+
+bool SoftKeyboard::deliver(const Pressed &pressed, uint16_t cancelUsage, uint8_t cancelModifiers)
+{
+    Device &device = Device::getInstance();
+    if (!device.keyDispatcher) return true;
+    auto key = [&](uint16_t usage, uint8_t modifiers) {
+        for (bool down : {true, false}) {
+            Device::ButtonEvent e = {};
+            e.time = esp_timer_get_time();
+            e.key = true;
+            e.page = 7;
+            e.usage = usage;
+            e.modifiers = down ? modifiers : 0;
+            e.down = down;
+            device.keyDispatcher(e);
+        }
+    };
+    switch (pressed.kind) {
+    case Kind::Character:
+    case Kind::Space:
+        for (int c : utf8ToCodePoints(pressed.text)) {
+            Device::ButtonEvent e = {};
+            e.time = esp_timer_get_time();
+            e.text = true;
+            e.character = c;
+            device.keyDispatcher(e);
+        }
+        return true;
+    case Kind::Delete: key(0x2A, 0); return true;    // Backspace
+    case Kind::Back: key(0x50, 0); return true;      // Left
+    case Kind::Forward: key(0x4F, 0); return true;   // Right
+    case Kind::Done: key(0x28, 0); return true;      // Enter
+    case Kind::Cancel: key(cancelUsage, cancelModifiers); return true;
+    default: return false;
     }
 }

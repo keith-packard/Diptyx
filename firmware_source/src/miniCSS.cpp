@@ -1,3 +1,4 @@
+#include "profile.h"
 #include "miniCSS.h"
 #include <tinyxml2.h>
 #include <sstream>
@@ -39,6 +40,7 @@ big { font-size: larger }
 sub { vertical-align: sub; font-size: smaller }
 sup { vertical-align: super; font-size: smaller }
 blockquote, figure { margin-top: 1em; margin-bottom: 1em; margin-left: 1.5em; margin-right: 1.5em }
+figure, h1, h2, h3, h4, h5, h6 { break-inside: avoid }
 ul, ol, dl { margin-top: 1em; margin-bottom: 1em }
 ul, ol { padding-left: 1.5em }
 ol { list-style-type: decimal }
@@ -254,7 +256,9 @@ void StyleSheet::addRule(const std::string &selectors, const StyleMap &declarati
                 break;
             }
         }
-        if (text.empty() || text.find_first_of(":[") != std::string::npos) continue;
+        // Attribute selectors and pseudo-classes but :first-child, :last-child, and
+        // :only-child are not matched; their rules are left out.
+        if (text.empty() || text.find('[') != std::string::npos) continue;
         std::vector<Compound> selector;
         char combinator = ' ';
         size_t i = 0;
@@ -269,6 +273,16 @@ void StyleSheet::addRule(const std::string &selectors, const StyleMap &declarati
             if (end == std::string::npos) end = text.size();
             std::string part = text.substr(i, end - i);
             i = end;
+            // Structural pseudo-classes, after the compound's tag, classes, and id.
+            for (size_t colon = part.find(':'); colon != std::string::npos; colon = part.find(':')) {
+                size_t next = part.find(':', colon + 1);
+                std::string pseudo = lower(part.substr(colon + 1, next == std::string::npos ? std::string::npos : next - colon - 1));
+                if (pseudo == "first-child") compound.firstChild = true;
+                else if (pseudo == "last-child") compound.lastChild = true;
+                else if (pseudo == "only-child") compound.firstChild = compound.lastChild = true;
+                else valid = false;
+                part.erase(colon, next == std::string::npos ? std::string::npos : next - colon);
+            }
             // A compound is a tag, then .class and #id parts.
             size_t mark = part.find_first_of(".#");
             std::string tag = lower(part.substr(0, mark));
@@ -287,7 +301,9 @@ void StyleSheet::addRule(const std::string &selectors, const StyleMap &declarati
 
         int specificity = 0;
         for (const auto &compound : selector)
-            specificity += (compound.id.empty() ? 0 : 10000) + 100 * compound.classes.size() + !compound.tag.empty();
+            specificity += (compound.id.empty() ? 0 : 10000) +
+                           100 * (compound.classes.size() + (compound.firstChild || compound.lastChild) + (compound.firstChild && compound.lastChild)) +
+                           !compound.tag.empty();
         const Compound &last = selector.back();
         std::string key = !last.id.empty() ? "#" + last.id : !last.classes.empty() ? "." + last.classes[0] : last.tag.empty() ? "*" : last.tag;
         for (int pass = 0; pass < 2; pass++) {
@@ -335,6 +351,11 @@ bool StyleSheet::matches(const std::vector<Compound> &selector, int last, const 
 {
     const Compound &compound = selector[last];
     if (!element || !compoundMatches(compound.classes, compound.tag, compound.id, *element)) return false;
+    if (compound.firstChild && element->PreviousSiblingElement()) return false;
+    // An element's later siblings are known only once its parent is complete: in a chapter
+    // laid out as it is parsed, inside an element parsed whole (a table, a block kept
+    // together), so :last-child matches nothing elsewhere there.
+    if (compound.lastChild && (!element->GetDocument()->SiblingsComplete() || element->NextSiblingElement())) return false;
     if (last == 0) return true;
     // A sibling combinator matches the element just before this one (+), or any before it (~).
     if (compound.combinator == '+') return matches(selector, last - 1, element->PreviousSiblingElement());
@@ -353,12 +374,14 @@ bool StyleSheet::matches(const std::vector<Compound> &selector, int last, const 
 
 const StyleMap &StyleSheet::computed(const tinyxml2::XMLElement &element) const
 {
+    ProfileSpan span(PROFILE_STYLE);
     const char *id = element.Attribute("id");
     const char *classes = element.Attribute("class");
     const char *attribute = element.Attribute("style");
+    const char *role = element.Attribute("role");
     std::string &memoKey = work.memoKey;
     memoKey = element.Name();
-    for (const char *part : {id, classes, attribute}) {
+    for (const char *part : {id, classes, attribute, role}) {
         memoKey += '\0';
         if (part) memoKey += part;
     }
@@ -408,13 +431,22 @@ const StyleMap &StyleSheet::computed(const tinyxml2::XMLElement &element) const
 
     bool contextFree = true;
     for (int candidate : candidates)
-        if (data->rules[candidate].selector.size() > 1) contextFree = false;
+    {
+        // A combinator, or a position among siblings, makes the match depend on where the
+        // element is.
+        const Rule &rule = data->rules[candidate];
+        if (rule.selector.size() > 1 || rule.selector.back().firstChild || rule.selector.back().lastChild) contextFree = false;
+    }
     if (memoized == data->memo.end()) {
         if (data->memo.size() >= 512) data->memo.clear();
         data->memo[memoKey].contextFree = contextFree;
     }
     StyleMap &styles = contextFree ? data->memo[memoKey].styles : work.styles;
     styles.clear();
+    // A figure by its ARIA role (Project Gutenberg's <div role="figure">, a picture and its
+    // caption) is kept together as <figure> is, at the reader's origin, which the book's
+    // rules override.
+    if (role && strcasecmp(role, "figure") == 0) styles["break-inside"] = "avoid";
     for (const Rule *rule : matching)
         for (const auto &[property, value] : rule->declarations) styles[property] = value;
     // The style attribute outranks the rules, other than !important ones.

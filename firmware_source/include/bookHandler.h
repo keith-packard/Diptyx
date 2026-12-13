@@ -42,7 +42,7 @@ public:
     };
     // The page layout's version. It is raised when the firmware lays books out differently,
     // so books are paginated again.
-    static const int LAYOUT_VERSION = 16;
+    static const int LAYOUT_VERSION = 25;
 
     struct BookMark {
         int pageIndex = 0;
@@ -65,6 +65,9 @@ public:
     std::string sortTitle;      // the title as the book says it sorts, or empty
     std::string sortAuthor;     // the author as the book says it sorts, or empty
     bool sortTitleRead = false; // the metadata was read by firmware that looks for both
+    std::string series;         // the series the book belongs to, or empty
+    float seriesIndex = 0;      // its place in the series
+    bool seriesRead = false;    // the metadata was read by firmware that looks for a series
     // How the metadata was read, raised when the firmware reads sort names differently, so
     // that books without one are read again: 1 resolves the OPF namespace's prefix.
     int metadataVersion = 0;
@@ -88,8 +91,44 @@ public:
     bool favorite = false;
     int wordCount = 0;
     std::vector<int> chapterPageCounts;
+    // Which chapters' page counts are estimates, made from their sizes when the book is
+    // paginated, until each is laid out in the background (EpubParser::countChapter); empty
+    // once every count is real. A record stores an estimate negated.
+    std::vector<bool> chapterEstimated;
+    bool pagesEstimated() const { return !chapterEstimated.empty(); }
+    // Where each page of each counted chapter begins: its first text node, the characters of
+    // it on the page before, and whether a forced break began it. A page is drawn from its
+    // start, rather than by laying out its chapter from the beginning. Saved with the book's
+    // own record, not the library index; the first entry of each chapter stands for its start.
+    // A page that begins otherwise than in text (an image, a rule, a forced break), or with
+    // floats from the pages before still to place, is not usable: it is drawn by laying out
+    // its chapter from the beginning.
+    struct PageStart {
+        int element = 0, offset = 0;
+        bool forced = false;
+        bool usable = false;
+        bool firstLetter = false;   // a block's ::first-letter is still to be set
+        bool leadingSpace = false;  // the text node began with a space joining it to the text before
+    };
+    std::vector<std::vector<PageStart>> pageStarts;
+    // The page within its chapter of each entry of the table of contents, found while the
+    // chapter is counted: -1 not yet looked for, -2 its element not found (its chapter's
+    // start stands for it). Saved with the page starts, and made again with them.
+    std::vector<int> tocPages;
+    // A spread known to exist in a chapter not yet counted: where opening found the reading
+    // position, laying out its chapter only that far. -1 when none. Not saved.
+    int locatedPage = -1;
+    // Whether the counts of the chapters before this one are all real, so the book-wide
+    // number of a page in it is.
+    bool pagesKnownBefore(int chapter) const;
     std::vector<BookMark> bookMarks;
+    // The sizes of the book's pictures, found while it is open; not saved, as reading a
+    // picture's size takes only its header.
     std::vector<cachedImage> cachedImages;
+    // Read from the library index, which keeps only what the library shows: the page counts
+    // and bookmarks are left out, to be read from the book's own record when they are needed
+    // (BookHandler::complete).
+    bool partial = false;
     RenderSettings renderSettings;
 
     Book(std::string path, std::string fileName, std::string title, std::string author, int totalPageCount);
@@ -108,7 +147,8 @@ public:
     ~Book();
 
     // serialization
-    std::string toJSON() const;
+    // The record; a summary leaves out what the library does not need, for the index.
+    std::string toJSON(bool summary = false) const;
     static Book *fromJSON(const std::string &json);
 
     // compare render settings
@@ -133,7 +173,9 @@ public:
 
     void initFilesystem();
 
-    void listBooks(void);
+    // List the library: read the records (unless loaded, as by loadBooks already), scan the
+    // card, and write the index (unless writeIndexNow is false, for writeIndex later).
+    void listBooks(bool loaded = false, bool writeIndexNow = true);
     void organize();
     void addBook(const std::string &path);
     void removeBook(const std::string &path);
@@ -149,8 +191,30 @@ public:
     // written again, and the journal emptied, only after the library is listed at boot,
     // never at shutdown.
     bool loadIndex();
+    // Whether the index on disk can be read, of this version, so the library can be listed
+    // from it quickly, and a book opened before it is listed.
+    bool indexReady();
+    // Read the rest of a book read from the index (see Book::partial) from its own record.
+    void complete(Book *book);
+    // The reverse, once another book opens: its record saved, the book keeps only what the
+    // index holds, so the library does not hold every opened book's page starts, page
+    // counts, and picture sizes (3 MB over 190 books on the device).
+    void release(Book *book);
+    // The book being read, its record read from its own file before the library is listed,
+    // so a start can show its page first; the listing then takes it as the library's entry
+    // for its path, rather than the index's, and leaves its position and file alone.
+    // Null if its record cannot be read.
+    Book *openBeforeListing(const std::string &path);
+    Book *openedEarly = nullptr;
+    bool quietListing = false; // listing under an open book: no notices drawn over it
     void writeIndex();
     void invalidateIndex();
+    // "Refresh library": delete the index and have the next start, which the caller makes,
+    // read every book's record from its file and every book's details from the book again
+    // (keeping positions, bookmarks, and favorites), retrying books that could not be read.
+    // The remedy for a library that looks wrong, and after running upstream's firmware,
+    // which saves records without the journal.
+    void refreshAtRestart();
     void journal(const std::string &fileName);
     // The open book's reading position is written to a small file beside the book data once
     // the reader is idle after a page turn, so a restart, a crash, or a lost battery costs
@@ -174,6 +238,9 @@ public:
     std::vector<Folder> alphabeticList;
 
     std::map<std::string, Book*> indexedBooks;
+    // Where the last listing's time went, for the console's "status".
+    char listTimings[160] = "";
+    char indexTimings[96] = "";
 private:
     bool indexCurrent = false; // the index on disk, without a journal, holds the cached books as they are
     bool indexMayExist = true; // an index may be on disk, for journal to note changes to and invalidateIndex to delete

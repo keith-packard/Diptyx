@@ -1,3 +1,26 @@
+#include "profile.h"
+/*
+ * SPDX-License-Identifier: MIT
+ *
+ * Copyright © 2026 Keith Packard
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of this
+ * software and associated documentation files (the "Software"), to deal in the Software
+ * without restriction, including without limitation the rights to use, copy, modify, merge,
+ * publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+ * to whom the Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all copies or
+ * substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+ * PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+ * FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+ * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+ * DEALINGS IN THE SOFTWARE.
+ */
+
 #include "outlineFont.h"
 #include <stdio.h>
 #include <string.h>
@@ -11,6 +34,7 @@
 #include FT_MODULE_H
 #include FT_SIZES_H
 #include FT_TRUETYPE_TABLES_H
+#include FT_OUTLINE_H
 #include <algorithm>
 #include <sys/stat.h>
 
@@ -140,6 +164,7 @@ static FILE *streamFile(const std::string &path)
 // returns the number of bytes read.
 static unsigned long streamRead(FT_Stream stream, unsigned long offset, unsigned char *buffer, unsigned long count)
 {
+    ProfileSpan span(PROFILE_FONT_READ);
     FILE *file = streamFile(static_cast<StreamSource *>(stream->descriptor.pointer)->path);
     if (!file || fseek(file, offset, SEEK_SET) != 0) return count ? 0 : 1;
     return count ? fread(buffer, 1, count, file) : 0;
@@ -292,6 +317,26 @@ uint32_t OutlineFont::glyphIndex(int codepoint)
     return index;
 }
 
+int OutlineFont::unitsPerEm() const
+{
+    return face ? face->units_per_EM : 0;
+}
+
+int OutlineFont::capHeightUnits()
+{
+    if (!face || !FT_IS_SCALABLE(face)) return 0;
+    if (const TT_OS2 *os2 = (const TT_OS2 *)FT_Get_Sfnt_Table(face, FT_SFNT_OS2))
+        if (os2->version >= 2 && os2->sCapHeight > 0) return os2->sCapHeight;
+    activate();
+    FT_UInt index = FT_Get_Char_Index(face, 'H');
+    if (!index || FT_Load_Glyph(face, index, FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING) != 0 ||
+        face->glyph->format != FT_GLYPH_FORMAT_OUTLINE)
+        return 0;
+    FT_BBox box;
+    FT_Outline_Get_CBox(&face->glyph->outline, &box);
+    return box.yMax > 0 ? (int)box.yMax : 0;
+}
+
 bool OutlineFont::hasGlyph(int codepoint)
 {
     return face && glyphIndex(codepoint) != 0;
@@ -324,19 +369,45 @@ int OutlineFont::advance(int codepoint)
     return pixels;
 }
 
-const OutlineFont::Glyph &OutlineFont::glyph(int codepoint)
+const OutlineFont::Glyph &OutlineFont::glyph(int codepoint, bool gray)
 {
-    auto found = cache.find(codepoint);
+    gray = gray && face && FT_IS_SCALABLE(face);
+    int key = gray ? codepoint | (1 << 30) : codepoint;   // code points are below 2^21
+    auto found = cache.find(key);
     if (found != cache.end()) return found->second;
     int scaled = face && FT_IS_SCALABLE(face) ? advance(codepoint) : 0;
-    Glyph &glyph = cache[codepoint];
+    Glyph &glyph = cache[key];
     if (!face) return glyph;
+    ProfileSpan span(PROFILE_GLYPH);
     // The target mode lets FreeType choose the font's hints, or the auto-hinter for a
-    // TrueType font without hinting instructions.
+    // TrueType font without hinting instructions. Gray glyphs keep the same hints: the
+    // outline hinted for black and white, rendered as coverage.
     activate();
-    if (FT_Load_Glyph(face, glyphIndex(codepoint), FT_LOAD_RENDER | FT_LOAD_TARGET_MONO) != 0)
+    if (FT_Load_Glyph(face, glyphIndex(codepoint), gray ? FT_LOAD_TARGET_MONO : FT_LOAD_RENDER | FT_LOAD_TARGET_MONO) != 0)
         return glyph;
     FT_GlyphSlot slot = face->glyph;
+    if (gray && FT_Render_Glyph(slot, FT_RENDER_MODE_NORMAL) != 0) return glyph;
+    if (gray && slot->bitmap.pixel_mode == FT_PIXEL_MODE_GRAY)
+    {
+        // Each pixel's coverage, 0 to 255, to the nearest of four levels of ink.
+        glyph.advance = scaled;
+        glyph.left = slot->bitmap_left;
+        glyph.top = slot->bitmap_top;
+        glyph.width = slot->bitmap.width;
+        glyph.rows = slot->bitmap.rows;
+        glyph.depth = 2;
+        glyph.pitch = (glyph.width + 3) / 4;
+        size_t bytes = (size_t)glyph.pitch * glyph.rows;
+        if (bytes) glyph.bits = (uint8_t *)heap_caps_calloc(1, bytes, MALLOC_CAP_SPIRAM);
+        if (!glyph.bits) { glyph.width = glyph.rows = 0; return glyph; }
+        int stride = slot->bitmap.pitch > 0 ? slot->bitmap.pitch : -slot->bitmap.pitch;
+        for (int r = 0; r < glyph.rows; r++)
+            for (int c = 0; c < glyph.width; c++) {
+                int level = (slot->bitmap.buffer[r * stride + c] * 3 + 127) / 255;
+                glyph.bits[r * glyph.pitch + c / 4] |= level << (6 - 2 * (c & 3));
+            }
+        return glyph;
+    }
     // A bitmap strike's advance is its own; an outline's is outlineAdvance's.
     glyph.advance = FT_IS_SCALABLE(face) ? scaled : (slot->advance.x + 32) >> 6;
     glyph.left = slot->bitmap_left;
@@ -356,7 +427,7 @@ const OutlineFont::Glyph &OutlineFont::glyph(int codepoint)
 
 // This returns a face's Class. A face is monospaced if a space, an i, and an M advance
 // alike. Otherwise it is serif or sans serif by its OS/2 table's IBM family class, then its
-// PANOSE serif style, then the shape of its capital I, then its name.
+// PANOSE serif style, then the shape of its capital H (or I), then its name.
 static int classify(FT_Face face, const std::string &family)
 {
     if (!FT_IS_SCALABLE(face) && face->num_fixed_sizes > 0) FT_Select_Size(face, 0);
@@ -368,6 +439,10 @@ static int classify(FT_Face face, const std::string &family)
         FT_UInt index = FT_Get_Char_Index(face, probes[i]);
         if (!index || FT_Get_Advance(face, index, flags, &advances[i]) != 0) measured = false;
     }
+    // Or so declared: post's isFixedPitch, or PANOSE's proportion 9.
+    if (FT_IS_FIXED_WIDTH(face)) return OutlineFont::MONOSPACE;
+    if (const TT_OS2 *os2 = (const TT_OS2 *)FT_Get_Sfnt_Table(face, FT_SFNT_OS2))
+        if (os2->panose[3] == 9) return OutlineFont::MONOSPACE;
     if (measured && advances[0] == advances[1] && advances[1] == advances[2]) return OutlineFont::MONOSPACE;
     if (const TT_OS2 *os2 = (const TT_OS2 *)FT_Get_Sfnt_Table(face, FT_SFNT_OS2)) {
         int ibm = os2->sFamilyClass >> 8;
@@ -377,19 +452,81 @@ static int classify(FT_Face face, const std::string &family)
         if (serifStyle >= 11 && serifStyle <= 13) return OutlineFont::SANS_SERIF;
         if (serifStyle >= 2 && serifStyle <= 10) return OutlineFont::SERIF;
     }
-    // A sans serif's capital I is a bar of four points (up to six are allowed); a serif's
-    // has serifs.
-    FT_UInt capital = FT_Get_Char_Index(face, 'I');
-    if (FT_IS_SCALABLE(face) && capital && FT_Load_Glyph(face, capital, FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING) == 0 &&
-        face->glyph->format == FT_GLYPH_FORMAT_OUTLINE && face->glyph->outline.n_points > 0)
-        return face->glyph->outline.n_points <= 6 ? OutlineFont::SANS_SERIF : OutlineFont::SERIF;
+    // A sans serif's capital H is two bars and a crossbar, twelve points (up to fourteen are
+    // allowed); a serif's has serifs. The H, rather than the I: some sans serifs give their I
+    // serifs to tell it from l (Atkinson Hyperlegible), and of 229 families of the user's that
+    // declare their class, the H agreed with 214, the I with 206 (2026-12-11). The I serves
+    // a font without an H: a bar of four points, up to six.
+    if (FT_IS_SCALABLE(face))
+        for (auto [letter, most] : {std::make_pair('H', 14), std::make_pair('I', 6)}) {
+            FT_UInt capital = FT_Get_Char_Index(face, letter);
+            if (capital && FT_Load_Glyph(face, capital, FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING) == 0 &&
+                face->glyph->format == FT_GLYPH_FORMAT_OUTLINE && face->glyph->outline.n_points > 0)
+                return face->glyph->outline.n_points <= most ? OutlineFont::SANS_SERIF : OutlineFont::SERIF;
+        }
     std::string name = family;
     std::transform(name.begin(), name.end(), name.begin(), ::tolower);
     return name.find("sans") != std::string::npos ? OutlineFont::SANS_SERIF : OutlineFont::SERIF;
 }
 
+// A face's Kind. Declared by its OS/2 table when it says (IBM class 10, scripts, or PANOSE
+// kind 3, hand written; 9 or 4, decorative; 12 or 5, symbols; 1 to 8 or 2, text). Otherwise,
+// an upright face is taken to be a script when its glyphs say so, as measured on a library of
+// 602 families (tools/font-classes.py in the notes; 25 of 28 scripts found, 3 of 268 text faces
+// mistaken): it slants (post's italicAngle), or most of its lowercase letters reach both side
+// bearings (joined), or its l n H E have almost no straight axis-aligned segments and a
+// quarter of its letters join. A face found wrongly is still listed, under another heading.
+static int kindOf(FT_Face face, bool italic)
+{
+    if (const TT_OS2 *os2 = (const TT_OS2 *)FT_Get_Sfnt_Table(face, FT_SFNT_OS2)) {
+        int ibm = os2->sFamilyClass >> 8, panose = os2->panose[0];
+        if (ibm == 10 || panose == 3) return OutlineFont::CURSIVE;
+        if (ibm == 9 || panose == 4) return OutlineFont::FANTASY;
+        if (ibm == 12 || panose == 5) return OutlineFont::SYMBOL;
+        if ((ibm >= 1 && ibm <= 8) || panose == 2) return OutlineFont::TEXT;
+    }
+    if (italic || !FT_IS_SCALABLE(face)) return OutlineFont::TEXT;
+    if (const TT_Postscript *post = (const TT_Postscript *)FT_Get_Sfnt_Table(face, FT_SFNT_POST))
+        if (post->italicAngle > 0x10000 || post->italicAngle < -0x10000) return OutlineFont::CURSIVE;
+    auto load = [&](char c) {
+        FT_UInt index = FT_Get_Char_Index(face, c);
+        return index && FT_Load_Glyph(face, index, FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING) == 0 &&
+               face->glyph->format == FT_GLYPH_FORMAT_OUTLINE;
+    };
+    int joined = 0, letters = 0;
+    for (char c : std::string("acdehilmnotu")) {
+        if (!load(c)) continue;
+        letters++;
+        FT_BBox box;
+        FT_Outline_Get_CBox(&face->glyph->outline, &box);
+        FT_Pos advance = face->glyph->metrics.horiAdvance;
+        if (box.xMin <= advance / 50 && box.xMax >= advance - advance / 50) joined++;
+    }
+    if (letters < 6) return OutlineFont::TEXT;
+    if (joined * 2 >= letters) return OutlineFont::CURSIVE;
+    int straight = 0, segments = 0, tolerance = std::max(1, face->units_per_EM / 500);
+    for (char c : std::string("lnHE")) {
+        if (!load(c)) continue;
+        const FT_Outline &outline = face->glyph->outline;
+        for (int contour = 0, first = 0; contour < outline.n_contours; first = outline.contours[contour++] + 1) {
+            int last = outline.contours[contour];
+            for (int i = first; i <= last; i++) {
+                if (FT_CURVE_TAG(outline.tags[i]) != FT_CURVE_TAG_ON) continue;
+                segments++;
+                int next = i == last ? first : i + 1;
+                if (FT_CURVE_TAG(outline.tags[next]) != FT_CURVE_TAG_ON) continue;   // a curve
+                FT_Vector a = outline.points[i], b = outline.points[next];
+                if (std::abs(a.x - b.x) < tolerance || std::abs(a.y - b.y) < tolerance) straight++;
+            }
+        }
+    }
+    if (segments && straight * 100 < segments * 3 && joined * 4 >= letters) return OutlineFont::CURSIVE;
+    return OutlineFont::TEXT;
+}
+
 bool OutlineFont::describe(const std::string &path, std::string &family, std::string &style,
-                           bool &bold, bool &italic, bool &setsText, std::vector<int> &strikes, int &fontClass)
+                           bool &bold, bool &italic, bool &setsText, std::vector<int> &strikes, int &fontClass,
+                           int *kind)
 {
     FT_Face probe;
     if (!library() || FT_New_Face(library(), path.c_str(), 0, &probe) != 0) return false;
@@ -420,6 +557,7 @@ bool OutlineFont::describe(const std::string &path, std::string &family, std::st
     if (!FT_IS_SCALABLE(probe))
         for (int i = 0; i < probe->num_fixed_sizes; i++) strikes.push_back((probe->available_sizes[i].y_ppem + 32) >> 6);
     fontClass = classify(probe, family);
+    if (kind) *kind = kindOf(probe, italic);
     FT_Done_Face(probe);
     return !family.empty();
 }

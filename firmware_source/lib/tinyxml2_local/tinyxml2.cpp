@@ -2680,7 +2680,9 @@ void XMLDocument::StreamClose( XMLElement* element )
     }
     bool result = true;
     if ( level.wholeRoot ) {
+        _streamWholeDepth++;
         result = element->Accept( _streamVisitor );
+        _streamWholeDepth--;
     }
     else if ( level.entered && !level.exited ) {
         result = _streamVisitor->VisitExit( *element );

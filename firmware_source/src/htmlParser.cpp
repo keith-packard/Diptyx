@@ -1,3 +1,4 @@
+#include "profile.h"
 #include <htmlParser.h>
 #include <strings.h>
 #include <algorithm>
@@ -139,6 +140,10 @@ static const size_t PARSE_RESERVE = 256 * 1024;
 
 bool HtmlParser::outOfMemory()
 {
+  if (abandonOnInput && Device::getInstance().inputPending()) {
+    abandoned = doneParsing = true;
+    return true;
+  }
   if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) >= PARSE_RESERVE) return false;
   ESP_LOGE(TAG, "Memory is low, so the rest of the chapter is left out");
   doneParsing = true;
@@ -187,16 +192,29 @@ int HtmlParser::cellWidth(const tinyxml2::XMLElement &cell, const Style &style)
   int width = 0;
   for (const tinyxml2::XMLNode *node = cell.FirstChild(); node; node = node->NextSibling())
   {
-    if (const tinyxml2::XMLElement *child = node->ToElement()) width += cellWidth(*child, style);
+    // Each element's text in its own style (a <small> page heading, say), computed beneath
+    // this one's, as the cascade will set it.
+    if (const tinyxml2::XMLElement *child = node->ToElement())
+    {
+      styleHierarchy.push_back(style);
+      bool block;
+      Style childStyle = elementStyle(*child, block);
+      styleHierarchy.pop_back();
+      width += cellWidth(*child, childStyle);
+    }
     else if (node->ToText())
       for (int c : decodeHtmlEntities(utf8ToCodePoints(node->Value()))) width += renderer->fontHandler.textWidth(c == 0x00A0 ? ' ' : c, text);
   }
   return width;
 }
 
-// Return where a table's columns begin, from its widest cells, an em apart. The list is
-// empty when the table has fewer than two columns or they do not fit a line.
-std::vector<int> HtmlParser::measureColumns(const tinyxml2::XMLElement &table, const Style &style)
+// Return a table's columns, each as wide as its widest cell, an em apart, as CSS's automatic
+// table layout sets them when they fit. A table with a set width (width: 100%, say) shares the
+// room left over among its columns in proportion to their widths. When they do not fit a
+// line, the first column's text wraps, and the others are set against the table's right edge,
+// so a list's page numbers stay flush right. The columns are empty when the table has fewer
+// than two, or the first would be left less than a third of the line.
+TableColumns HtmlParser::measureColumns(const tinyxml2::XMLElement &table, const Style &style)
 {
   std::vector<int> widths;
   std::vector<const tinyxml2::XMLElement *> rows;
@@ -205,26 +223,58 @@ std::vector<int> HtmlParser::measureColumns(const tinyxml2::XMLElement &table, c
     if (strcasecmp(child->Name(), "tr") == 0) rows.push_back(child);
     else for (const tinyxml2::XMLElement *row = child->FirstChildElement("tr"); row; row = row->NextSiblingElement("tr")) rows.push_back(row);
   }
+  // Each cell in its own style beneath the table's and its row's, as they will be set (the
+  // table not yet among the open elements' styles as it is measured).
+  styleHierarchy.push_back(style);
   for (const tinyxml2::XMLElement *row : rows)
   {
+    bool block;
+    styleHierarchy.push_back(elementStyle(*row, block));
     size_t column = 0;
     for (const tinyxml2::XMLElement *cell = row->FirstChildElement(); cell; cell = cell->NextSiblingElement(), column++)
     {
-      bool block;
       Style cellStyle = elementStyle(*cell, block);
       int width = cellWidth(*cell, cellStyle) + 1;
       if (column >= widths.size()) widths.push_back(0);
       widths[column] = std::max(widths[column], width);
     }
+    styleHierarchy.pop_back();
   }
-  std::vector<int> columns;
+  styleHierarchy.pop_back();
+  TableColumns columns;
+  if (widths.size() < 2) return columns;
+  int room = contentParser->lineRoom(style), gap = style.pixels;
+  int natural = -gap;
+  for (int width : widths) natural += width + gap;
+  int tableWidth = style.widthSet && style.width > 0 ? std::min(style.width, room) : 0;
+  if (natural <= room)
+  {
+    // Room to spare, shared out up to the table's set width.
+    int extra = std::max(0, tableWidth - natural), sum = natural - gap * ((int)widths.size() - 1);
+    int given = 0;
+    for (size_t i = 0; i < widths.size(); i++)
+    {
+      int share = sum > 0 ? (int)((int64_t)extra * widths[i] / sum) : 0;
+      if (i + 1 == widths.size()) share = extra - given;
+      given += share;
+      widths[i] += share;
+    }
+  }
+  else
+  {
+    // The first column takes what the others leave, and wraps.
+    int rest = 0;
+    for (size_t i = 1; i < widths.size(); i++) rest += widths[i] + gap;
+    widths[0] = room - rest;
+    if (widths[0] < room / 3) return columns;
+  }
   int x = 0;
   for (int width : widths)
   {
-    columns.push_back(x);
-    x += width + style.pixels;
+    columns.start.push_back(x);
+    columns.width.push_back(width);
+    x += width + gap;
   }
-  if (widths.size() < 2 || x - style.pixels > contentParser->lineRoom(style)) columns.clear();
   return columns;
 }
 
@@ -257,6 +307,18 @@ void HtmlParser::breakPage()
     nextPage(-1);
   }
   contentParser->forcedBreak = true;
+}
+
+void HtmlParser::placeOnSide(int side)
+{
+  if (!side || measuring || (previewElement >= 0 && !previewStarted)) return;
+  bool left = currentPage % 2 == 0;
+  if (left == (side == 1)) return;
+  bool drawPage = drawingPage();
+  contentParser->finishBlock(drawPage);
+  contentParser->finishPage(drawPage);
+  contentParser->forcedBreak = true;
+  nextPage(-1);
 }
 
 // Return the marker a list item begins with.
@@ -294,10 +356,12 @@ static std::vector<int> listMarker(int listStyle, int number)
 
 void HtmlParser::layoutImage(const std::string &imagePath, Style style)
 {
+  if(!tocPending.empty() && !measuring) placeTocEntries();
   Image image = Image(imagePath,epub->get_path());
   image.zip = this->zip;
   image.cover = imagePath == epub->getCoverImagePath();
   bool drawPage = drawingPage();
+  bool known = false;
   if(!drawPage && indexingMode == false)
   {
     for(size_t i=0;i<cachedImages.size();i++)
@@ -307,10 +371,21 @@ void HtmlParser::layoutImage(const std::string &imagePath, Style style)
         image.cached=true;
         image.imageHeight = cachedImages[i].height;
         image.imageWidth = cachedImages[i].width;
+        known = true;
         break;
       }
     }
   }
+  // The cache holds pictures' own sizes, read here before layout, which leaves the size the
+  // picture was laid out at in it. It held that laid-out size, shrunk to a page's room or
+  // limited while a figure was measured, so a layout that read the cache set the picture
+  // smaller than the counting that wrote it, and the pages' starts no longer matched.
+  if(!image.cached)
+  {
+    image.prepare();
+    image.cached = true;   // parseImage need not read its size again
+  }
+  int ownWidth = image.imageWidth, ownHeight = image.imageHeight;
 
   this->styleHierarchy.push_back(style);
   // A floated image sits beside the lines, so the line it begins in goes on.
@@ -329,7 +404,7 @@ void HtmlParser::layoutImage(const std::string &imagePath, Style style)
       contentParser->parseOverflowedImage(styleHierarchy.back(), drawPage);
   }
 
-  if(image.cached==false) cachedImages.emplace_back(imagePath,image.imageWidth,image.imageHeight);
+  if(!known) cachedImages.emplace_back(imagePath,ownWidth,ownHeight);
   this->styleHierarchy.pop_back();
 }
 
@@ -425,8 +500,15 @@ void HtmlParser::layoutFloat()
 
 bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2::XMLAttribute *firstAttribute)
 {
+    ProfileSpan span(PROFILE_VISIT);
   if(doneParsing || outOfMemory()) return false;
   const char *tag_name = element.Name();
+  if (tocAnchors && !measuring)
+    if (const char *id = element.Attribute("id"))
+    {
+      auto entry = tocAnchors->find(id);
+      if (entry != tocAnchors->end()) tocPending.push_back(entry->second);
+    }
 
   if (floatCapture.element)
   {
@@ -642,6 +724,13 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
     bool hidden = style.display == DISPLAY_NONE || (hiddenAttr && (strcmp(hiddenAttr, "true") == 0 || strcmp(hiddenAttr, "hidden") == 0 || !*hiddenAttr));
     bool list = matches(tag_name, LIST_TAGS);
     bool table = block && strcasecmp(tag_name, "table") == 0;
+    // A block kept together is measured first, and its picture shrunk or a page begun for it.
+    if (!hidden && block && style.keepTogether && style.floatSide == FLOAT_NONE && !measuring &&
+        !style.breakBefore && !breakPending && !(previewElement >= 0 && !previewStarted))
+    {
+      fitFigure(element);
+      if (doneParsing) return false;
+    }
     if (!hidden && style.floatSide != FLOAT_NONE && epub && !list && !table)
     {
       // A floated element, such as a drop cap or a figure, is gathered whole and set when it
@@ -671,6 +760,15 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
       if (block && (style.breakBefore || breakPending))
       {
         breakPage();
+        if (style.breakBefore) placeOnSide(style.breakSide);
+        // A block kept together that begins a page (a chapter's heading, picture and all) is
+        // fitted there, on its fresh page, once the break is taken.
+        if (!hidden && style.keepTogether && style.floatSide == FLOAT_NONE && !measuring &&
+            !(previewElement >= 0 && !previewStarted))
+        {
+          fitFigure(element);
+          if (doneParsing) return false;
+        }
         drawPage = drawingPage();
       }
       if (block)
@@ -698,7 +796,26 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
       {
         int column = 0;
         for (const tinyxml2::XMLElement *cell = element.PreviousSiblingElement(); cell; cell = cell->PreviousSiblingElement()) column++;
-        if (!tableColumns.empty() && column < (int)tableColumns.back().size()) contentParser->tabTo(tableColumns.back()[column], style);
+        if (!tableColumns.empty() && column < (int)tableColumns.back().start.size())
+        {
+          // The cell's text set in its column by its own text-align.
+          const TableColumns &columns = tableColumns.back();
+          int x = columns.start[column];
+          if (style.align == RIGHT_ALIGN || style.align == CENTERED)
+          {
+            int room = columns.width[column] - cellWidth(element, style);
+            if (room > 0) x += style.align == RIGHT_ALIGN ? room : room / 2;
+          }
+          // A cell whose column the line has passed (a long title before its page number)
+          // begins a new line of the row, there, as print sets a list's wrapped entries.
+          if (!contentParser->line.empty() && contentParser->lineBufferWidth > x - style.pixels / 4)
+          {
+            int align = styleHierarchy.back().align;
+            contentParser->finishLine(drawingPage(), align == JUSTIFIED ? LEFT_ALIGN : align);
+            contentParser->tabTo(x, style, true);
+          }
+          else contentParser->tabTo(x, style);
+        }
         else contentParser->parseTextBlock({0x2003}, false, style, drawPage);
         precedingWhiteSpace = false;
       }
@@ -708,12 +825,13 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
         const char *start = element.Attribute("start");
         listCounters.push_back(start ? atoi(start) - 1 : 0);
       }
-      if (strcasecmp(tag_name, "li") == 0 && !(previewElement >= 0 && !previewStarted))
+      // Items are counted even before a preview's page, so its numbers continue the list.
+      if (strcasecmp(tag_name, "li") == 0)
       {
         int number = listCounters.empty() ? 1 : ++listCounters.back();
         if (const char *value = element.Attribute("value")) number = atoi(value);
         std::vector<int> marker = listMarker(style.listStyle, number);
-        if (!marker.empty()) contentParser->parseMarker(marker, style);
+        if (!marker.empty() && !(previewElement >= 0 && !previewStarted)) contentParser->parseMarker(marker, style);
       }
     }
     styleHierarchy.push_back(style);
@@ -726,20 +844,33 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
 /// Visit a text node.
 bool HtmlParser::Visit(const tinyxml2::XMLText &text)
 {
+    ProfileSpan span(PROFILE_VISIT);
   
   if(doneParsing || outOfMemory()) return false;
   if(styleHierarchy.empty()) return true; // outside the body
   // The text is copied into a buffer kept between nodes, so it is rarely allocated.
   std::string &textValue = this->textValue;
   textValue.clear();
-  if(this->precedingWhiteSpace)
-  {
-    this->precedingWhiteSpace = false;
-    if(!this->isNewLine) textValue += ' ';
-  }
+  // A space joins this text to what came before, unless it begins a line. A preview's first
+  // text node takes it as its page's start recorded it, as skipping the text before keeps no
+  // account of the white space.
+  nodeLeadingSpace = this->precedingWhiteSpace && !this->isNewLine;
+  if(previewElement >= 0 && !previewStarted && previewLeadingSpace >= 0 && textNodeIndex + 1 == previewElement)
+    nodeLeadingSpace = previewLeadingSpace;
+  this->precedingWhiteSpace = false;
+  if(nodeLeadingSpace) textValue += ' ';
   textValue += text.Value();
 
-  if(this->indexingMode)
+  // The chapter is parsed in place, so a text node's place in the buffer says how far
+  // through it layout has got.
+  if(!progressTitle.empty() && !measuring)
+  {
+    const char *at = text.Value();
+    if(at >= htmlRaw && at < htmlRaw + htmlLength)
+      Device::getInstance().notificationHandler->bookProgress(progressTitle, (int)(100LL * (at - htmlRaw) / htmlLength));
+  }
+
+  if(this->indexingMode && !measuring)
   {
     for(Book::BookMark &bookMark : this->bookMarks)
     {
@@ -750,6 +881,7 @@ bool HtmlParser::Visit(const tinyxml2::XMLText &text)
       }
 
     }
+    if(stopAtElement >= 0 && currentElementIndex == stopAtElement) reachedStop = doneParsing = true;
 
   }
   if(this->currentPage<this->targetPage || this->indexingMode) currentElementIndex++;
@@ -814,7 +946,8 @@ bool HtmlParser::visitText(std::string_view textValue)
     {
       // The preview's page begins with this float.
       previewStarted = true;
-      currentPage = targetPage;
+      if(!previewFirstLetter) firstLetterBlock = nullptr;
+      currentPage = previewPage >= 0 ? previewPage : targetPage;
       contentParser->finishPage();
     }
     floatCapture.text.insert(floatCapture.text.end(), intArray.begin(), intArray.end());
@@ -825,6 +958,7 @@ bool HtmlParser::visitText(std::string_view textValue)
     return true;
 
   if(breakPending) breakPage();
+  if(!tocPending.empty() && !measuring) placeTocEntries();
   // A line after <br> is not a paragraph's first line, so it is not indented.
   bool newLine = this->isNewLine && !afterBreak;
   if(previewElement >= 0 && !previewStarted)
@@ -839,7 +973,8 @@ bool HtmlParser::visitText(std::string_view textValue)
     }
     // The preview's page begins here, empty, partway into this text if it continues a line.
     previewStarted = true;
-    currentPage = targetPage;
+    if(!previewFirstLetter) firstLetterBlock = nullptr;
+    currentPage = previewPage >= 0 ? previewPage : targetPage;
     contentParser->finishPage();
     contentParser->forcedBreak = previewForcedBreak;
     int offset = std::min<int>(previewOffset, intArray.size());
@@ -927,6 +1062,12 @@ void HtmlParser::emptyTextOverflow()
 
 bool HtmlParser::VisitExit(const tinyxml2::XMLElement &element)
 {
+    ProfileSpan span(PROFILE_VISIT);
+  if(figure == &element)
+  {
+    figure = nullptr;
+    contentParser->imageHeightLimit = 0;
+  }
   if(doneParsing) return false;
   if(floatCapture.element == &element) layoutFloat();
   if(firstLetterBlock == &element) firstLetterBlock = nullptr;
@@ -1014,11 +1155,115 @@ ESP_LOGI(TAG, "Detected UTF8");
     return UTF8;
 }
 
-// Tables are measured from all their rows before they are laid out, and style elements
-// read from their text, so these are parsed whole before they are visited.
+// Tables are measured from all their rows before they are laid out, style elements read
+// from their text, and blocks kept together measured before they are laid out (fitFigure),
+// so these are parsed whole before they are visited.
+static HtmlParser *parsing = nullptr;
 static bool parsedWhole(const tinyxml2::XMLElement &element)
 {
-  return strcasecmp(element.Name(), "table") == 0 || strcasecmp(element.Name(), "style") == 0;
+  return strcasecmp(element.Name(), "table") == 0 || strcasecmp(element.Name(), "style") == 0 ||
+         (parsing && parsing->keptTogether(element));
+}
+
+bool HtmlParser::keptTogether(const tinyxml2::XMLElement &element)
+{
+  if (styleHierarchy.empty() || floatCapture.element) return false;
+  bool block;
+  Style style = elementStyle(element, block);
+  return block && style.keepTogether && style.floatSide == FLOAT_NONE && style.display != DISPLAY_NONE;
+}
+
+HtmlParser::State HtmlParser::save() const
+{
+  return State{currentPage, pageReturn, currentElementIndex, textNodeIndex, textNodeLength,
+               nodeLeadingSpace, isNewLine, afterBreak, preStart, precedingWhiteSpace, imagePresentOnPage,
+               doneParsing, reachedStop, breakPending, rightPageForced, previewStarted, previewFirstLetter,
+               preColumn, rightPageElement, rightPageOffset, firstLetterBlock, firstLetterStyle, floatCapture,
+               styleHierarchy, openElements, listCounters, tableColumns, bookMarks, renderer->framebuffer,
+               *contentParser};
+}
+
+void HtmlParser::restore(const State &s)
+{
+  currentPage = s.currentPage; pageReturn = s.pageReturn; currentElementIndex = s.currentElementIndex;
+  textNodeIndex = s.textNodeIndex; textNodeLength = s.textNodeLength; nodeLeadingSpace = s.nodeLeadingSpace;
+  isNewLine = s.isNewLine; afterBreak = s.afterBreak; preStart = s.preStart; precedingWhiteSpace = s.precedingWhiteSpace;
+  imagePresentOnPage = s.imagePresentOnPage; doneParsing = s.doneParsing; reachedStop = s.reachedStop;
+  breakPending = s.breakPending; rightPageForced = s.rightPageForced; previewStarted = s.previewStarted;
+  previewFirstLetter = s.previewFirstLetter; preColumn = s.preColumn; rightPageElement = s.rightPageElement;
+  rightPageOffset = s.rightPageOffset; firstLetterBlock = s.firstLetterBlock; firstLetterStyle = s.firstLetterStyle;
+  floatCapture = s.floatCapture; styleHierarchy = s.styleHierarchy; openElements = s.openElements;
+  listCounters = s.listCounters; tableColumns = s.tableColumns; bookMarks = s.bookMarks;
+  renderer->framebuffer = s.framebuffer;
+  *contentParser = s.content;
+}
+
+int HtmlParser::measureFigure(const tinyxml2::XMLElement &element, int imageLimit, int &images, int &imageHeight)
+{
+  State before = save();
+  measuring = true;
+  contentParser->imageHeightLimit = imageLimit;
+  contentParser->images = 0;
+  element.Accept(this);
+  int pages = currentPage - before.currentPage;
+  images = contentParser->images;
+  imageHeight = contentParser->imageHeight;
+  measuring = false;
+  bool gaveWay = abandoned;
+  restore(before);
+  if (gaveWay) doneParsing = true;
+  return pages;
+}
+
+// The largest height, low or more, its one picture can have for the figure to fit where it
+// begins: low, then halving the gap to the whole. 0 when even low does not fit.
+int HtmlParser::shrinkFigure(const tinyxml2::XMLElement &element, int natural, int low)
+{
+  int images, height, high = natural, fitting = 0;
+  if (measureFigure(element, low, images, height) == 0) fitting = low;
+  for (int step = 0; fitting && step < 4 && high - fitting > 2 && !doneParsing; step++)
+  {
+    int trial = (fitting + high) / 2;
+    if (measureFigure(element, trial, images, height) == 0) fitting = trial;
+    else high = trial;
+  }
+  return doneParsing ? 0 : fitting;
+}
+
+void HtmlParser::fitFigure(const tinyxml2::XMLElement &element)
+{
+  // Measured from where it begins, below what comes before it.
+  int images, height;
+  if (measureFigure(element, 0, images, height) == 0 || doneParsing) return;
+  int natural = height;
+  bool onePicture = images == 1 && height > 0;
+  auto shrink = [&](int fitting) {
+    ESP_LOGI(TAG, "figure on page %d: its picture shrunk from %d to %d px to keep its caption", currentPage + currentChapterStartPageIndex + 1, natural, fitting);
+    figure = &element;
+    contentParser->imageHeightLimit = fitting;
+  };
+  if (contentParser->pageHasContent())
+  {
+    // Below other text: its picture may keep two thirds of its size here, else the figure
+    // begins the next page.
+    if (onePicture)
+    {
+      int fitting = shrinkFigure(element, natural, (natural * 2 + 2) / 3);
+      if (doneParsing) return;
+      if (fitting) { shrink(fitting); return; }
+    }
+    ESP_LOGI(TAG, "figure on page %d: moved to the next page, whole", currentPage + currentChapterStartPageIndex + 1);
+    breakPage();
+    if (measureFigure(element, 0, images, height) == 0 || doneParsing) return;
+  }
+  // On a page of its own and still too tall: its picture shrinks as far as a third of its
+  // size, so its caption stays with it rather than going on alone to the next page.
+  // A figure of more than one picture, or one that a third will not fit, breaks as it must.
+  if (onePicture)
+  {
+    int fitting = shrinkFigure(element, natural, (natural + 2) / 3);
+    if (fitting && !doneParsing) shrink(fitting);
+  }
 }
 
 void HtmlParser::parse()
@@ -1027,17 +1272,48 @@ void HtmlParser::parse()
   encoding = detectEncoding(htmlRaw,htmlLength);
   // A chapter is laid out as it is parsed, holding only the open elements and their
   // earlier siblings, so even a chapter of tens of thousands of elements fits in memory.
-  if (parseInPlace) doc.ParseVisiting(const_cast<char *>(htmlRaw), htmlLength, this, parsedWhole);
+  parsing = this;
+  // A spine item asking to begin on a right page (page-spread-right) begins after a blank
+  // left one; chapters otherwise begin on a spread's left page. Not before a preview's page,
+  // whose pages before it are not counted.
+  if (epub && epub->pageSpread(base_path) == 2 && previewElement < 0)
+  {
+    contentParser->forcedBreak = true;
+    nextPage(-1);
+  }
+  if (parseInPlace) { ProfileSpan span(PROFILE_PARSE); doc.ParseVisiting(const_cast<char *>(htmlRaw), htmlLength, this, parsedWhole); }
   else
   {
     doc.Parse(htmlRaw, htmlLength);
     doc.Accept(this);
   }
+  parsing = nullptr;
   if (doc.Error()) ESP_LOGE(TAG, "The chapter is malformed: %s", doc.ErrorStr());
 }
 void HtmlParser::nextPage(int remaining)
 {
   this->currentPage++;
+  // Measuring only counts pages: what a figure would do is undone after.
+  if (measuring)
+  {
+    contentParser->leftPage = currentPage % 2 == 0;
+    return;
+  }
+  // Where the new page begins, as the right page's start is recorded below.
+  if(pageStarts && indexingMode)
+  {
+    Book::PageStart start;
+    start.forced = contentParser->forcedBreak;
+    start.element = remaining < 0 ? textNodeIndex + 1 : textNodeIndex;
+    start.offset = remaining < 0 ? 0 : textNodeLength - remaining;
+    // The text carried over is the end of a line, which may begin in an earlier text node
+    // (an opening quote before an italic word); such a start is not usable.
+    start.firstLetter = firstLetterBlock != nullptr;
+    start.leadingSpace = nodeLeadingSpace;
+    start.usable = remaining >= 0 && remaining <= textNodeLength && contentParser->line.empty() &&
+                   contentParser->pageFloats.empty() && !contentParser->hasFloats();
+    pageStarts->push_back(start);
+  }
   struct PlaceFloats {
     HtmlParser *parser;
     ~PlaceFloats() {
@@ -1047,10 +1323,14 @@ void HtmlParser::nextPage(int remaining)
   } placeFloats{this};
   if(previewElement >= 0)
   {
-    // A preview is one page. Before it starts, the pages skipped are not counted.
-    if(!previewStarted) currentPage = targetPage;
-    else if(!indexingMode) doneParsing = true;
-    return;
+    // A preview is one page, or a spread. Before it starts, the pages skipped are not
+    // counted.
+    if(!previewStarted) { currentPage = previewPage >= 0 ? previewPage : targetPage; return; }
+    if(!previewSpread)
+    {
+      if(!indexingMode) doneParsing = true;
+      return;
+    }
   }
   if(this->currentPage==this->targetPage+1)
   {
@@ -1072,6 +1352,7 @@ void HtmlParser::nextPage(int remaining)
 
 bool HtmlParser::drawingPage() const
 {
-  if(previewElement >= 0) return previewStarted && currentPage == targetPage;
+  if(measuring) return false;
+  if(previewElement >= 0) return previewStarted && (currentPage == targetPage || (previewSpread && currentPage == targetPage + 1));
   return currentPage == targetPage || currentPage == targetPage + 1;
 }

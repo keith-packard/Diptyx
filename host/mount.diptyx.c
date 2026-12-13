@@ -1,4 +1,25 @@
-// SPDX-License-Identifier: MIT
+/*
+ * SPDX-License-Identifier: MIT
+ *
+ * Copyright © 2026 Keith Packard
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of this
+ * software and associated documentation files (the "Software"), to deal in the Software
+ * without restriction, including without limitation the rights to use, copy, modify, merge,
+ * publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+ * to whom the Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all copies or
+ * substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+ * PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+ * FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+ * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+ * DEALINGS IN THE SOFTWARE.
+ */
+
 /*
  * mount(8)'s helper for file systems of type "diptyx": the Diptyx e-reader's card, served
  * as 9P2000.L on the firmware's second USB serial port. Linux's 9P client reads and writes
@@ -23,6 +44,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <termios.h>
+#include <time.h>
 #include <unistd.h>
 
 // The largest 9P message the firmware takes (its ninep.cpp offers this in Rversion)
@@ -82,6 +104,50 @@ static bool for_9p(const char *option)
         if (!strcmp(option, dropped[i]))
             return false;
     return true;
+}
+
+// The local time zone as a POSIX TZ rule: the footer a TZif file (version 2 and later) ends
+// with, between its last two newlines, else $TZ when it is a rule rather than a file's name.
+static bool zone_rule(char *rule, size_t size)
+{
+    FILE *zone = fopen("/etc/localtime", "rb");
+    if (zone) {
+        char tail[128];
+        bool read = fseek(zone, -(long)sizeof tail, SEEK_END) == 0 || fseek(zone, 0, SEEK_SET) == 0;
+        size_t n = read ? fread(tail, 1, sizeof tail, zone) : 0;
+        fclose(zone);
+        if (n >= 2 && tail[n - 1] == '\n') {
+            size_t start = n - 1;
+            while (start > 0 && tail[start - 1] != '\n')
+                start--;
+            size_t length = n - 1 - start;
+            if (start > 0 && length > 0 && length < size) {
+                memcpy(rule, tail + start, length);
+                rule[length] = 0;
+                return true;
+            }
+        }
+    }
+    const char *tz = getenv("TZ");
+    if (tz && *tz && *tz != ':' && *tz != '/' && strlen(tz) < size) {
+        strcpy(rule, tz);
+        return true;
+    }
+    return false;
+}
+
+// Percent-encode a value for the aname, whose pairs are separated by ";" and which goes
+// inside comma-separated mount options: everything but letters, digits, and - . _ ~ + : /.
+static void encode(char *out, size_t size, const char *value)
+{
+    size_t at = 0;
+    for (const unsigned char *c = (const unsigned char *)value; *c && at + 4 < size; c++) {
+        if ((*c >= 'A' && *c <= 'Z') || (*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9') || strchr("-._~+:/", *c))
+            out[at++] = *c;
+        else
+            at += snprintf(out + at, size - at, "%%%02X", *c);
+    }
+    out[at] = 0;
 }
 
 int main(int argc, char **argv)
@@ -151,6 +217,21 @@ int main(int argc, char **argv)
         kept[count++] = owner;
     } else if (!access)
         kept[count++] = "access=user";
+
+    // The device takes the computer's time and time zone from the attach's aname, a list of
+    // key=value pairs separated by ";" (values percent-encoded), as no clock comes with a
+    // mount otherwise: its own runs only since NTP last set it. Unless an aname is given.
+    bool named = false;
+    for (size_t i = 0; i < count; i++)
+        named |= !strncmp(kept[i], "aname=", 6);
+    if (!named) {
+        char rule[96] = "", encoded[300], *aname;
+        bool zoned = zone_rule(rule, sizeof rule);
+        encode(encoded, sizeof encoded, rule);
+        if (asprintf(&aname, "aname=time=%lld%s%s", (long long)time(NULL), zoned ? ";tz=" : "", zoned ? encoded : "") < 0)
+            fail(port, strerror(ENOMEM));
+        kept[count++] = aname;
+    }
 
     // O_NOCTTY: run without a controlling terminal (as under systemd), opening a tty would
     // make it this session's, and the kernel would hang it up when this process exits,

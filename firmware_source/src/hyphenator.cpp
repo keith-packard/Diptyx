@@ -1,3 +1,25 @@
+/*
+ * SPDX-License-Identifier: MIT
+ *
+ * Copyright © 2026 Keith Packard
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of this
+ * software and associated documentation files (the "Software"), to deal in the Software
+ * without restriction, including without limitation the rights to use, copy, modify, merge,
+ * publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+ * to whom the Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all copies or
+ * substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+ * PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+ * FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+ * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+ * DEALINGS IN THE SOFTWARE.
+ */
+
 #include "hyphenator.h"
 #include <stdio.h>
 #include <string.h>
@@ -233,15 +255,22 @@ bool Hyphenator::parse(Source &source)
                 letters += word[i];
                 if (((unsigned char)word[i] & 0xC0) != 0x80) marks += (char)0;
             }
-            exceptions.push_back(letters + '\0' + marks);
+            exceptions[letters] = marks;
         }
     }
     return count > 0;
 }
 
-const uint8_t *Hyphenator::find(const char *key, size_t length) const
+const uint8_t *Hyphenator::find(const char *key, size_t length, bool &longer) const
 {
     const char *base = table.data();
+    auto next = [&](size_t at) { size_t letters = (unsigned char)base[at]; return at + 1 + letters + (codePoints(base + at + 1, letters) + 2) / 2; };
+    // A longer pattern beginning with the key sorts right after it, as a prefix sorts first.
+    auto extends = [&](size_t at) {
+        size_t letters = at < table.size() ? (unsigned char)base[at] : 0;
+        return letters > length && memcmp(base + at + 1, key, length) == 0;
+    };
+    longer = false;
     // The last block whose first pattern does not come after key, then along it.
     size_t low = 0, high = blocks.size();
     while (low < high) {
@@ -250,14 +279,23 @@ const uint8_t *Hyphenator::find(const char *key, size_t length) const
         if (compareLetters(entry + 1, (unsigned char)entry[0], key, length) <= 0) low = middle + 1;
         else high = middle;
     }
-    if (low == 0) return nullptr;
-    size_t at = blocks[low - 1], stop = low < blocks.size() ? blocks[low] : table.size();
-    while (at < stop) {
+    if (low == 0) {
+        longer = !blocks.empty() && extends(blocks[0]);
+        return nullptr;
+    }
+    size_t at = blocks[low - 1];
+    while (at < table.size()) {
         size_t letters = (unsigned char)base[at];
         int order = compareLetters(base + at + 1, letters, key, length);
-        if (order == 0) return (const uint8_t *)base + at + 1 + letters;
-        if (order > 0) return nullptr;
-        at += 1 + letters + (codePoints(base + at + 1, letters) + 2) / 2;
+        if (order == 0) {
+            longer = extends(next(at));
+            return (const uint8_t *)base + at + 1 + letters;
+        }
+        if (order > 0) {
+            longer = extends(at);
+            return nullptr;
+        }
+        at = next(at);
     }
     return nullptr;
 }
@@ -269,11 +307,10 @@ void Hyphenator::breaks(const int *word, int n, std::vector<bool> &out) const
     std::string letters;
     for (int i = 0; i < n; i++) appendUtf8(letters, word[i]);
     // An exception gives the word's breaks outright.
-    for (const std::string &exception : exceptions) {
-        size_t length = strlen(exception.c_str());
-        if (length != letters.size() || memcmp(exception.data(), letters.data(), length) != 0) continue;
-        const char *marks = exception.data() + length + 1;
-        for (int p = 1; p < n && p < (int)(exception.size() - length - 1); p++)
+    auto exception = exceptions.find(letters);
+    if (exception != exceptions.end()) {
+        const std::string &marks = exception->second;
+        for (int p = 1; p < n && p < (int)marks.size(); p++)
             out[p] = marks[p - 1] && p >= left && n - p >= right;
         return;
     }
@@ -290,10 +327,12 @@ void Hyphenator::breaks(const int *word, int n, std::vector<bool> &out) const
         key.clear();
         for (size_t j = i; j < s.size() && (int)(j - i) < longest; j++) {
             appendUtf8(key, s[j]);
-            const uint8_t *digits = find(key.data(), key.size());
-            if (!digits) continue;
-            for (size_t k = 0; k <= j - i + 1; k++)
-                points[i + k] = std::max<uint8_t>(points[i + k], (digits[k >> 1] >> ((k & 1) * 4)) & 15);
+            bool longer;
+            const uint8_t *digits = find(key.data(), key.size(), longer);
+            if (digits)
+                for (size_t k = 0; k <= j - i + 1; k++)
+                    points[i + k] = std::max<uint8_t>(points[i + k], (digits[k >> 1] >> ((k & 1) * 4)) & 15);
+            if (!longer) break;   // no pattern begins with these letters and goes on
         }
     }
     // A break before letter p is the gap between s[p] and s[p + 1].

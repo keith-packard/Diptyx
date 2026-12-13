@@ -34,6 +34,8 @@ std::vector<int> decodeHtmlEntities(const std::vector<int>& input, bool keepSpac
 void decodeHtmlEntities(const std::vector<int>& input, std::vector<int>& output, bool keepSpaces = false, bool keepNewlines = false);
 
 
+struct Engraving;
+
 class Renderer {
 public:
     void init(void);
@@ -43,15 +45,19 @@ public:
     void drawRectangle(int startx, int starty, int lengthx, int lengthy, bool ink);
     void drawPaddedBox(int startx, int starty, int lengthx, int lengthy, int padding, bool value);
     void drawPixel(int x, int y, bool ink);
-    // Draw a page-sized 1-bit image, given as rows from the top with the leftmost pixel in
-    // the high bit and 1 for black.
-    void drawBitmap(const uint8_t *bits);
-    // Draw a smaller bitmap, packed as the pages are, width by height pixels with its top
-    // left corner at x, top (y grows up the page).
-    void drawBitmap(const uint8_t *bits, int x, int top, int width, int height);
-    // Draw an inset engraving (INSET_WIDTH by INSET_HEIGHT, from engravings.h) centered on
-    // the page.
-    void drawInset(const uint8_t *bits);
+    // A pixel at a level of ink: 0 white, 1 light gray, 2 dark gray, 3 black (frame.h).
+    void drawLevel(int x, int y, int level);
+    long imagePixels = 0; // picture pixels drawn, counted per spread by the parsers
+    int levelAt(int x, int y) const;
+    // A glyph's pixel at a level of ink over what is there: ink (color) darkens it to the
+    // level, white text on black lightens it to the level's inverse.
+    void inkLevel(int x, int y, int level, bool color);
+    // Draw a page-sized engraving (engravings.h).
+    void drawBitmap(const Engraving *engraving);
+    // Draw an engraving with its top left corner at x, top (y grows up the page).
+    void drawBitmap(const Engraving *engraving, int x, int top);
+    // Draw an inset engraving (INSET_WIDTH by INSET_HEIGHT) centered on the page.
+    void drawInset(const Engraving *engraving);
     // Returns the width in pixels of interface text drawn with drawString.
     int textWidth(const std::string &utf8String, bool bold = false, int size = 1);
     // Measure and draw interface text at a pixel size, placed by its baseline (y grows up
@@ -59,10 +65,19 @@ public:
     int uiTextWidth(const std::string &utf8String, bool bold, int pixels);
     int drawUiCharacter(int x, int baseline, int codepoint, int pixels, bool bold, bool color = true);
     void drawUiText(int x, int baseline, const std::string &utf8String, int pixels, bool bold, bool color = true);
+    // Text in a face of its own, in gray: its width, and drawing it. Both return -1, drawing
+    // nothing, when the face lacks one of its characters.
+    int faceTextWidth(OutlineFont &face, const std::string &utf8String);
+    int drawFaceText(OutlineFont &face, int x, int baseline, const std::string &utf8String, bool color = true);
+    // This draws a name picture (FontHandler::namePicture) with its pen at x on baseline.
+    void drawNamePicture(const FontHandler::NamePicture &picture, int x, int baseline, bool color = true);
     // Returns the menu text size in pixels per em, which interface text outside books uses.
     int uiPixels();
     // Returns the book font's size, which interface text drawn over a book uses.
     int bookPixels();
+    // Book text (the interface over a book) at this size in pixels rather than the book's,
+    // when above 0: the in-book bar's words set a little smaller to fit.
+    int bookTextSize = 0;
     // Interface text drawn over a book (the in-book menu, the status line) is set in the
     // book font, with characters it lacks from the interface fonts at its size. In safe
     // boot, with Unifont as the book font, it is all interface font.
@@ -80,6 +95,12 @@ public:
     // Draw a message centered in a white band across the bottom of the page; returns the
     // band's width and height.
     void drawStandbyBand(const std::string &message, int &width, int &height);
+    // The power button's center, on the bottom edge under the right page, in pixels from the
+    // right page's left edge: the keys standby and power-off draw are centered over it.
+    // Measured from diptyx.dev's top view photo with the screen corners "capture --photo"
+    // fits: the button at x 1046 of the panel's bottom edge, which runs from 901.8 to 1419.4
+    // for the page's 480 pixels.
+    static const int POWER_BUTTON_X = 134;
     int drawCharacter(int x, int y, int UTF8Index, bool bold=false,bool italics=false,int size=1,bool color = true, bool uniFont = true);
     // Draw a character of book text in a style with its baseline at y; returns its advance.
     int drawTextCharacter(int x, int baseline, int index, const FontHandler::TextStyle &style, bool color = true);
@@ -88,12 +109,16 @@ public:
     void drawText(int x, int y, int* text, int text_length, int size, bool bold,bool italics);
     void drawString(int x, int y, std::string utf8String, int size, bool bold,bool italics,bool color = true);
     void drawString(int x, int y, std::vector<int> intArray,int size, std::vector<int> boldMask,std::vector<int> italicsMask,bool color = true, bool uniFont = true);
-    void drawPageOverlay(unsigned char* framebuffer,int currentPage,int totalPages);
+    // The page number and the total, or the percentage read; each part resting on estimated
+    // chapter page counts is set in italics.
+    void drawPageOverlay(unsigned char* framebuffer,int currentPage,int totalPages,bool pageEstimated=false,bool totalEstimated=false);
     void drawVoltage(unsigned char* framebuffer,float voltage);
     // Over a book page (or the sample page in Book settings), the battery is labeled in the
     // book font; otherwise, in the interface font at the menu text size.
     void drawBattery(unsigned char* framebuffer,int level,bool overBook = true);
     void drawImage(Image& image, int x, int y);
+    // Draw a bookmarked page's dog-ear (value true; false does nothing, as a removed mark
+    // is cleared by drawing the page again).
     void drawBookMark(unsigned char* framebuffer,bool value);
     void drawProgressBar(int y, int percent); // across the page, sized for the menu text
     // Returns the progress bar's left edge and width. Its partial updates are limited to

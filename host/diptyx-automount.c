@@ -1,4 +1,25 @@
-// SPDX-License-Identifier: MIT
+/*
+ * SPDX-License-Identifier: MIT
+ *
+ * Copyright © 2026 Keith Packard
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of this
+ * software and associated documentation files (the "Software"), to deal in the Software
+ * without restriction, including without limitation the rights to use, copy, modify, merge,
+ * publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+ * to whom the Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all copies or
+ * substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+ * PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+ * FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+ * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+ * DEALINGS IN THE SOFTWARE.
+ */
+
 /*
  * Mount the Diptyx's card for the user at its seat, as desktops mount USB sticks:
  * diptyx-mount.service runs this when the firmware's 9P port appears.
@@ -11,7 +32,10 @@
  * udisks' mounts, or on DIPTYX_MOUNT when that is set (diptyx-mount.service reads
  * /etc/default/diptyx), attached as that user alone (mount.diptyx's uid=): the files are
  * theirs, and other users are refused. With nobody logged in at the seat, nothing is
- * mounted.
+ * mounted. DIPTYX_OWNER=USER[:GROUP] (names or numbers) gives the card to that user instead,
+ * whoever is at the seat or none, for a machine whose card serves one account, such as a
+ * container's user: the folder is then DIPTYX_MOUNT, or /media/USER/diptyx for a USER the
+ * system knows by name.
  * The folder used is kept in /run/diptyx/mount for "stop".
  */
 
@@ -100,8 +124,73 @@ static char *seat_of(const char *port)
     return result;
 }
 
+// Make the folder the card mounts on, clear a dead card from it, and note it for "stop"
+static void prepare(const char *folder)
+{
+    make_folder(folder);
+    // A card still mounted there is dead: the port is held while a mount lives, so a port
+    // appearing means the last one is gone. Unmounting it keeps the new mount from stacking
+    // on it, as happens when the old one was left by an earlier version of this program.
+    char *real = realpath(folder, NULL);
+    if (!real)
+        fail(folder, strerror(errno));
+    while (card_on_top(real))
+        if (umount2(real, MNT_DETACH) < 0)
+            fail(real, strerror(errno));
+    free(real);
+
+    make_folder(STATE_DIR);
+    FILE *state = fopen(STATE, "w");
+    if (!state || fprintf(state, "%s\n", folder) < 0 || fclose(state) != 0)
+        fail(STATE, strerror(errno));
+}
+
+// Mount the card for the user DIPTYX_OWNER names: "USER" or "USER:GROUP"
+static int start_for_owner(const char *port, const char *owner)
+{
+    char *user = strdup(owner);
+    if (!user)
+        fail(owner, strerror(ENOMEM));
+    char *group = strchr(user, ':');
+    if (group)
+        *group++ = '\0';
+    if (!*user || (group && !*group))
+        fail("DIPTYX_OWNER", "give a user, or a user and a group, as USER[:GROUP]");
+
+    char *folder;
+    const char *chosen = getenv("DIPTYX_MOUNT");
+    if (chosen && *chosen) {
+        folder = strdup(chosen);
+        if (!folder)
+            fail(chosen, strerror(ENOMEM));
+    } else {
+        struct passwd *known = getpwnam(user);
+        if (!known)
+            fail("DIPTYX_OWNER", "names no user the system knows; set DIPTYX_MOUNT as well");
+        char *media;
+        if (asprintf(&media, "/media/%s", known->pw_name) < 0 ||
+            asprintf(&folder, "%s/diptyx", media) < 0)
+            fail(user, strerror(ENOMEM));
+        make_folder("/media");
+        make_folder(media);
+    }
+    prepare(folder);
+
+    char *options;
+    if ((group ? asprintf(&options, "uid=%s,gid=%s", user, group)
+               : asprintf(&options, "uid=%s", user)) < 0)
+        fail(port, strerror(ENOMEM));
+    fprintf(stderr, "%s: mounting the card on %s for %s\n", program, folder, owner);
+    execl(MOUNT_HELPER, "mount.diptyx", port, folder, "-o", options, (char *)NULL);
+    fail(MOUNT_HELPER, strerror(errno));
+}
+
 static int start(const char *port)
 {
+    const char *owner = getenv("DIPTYX_OWNER");
+    if (owner && *owner)
+        return start_for_owner(port, owner);
+
     char *seat = seat_of(port);
     uid_t uid;
     int r = sd_seat_get_active(seat, NULL, &uid);
@@ -128,22 +217,7 @@ static int start(const char *port)
         make_folder("/media");
         make_folder(media);
     }
-    make_folder(folder);
-    // A card still mounted there is dead: the port is held while a mount lives, so a port
-    // appearing means the last one is gone. Unmounting it keeps the new mount from stacking
-    // on it, as happens when the old one was left by an earlier version of this program.
-    char *real = realpath(folder, NULL);
-    if (!real)
-        fail(folder, strerror(errno));
-    while (card_on_top(real))
-        if (umount2(real, MNT_DETACH) < 0)
-            fail(real, strerror(errno));
-    free(real);
-
-    make_folder(STATE_DIR);
-    FILE *state = fopen(STATE, "w");
-    if (!state || fprintf(state, "%s\n", folder) < 0 || fclose(state) != 0)
-        fail(STATE, strerror(errno));
+    prepare(folder);
 
     char *options;
     // mount.diptyx attaches them alone, with their primary group

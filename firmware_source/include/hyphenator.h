@@ -1,4 +1,27 @@
+/*
+ * SPDX-License-Identifier: MIT
+ *
+ * Copyright © 2026 Keith Packard
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of this
+ * software and associated documentation files (the "Software"), to deal in the Software
+ * without restriction, including without limitation the rights to use, copy, modify, merge,
+ * publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+ * to whom the Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all copies or
+ * substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+ * PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+ * FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+ * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+ * DEALINGS IN THE SOFTWARE.
+ */
+
 #pragma once
+#include <unordered_map>
 #include <stdint.h>
 #include <string>
 #include <vector>
@@ -28,15 +51,16 @@ public:
 private:
     struct Source;
     bool parse(Source &source);
-    // The packed digits of the pattern with these letters, or nullptr.
-    const uint8_t *find(const char *key, size_t length) const;
+    // The packed digits of the pattern with these letters, or nullptr; and whether a longer
+    // pattern begins with them, so a longer key can match.
+    const uint8_t *find(const char *key, size_t length, bool &longer) const;
     // The patterns, sorted by their letters' bytes as the file lists them: each a length byte,
     // its letters (UTF-8), and a digit a nibble for each gap, low nibble first. Every 16th
     // pattern's offset is kept, and a search finds its block, then reads along it.
     std::string table;
     std::vector<uint32_t> blocks;
     size_t count = 0;
-    std::vector<std::string> exceptions; // each word as its letters, a 0, then 1 where it breaks
+    std::unordered_map<std::string, std::string> exceptions; // each word's letters, to 1 after each letter it breaks after
     int longest = 0;                     // the most letters in a pattern
 };
 

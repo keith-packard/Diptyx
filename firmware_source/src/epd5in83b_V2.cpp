@@ -1,3 +1,6 @@
+#include "esp_pm.h"
+#include "profile.h"
+#include "frame.h"
 #include <stdlib.h>
 #include "epd5in83b_V2.h"
 #include "esp_log.h"
@@ -6,23 +9,28 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "device.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+
+// The display task (beginJob): every update is recorded by the code that asks for it, then done
+// here while that code goes on, so the panels' waits overlap with drawing the next pages.
+static std::vector<uint8_t> jobOps;
+static SemaphoreHandle_t jobReady, jobDone;
+static bool jobInFlight = false;
+static int jobDepth = 0;
 
 static const char *TAG = "EPD";
-// What partial updates must change before the interface cleans up as it goes idle: a
-// quarter of a panel. Moving a menu's selection changes about 28,000 pixels, so a move or
-// two leave the screen as it is, and a third cleans it up.
-static const long IDLE_CLEANUP_PIXELS = 75000;
-
-#define T1 20
-#define T2 1
-#define T3 0
-#define T4 0
-
-static const unsigned char lut_20_LUTC_partial[] = { 0x00, 0x14, 0x01, 0x00, 0x00, 0x01 };
-static const unsigned char lut_21_LUTWW_partial[] = { 0x00, 0x14, 0x01, 0x00, 0x00, 0x01 };
-static const unsigned char lut_22_LUTKW_partial[] = { 0x80, 0x14, 0x01, 0x00, 0x00, 0x01 };
-static const unsigned char lut_23_LUTWK_partial[] = { 0x40, 0x14, 0x01, 0x00, 0x00, 0x01 };
-static const unsigned char lut_24_LUTKK_partial[] = { 0x00, 0x14, 0x01, 0x00, 0x00, 0x01 };
+// What the panels show, a frame for each (frame.h): the next turn's starting point. Null until
+// an update has drawn the panel, whose next update is then full.
+static unsigned char *grayShown[2] = {nullptr, nullptr};
+// Whether each panel has been sent its page since the firmware started, so grayShown is what
+// it shows; until then it still shows what it did before.
+static bool grayKnown[2] = {false, false};
+// A gray turn taking away inked pixels over more than this fraction of a panel (1/3) is a
+// full update instead: an engraving's ink covers about 45% of a panel, a page of text's,
+// gray edges and all, about 15%. Pictures, at 15 to 25%, are the reader's to judge, by
+// their area (Reader::pictureRefresh).
+static const int DENSE_INK = 3;
 
 static const unsigned char lut_20_LUTC_full[] = {0x00,	0x1E,	0x1E, 	0x1E,	0x01,	0x01};
 static const unsigned char lut_21_LUTWW_full[] = {0x60,	0x1E,	0x1E,	0x1E,	0x01,	0x01};
@@ -46,7 +54,160 @@ Epd::Epd() {
 
     width = EPD_WIDTH / 8;
     height = EPD_HEIGHT;
-    tmpBuf = (uint8_t *)heap_caps_malloc(width * height, MALLOC_CAP_DMA);
+    // A frame goes to a panel a chunk at a time through this, as a whole frame of DMA memory
+    // (38 KB of internal RAM, which Wi-Fi needs) was held for good.
+    tmpBuf = (uint8_t *)heap_caps_malloc(SEND_CHUNK, MALLOC_CAP_DMA);
+}
+
+// A busy wait, for one panel or both (second is GPIO_NUM_NC for one); after 100 s the
+// panels are taken to be stuck, and the device restarts after blinking `blinks` times.
+static void waitIdle(gpio_num_t first, gpio_num_t second, int blinks)
+{
+    ESP_LOGI(TAG, "%s", second == GPIO_NUM_NC ? "e-Paper busy..." : "e-Papers busy...");
+    int idleTimer = 0;
+    while (!(EpdIf::DigitalRead(first) == 1 && (second == GPIO_NUM_NC || EpdIf::DigitalRead(second) == 1))) {
+        EpdIf::DelayMs(20);
+        idleTimer += 20;
+        if (idleTimer > 100000) {
+            Device::getInstance().errorBlinkLED(blinks);
+            esp_restart();
+        }
+    }
+    if (second != GPIO_NUM_NC) EpdIf::DelayMs(20);
+    ESP_LOGI(TAG, "%s", second == GPIO_NUM_NC ? "e-Paper ready." : "e-Papers ready.");
+}
+
+// Start recording a display job, after the one before has been done, so what the update
+// decides from (what is shown, the panels' state) is settled. Jobs nest: the outermost
+// beginJob and endJob bound the job.
+void Epd::beginJob()
+{
+    if (xTaskGetCurrentTaskHandle() == EpdIf::displayTask) return;
+    if (jobDepth++ > 0) return;
+    int64_t waitFrom = esp_timer_get_time();
+    bool inFlight = jobInFlight && uxSemaphoreGetCount(jobDone) == 0;
+    waitJobs();
+    if (inFlight) PROFILE_LOG(TAG, "timing: waited %lld ms for the panels' last update", (long long)((esp_timer_get_time() - waitFrom) / 1000));
+    jobOps.clear();
+    EpdIf::job = &jobOps;
+}
+
+// Hand the job recorded to the display task, which does it while the caller goes on.
+void Epd::endJob()
+{
+    if (xTaskGetCurrentTaskHandle() == EpdIf::displayTask) return;
+    if (--jobDepth > 0) return;
+    EpdIf::job = nullptr;
+    if (jobOps.empty()) return;
+    if (!jobReady) {
+        EpdIf::waitHook = waitIdle;
+        jobReady = xSemaphoreCreateBinary();
+        jobDone = xSemaphoreCreateBinary();
+        if (!jobReady || !jobDone ||
+            xTaskCreate([](void *) {
+                // Awake while drawing: the panels' timing is the chip's.
+                static esp_pm_lock_handle_t drawing;
+                esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "display", &drawing);
+                for (;;) {
+                    xSemaphoreTake(jobReady, portMAX_DELAY);
+                    esp_pm_lock_acquire(drawing);
+                    int64_t from = esp_timer_get_time();
+                    EpdIf::runJob(jobOps);
+                    esp_pm_lock_release(drawing);
+                    PROFILE_LOG(TAG, "timing: update done in %lld ms", (long long)((esp_timer_get_time() - from) / 1000));
+                    xSemaphoreGive(jobDone);
+                    Device::wake();   // the main loop says "ready" once the panels show it
+                }
+            }, "display", 4096, nullptr, uxTaskPriorityGet(nullptr), &EpdIf::displayTask) != pdPASS) {
+            ESP_LOGE(TAG, "No display task; updating in place");
+            if (jobReady) vSemaphoreDelete(jobReady);
+            jobReady = nullptr;
+            EpdIf::runJob(jobOps);
+            return;
+        }
+    }
+    jobInFlight = true;
+    xSemaphoreGive(jobReady);
+}
+
+// Wait until the display task has done the job it holds.
+void Epd::waitJobs()
+{
+    if (!jobInFlight || xTaskGetCurrentTaskHandle() == EpdIf::displayTask) return;
+    xSemaphoreTake(jobDone, portMAX_DELAY);
+    jobInFlight = false;
+    settleSkipped();
+}
+
+// A panel whose gray pass was skipped shows white where the grays were to be.
+void Epd::settleSkipped()
+{
+    uint8_t bits = EpdIf::skipped;
+    EpdIf::skipped = 0;
+    for (bool isLeft : {true, false}) {
+        if (!(bits & (isLeft ? 1 : 2)) || !grayPending[isLeft] || !grayShown[isLeft]) continue;
+        unsigned char *shownPage = grayShown[isLeft];
+        for (size_t i = 0; i < PLANE_BYTES; i++) {
+            shownPage[i] &= ~grayPending[isLeft][i];
+            shownPage[PLANE_BYTES + i] &= ~grayPending[isLeft][i];
+        }
+        graysOwed[isLeft] = true;
+        ESP_LOGI(TAG, "%s panel's grays left for the next update", isLeft ? "left" : "right");
+    }
+}
+
+void Epd::finishDrafts()
+{
+    finishRefresh();
+    const unsigned char *left = draftedAny[1] ? draftPage[1] : nullptr;
+    const unsigned char *right = draftedAny[0] ? draftPage[0] : nullptr;
+    if (!left && !right) return;
+    ESP_LOGI(TAG, "finishing the drafts in gray");
+    bool deferred = deferFullRefresh;
+    deferFullRefresh = true;
+    Job job(*this);
+    displayGray(left, right, false);
+    deferFullRefresh = deferred;
+}
+
+void Epd::finishGrays()
+{
+    finishRefresh();
+    const unsigned char *left = graysOwed[1] && intended[1] ? intended[1] : nullptr;
+    const unsigned char *right = graysOwed[0] && intended[0] ? intended[0] : nullptr;
+    graysOwed[0] = graysOwed[1] = false;
+    if (!left && !right) return;
+    // runGray copies the page into grayShown, so it is sent from a copy of its own.
+    static unsigned char *copies[2] = {nullptr, nullptr};
+    const unsigned char *pages[2] = {right, left};
+    for (int side = 0; side < 2; side++) {
+        if (!pages[side]) continue;
+        if (!copies[side]) copies[side] = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM);
+        if (!copies[side]) return;
+        memcpy(copies[side], pages[side], FRAME_BYTES);
+        pages[side] = copies[side];
+    }
+    ESP_LOGI(TAG, "finishing the grays left");
+    bool deferred = deferFullRefresh;
+    deferFullRefresh = true;
+    Job job(*this);
+    displayGray(pages[1], pages[0], false);
+    deferFullRefresh = deferred;
+}
+
+const unsigned char *Epd::shown(bool isLeft) const
+{
+    return grayShown[isLeft];
+}
+
+bool Epd::shownKnown(bool isLeft) const
+{
+    return grayKnown[isLeft];
+}
+
+bool Epd::updating() const
+{
+    return jobInFlight && uxSemaphoreGetCount(jobDone) == 0;
 }
 
 void Epd::activateDisplay(bool isLeft)
@@ -89,20 +250,8 @@ void Epd::SendData(unsigned char data) {
 }
 
 void Epd::WaitUntilIdle(void) {
-    ESP_LOGI(TAG, "e-Paper busy...");
-    int idleTimer = 0;
-    while (1) {
-        //SendCommand(0x71);
-        if (DigitalRead(busy_pin) == 1) break;
-        DelayMs(20);
-        idleTimer += 20;
-        if(idleTimer>100000) //if we stay in idle for more than 10 seconds, something has gone wrong and we reset
-        {
-            Device::getInstance().errorBlinkLED(4);
-            esp_restart();
-        }
-    }
-    ESP_LOGI(TAG, "e-Paper ready.");
+    if (EpdIf::recording()) { EpdIf::recordWait(busy_pin, GPIO_NUM_NC, 4); return; }
+    waitIdle(busy_pin, GPIO_NUM_NC, 4);
 }
 
 void Epd::Reset(void) {
@@ -122,6 +271,7 @@ UBYTE reverseByte(UBYTE b) {
 
 void Epd::Clear(bool isLeft) {
     finishRefresh();
+    Job job(*this);
     initSPI();
     DelayMs(10);
     InitNormal(isLeft);
@@ -135,19 +285,29 @@ void Epd::Clear(bool isLeft) {
 
     SendCommand(0x12);  // Trigger display refresh
     WaitUntilIdle();
+    if (grayShown[isLeft]) memset(grayShown[isLeft], 0, FRAME_BYTES);
+    grayKnown[isLeft] = grayShown[isLeft] != nullptr;
 }
 
 void Epd::Sleep(bool isLeft) {
     finishRefresh();
+    Job job(*this);
     activateDisplay(isLeft);
     SendCommand(0x02); // POWER_OFF
     WaitUntilIdle();
     displaysPoweredOn = false;
+    panelUp[0] = panelUp[1] = false;
     shutDownSPI();
 }
 
 void Epd::SleepBoth() {
     finishRefresh();
+    Job job(*this);
+    powerOffBoth();
+}
+
+void Epd::powerOffBoth()
+{
     ESP_LOGI("EPD", "Shutting down displays...");
     activateDisplay(true);
     SendCommand(0x02); // POWER_OFF
@@ -155,6 +315,7 @@ void Epd::SleepBoth() {
     SendCommand(0x02); // POWER_OFF
     WaitUntilIdleBoth();
     displaysPoweredOn = false;
+    panelUp[0] = panelUp[1] = false;
     shutDownSPI();
 }
 
@@ -162,6 +323,8 @@ void Epd::SleepBoth() {
 
 void Epd::DeepSleep(bool isLeft) {
     finishRefresh();
+    {
+    Job job(*this);
     initSPI();
     DelayMs(10);
     activateDisplay(isLeft);
@@ -170,105 +333,83 @@ void Epd::DeepSleep(bool isLeft) {
     SendCommand(0x07); // DEEP_SLEEP
     SendData(0xA5);
     shutDownSPI();
-}
-
-
-
-// The partial tables drive each pixel for PARTIAL_FRAMES frames (byte 1 of each row) at
-// the panels' normal 50 Hz frame rate (PLL 0x07). While a held button repeats through a
-// long list in an open menu or picker, which defer full refreshes, they use a faster
-// frame rate and fewer frames, so an update takes about as long as the key repeat
-// interval. This scrolls faster at the cost of contrast and ghosting, which the normal
-// redraw on release and the full refresh on closing the menu clear. Part of each update's
-// time is a fixed number of frames, which the faster frame rate shortens.
-static const int PARTIAL_FRAMES = 0x14;
-static const int NORMAL_PLL = 0x07;      // 50 Hz
-static const int FAST_PLL = 0x0C;        // 100 Hz
-static const int FAST_FRAME_MS = 10;
-static const int MIN_FAST_FRAMES = 8;    // 80 ms of drive, as 4 frames at 50 Hz
-static const int MAX_FAST_FRAMES = 40;
-
-bool Epd::wantFastPartial() const
-{
-    Device &device = Device::getInstance();
-    if (cleanupPartial) return false; // cleanups drive at normal length
-    return deferFullRefresh && (fastRepeat || (device.buttonRepeating() && device.longList));
-}
-
-int Epd::wantedPartialFrames() const
-{
-    if (!wantFastPartial()) return PARTIAL_FRAMES;
-    // Drive for about 60% of the interval, leaving the rest for the update's fixed frames.
-    int frames = Device::getInstance().deviceSettings.repeatInterval * 6 / 10 / FAST_FRAME_MS;
-    return std::max(MIN_FAST_FRAMES, std::min(MAX_FAST_FRAMES, frames));
-}
-
-// The table and frame rate the next update wants, as one number to compare with
-// loadedPartialFrames.
-int Epd::wantedPartialMode() const
-{
-    return wantedPartialFrames() + (wantFastPartial() ? 1000 : 0) + (cleanupPartial ? 2000 : 0);
-}
-
-void Epd::SetPartialLUT(void) {
-    // Send partial update LUTs, with the frame count and rate the current updates want.
-    int frames = wantedPartialFrames();
-    const unsigned char *tables[] = {lut_20_LUTC_partial, lut_21_LUTWW_partial, lut_22_LUTKW_partial, lut_23_LUTWK_partial, lut_24_LUTKK_partial};
-    if (cleanupPartial) {
-        // Drive pixels staying white as if turning white, and staying black as if turning black.
-        tables[1] = lut_22_LUTKW_partial;
-        tables[4] = lut_23_LUTWK_partial;
+    // Out of deep sleep only through a reset, which the next update's initialization does.
+    displaysPoweredOn = false;
+    panelUp[0] = panelUp[1] = false;
     }
-    for (int t = 0; t < 5; t++) {
-        SendCommand(0x20 + t);
-        for (int i = 0; i < sizeof(lut_20_LUTC_partial); ++i) SendData(i == 1 ? frames : tables[t][i]);
-        for (int i = 0; i < 42 - sizeof(lut_20_LUTC_partial); ++i) SendData(0x00);
-    }
-    SendCommand(0x30); // PLL: the frame rate
-    SendData(wantFastPartial() ? FAST_PLL : NORMAL_PLL);
-    loadedPartialFrames = wantedPartialMode();
+    waitJobs(); // asleep before the chip is
 }
+
+
+
+// The panels' frame rate (PLL): 0x07 is 50 Hz, and each step up adds 10 Hz, to 0x0C at 100 Hz.
+static const int NORMAL_PLL = 0x07;
 
 void Epd::SetFullLUT(void) {
-    // Send full update LUTs
-    SendCommand(0x20);
-    for (int i = 0; i < sizeof(lut_20_LUTC_partial); ++i) SendData(lut_20_LUTC_full[i]);
-    for (int i = 0; i < 42 - sizeof(lut_20_LUTC_partial); ++i) SendData(0x00);
+    // The full black-and-white tables, each a row of the controller's 42 bytes.
+    const unsigned char *tables[] = {lut_20_LUTC_full, lut_21_LUTWW_full, lut_22_LUTKW_full, lut_23_LUTWK_full, lut_24_LUTKK_full};
+    for (int t = 0; t < 5; t++) {
+        SendCommand(0x20 + t);
+        for (int i = 0; i < (int)sizeof(lut_20_LUTC_full); ++i) SendData(tables[t][i]);
+        for (int i = 0; i < 42 - (int)sizeof(lut_20_LUTC_full); ++i) SendData(0x00);
+    }
+}
 
-    SendCommand(0x21);
-    for (int i = 0; i < sizeof(lut_21_LUTWW_partial); ++i) SendData(lut_21_LUTWW_full[i]);
-    for (int i = 0; i < 42 - sizeof(lut_21_LUTWW_partial); ++i) SendData(0x00);
+// The turns' initialization does not wait for the boosters to come up: the controller takes
+// commands and data meanwhile, and each pass waits for it before refreshing, so the 160 ms
+// of power-on overlap the first pass's sending.
+extern int grayReflectance[2];
+extern const int GRAY_REFLECTANCE_DEFAULT[2];
+extern int pictureExponent, pictureDeadZone;
+extern const int PICTURE_EXPONENT_DEFAULT, PICTURE_DEAD_ZONE_DEFAULT;
 
-    SendCommand(0x22);
-    for (int i = 0; i < sizeof(lut_22_LUTKW_partial); ++i) SendData(lut_22_LUTKW_full[i]);
-    for (int i = 0; i < 42 - sizeof(lut_22_LUTKW_partial); ++i) SendData(0x00);
-
-    SendCommand(0x23);
-    for (int i = 0; i < sizeof(lut_23_LUTWK_partial); ++i) SendData(lut_23_LUTWK_full[i]);
-    for (int i = 0; i < 42 - sizeof(lut_23_LUTWK_partial); ++i) SendData(0x00);
-
-    SendCommand(0x24);
-    for (int i = 0; i < sizeof(lut_24_LUTKK_partial); ++i) SendData(lut_24_LUTKK_full[i]);
-    for (int i = 0; i < 42 - sizeof(lut_24_LUTKK_partial); ++i) SendData(0x00);
+std::vector<Epd::PanelSetting> Epd::panelSettings()
+{
+    static const GrayTiming d;
+    GrayTiming &t = grayTiming;
+    return {
+        {"fullHz", &t.fullHz, d.fullHz, 50, 100},
+        {"flash", &t.flash, d.flash, 1, 255},
+        {"fullLight", &t.full[0], d.full[0], 1, 255},
+        {"fullDark", &t.full[1], d.full[1], 1, 255},
+        {"fullLightBack", &t.full[2], d.full[2], 1, 255},
+        {"fullDarkBack", &t.full[3], d.full[3], 1, 255},
+        {"turnHz", &t.turnHz, d.turnHz, 50, 100},
+        {"turnLight", &t.light, d.light, 1, 255},
+        {"turnDark", &t.dark, d.dark, 1, 255},
+        {"turnLightBack", &t.lightBack, d.lightBack, 0, 255},
+        {"turnDarkBack", &t.darkBack, d.darkBack, 0, 255},
+        {"turnBlack", &t.black, d.black, 1, 255},
+        {"clearBlack", &t.clear, d.clear, 1, 255},
+        {"clearGray", &t.clearGray, d.clearGray, 1, 255},
+        {"draftBlack", &t.draftBlack, d.draftBlack, 1, 255},
+        {"uiRefreshKpx", &uiRefreshKpx, 311, 10, 10000},
+        {"draftClear", &t.draftClear, d.draftClear, 1, 255},
+        {"ditherLight", &grayReflectance[0], GRAY_REFLECTANCE_DEFAULT[0], 0, 1000},
+        {"ditherDark", &grayReflectance[1], GRAY_REFLECTANCE_DEFAULT[1], 0, 1000},
+        {"pictureExponent", &pictureExponent, PICTURE_EXPONENT_DEFAULT, 0, 40},
+        {"pictureDeadZone", &pictureDeadZone, PICTURE_DEAD_ZONE_DEFAULT, 0, 200},
+    };
 }
 
 void Epd::InitPartial(bool isLeft) {
+    panelUp[isLeft] = true;
+    upNight[isLeft] = Device::getInstance().deviceSettings.nightMode;
+
     finishRefresh();
     activateDisplay(isLeft);
     Reset();
 
     initPhase1();
-    DelayMs(10);
-    WaitUntilIdle();
-    initPhase2();  
-    SetPartialLUT(); 
-
-    //SetFullLUT();
+    initPhase2();
     displaysPoweredOn = true;
     DisplayPowerTimer = esp_timer_get_time();
 }
 
 void Epd::InitPartialBoth() {
+    panelUp[0] = panelUp[1] = true;
+    upNight[0] = upNight[1] = Device::getInstance().deviceSettings.nightMode;
+
     finishRefresh();
     activateDisplay(true);
     
@@ -280,20 +421,18 @@ void Epd::InitPartialBoth() {
     Reset();
     initPhase1();
 
-
-    WaitUntilIdleBoth();
-
     activateDisplay(true);
     initPhase2();
-    SetPartialLUT();
     activateDisplay(false);
     initPhase2();
-    SetPartialLUT();
     displaysPoweredOn = true;
     DisplayPowerTimer = esp_timer_get_time();
 }
 
 void Epd::InitNormal(bool isLeft) {
+    panelUp[isLeft] = true;
+    upNight[isLeft] = Device::getInstance().deviceSettings.nightMode;
+
     finishRefresh();
     activateDisplay(isLeft);
     Reset();
@@ -328,13 +467,13 @@ void Epd::initPhase1()
         SendData(Device::getInstance().deviceSettings.vcomRight);
     }
 
-    SendCommand(0x06);
+    SendCommand(0x06); // BOOSTER SOFT START: each phase's period, drive strength, and off time
     SendData(0x17);
     SendData(0x17);
     SendData(0x3D);
     SendData(0x3C);
 
-    SendCommand(0x30); // PLL: the frame rate; SetPartialLUT may change it
+    SendCommand(0x30); // PLL: the frame rate; gray updates may change it
     SendData(NORMAL_PLL);
 
     SendCommand(0x52); //changed, added 
@@ -375,8 +514,10 @@ void Epd::initPhase2()
 }
 
 void Epd::InitNormalBoth() {
+    panelUp[0] = panelUp[1] = true;
+    upNight[0] = upNight[1] = Device::getInstance().deviceSettings.nightMode;
+
     finishRefresh();
-    loadedPartialFrames = 0;
     activateDisplay(true);
     
     Reset();
@@ -403,75 +544,45 @@ void Epd::InitNormalBoth() {
 
 void Epd::recordShown(bool isLeft, const unsigned char *image)
 {
-    unsigned char *&copy = shown[isLeft];
-    if (!copy) copy = (unsigned char *)heap_caps_calloc(1, EPD_WIDTH * EPD_HEIGHT / 8, MALLOC_CAP_SPIRAM);
-    if (copy && image) {
-        for (size_t i = 0; i < EPD_WIDTH * EPD_HEIGHT / 8; i++) changedSinceCleanup += __builtin_popcount(copy[i] ^ image[i]);
-        memcpy(copy, image, EPD_WIDTH * EPD_HEIGHT / 8);
-    }
+    (isLeft ? lastLeftBuffer : lastRightBuffer) = image;
     updates++;
 }
 
+// A panel's update is a gray turn of that panel (runGray).
 void Epd::DisplayPicture(bool isLeft, const UBYTE *blackimage) {
     finishRefresh();
-    (isLeft ? lastLeftBuffer : lastRightBuffer) = blackimage;
+    Job job(*this);
     recordShown(isLeft, blackimage);
-    initSPI();
-    DelayMs(10);
-
-    activateDisplay(isLeft);
-    bool isFlipped = isLeft;
-
-    if(partialUpdatesRemaining[isLeft]==0)
-    {
-        InitNormal(isLeft);
-        partialUpdatesRemaining[isLeft] = 5;
-    }
-    else
-    {
-        InitPartial(isLeft);
-        partialUpdatesRemaining[isLeft]--;
-    }
-
-    SendCommand(0x13);  // New image data for B/W panel
-    sendScreenBuffer(blackimage,isFlipped);
-    SendCommand(0x12);  // Display refresh
-    startedRefresh(isLeft, !isLeft, false, After::SleepOne);
+    displayGray(isLeft ? blackimage : nullptr, isLeft ? nullptr : blackimage, false);
 }
 
+// Send a frame, rotated half a turn for a flipped panel and inverted in dark mode, a chunk of
+// rows at a time through tmpBuf.
 void Epd::sendScreenBuffer(const unsigned char *screenBuffer, bool isFlipped)
 {
-    size_t bufSize = width * height; // total bytes
+    sendScreenBuffer(screenBuffer, isFlipped, Device::getInstance().deviceSettings.nightMode);
+}
 
-
-    if(isFlipped)
-    {    
-        for (int j = 0; j < height; j++) {
-            for (int i = 0; i < width; i++) {
-                tmpBuf[i + j * width] = reverseByte(
-                    screenBuffer[(width - 1 - i) + (height - 1 - j) * width]
-                );
-            }
-        }
-    }
-    else
-    {
-        memcpy(tmpBuf,screenBuffer,bufSize);
-    }
-
-    if(Device::getInstance().deviceSettings.nightMode)
-    {
-        for (int j = 0; j < height; j++) {
-            for (int i = 0; i < width; i++) {
-                tmpBuf[i + j * width] = ~tmpBuf[i + j * width];
-            }
-        }
-    }
-
-    // Send the flipped buffer in one transaction
+void Epd::sendScreenBuffer(const unsigned char *screenBuffer, bool isFlipped, bool invert)
+{
+    const int rowBytes = (int)width, rowCount = (int)height;
+    const int chunkRows = std::max(1, (int)SEND_CHUNK / rowBytes);
     DigitalWrite(dc_pin, 1);
-    SpiTransfer(tmpBuf,cs_pin,bufSize*4); 
-    SpiTransfer(tmpBuf+bufSize/2,cs_pin,bufSize*4);
+    for (int first = 0; first < rowCount; first += chunkRows) {
+        int rows = std::min(chunkRows, rowCount - first);
+        for (int r = 0; r < rows; r++) {
+            int j = first + r;
+            uint8_t *out = tmpBuf + r * rowBytes;
+            if (isFlipped) {
+                const unsigned char *in = screenBuffer + (rowCount - 1 - j) * rowBytes;
+                for (int i = 0; i < rowBytes; i++) out[i] = reverseByte(in[rowBytes - 1 - i]);
+            }
+            else memcpy(out, screenBuffer + j * rowBytes, rowBytes);
+            if (invert)
+                for (int i = 0; i < rowBytes; i++) out[i] = ~out[i];
+        }
+        SpiTransfer(tmpBuf, cs_pin, rows * rowBytes * 8); // length in bits
+    }
 }
 
 bool Epd::uiActive() const
@@ -480,20 +591,11 @@ bool Epd::uiActive() const
     return device.state == Device::State::Menu || device.reader->state == Reader::State::BookMarkMenu;
 }
 
-// Whether this update refreshes fully. It does when the count of partial updates runs out
-// or a full refresh was forced, unless full refreshes are deferred, and in sunlight mode
-// outside books when its setting asks. While the interface is active, a full refresh that
-// comes due is done as a cleanup partial update instead.
+// Whether this update of both panels is full. It is when the count of turns runs out or a
+// full update was forced, unless full updates are deferred, and in sunlight mode outside
+// books when its setting asks. While the interface is active, one that comes due is put
+// off, owed to the first update after the interface (a book page).
 bool Epd::chooseFullRefresh(bool sunlightApplies)
-{
-    if (autoCleanup) { cleanupPartial = false; autoCleanup = false; }
-    bool full = chooseFullOrCleanup(sunlightApplies);
-    if (full || cleanupPartial) changedSinceCleanup = 0;
-    return full;
-}
-
-// The choice itself; chooseFullRefresh also notes when every pixel is driven.
-bool Epd::chooseFullOrCleanup(bool sunlightApplies)
 {
     Device &device = Device::getInstance();
     if (idleFullRefresh) return true;
@@ -503,426 +605,416 @@ bool Epd::chooseFullOrCleanup(bool sunlightApplies)
         return true;
     }
     if (sunlightApplies && device.state != Device::State::Reading && device.deviceSettings.sunlightMode && device.deviceSettings.sunlightFullRefresh) return true;
-    bool due = partialUpdatesRemaining[true] == 0 && !(deferFullRefresh && !forcedFullRefresh);
+    bool due = partialUpdatesRemaining == 0 && !(deferFullRefresh && !forcedFullRefresh);
     if (!uiActive()) {
-        // The first update after the interface, such as a book page, takes the full refresh
-        // the interface owes.
         due = due || idleRefreshPending;
         if (due) idleRefreshPending = false;
         return due;
     }
     idleRefreshPending = true;
     if (due) {
-        cleanupPartial = autoCleanup = true;
-        partialUpdatesRemaining[true] = device.deviceSettings.displayRefresh;
-        forcedFullRefresh = forcedDoubleRefresh = false;
+        partialUpdatesRemaining = device.deviceSettings.displayRefresh;
+        forcedFullRefresh = false;
     }
     return false;
 }
 
-// Before the displays power down, clean up what partial updates in the interface left, with
-// a cleanup update rather than a full refresh's flash. A few small changes, such as moving
-// the selection once, leave too little to be worth it.
-void Epd::refreshIdle()
-{
-    if (!idleRefreshPending || !uiActive() || !lastLeftBuffer || !lastRightBuffer) return;
-    bool clean = changedSinceCleanup >= IDLE_CLEANUP_PIXELS;
-    ESP_LOGI(TAG, "Idle: %ld pixels changed since the last cleanup%s", changedSinceCleanup, clean ? "; cleaning up" : "");
-    if (!clean) return;
-    cleanupPartial = true;
-    DisplayPictureBoth(lastLeftBuffer, lastRightBuffer);
-    cleanupPartial = false;
-    idleRefreshPending = false;
-}
-
-// Record a refresh started on the left panel, the right, or both, and what is to follow it.
-void Epd::startedRefresh(bool left, bool right, bool partial, After after)
-{
-    refreshInFlight = true;
-    inFlightLeft = left;
-    inFlightRight = right;
-    inFlightPartial = partial;
-    afterRefresh = after;
-    if (synchronous) finishRefresh();
-}
-
-// Wait for the refresh in flight to finish, then do what was to follow it.
+// Wait for the display task to finish the last update.
 void Epd::finishRefresh()
 {
-    if (!refreshInFlight) return;
-    refreshInFlight = false;
-    if (inFlightLeft && inFlightRight) WaitUntilIdleBoth();
-    else {
-        activateDisplay(inFlightLeft);
-        WaitUntilIdle();
-    }
-    if (inFlightPartial) SendCommand(0x92); // PARTIAL OUT
-    After after = afterRefresh;
-    afterRefresh = After::Nothing;
-    if (after == After::SleepBoth) SleepBoth();
-    else if (after == After::SleepOne) Sleep(inFlightLeft);
+    waitJobs();
 }
 
 void Epd::forceRefresh(void)
 {
-    this->forcedFullRefresh = true;
-    this->partialUpdatesRemaining[0] = 0;
-    this->partialUpdatesRemaining[1] = 0;
-}
-
-void Epd::forceDoubleRefresh()
-{
-    this->forcedDoubleRefresh = true;
-    this->forcedFullRefresh = true;
-    this->partialUpdatesRemaining[0] = 0;
-    this->partialUpdatesRemaining[1] = 0;
+    forcedFullRefresh = true;
+    partialUpdatesRemaining = 0;
 }
 
 void Epd::DisplayPictureBoth(const unsigned char *leftScreenBuffer, const unsigned char *rightScreenBuffer)
 {
     finishRefresh();
-    lastLeftBuffer = leftScreenBuffer;
-    lastRightBuffer = rightScreenBuffer;
+    Job job(*this);
     recordShown(true, leftScreenBuffer);
     recordShown(false, rightScreenBuffer);
-    initSPI();
-    DelayMs(10);
-
-    DisplayPowerTimer = esp_timer_get_time();
-    if(Device::getInstance().state!=Device::State::Menu && Device::getInstance().reader->state!=Reader::State::BookMarkMenu) quickMode = false;
-    if(chooseFullRefresh(true))
-    {
-        InitNormalBoth();
-        if(!forcedDoubleRefresh) partialUpdatesRemaining[true] = Device::getInstance().deviceSettings.displayRefresh;
-        forcedDoubleRefresh = false;
+    bool full = chooseFullRefresh(true);
+    if (full) {
+        partialUpdatesRemaining = Device::getInstance().deviceSettings.displayRefresh;
         forcedFullRefresh = false;
-        quickMode = false;
-    }
-    else if(quickMode==false || displaysPoweredOn == false || loadedPartialFrames != wantedPartialMode())
-    {
-        InitPartialBoth();
-        if(partialUpdatesRemaining[true]>0) partialUpdatesRemaining[true]--;
-        if(Device::getInstance().state==Device::State::Menu || Device::getInstance().reader->state==Reader::State::BookMarkMenu) quickMode = true;
-    }
-    else if(quickMode==true)
-    {
-        if(partialUpdatesRemaining[true]>0) partialUpdatesRemaining[true]--;
-        if(Device::getInstance().state==Device::State::Menu || Device::getInstance().reader->state==Reader::State::BookMarkMenu) quickMode = true;
-    }
-    
-    activateDisplay(true);
-    SendCommand(0x13);  // New image data for B/W panel
-    sendScreenBuffer(leftScreenBuffer,true);
-    SendCommand(0x12);  // Display refresh
-
-    activateDisplay(false);
-    SendCommand(0x13);  // New image data for B/W panel
-    sendScreenBuffer(rightScreenBuffer,false);
-    SendCommand(0x12);  // Display refresh
-    bool sleep = (Device::getInstance().state!=Device::State::Menu && Device::getInstance().reader->state!=Reader::State::BookMarkMenu) || Device::getInstance().deviceSettings.sunlightMode;
-    startedRefresh(true, true, false, sleep ? After::SleepBoth : After::Nothing);
+    } else if (partialUpdatesRemaining > 0) partialUpdatesRemaining--;
+    displayGray(leftScreenBuffer, rightScreenBuffer, full);
 }
-
-
-
-
-void Epd::DisplayPictureBoth(const unsigned char *leftScreenBuffer, const unsigned char *rightScreenBuffer,std::function<void()> callback )
-{
-    finishRefresh();
-    lastLeftBuffer = leftScreenBuffer;
-    lastRightBuffer = rightScreenBuffer;
-    recordShown(true, leftScreenBuffer);
-    recordShown(false, rightScreenBuffer);
-    initSPI();
-    DelayMs(10);
-
-    if(chooseFullRefresh(true))
-    {
-        InitNormalBoth();
-        if(!forcedDoubleRefresh) partialUpdatesRemaining[true] = Device::getInstance().deviceSettings.displayRefresh;
-        forcedDoubleRefresh = false;
-        forcedFullRefresh = false;
-    }
-    else
-    {
-        InitPartialBoth();
-        if(partialUpdatesRemaining[true]>0) partialUpdatesRemaining[true]--;
-    }
-    activateDisplay(true);
-    SendCommand(0x13);  // New image data for B/W panel
-    sendScreenBuffer(leftScreenBuffer,true);
-    SendCommand(0x12);  // Display refresh
-
-    activateDisplay(false);
-    SendCommand(0x13);  // New image data for B/W panel
-    sendScreenBuffer(rightScreenBuffer,false);
-    SendCommand(0x12);  // Display refresh
-    callback(); // while the panels refresh
-    startedRefresh(true, true, false, After::SleepBoth);
-}
-
-
-
 
 void Epd::WaitUntilIdleBoth(std::function<void()> callback)
 {
     callback();
-    int idleTimer = 0;
-    while (1) {
-        //SendCommand(0x71);
-        if (DigitalRead(BUSY_PIN_LEFT) == 1 && DigitalRead(BUSY_PIN_RIGHT) == 1) break;
-        DelayMs(20);
-        idleTimer += 20;
-        if(idleTimer>100000) //if we stay in idle for more than 10 seconds, something has gone wrong and we reset
-        {
-            Device::getInstance().errorBlinkLED(3);
-            esp_restart();
-        }
-    }
-    DelayMs(10);
-    ESP_LOGI(TAG, "e-Papers ready.");
+    WaitUntilIdleBoth();
 }
 
 
 
 void Epd::WaitUntilIdleBoth(void)
 {
-    ESP_LOGI(TAG, "e-Papers busy...");
-    int idleTimer = 0;
-    while (1) {
-        //SendCommand(0x71);
-        if (DigitalRead(BUSY_PIN_LEFT) == 1 && DigitalRead(BUSY_PIN_RIGHT) == 1) break;
-        DelayMs(20);
-        idleTimer += 20;
-        if(idleTimer>100000) //if we stay in idle for more than 10 seconds, something has gone wrong and we reset
-        {
-            Device::getInstance().errorBlinkLED(3);
-            esp_restart();
-        }
-    }
-    DelayMs(20);
-    ESP_LOGI(TAG, "e-Papers ready.");
+    if (EpdIf::recording()) { EpdIf::recordWait(BUSY_PIN_LEFT, BUSY_PIN_RIGHT, 3); return; }
+    waitIdle(BUSY_PIN_LEFT, BUSY_PIN_RIGHT, 3);
 }
 
 
+// Only the pixels that change are driven, so a window needs no handling of its own.
 void Epd::DisplayPicturePartial(bool isLeft, const UBYTE *blackimage,
                                 int partialMinX, int partialMinY,
                                 int partialMaxX, int partialMaxY) {
-    finishRefresh();
-    (isLeft ? lastLeftBuffer : lastRightBuffer) = blackimage;
-    recordShown(isLeft, blackimage);
-    initSPI();
-    DelayMs(10);
-
-        DisplayPowerTimer = esp_timer_get_time();
-         ESP_LOGI("display", "partial updates remaining: %d",partialUpdatesRemaining[true]);
-    if(Device::getInstance().state!=Device::State::Menu && Device::getInstance().reader->state!=Reader::State::BookMarkMenu) quickMode = false;
-    if(chooseFullRefresh(false))
-    {
-        InitNormalBoth();
-        if(!forcedDoubleRefresh) partialUpdatesRemaining[true] = Device::getInstance().deviceSettings.displayRefresh;
-        forcedDoubleRefresh = false;
-        forcedFullRefresh = false;
-        quickMode = false;
-    }
-    else if(quickMode==false || displaysPoweredOn == false || loadedPartialFrames != wantedPartialMode())
-    {
-        InitPartialBoth();
-        if(partialUpdatesRemaining[true]>0) partialUpdatesRemaining[true]--;
-        if(Device::getInstance().state==Device::State::Menu || Device::getInstance().reader->state==Reader::State::BookMarkMenu) quickMode = true;
-    }
-    else if(quickMode==true)
-    {
-        if(partialUpdatesRemaining[true]>0) partialUpdatesRemaining[true]--;
-        if(Device::getInstance().state==Device::State::Menu || Device::getInstance().reader->state==Reader::State::BookMarkMenu) quickMode = true;
-    }
-    
-    
-    activateDisplay(isLeft);
-    const bool isFlipped = isLeft;      // same rule as DisplayPicture
-    const int pixelWidth  = width * 8;  // width = bytes/line
-    const int pixelHeight = height;
-
-    // ---- transform coordinates for 180° flip ----
-    int partialMinY_new = EPD_HEIGHT - partialMaxX;
-    int partialMaxY_new = EPD_HEIGHT - partialMinX;
-    partialMinX = EPD_WIDTH - partialMaxY;
-    partialMaxX = EPD_WIDTH - partialMinY;
-    partialMinY = partialMinY_new;
-    partialMaxY = partialMaxY_new;
-
-    // ---- clamp to valid bounds ----
-    if (partialMinX < 0) partialMinX = 0;
-    if (partialMinY < 0) partialMinY = 0;
-    if (partialMaxX >= pixelWidth)  partialMaxX = pixelWidth  - 1;
-    if (partialMaxY >= pixelHeight) partialMaxY = pixelHeight - 1;
-    if (partialMinX > partialMaxX || partialMinY > partialMaxY) return;
-
-    // ---- align X to byte boundaries ----
-    int x0 = partialMinX & ~7;
-    int x1 = partialMaxX | 7;
-    if (x1 >= pixelWidth) x1 = pixelWidth - 1;
-
-    // ---- map to physical coords ----
-    int physX0, physX1, physY0, physY1;
-    if (!isFlipped) {
-        physX0 = x0;                         physX1 = x1;
-        physY0 = partialMinY;                physY1 = partialMaxY;
-    } else {
-        physX0 = (pixelWidth  - 1) - x1;     physX1 = (pixelWidth  - 1) - x0;
-        physY0 = (pixelHeight - 1) - partialMaxY;
-        physY1 = (pixelHeight - 1) - partialMinY;
-    }
-
-    // ---- enter partial mode & set window ----
-    SendCommand(0x91); // PARTIAL IN
-    SendCommand(0x90); // PARTIAL WINDOW
-    SendData(physX0 >> 8); SendData(physX0 & 0xFF);
-    SendData(physX1 >> 8); SendData(physX1 & 0xFF);
-    SendData(physY0 >> 8); SendData(physY0 & 0xFF);
-    SendData(physY1 >> 8); SendData(physY1 & 0xFF);
-    SendData(0x01);
-
-    // ---- Send the window a few kilobytes at a time, since DMA memory for a whole page
-    // is often unavailable. ----
-    const int nBytesPerLine = (physX1 - physX0 + 1) / 8;
-    const int nLines        = (physY1 - physY0 + 1);
-    const int chunkLines    = std::max(1, std::min(nLines, 4096 / nBytesPerLine));
-
-    uint8_t *tmpBuf = (uint8_t *)heap_caps_malloc(chunkLines * nBytesPerLine, MALLOC_CAP_DMA);
-    if (!tmpBuf) {
-        ESP_LOGE("epd", "Out of memory in DisplayPicturePartial");
-        SendCommand(0x92); // PARTIAL OUT
-        return;
-    }
-
-    SendCommand(0x13); // write B/W RAM
-    DigitalWrite(dc_pin, 1);
-    for (int first = 0; first < nLines; first += chunkLines) {
-        int lines = std::min(chunkLines, nLines - first);
-        // ---- copy + flip into tmpBuf ----
-        for (int line = 0; line < lines; ++line) {
-            int yPhys = physY0 + first + line;
-            if (!isFlipped) {
-                int ySrc = yPhys;
-                int xByteSrc0 = x0 / 8;
-                memcpy(&tmpBuf[line * nBytesPerLine],
-                       &blackimage[ySrc * width + xByteSrc0],
-                       nBytesPerLine);
-            } else {
-                int ySrc = (pixelHeight - 1) - yPhys;
-                int xByteSrcStart = x1 / 8;
-                for (int k = 0; k < nBytesPerLine; ++k) {
-                    UBYTE b = blackimage[ySrc * width + (xByteSrcStart - k)];
-                    tmpBuf[line * nBytesPerLine + k] = reverseByte(b);
-                }
-            }
-        }
-        SpiTransfer(tmpBuf, cs_pin, lines * nBytesPerLine * 8); // length in bits
-    }
-    free(tmpBuf);
-
-    // ---- refresh ----
-    SendCommand(0x12); // REFRESH
-    bool sleep = Device::getInstance().state!=Device::State::Menu && Device::getInstance().reader->state!=Reader::State::BookMarkMenu;
-    startedRefresh(isLeft, !isLeft, true, sleep ? After::SleepBoth : After::Nothing);
+    DisplayPicture(isLeft, blackimage);
 }
 
-void Epd::DisplayPicturePartialFast(bool isLeft, const UBYTE *blackimage,
-                                    int partialMinX, int partialMinY,
-                                    int partialMaxX, int partialMaxY) {
-    finishRefresh();
-    (isLeft ? lastLeftBuffer : lastRightBuffer) = blackimage;
-    recordShown(isLeft, blackimage);
-    initSPI();
-    DelayMs(10);
-
-    activateDisplay(isLeft);
-
-    const bool isFlipped = isLeft;      // same rule as DisplayPicture
-    const int pixelWidth  = width * 8;  // width = bytes/line
-    const int pixelHeight = height;
-
-    // ---- transform coordinates for 180° flip ----
-    int partialMinY_new = EPD_HEIGHT - partialMaxX;
-    int partialMaxY_new = EPD_HEIGHT - partialMinX;
-    partialMinX = EPD_WIDTH - partialMaxY;
-    partialMaxX = EPD_WIDTH - partialMinY;
-    partialMinY = partialMinY_new;
-    partialMaxY = partialMaxY_new;
-
-    // ---- clamp to valid bounds ----
-    if (partialMinX < 0) partialMinX = 0;
-    if (partialMinY < 0) partialMinY = 0;
-    if (partialMaxX >= pixelWidth)  partialMaxX = pixelWidth  - 1;
-    if (partialMaxY >= pixelHeight) partialMaxY = pixelHeight - 1;
-    if (partialMinX > partialMaxX || partialMinY > partialMaxY) return;
-
-    // ---- align X to byte boundaries ----
-    int x0 = partialMinX & ~7;
-    int x1 = partialMaxX | 7;
-    if (x1 >= pixelWidth) x1 = pixelWidth - 1;
-
-    // ---- map to physical coords ----
-    int physX0, physX1, physY0, physY1;
-    if (!isFlipped) {
-        physX0 = x0;                         physX1 = x1;
-        physY0 = partialMinY;                physY1 = partialMaxY;
-    } else {
-        physX0 = (pixelWidth  - 1) - x1;     physX1 = (pixelWidth  - 1) - x0;
-        physY0 = (pixelHeight - 1) - partialMaxY;
-        physY1 = (pixelHeight - 1) - partialMinY;
-    }
-
-    // ---- enter partial mode & set window ----
-    SendCommand(0x91); // PARTIAL IN
-    SendCommand(0x90); // PARTIAL WINDOW
-    SendData(physX0 >> 8); SendData(physX0 & 0xFF);
-    SendData(physX1 >> 8); SendData(physX1 & 0xFF);
-    SendData(physY0 >> 8); SendData(physY0 & 0xFF);
-    SendData(physY1 >> 8); SendData(physY1 & 0xFF);
-    SendData(0x01);
-
-    // ---- Send the window a few kilobytes at a time, since DMA memory for a whole page
-    // is often unavailable. ----
-    const int nBytesPerLine = (physX1 - physX0 + 1) / 8;
-    const int nLines        = (physY1 - physY0 + 1);
-    const int chunkLines    = std::max(1, std::min(nLines, 4096 / nBytesPerLine));
-
-    uint8_t *tmpBuf = (uint8_t *)heap_caps_malloc(chunkLines * nBytesPerLine, MALLOC_CAP_DMA);
-    if (!tmpBuf) {
-        ESP_LOGE("epd", "Out of memory in DisplayPicturePartial");
-        SendCommand(0x92); // PARTIAL OUT
+void Epd::draftPicture(bool isLeft, const unsigned char *page)
+{
+    // Without a page known to be shown, a draft has nothing to go from: a gray turn instead.
+    if (!grayShown[isLeft] || !grayKnown[isLeft]) {
+        DisplayPicture(isLeft, page);
         return;
     }
+    finishRefresh();
+    Job job(*this);
+    recordShown(isLeft, page);
+    static unsigned char *old = nullptr, *fresh = nullptr, *inverted = nullptr;
+    if (!old) old = (unsigned char *)heap_caps_malloc(PLANE_BYTES, MALLOC_CAP_SPIRAM);
+    if (!fresh) fresh = (unsigned char *)heap_caps_malloc(PLANE_BYTES, MALLOC_CAP_SPIRAM);
+    if (!draftMask[isLeft]) draftMask[isLeft] = (unsigned char *)heap_caps_calloc(1, PLANE_BYTES, MALLOC_CAP_SPIRAM);
+    if (!old || !fresh || !draftMask[isLeft]) return;
+    if (!draftPage[isLeft]) draftPage[isLeft] = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM);
+    if (draftPage[isLeft]) memcpy(draftPage[isLeft], page, FRAME_BYTES);
+    // In dark mode the levels are inverted here, as runGray inverts them.
+    if (Device::getInstance().deviceSettings.nightMode) {
+        if (!inverted) inverted = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM);
+        if (!inverted) return;
+        for (size_t i = 0; i < FRAME_BYTES; i++) inverted[i] = ~page[i];
+        page = inverted;
+    }
+    // Black for black and dark gray (the low plane), white for white and light gray. A pixel
+    // already on the same side of that line is left; the others are driven to black or white
+    // and recorded so, and marked for the next gray update.
+    unsigned char *shownPage = grayShown[isLeft], *mask = draftMask[isLeft];
+    bool driven = false, differs = false, ui = uiActive();
+    for (size_t i = 0; i < PLANE_BYTES; i++) {
+        unsigned char want = page[i], have = shownPage[i];
+        unsigned char changed = want ^ have;
+        unsigned char blacken = changed & want, whiten = changed & ~want;
+        old[i] = whiten;
+        fresh[i] = whiten | blacken;
+        shownPage[i] = (shownPage[i] & ~changed) | blacken;
+        shownPage[PLANE_BYTES + i] = (shownPage[PLANE_BYTES + i] & ~changed) | blacken;
+        mask[i] |= changed;
+        driven |= changed != 0;
+        if (ui) uiChanged += __builtin_popcount(changed);
+        // A gray level a draft leaves standing (a pixel on the same side whose level
+        // differs) is the gray update's to set as well.
+        differs |= ((want ^ shownPage[i]) | (page[PLANE_BYTES + i] ^ shownPage[PLANE_BYTES + i])) != 0;
+    }
+    draftedAny[isLeft] |= driven || differs;
+    lastDraftAt = esp_timer_get_time();
+    if (!driven) return;
+    initSPI();
+    bool powered = panelReady(isLeft);
+    if (!powered) InitPartial(isLeft);
+    activateDisplay(isLeft);
+    DisplayPowerTimer = esp_timer_get_time();
+    const GrayTiming &t = grayTiming;
+    auto table = [&](unsigned char command, int frames, unsigned char level) {
+        SendCommand(command);
+        unsigned char row[6] = {(unsigned char)(frames ? level : 0x00), (unsigned char)std::max(frames, 1), 0x01, 0x00, 0x00, 0x01};
+        for (unsigned char b : row) SendData(b);
+        for (int i = 0; i < 42 - 6; i++) SendData(0x00);
+    };
+    SendCommand(0x30);
+    SendData(NORMAL_PLL + (t.turnHz - 50) / 10);
+    table(0x20, 0, 0);               // VCOM at ground
+    table(0x21, 0, 0);               // undriven
+    table(0x22, 0, 0);               // unused
+    table(0x23, t.draftBlack, 0x40); // toward black
+    table(0x24, t.draftClear, 0x80); // toward white
+    SendCommand(0x10);
+    sendScreenBuffer(old, isLeft, false);
+    SendCommand(0x13);
+    sendScreenBuffer(fresh, isLeft, false);
+    if (!powered) WaitUntilIdle();   // the boosters up
+    SendCommand(0x12);
+    WaitUntilIdle();
+}
 
-    SendCommand(0x13); // write B/W RAM
-    DigitalWrite(dc_pin, 1);
-    for (int first = 0; first < nLines; first += chunkLines) {
-        int lines = std::min(chunkLines, nLines - first);
-        // ---- copy + flip into tmpBuf ----
-        for (int line = 0; line < lines; ++line) {
-            int yPhys = physY0 + first + line;
-            if (!isFlipped) {
-                int ySrc = yPhys;
-                int xByteSrc0 = x0 / 8;
-                memcpy(&tmpBuf[line * nBytesPerLine],
-                       &blackimage[ySrc * width + xByteSrc0],
-                       nBytesPerLine);
-            } else {
-                int ySrc = (pixelHeight - 1) - yPhys;
-                int xByteSrcStart = x1 / 8;
-                for (int k = 0; k < nBytesPerLine; ++k) {
-                    UBYTE b = blackimage[ySrc * width + (xByteSrcStart - k)];
-                    tmpBuf[line * nBytesPerLine + k] = reverseByte(b);
-                }
+bool Epd::panelReady(bool isLeft) const
+{
+    return panelUp[isLeft] && displaysPoweredOn && upNight[isLeft] == Device::getInstance().deviceSettings.nightMode;
+}
+
+// The panels stay powered a few seconds after an update, so the next comes without the
+// reset and power-on; in the menus, the old ten seconds, as their updates come often.
+int64_t Epd::holdUs() const
+{
+    return uiActive() ? 10000000LL : 3000000LL;
+}
+
+const unsigned char *Epd::grayFrame(bool isLeft) const
+{
+    return grayShown[isLeft];
+}
+
+
+void Epd::displayGray(const unsigned char *left, const unsigned char *right, bool full)
+{
+    Job job(*this);
+    runGray(left, right, full);
+    // The panels stay powered after an update, so the next, coming soon, skips the reset and
+    // power-on: the main loop powers them off once holdUs has passed without one. In
+    // sunlight mode they are powered off at once, unless a button is held, as it repeats.
+    Device &device = Device::getInstance();
+    if (!device.buttonHeld() && device.deviceSettings.sunlightMode) powerOffBoth();
+    DisplayPowerTimer = esp_timer_get_time();
+}
+
+void Epd::runGray(const unsigned char *left, const unsigned char *right, bool full)
+{
+    initSPI();
+    DelayMs(10);
+    DisplayPowerTimer = esp_timer_get_time();
+    static unsigned char *old = nullptr, *fresh = nullptr;
+    if (!old) old = (unsigned char *)heap_caps_malloc(PLANE_BYTES, MALLOC_CAP_SPIRAM);
+    if (!fresh) fresh = (unsigned char *)heap_caps_malloc(PLANE_BYTES, MALLOC_CAP_SPIRAM);
+    for (int side = 0; side < 2; side++)
+        if (!grayShown[side]) {
+            grayShown[side] = (unsigned char *)heap_caps_calloc(1, FRAME_BYTES, MALLOC_CAP_SPIRAM);
+            full = true;
+        }
+    if (!old || !fresh || !grayShown[0] || !grayShown[1]) return;
+    // A panel not sent a page since the firmware started shows what the last start left, not
+    // grayShown's white: a turn would drive only the new page's ink over it, so its first
+    // page is a full update. The boot splash used to be that update; it is drawn only
+    // when loading is slow now.
+    if ((left && !grayKnown[1]) || (right && !grayKnown[0])) full = true;
+    // In dark mode each page's levels are inverted here, white for black and light gray for
+    // dark: every pass below works from the levels the panels are to show, and sends its
+    // planes as they are, since most are masks of the pixels to drive rather than pages.
+    static unsigned char *inverted[2] = {nullptr, nullptr};
+    if (Device::getInstance().deviceSettings.nightMode) {
+        const unsigned char *given[2] = {right, left};
+        for (int side = 0; side < 2; side++) {
+            if (!given[side]) continue;
+            if (!inverted[side]) inverted[side] = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM);
+            if (!inverted[side]) return;
+            for (size_t i = 0; i < FRAME_BYTES; i++) inverted[side][i] = ~given[side][i];
+        }
+        if (left) left = inverted[1];
+        if (right) right = inverted[0];
+    }
+    const GrayTiming &t = grayTiming;
+    // Each table: one phase at a level (0x40 toward black, 0x80 toward white) for frames,
+    // then a frame at ground.
+    auto table = [&](unsigned char command, int frames, unsigned char level) {
+        SendCommand(command);
+        unsigned char row[6] = {(unsigned char)(frames ? level : 0x00), (unsigned char)std::max(frames, 1), 0x01, 0x00, 0x00, 0x01};
+        for (unsigned char b : row) SendData(b);
+        for (int i = 0; i < 42 - 6; i++) SendData(0x00);
+    };
+    auto tables = [&](int ww, unsigned char wwLevel, int kw, int wk, int kk, unsigned char kkLevel) {
+        table(0x20, 0, 0);          // VCOM at ground
+        table(0x21, ww, wwLevel);
+        table(0x22, kw, 0x40);
+        table(0x23, wk, 0x40);
+        table(0x24, kk, kkLevel);
+    };
+    // A gray pulled toward black and back toward white for a few frames (lightBack,
+    // darkBack) settles evenly, as the full update's grays do.
+    auto pulled = [&](unsigned char command, int out, int back) {
+        if (!back) return;
+        SendCommand(command);
+        unsigned char row[6] = {0x60, (unsigned char)std::max(out, 1), (unsigned char)back, 0x01, 0x00, 0x01};
+        for (unsigned char b : row) SendData(b);
+        for (int i = 0; i < 42 - 6; i++) SendData(0x00);
+    };
+    auto pass = [&](bool isLeft, const unsigned char *oldPlane, const unsigned char *newPlane) {
+        activateDisplay(isLeft);
+        SendCommand(0x10);
+        sendScreenBuffer(oldPlane, isLeft, false);
+        SendCommand(0x13);
+        sendScreenBuffer(newPlane, isLeft, false);
+        WaitUntilIdle();   // the boosters up, for a turn's first pass
+        SendCommand(0x12);
+    };
+    // Either page may be null, for a panel left as it is.
+    const unsigned char *pages[2] = {right, left};   // indexed by isLeft
+    std::vector<bool> sides;
+    for (bool isLeft : {true, false})
+        if (pages[isLeft]) sides.push_back(isLeft);
+    if (sides.empty()) return;
+    auto waitSides = [&]() {
+        if (sides.size() == 2) WaitUntilIdleBoth();
+        else { activateDisplay(sides[0]); WaitUntilIdle(); }
+    };
+    // A turn that would take away dense ink, such as leaving an engraving or a large picture,
+    // is a full update: a turn leaves a ghost of it. Text's ink covers far less of a panel.
+    if (!full)
+        for (bool isLeft : sides) {
+            const unsigned char *page = pages[isLeft], *shownPage = grayShown[isLeft];
+            long leaving = 0;
+            for (size_t i = 0; i < PLANE_BYTES; i++) {
+                unsigned char changed = (page[i] ^ shownPage[i]) | (page[PLANE_BYTES + i] ^ shownPage[PLANE_BYTES + i]);
+                leaving += __builtin_popcount(changed & (shownPage[i] | shownPage[PLANE_BYTES + i]));
+            }
+            if (leaving > (long)PLANE_BYTES * 8 / DENSE_INK) {
+                ESP_LOGI(TAG, "gray turn leaves %ld inked pixels; updating fully", leaving);
+                full = true;
             }
         }
-        SpiTransfer(tmpBuf, cs_pin, lines * nBytesPerLine * 8); // length in bits
+    if (full) {
+        // One refresh, each level choosing its table (the high plane as old data, the low as
+        // new): first the black-and-white full waveform, black, then white, then black for
+        // black and dark gray and held for white and light gray, every pixel driven alike in the
+        // first two phases; then, in turn, light gray pulled toward black from white, dark gray
+        // toward white from black, then each back a little the other way, which evens the
+        // pixels out as Good Display's last pulses do, all else at ground in each phase. Good
+        // Display's tables drive
+        // neighboring pixels opposite ways at once, which a panel's source drivers could not
+        // settle row to row under fine detail; here a pixel is driven at most against ground,
+        // and each gray comes from the nearer of black and white.
+        const int *f = grayTiming.full;   // light out, dark out, light back, dark back
+        int flash = std::max(1, std::min(255, grayTiming.flash));
+        auto row = [](unsigned char *t, int at, unsigned char levels, int a, int b, int c, int d) {
+            unsigned char r[6] = {levels, (unsigned char)a, (unsigned char)b, (unsigned char)c, (unsigned char)d, 0x01};
+            memcpy(t + 6 * at, r, 6);
+        };
+        static unsigned char one[5][42];
+        memset(one, 0, sizeof one);
+        row(one[0], 0, 0x00, flash, flash, flash, 0x01);       // VCOM at ground throughout
+        row(one[0], 1, 0x00, f[0], f[1], f[2], f[3]);
+        row(one[1], 0, 0x60, flash, flash, flash, 0x01);       // white: black, white, held
+        row(one[1], 1, 0x00, f[0], f[1], f[2], f[3]);
+        row(one[2], 0, 0x60, flash, flash, flash, 0x01);       // light gray: as white, then
+        row(one[2], 1, 0x48, f[0], f[1], f[2], f[3]);       // toward black, and back
+        row(one[3], 0, 0x64, flash, flash, flash, 0x01);       // dark gray: as black, then
+        row(one[3], 1, 0x21, f[0], f[1], f[2], f[3]);       // toward white, and back
+        row(one[4], 0, 0x64, flash, flash, flash, 0x01);       // black: black, white, black
+        row(one[4], 1, 0x00, f[0], f[1], f[2], f[3]);
+        if (sides.size() == 2) InitNormalBoth();
+        else InitNormal(sides[0]);
+        for (bool isLeft : sides) {
+            activateDisplay(isLeft);
+            for (int n = 0; n < 5; n++) {
+                SendCommand(0x20 + n);
+                for (int b = 0; b < 42; b++) SendData(one[n][b]);
+            }
+            SendCommand(0x30);
+            SendData(NORMAL_PLL + (grayTiming.fullHz - 50) / 10);   // 10 Hz a step
+            pass(isLeft, pages[isLeft] + PLANE_BYTES, pages[isLeft]);
+        }
+        waitSides();
+        uiChanged = 0;   // every pixel driven
+    } else {
+        // A panel's drafted pixels are short of their levels: they are driven as if from the
+        // opposite extreme, toward black from white, or toward white (then a gray) from black.
+        static unsigned char *synth[2] = {nullptr, nullptr};
+        for (bool isLeft : sides) {
+            if (!draftedAny[isLeft] || !draftMask[isLeft]) continue;
+            if (!synth[isLeft]) synth[isLeft] = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM);
+            if (!synth[isLeft]) continue;
+            const unsigned char *page = pages[isLeft], *was = grayShown[isLeft], *mask = draftMask[isLeft];
+            for (size_t i = 0; i < PLANE_BYTES; i++) {
+                unsigned char black = page[i] & page[PLANE_BYTES + i];
+                unsigned char fromBlack = mask[i] & ~black, fromWhite = mask[i] & black;
+                synth[isLeft][i] = (was[i] & ~mask[i]) | fromBlack;
+                synth[isLeft][PLANE_BYTES + i] = (was[PLANE_BYTES + i] & ~mask[i]) | fromBlack;
+                (void)fromWhite;   // both planes clear: white
+            }
+            memcpy(grayShown[isLeft], synth[isLeft], FRAME_BYTES);
+        }
+        // A panel still up from an update moments ago is sent this one at once.
+        bool up = true;
+        for (bool isLeft : sides) up &= panelReady(isLeft);
+        if (up) DisplayPowerTimer = esp_timer_get_time();
+        else if (sides.size() == 2) InitPartialBoth();
+        else InitPartial(sides[0]);
+        // The turns' frame rate: 50 Hz, or 100 Hz for turns in half the time, half as strong.
+        for (bool isLeft : sides) {
+            activateDisplay(isLeft);
+            SendCommand(0x30);
+            SendData(NORMAL_PLL + (grayTiming.turnHz - 50) / 10);   // 10 Hz a step
+        }
+        // Pass 1, black and white together: pixels going black driven toward black, from
+        // whatever level they were at, while pixels leaving black or a gray for white or a gray
+        // are driven toward white, by as much as their old level needs (black clear frames,
+        // either gray clearGray). So the new text replaces the old in one step, and only the
+        // antialiasing's grays wait for pass 2. Clearing by the old level matters: driven
+        // alike, grays came out whiter than white, and white pixels, driven at all, fell short
+        // of black later, so the old page showed through. The controller tells three driven
+        // classes from the undriven by the planes (high as old data, low as new), so the two
+        // grays share one clearing time.
+        bool toGray = false;
+        bool ui = uiActive();
+        for (bool isLeft : sides) {
+            const unsigned char *page = pages[isLeft], *shownPage = grayShown[isLeft];
+            for (size_t i = 0; i < PLANE_BYTES; i++) {
+                unsigned char changed = (page[i] ^ shownPage[i]) | (page[PLANE_BYTES + i] ^ shownPage[PLANE_BYTES + i]);
+                unsigned char toBlack = page[i] & page[PLANE_BYTES + i];
+                unsigned char fromBlack = shownPage[i] & shownPage[PLANE_BYTES + i];
+                unsigned char fromGray = shownPage[i] ^ shownPage[PLANE_BYTES + i];
+                unsigned char whitenBlack = changed & ~toBlack & fromBlack;   // both planes
+                unsigned char whitenGray = changed & ~toBlack & fromGray;     // high only
+                unsigned char blacken = changed & toBlack;                    // low only
+                old[i] = whitenBlack | whitenGray;
+                fresh[i] = whitenBlack | blacken;
+                toGray |= (page[i] ^ page[PLANE_BYTES + i]) & changed;
+                if (ui) uiChanged += __builtin_popcount(changed);
+            }
+            activateDisplay(isLeft);
+            table(0x20, 0, 0);
+            table(0x21, 0, 0);
+            table(0x22, t.clearGray, 0x80);
+            table(0x23, t.black, 0x40);
+            table(0x24, t.clear, 0x80);
+            pass(isLeft, old, fresh);
+        }
+        // Pass 2: the pixels going to a gray, from white, each panel as soon as its first
+        // pass is done.
+        for (bool isLeft : sides) {
+            if (!grayPending[isLeft]) grayPending[isLeft] = (unsigned char *)heap_caps_malloc(PLANE_BYTES, MALLOC_CAP_SPIRAM);
+            if (grayPending[isLeft] && !toGray) memset(grayPending[isLeft], 0, PLANE_BYTES);
+        }
+        if (toGray)
+            for (bool isLeft : sides) {
+                const unsigned char *page = pages[isLeft], *shownPage = grayShown[isLeft];
+                for (size_t i = 0; i < PLANE_BYTES; i++) {
+                    unsigned char changed = (page[i] ^ shownPage[i]) | (page[PLANE_BYTES + i] ^ shownPage[PLANE_BYTES + i]);
+                        unsigned char gray = changed & (page[i] ^ page[PLANE_BYTES + i]);
+                    old[i] = page[PLANE_BYTES + i] & gray;
+                    fresh[i] = page[i] & gray;
+                    if (grayPending[isLeft]) grayPending[isLeft][i] = gray;
+                }
+                activateDisplay(isLeft);
+                WaitUntilIdle();
+                // Skipped when the next screen is waiting: its text is shown, its grays wait.
+                size_t skippable = EpdIf::beginSkippable(isLeft ? 1 : 2);
+                tables(0, 0, t.light, t.dark, 0, 0);
+                pulled(0x22, t.light, t.lightBack);
+                pulled(0x23, t.dark, t.darkBack);
+                pass(isLeft, old, fresh);
+                EpdIf::endSkippable(skippable);
+            }
+        waitSides();
     }
-    free(tmpBuf);
-
-    // ---- refresh ----
-    SendCommand(0x12); // REFRESH
-    startedRefresh(isLeft, !isLeft, true, After::Nothing);
+    // What the panels are to show, kept in case their grays are skipped; this update covers
+    // any grays owed before it.
+    for (bool isLeft : sides) {
+        if (!intended[isLeft]) intended[isLeft] = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM);
+        if (intended[isLeft] && intended[isLeft] != pages[isLeft]) memcpy(intended[isLeft], pages[isLeft], FRAME_BYTES);
+        graysOwed[isLeft] = false;
+    }
+    if (left) memcpy(grayShown[1], left, FRAME_BYTES);
+    if (right) memcpy(grayShown[0], right, FRAME_BYTES);
+    // A gray update, full or a turn, leaves every pixel at its level.
+    for (bool isLeft : sides) {
+        draftedAny[isLeft] = false;
+        if (draftMask[isLeft]) memset(draftMask[isLeft], 0, PLANE_BYTES);
+    }
+    if (left) grayKnown[1] = true;
+    if (right) grayKnown[0] = true;
+    ESP_LOGI(TAG, "gray %s update", full ? "full" : "turn");
 }
