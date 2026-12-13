@@ -708,9 +708,15 @@ void main_task(void *param) {
     if(usbAtBoot)
     {
         device.usb_state=Device::usbState::Query;
-        // USB came up as the firmware started; a computer mounting the card has usually
-        // attached by now, the fonts and settings having loaded meanwhile.
-        while(!Ninep::attached() && esp_timer_get_time() < USB_QUESTION_GRACE_US && gpio_get_level(GPIO_NUM_16)) vTaskDelay(10);
+        // USB came up as the firmware started. Wait for a computer mounting the card as the
+        // main loop does, by when the host enumerated the device: after a wake from deep sleep
+        // the host enumerates later than at a power-on, and the automount attached at 1.6 s,
+        // while a grace counted from boot had run out and the question was drawn.
+        auto waiting = [] {
+            int64_t now = esp_timer_get_time();
+            return usbMountedAt ? now < usbMountedAt + USB_QUESTION_GRACE_US : now < USB_NO_HOST_GRACE_US;
+        };
+        while(!Ninep::attached() && waiting() && gpio_get_level(GPIO_NUM_16)) vTaskDelay(10);
         if(Ninep::attached())
         {
             ESP_LOGI(TAG, "USB question: answered by the computer attaching to the card");
