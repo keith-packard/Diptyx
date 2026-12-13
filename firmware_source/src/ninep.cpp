@@ -274,6 +274,18 @@ struct Fid {
 static std::map<uint32_t, Fid> fids;
 static uint32_t msize = 8192;
 
+// The owner, group, and modes the mount gives every file, from the attach's aname (uid, gid,
+// dmode, fmode), as vfat's mount options do. Every attach of a mount carries the same aname,
+// so under access=client, where each user attaches as themselves and the client checks
+// permissions by what the files report, everyone sees one owner and one set of modes, and a
+// group-writable mount lets the group in. Without them, files are shown as the attaching
+// user's, 0755 and 0644.
+struct Presented {
+    uint32_t owner = NOFID, group = NOFID;  // NOFID: the attaching user's (Fid::owner, group)
+    uint32_t dirMode = 0755, fileMode = 0644;
+};
+static Presented presented;
+
 static void release(Fid &f)
 {
     if (f.fd >= 0) close(f.fd);
@@ -379,6 +391,7 @@ static void resetSession()
     for (auto &[id, f] : fids) release(f);
     fids.clear();
     holdsFiles = false;
+    presented = Presented();
 }
 
 // --- Transport ---
@@ -722,9 +735,9 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
         begin(o, type + 1, tag);
         o.u64(0x7ff);                               // the basic fields
         o.qid(qidOf(f->path, st));
-        o.u32(dir ? 0040755 : 0100644);
-        o.u32(f->owner);
-        o.u32(f->group);
+        o.u32(dir ? 0040000 | presented.dirMode : 0100000 | presented.fileMode);
+        o.u32(presented.owner != NOFID ? presented.owner : f->owner);
+        o.u32(presented.group != NOFID ? presented.group : f->group);
         o.u64(dir ? 2 : 1);                         // nlink
         o.u64(0);                                   // rdev
         o.u64(st.st_size);
@@ -1163,7 +1176,9 @@ static int hexDigit(char c)
 }
 
 // The aname's key=value pairs, separated by ";", each value percent-encoded (so a time zone
-// rule's commas survive the comma-separated mount options). Unknown keys are ignored.
+// rule's commas survive the comma-separated mount options): time and tz set the clock; uid,
+// gid (decimal), dmode, and fmode (octal) give every file its owner and modes (Presented).
+// Unknown keys are ignored.
 static void readAname(const std::string &aname)
 {
     time_t seconds = 0;
@@ -1187,6 +1202,15 @@ static void readAname(const std::string &aname)
         }
         if (key == "time") seconds = (time_t)strtoll(value.c_str(), nullptr, 10);
         else if (key == "tz") zone = value;
+        else if (key == "uid" || key == "gid" || key == "dmode" || key == "fmode") {
+            char *end;
+            unsigned long number = strtoul(value.c_str(), &end, key == "uid" || key == "gid" ? 10 : 8);
+            if (value.empty() || *end) continue;
+            if (key == "uid" && number < NOFID) presented.owner = number;
+            else if (key == "gid" && number < NOFID) presented.group = number;
+            else if (key == "dmode" && number <= 0777) presented.dirMode = number;
+            else if (key == "fmode" && number <= 0777) presented.fileMode = number;
+        }
     }
     // A time before 2026 is no computer's clock.
     if (seconds < 1767225600) return;
