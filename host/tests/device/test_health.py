@@ -151,3 +151,51 @@ def test_standby_resumes_in_place(booted):
     for key in ("mode", "title", "book", "page", "selected"):
         assert after.get(key) == before.get(key), (key, before.get(key), after.get(key))
 
+
+
+
+BOOKS_WALKED = 24                   # different books opened between the two measurements
+PSRAM_LOST = 150 * 1024             # what the walk may lose (keithp4 lost about 15 KB a book)
+BACKGROUND_COUNTING_S = 20          # how long each book is left to count its pages
+
+
+def _psram(device):
+    """Free PSRAM and its largest block, from the console's "heap map"."""
+    import re
+    since = device.mark()
+    device._send("heap map")
+    line = device.wait_for(r"heap map: end", since=since, timeout=20)
+    m = re.search(r"end, (\d+) free, largest (\d+)", line)
+    return int(m.group(1)), int(m.group(2))
+
+
+def _open_and_count(device, path):
+    since = device.mark()
+    device.open_book(path)
+    try:
+        device.wait_for(r"done: paginating|paginated: ", since=since, timeout=BACKGROUND_COUNTING_S)
+    except TimeoutError:
+        pass  # the next open abandons the count, as a reader turning to another book does
+
+
+@pytest.mark.functional
+def test_opening_books_holds_memory(booted):
+    """Opening one book after another leaves PSRAM as it was: keithp4 first kept every opened
+    book's page starts, page counts, and picture sizes, and its overnight walk went from
+    5.4 MB free to 2.6 MB, the largest block from 5.1 MB to 944 KB, until books failed to
+    load. What is held depends on the open book, so memory is measured with the same book
+    open before and after a walk through different books; reopening the same books would
+    not show it, as each book's data was kept only once."""
+    books = sorted(b["path"] for b in booted.library() if b["path"].lower().endswith(".epub"))
+    assert len(books) >= BOOKS_WALKED + 4, "too few books on the card"
+    step = len(books) // (BOOKS_WALKED + 4)
+    spread = books[::step]
+    measure, warm, walk = spread[0], spread[1:4], spread[4:4 + BOOKS_WALKED]
+    for path in warm + [measure]:  # caches meant to stay, filled first
+        _open_and_count(booted, path)
+    free0, block0 = _psram(booted)
+    for path in walk + [measure]:
+        _open_and_count(booted, path)
+    free1, block1 = _psram(booted)
+    assert free0 - free1 <= PSRAM_LOST, f"PSRAM free fell from {free0} to {free1} over {len(walk)} books"
+    assert block1 >= block0 * 3 // 4, f"the largest PSRAM block fell from {block0} to {block1} over {len(walk)} books"
