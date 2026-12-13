@@ -1,8 +1,8 @@
-diptyx (1.2.0+keithp3+git20261209.8+dfsg-1) UNRELEASED; urgency=medium
+diptyx (1.2.0+keithp4+dfsg-1) UNRELEASED; urgency=medium
 
-  * Initial release.
-  * Snapshot of the ninep branch: the card mounted over 9P (diptyx mount,
-    mount.diptyx, and diptyx-mount.service, which mounts it for the user at
-    the Diptyx's seat), and copies over USB.
+  * Initial release: the host tool for the Diptyx e-reader at firmware
+    release 1.2.0+keithp4, with the card mounted over 9P (mount.diptyx and
+    diptyx-mount.service, which mounts it for the user at the Diptyx's
+    seat) and copies over USB.
 
- -- Keith Packard <keithp@keithp.com>  Wed, 09 Dec 2026 12:00:00 -0800
+ -- Keith Packard <keithp@keithp.com>  Sun, 13 Dec 2026 07:41:05 -0800
