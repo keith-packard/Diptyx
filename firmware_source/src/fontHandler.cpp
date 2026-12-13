@@ -1,3 +1,4 @@
+#include <array>
 #include <cmath>
 #include <climits>
 #include <cstring>
@@ -997,7 +998,7 @@ void FontHandler::applyClassFiles(const char *dir, const std::vector<std::string
 // named the firmware build instead, so every update indexed the fonts again (5.5 s for 24
 // families).
 #define FONT_INDEX_MAGIC "DIPTYX-FONTS"
-#define FONT_INDEX_VERSION 3   // 3: each file's Kind, and monospace as declared
+#define FONT_INDEX_VERSION 4   // 3: each file's Kind, and monospace as declared; 4: its weight
 
 struct FontIndexEntry {
     long size = 0;
@@ -1007,6 +1008,7 @@ struct FontIndexEntry {
     bool bold = false, italic = false, setsText = false;
     int fontClass = OutlineFont::SERIF;
     int kind = OutlineFont::TEXT;
+    int weight = 400;
     std::vector<int> strikes;
 };
 
@@ -1050,6 +1052,7 @@ static std::map<std::string, FontIndexEntry> readFontIndex()
                 while (std::getline(strikes, strike, ',')) if (!strike.empty()) entry.strikes.push_back(atoi(strike.c_str()));
             }
             if (fields.size() > 11) entry.kind = atoi(fields[11].c_str());
+            if (fields.size() > 12) entry.weight = atoi(fields[12].c_str());
         }
         index[fields[0]] = entry;
     }
@@ -1066,9 +1069,9 @@ static void writeFontIndex(const std::map<std::string, FontIndexEntry> &index)
     for (const auto &[name, entry] : index) {
         std::string strikes;
         for (int strike : entry.strikes) strikes += (strikes.empty() ? "" : ",") + std::to_string(strike);
-        ok = ok && fprintf(f, "%s\t%ld\t%lld\t%d\t%s\t%s\t%d\t%d\t%d\t%d\t%s\t%d\n", name.c_str(), entry.size, entry.mtime,
+        ok = ok && fprintf(f, "%s\t%ld\t%lld\t%d\t%s\t%s\t%d\t%d\t%d\t%d\t%s\t%d\t%d\n", name.c_str(), entry.size, entry.mtime,
                            entry.usable, entry.family.c_str(), entry.style.c_str(), entry.bold, entry.italic, entry.setsText,
-                           entry.fontClass, strikes.c_str(), entry.kind) > 0;
+                           entry.fontClass, strikes.c_str(), entry.kind, entry.weight) > 0;
     }
     ok = fclose(f) == 0 && ok;
     if (ok) {
@@ -1081,7 +1084,7 @@ static void writeFontIndex(const std::map<std::string, FontIndexEntry> &index)
 
 void FontHandler::indexOutlineFonts(const std::vector<std::string> &fileNames,
                                     const std::map<std::string, std::pair<long, long long>> &listed) {
-    struct Face { std::string path, family, style; bool bold, italic, setsText; std::vector<int> strikes; int fontClass, kind; };
+    struct Face { std::string path, family, style; bool bold, italic, setsText; std::vector<int> strikes; int fontClass, kind, weight; };
     std::vector<Face> faces;
     int64_t r0 = esp_timer_get_time();
     std::map<std::string, FontIndexEntry> cached = readFontIndex(), index;
@@ -1118,7 +1121,7 @@ void FontHandler::indexOutlineFonts(const std::vector<std::string> &fileNames,
             entry.size = size;
             entry.mtime = mtime;
             entry.usable = OutlineFont::describe(face.path, entry.family, entry.style, entry.bold, entry.italic,
-                                                 entry.setsText, entry.strikes, entry.fontClass, &entry.kind);
+                                                 entry.setsText, entry.strikes, entry.fontClass, &entry.kind, &entry.weight);
         }
         index[fileName] = entry;
         if (!entry.usable) {
@@ -1133,6 +1136,7 @@ void FontHandler::indexOutlineFonts(const std::vector<std::string> &fileNames,
         face.strikes = entry.strikes;
         face.fontClass = entry.fontClass;
         face.kind = entry.kind;
+        face.weight = entry.weight;
         if (face.family.rfind("Unifont", 0) == 0) {
             cardFallbacks.push_back(face.path);   // opened when first needed (fallbackGlyph)
             continue;
@@ -1156,15 +1160,37 @@ void FontHandler::indexOutlineFonts(const std::vector<std::string> &fileNames,
     // every face for each took time growing with the square of the fonts (thousands, for some).
     std::unordered_map<std::string, std::vector<const Face *>> byFamily;
     for (const auto &face : faces) byFamily[face.family].push_back(&face);
+    // A family of several weights serves each style from the face whose weight is nearest the
+    // style's, as CSS matches weights: 400 for regular and italic, preferring 400 to 500, then
+    // lighter, then heavier; 700 for bold, preferring heavier, then lighter. Before, each
+    // style went to the face met first, so a family with Thin, Light, and Regular faces was
+    // set in whichever the card listed first.
+    auto weightRank = [](const Face *face) {
+        int w = face->weight;
+        if (face->bold) return w >= 700 ? w - 700 : 10000 + 700 - w;
+        return w >= 400 && w <= 500 ? w - 400 : w < 400 ? 1000 + 400 - w : 2000 + w - 500;
+    };
+    std::unordered_map<std::string, std::array<const Face *, 4>> chosen;
+    for (const auto &[family, relatives] : byFamily) {
+        std::array<const Face *, 4> best{};
+        for (const Face *face : relatives) {
+            const Face *&held = best[face->bold + 2 * face->italic];
+            if (!held || weightRank(face) < weightRank(held)) held = face;
+        }
+        chosen[family] = best;
+    }
     std::unordered_set<std::string> named;
     for (const auto &fam : families) named.insert(fam.name);
     for (const auto &face : faces) {
         int style = face.bold + 2 * face.italic;
-        const auto &relatives = byFamily[face.family];
-        bool hasRegular = std::any_of(relatives.begin(), relatives.end(), [](const Face *other) {
-            return !other->bold && !other->italic;
-        });
+        const auto &best = chosen[face.family];
+        bool hasRegular = best[0] != nullptr;
         if (style != 0 && hasRegular) continue; // served through the family's regular face
+        if (best[style] != &face) {
+            ESP_LOGI(TAG, "Not using %s (weight %d) for %s's %s", face.path.c_str(), face.weight, face.family.c_str(),
+                     style == 0 ? "regular" : face.style.c_str());
+            continue;
+        }
         fontFamily fam;
         fam.name = style == 0 ? face.family : face.family + " " + face.style;
         if (!named.insert(fam.name).second) {
@@ -1175,7 +1201,7 @@ void FontHandler::indexOutlineFonts(const std::vector<std::string> &fileNames,
         fam.stylePaths[style] = face.path; // a face without its regular one serves its own style too
         fam.fontName = face.family;
         if (style == 0) {
-            for (const Face *other : relatives) fam.stylePaths[other->bold + 2 * other->italic] = other->path;
+            for (int s = 1; s < 4; s++) if (best[s]) fam.stylePaths[s] = best[s]->path;
         }
         fam.strikes = face.strikes;
         fam.fontClass = face.fontClass;

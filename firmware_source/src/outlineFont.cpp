@@ -526,7 +526,7 @@ static int kindOf(FT_Face face, bool italic)
 
 bool OutlineFont::describe(const std::string &path, std::string &family, std::string &style,
                            bool &bold, bool &italic, bool &setsText, std::vector<int> &strikes, int &fontClass,
-                           int *kind)
+                           int *kind, int *weight)
 {
     FT_Face probe;
     if (!library() || FT_New_Face(library(), path.c_str(), 0, &probe) != 0) return false;
@@ -539,10 +539,16 @@ bool OutlineFont::describe(const std::string &path, std::string &family, std::st
     italic = probe->style_flags & FT_STYLE_FLAG_ITALIC;
     std::string lower = style;
     for (char &c : lower) c = tolower((unsigned char)c);
+    int weightClass = 0;
     if (const TT_OS2 *os2 = (const TT_OS2 *)FT_Get_Sfnt_Table(probe, FT_SFNT_OS2))
-        bold |= os2->usWeightClass >= 600;
+    {
+        // Some old fonts give the weight in ninths (1 to 9) rather than hundreds.
+        weightClass = os2->usWeightClass < 10 ? os2->usWeightClass * 100 : os2->usWeightClass;
+        bold |= weightClass >= 600;
+    }
     for (const char *word : {"bold", "demi", "heavy", "black"})
         bold |= lower.find(word) != std::string::npos;
+    if (weight) *weight = weightClass > 0 ? weightClass : bold ? 700 : 400;
     italic |= lower.find("italic") != std::string::npos || lower.find("oblique") != std::string::npos;
     int textCharacters = 0;
     if (FT_Select_Charmap(probe, FT_ENCODING_UNICODE) == 0)

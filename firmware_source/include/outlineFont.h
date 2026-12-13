@@ -109,10 +109,11 @@ public:
     // and an M are as wide, otherwise serif or sans serif by the font's own classification,
     // the shape of its capital I, or its name. kind, when asked for, is its Kind: as the font
     // declares it (OS/2's IBM family class, PANOSE's family kind), else, for an upright face,
-    // cursive when its glyphs say so (see kindOf), else text.
+    // cursive when its glyphs say so (see kindOf), else text. weight, when asked for, is its
+    // OS/2 weight class (400 regular, 700 bold), else 700 or 400 by bold.
     static bool describe(const std::string &path, std::string &family, std::string &style,
                          bool &bold, bool &italic, bool &setsText, std::vector<int> &strikes, int &fontClass,
-                         int *kind = nullptr);
+                         int *kind = nullptr, int *weight = nullptr);
 
 private:
     void clearCache();
