@@ -630,6 +630,21 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
     this->styleHierarchy.emplace_back();
     this->styleHierarchy.back().apply(styleSheet.computed(element), false);
     this->styleHierarchy.back().bodyClass = this->styleHierarchy.back().fontClass;
+    // The chapter's language, for hyphenation: the body's, else the html element's, else the
+    // book's (Style::bookLanguage). Without, a chapter marked as another language than its
+    // book's was hyphenated by the book's patterns, and Book settings' Example Page, which
+    // has no book, by those of whatever book was open last.
+    for (const tinyxml2::XMLNode *node = &element; node && node->ToElement(); node = node->Parent())
+    {
+      const tinyxml2::XMLElement *e = node->ToElement();
+      const char *lang = e->Attribute("xml:lang");
+      if (!lang) lang = e->Attribute("lang");
+      if (lang && *lang)
+      {
+        this->styleHierarchy.back().language = Hyphenator::languageId(lang);
+        break;
+      }
+    }
     // The status line is set in the face the body text is set in.
     if (renderer)
     {
