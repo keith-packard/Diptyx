@@ -73,8 +73,11 @@ Options for 9P, such as
 or
 .BR cache=loose ,
 added to those it sets itself
-.RB ( trans=fd ", " version=9p2000.L ", " msize ),
-and these, which set the owner of the card's files (FAT keeps none):
+.RB ( trans=fd ", " version=9p2000.L ", " msize ,
+and
+.BR nosuid ", " nodev ", " noexec ,
+as a file's type and mode are the device's word),
+and these, which set the owner and modes of the card's files (FAT keeps none):
 .RS
 .TP
 .BI uid= user
@@ -83,6 +86,32 @@ The card is attached as that user alone, and other users are refused.
 .TP
 .BI gid= group
 Their group, by name or number; by default the user's primary group.
+.TP
+.BI umask= bits
+The permission bits, in octal, taken away from folders' 0777 and files' 0666, as
+.BR vfat 's
+.BR umask= :
+.B 002
+lets the group write the card too, and
+.B 022
+lets everyone read it.
+With any of the masks, the card is no longer attached for the user alone: each user
+attaches as themselves
+.RB ( access=client ),
+the firmware shows every file with this owner, group, and these modes, and the kernel
+checks each user's access by them.
+The owner is
+.BR uid= 's
+user, else the user mounting it.
+Without the masks, the files read as 0755 and 0644, but only the owner may use them.
+.TP
+.BI dmask= bits
+The same for folders alone; by default
+.BR umask= 's.
+.TP
+.BI fmask= bits
+The same for files alone; by default
+.BR umask= 's.
 .RE
 .IP
 Without them, a mount by a user other than root (an
@@ -106,7 +135,13 @@ become
 .BI access= U
 and
 .BI uname= U : G\fR,\fP
-which name the owner to the firmware.
+which name the owner to the firmware; with a mask they become
+.B access=client
+and the same
+.BR uname ,
+and the aname carries
+.BI uid= U ;gid= G ;dmode= D ;fmode= F\fR,\fP
+which every user's attach repeats, so all see the same owner and modes.
 .IP
 Unless an
 .B aname
@@ -163,6 +198,12 @@ in place of the user at the seat; the folder is then
 .B DIPTYX_MOUNT
 or, for a user the system knows by name,
 .IR /media/USER/diptyx .
+.BI DIPTYX_UMASK= bits
+(octal) passes
+.BI umask= bits\fR,\fP
+such as
+.B 002
+to let the owner's group write the card as well.
 .TP
 .I /run/diptyx/mount
 The folder

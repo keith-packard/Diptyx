@@ -21,8 +21,8 @@
 # Mount the Diptyx e-reader's card while it is plugged in, for the user logged in at its seat:
 # 70-diptyx.rules starts this when the firmware's 9P port appears, and it stops when the port
 # goes. The folder is /media/USER/diptyx unless DIPTYX_MOUNT in /etc/default/diptyx names
-# another, and DIPTYX_OWNER=USER[:GROUP] there mounts it for that user in place of the one at
-# the seat; to keep the card from mounting by itself, run "systemctl mask diptyx-mount.service".
+# another, DIPTYX_OWNER=USER[:GROUP] there mounts it for that user in place of the one at
+# the seat, and DIPTYX_UMASK=BITS gives the files modes (002: the group writes too); to keep the card from mounting by itself, run "systemctl mask diptyx-mount.service".
 [Unit]
 Description=Diptyx e-reader's card over USB
 Documentation=man:mount.diptyx(8) man:diptyx(1)
