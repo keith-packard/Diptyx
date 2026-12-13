@@ -35,7 +35,8 @@
  * mounted. DIPTYX_OWNER=USER[:GROUP] (names or numbers) gives the card to that user instead,
  * whoever is at the seat or none, for a machine whose card serves one account, such as a
  * container's user: the folder is then DIPTYX_MOUNT, or /media/USER/diptyx for a USER the
- * system knows by name.
+ * system knows by name. DIPTYX_UMASK (octal, as vfat's umask=) gives the files modes, so
+ * others may be let in, such as 002 for the owner's group to write the card too.
  * The folder used is kept in /run/diptyx/mount for "stop".
  */
 
@@ -145,6 +146,17 @@ static void prepare(const char *folder)
         fail(STATE, strerror(errno));
 }
 
+// mount.diptyx's options: the owner's, and DIPTYX_UMASK's modes when it is set (octal, as
+// vfat's umask=), such as 002 to let the owner's group write the card too
+static char *mount_options(const char *owner)
+{
+    const char *mask = getenv("DIPTYX_UMASK");
+    char *options;
+    if ((mask && *mask ? asprintf(&options, "%s,umask=%s", owner, mask) : asprintf(&options, "%s", owner)) < 0)
+        fail(owner, strerror(ENOMEM));
+    return options;
+}
+
 // Mount the card for the user DIPTYX_OWNER names: "USER" or "USER:GROUP"
 static int start_for_owner(const char *port, const char *owner)
 {
@@ -176,10 +188,11 @@ static int start_for_owner(const char *port, const char *owner)
     }
     prepare(folder);
 
-    char *options;
-    if ((group ? asprintf(&options, "uid=%s,gid=%s", user, group)
-               : asprintf(&options, "uid=%s", user)) < 0)
+    char *owner_options;
+    if ((group ? asprintf(&owner_options, "uid=%s,gid=%s", user, group)
+               : asprintf(&owner_options, "uid=%s", user)) < 0)
         fail(port, strerror(ENOMEM));
+    char *options = mount_options(owner_options);
     fprintf(stderr, "%s: mounting the card on %s for %s\n", program, folder, owner);
     execl(MOUNT_HELPER, "mount.diptyx", port, folder, "-o", options, (char *)NULL);
     fail(MOUNT_HELPER, strerror(errno));
@@ -219,10 +232,12 @@ static int start(const char *port)
     }
     prepare(folder);
 
-    char *options;
-    // mount.diptyx attaches them alone, with their primary group
-    if (asprintf(&options, "uid=%u", (unsigned)uid) < 0)
+    // mount.diptyx attaches them alone, with their primary group, unless DIPTYX_UMASK lets
+    // others in
+    char *owner_options;
+    if (asprintf(&owner_options, "uid=%u", (unsigned)uid) < 0)
         fail(port, strerror(ENOMEM));
+    char *options = mount_options(owner_options);
     fprintf(stderr, "%s: mounting the card on %s for %s\n", program, folder, user->pw_name);
     execl(MOUNT_HELPER, "mount.diptyx", port, folder, "-o", options, (char *)NULL);
     fail(MOUNT_HELPER, strerror(errno));

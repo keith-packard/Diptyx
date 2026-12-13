@@ -92,6 +92,17 @@ static gid_t group_of(const char *text)
     return group->gr_gid;
 }
 
+// umask=, dmask=, and fmask= as octal permission bits
+static unsigned mask_of(const char *option, const char *text)
+{
+    char *end;
+    errno = 0;
+    unsigned long value = strtoul(text, &end, 8);
+    if (!*text || *end || errno || value > 0777)
+        fail(option, "give the bits to take away in octal, such as 002");
+    return value;
+}
+
 // Options meant for mount(8) and systemd rather than for 9P
 static bool for_9p(const char *option)
 {
@@ -179,8 +190,15 @@ int main(int argc, char **argv)
     // from mount options, so the user is attached alone (access=UID) and named to the
     // firmware in uname as "UID:GID". Otherwise, as for root, each user attaches as
     // themselves (access=user), unless an access mode is given.
-    const char *uid_text = NULL, *gid_text = NULL;
-    bool access = false;
+    //
+    // umask=, dmask=, and fmask= (octal, as vfat's: umask= sets both, dmask= and fmask=
+    // folders' and files' alone) give the files modes besides, so others may be let in, such
+    // as a group that shares the card: the firmware is told the owner, group, and modes in
+    // the aname, which every attach of the mount carries, and shows every file so to every
+    // user, and the kernel checks each user's access by them (access=client, each user
+    // attaching as themselves). Without them the user is attached alone, as above.
+    const char *uid_text = NULL, *gid_text = NULL, *umask_text = NULL, *dmask_text = NULL, *fmask_text = NULL;
+    bool access = false, aname_given = false;
     size_t count = 0;
     char **kept = calloc(argc + strlen(given ? given : "") + 3, sizeof *kept);
     if (!kept)
@@ -190,16 +208,35 @@ int main(int argc, char **argv)
             uid_text = option + 4;
         else if (!strncmp(option, "gid=", 4))
             gid_text = option + 4;
+        else if (!strncmp(option, "umask=", 6))
+            umask_text = option + 6;
+        else if (!strncmp(option, "dmask=", 6))
+            dmask_text = option + 6;
+        else if (!strncmp(option, "fmask=", 6))
+            fmask_text = option + 6;
         else {
+            aname_given |= !strncmp(option, "aname=", 6);
             if (!strncmp(option, "access=", 7) || !strncmp(option, "uname=", 6))
                 access = true;
             if (for_9p(option))
                 kept[count++] = option;
         }
     }
-    if ((uid_text || gid_text) && access)
-        fail("-o", "uid= and gid= set access= and uname= themselves");
+    bool masked = umask_text || dmask_text || fmask_text;
+    if ((uid_text || gid_text || masked) && access)
+        fail("-o", "uid=, gid=, and the masks set access= and uname= themselves");
+    if (masked && aname_given)
+        fail("-o", "the masks are sent in the aname, so they cannot be given with aname=");
+    unsigned umask_bits = umask_text ? mask_of("umask=", umask_text) : 022;
+    unsigned dmode = 0777 & ~(dmask_text ? mask_of("dmask=", dmask_text) : umask_bits);
+    unsigned fmode = 0666 & ~(fmask_text ? mask_of("fmask=", fmask_text) : umask_bits);
+    char presented[96] = "";
     if (!access && !uid_text && getuid() != 0) {
+        static char caller[24];
+        snprintf(caller, sizeof caller, "%u", (unsigned)getuid());
+        uid_text = caller;
+    }
+    if (masked && !uid_text) {
         static char caller[24];
         snprintf(caller, sizeof caller, "%u", (unsigned)getuid());
         uid_text = caller;
@@ -210,11 +247,17 @@ int main(int argc, char **argv)
         uid_t uid = uid_text ? user_of(uid_text, &gid, &has_group) : getuid();
         if (gid_text)
             gid = group_of(gid_text), has_group = true;
-        char *owner;
-        if ((has_group ? asprintf(&owner, "access=%u,uname=%u:%u", (unsigned)uid, (unsigned)uid, (unsigned)gid)
-                       : asprintf(&owner, "access=%u,uname=%u", (unsigned)uid, (unsigned)uid)) < 0)
+        char *owner, access_mode[16];
+        snprintf(access_mode, sizeof access_mode, masked ? "client" : "%u", (unsigned)uid);
+        if ((has_group ? asprintf(&owner, "access=%s,uname=%u:%u", access_mode, (unsigned)uid, (unsigned)gid)
+                       : asprintf(&owner, "access=%s,uname=%u", access_mode, (unsigned)uid)) < 0)
             fail(port, strerror(ENOMEM));
         kept[count++] = owner;
+        if (masked) {
+            int n = snprintf(presented, sizeof presented, ";uid=%u;dmode=%o;fmode=%o", (unsigned)uid, dmode, fmode);
+            if (has_group)
+                snprintf(presented + n, sizeof presented - n, ";gid=%u", (unsigned)gid);
+        }
     } else if (!access)
         kept[count++] = "access=user";
 
@@ -228,7 +271,8 @@ int main(int argc, char **argv)
         char rule[96] = "", encoded[300], *aname;
         bool zoned = zone_rule(rule, sizeof rule);
         encode(encoded, sizeof encoded, rule);
-        if (asprintf(&aname, "aname=time=%lld%s%s", (long long)time(NULL), zoned ? ";tz=" : "", zoned ? encoded : "") < 0)
+        if (asprintf(&aname, "aname=time=%lld%s%s%s", (long long)time(NULL), zoned ? ";tz=" : "", zoned ? encoded : "",
+                     presented) < 0)
             fail(port, strerror(ENOMEM));
         kept[count++] = aname;
     }
@@ -259,7 +303,10 @@ int main(int argc, char **argv)
         fail(port, strerror(errno));
 
     char *options;
-    if (asprintf(&options, "trans=fd,rfdno=%d,wfdno=%d,version=9p2000.L,msize=%d%s",
+    // The files' types and modes are the device's word, and anything with a Diptyx's USB
+    // IDs is mounted when it is plugged in, so no file on the card may be set-user-ID, a
+    // device node, or run: the card holds books and fonts, nothing to execute.
+    if (asprintf(&options, "trans=fd,rfdno=%d,wfdno=%d,version=9p2000.L,msize=%d,nosuid,nodev,noexec%s",
                  fd, fd, MSIZE, read_write ? ",rw" : "") < 0)
         fail(port, strerror(errno));
     for (char **option = kept; *option; option++) {
