@@ -47,7 +47,8 @@ namespace Ninep {
     bool attached();
     // What the mounting computer told the device in the attach's aname, a list of key=value
     // pairs separated by ";", values percent-encoded, unknown keys ignored (mount.diptyx
-    // sends time, seconds since 1970, and tz, its POSIX time zone rule). takeClock gives the
+    // sends time, seconds since 1970, and tz, its POSIX time zone rule, and with a umask,
+    // uid, gid, dmode, and fmode, the owner and modes every file is shown with). takeClock gives the
     // time and zone once, for the main loop to set the clock with; false when none came.
     bool takeClock(time_t &seconds, std::string &zone);
     // Whether a computer is using the card: its session holds files open, as a mount does
