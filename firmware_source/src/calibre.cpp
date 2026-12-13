@@ -20,6 +20,7 @@
  * DEALINGS IN THE SOFTWARE.
  */
 
+#include "cardFs.h"
 #include "calibre.h"
 #include <errno.h>
 #include <stdio.h>
@@ -425,14 +426,14 @@ static bool makeFolders(const std::string &path)
 static uint64_t freeSpace()
 {
     uint64_t total = 0, free = 0;
-    esp_vfs_fat_info("/sdcard", &total, &free);
+    esp_vfs_fat_info(CardFs::UNDER, &total, &free);
     return free;
 }
 
 static uint64_t totalSpace()
 {
     uint64_t total = 0, free = 0;
-    esp_vfs_fat_info("/sdcard", &total, &free);
+    esp_vfs_fat_info(CardFs::UNDER, &total, &free);
     return total;
 }
 

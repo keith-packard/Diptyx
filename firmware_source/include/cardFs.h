@@ -1,0 +1,119 @@
+/*
+ * SPDX-License-Identifier: MIT
+ *
+ * Copyright © 2026 Keith Packard
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of this
+ * software and associated documentation files (the "Software"), to deal in the Software
+ * without restriction, including without limitation the rights to use, copy, modify, merge,
+ * publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+ * to whom the Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all copies or
+ * substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+ * PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+ * FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+ * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+ * DEALINGS IN THE SOFTWARE.
+ */
+
+#pragma once
+
+#include <cstdint>
+#include <list>
+#include <mutex>
+#include <string>
+#include <vector>
+#include <sys/stat.h>
+#include <sys/types.h>
+
+// The card as every task sees it. FatFS keeps a file's size and clusters in each open
+// handle, so two handles on one file each save their own picture of it, and the card is
+// left pointing a file at freed clusters; and its open handles are few and fixed. This layer
+// sits at /sdcard over FatFS at /fat and gives every task one view of each file:
+//
+// - Every open of a file shares one FatFS handle, each opener with its own position, so a
+//   reader sees a writer's data and size at once, as on Unix.
+// - Any number of files may be open: at most `pool` FatFS handles are, the one used least
+//   recently closed (writing back what was written) and reopened when next used.
+// - stat gives an open file's size as written so far.
+// - An open file cannot be removed (EBUSY), as FatFS cannot keep a removed file's clusters
+//   for those reading it; it can be renamed, and its openers follow it (the open book is
+//   moved aside so a new copy may be written in its place).
+//
+// Directories pass through to FatFS.
+class SharedFiles {
+public:
+    SharedFiles(const std::string &under, int pool, int maxOpens);
+    int open(const char *path, int flags, int mode);
+    int close(int fd);
+    ssize_t read(int fd, void *dst, size_t size);
+    ssize_t write(int fd, const void *src, size_t size);
+    ssize_t pread(int fd, void *dst, size_t size, off_t offset);
+    ssize_t pwrite(int fd, const void *src, size_t size, off_t offset);
+    off_t lseek(int fd, off_t offset, int whence);
+    int fstat(int fd, struct stat *st);
+    int fsync(int fd);
+    int ftruncate(int fd, off_t length);
+    int fcntl(int fd, int cmd, int arg);
+    int stat(const char *path, struct stat *st);
+    int unlink(const char *path);
+    int rename(const char *from, const char *to);
+    int truncate(const char *path, off_t length);
+    // Close every FatFS handle, writing back what was written; the files stay open, reopened
+    // when next used. Before the card is unmounted.
+    void closeAll();
+    // FatFS handles open now, for tests.
+    int realOpen();
+    // The path under the layer: the FatFS path of a card path.
+    std::string under(const char *path) const { return base + path; }
+
+private:
+    struct Node {
+        std::string path, key;
+        int real = -1;          // the FatFS handle, or -1 while it is closed
+        bool writable = false;  // it was opened for writing
+        off_t at = -1;          // where the FatFS handle is, or -1 if not known
+        int refs = 0, writers = 0;
+        int error = 0;          // a write-back that failed while it was closed for room
+        uint32_t used = 0;
+    };
+    struct Handle {
+        Node *node = nullptr;
+        off_t offset = 0;
+        int flags = 0;
+    };
+    std::string base;
+    int pool, maxOpens;
+    std::list<Node> nodes;      // stable addresses
+    std::vector<Handle> handles;
+    std::mutex lock;
+    uint32_t clock = 0;
+
+    static std::string keyOf(const char *path);
+    Node *find(const std::string &key);
+    Handle *handle(int fd);
+    bool makeRoom(Node *keep);
+    bool ensure(Node *node, bool write);
+    bool seekTo(Node *node, off_t offset);
+    void closeReal(Node *node);
+    ssize_t readAt(Handle *h, void *dst, size_t size, off_t offset);
+    ssize_t writeAt(Handle *h, const void *src, size_t size, off_t offset);
+};
+
+// FatFS handles the layer keeps open at most, and files open through it at most (the VFS
+// numbers 64 descriptors in all, sockets and the console's among them).
+static constexpr int CARD_HANDLES = 12;
+static constexpr int CARD_OPENS = 40;
+
+namespace CardFs {
+// FatFS's own mount point, under the layer; its own calls (free space) name it.
+static constexpr const char *UNDER = "/fat";
+// Register the layer at `at` over FatFS mounted at UNDER.
+bool mount(const char *at, int pool, int maxOpens);
+void unmount();
+void closeAll();
+}

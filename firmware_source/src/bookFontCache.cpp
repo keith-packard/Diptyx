@@ -20,6 +20,7 @@
  * DEALINGS IN THE SOFTWARE.
  */
 
+#include "cardFs.h"
 #include "bookFontCache.h"
 #include "outlineFont.h"
 #include <dirent.h>
@@ -143,7 +144,7 @@ std::string BookFontCache::add(const std::string &key, size_t size, const std::f
 {
     load();
     uint64_t total = 0, available = 0;
-    if (esp_vfs_fat_info("/sdcard", &total, &available) != ESP_OK) return "";
+    if (esp_vfs_fat_info(CardFs::UNDER, &total, &available) != ESP_OK) return "";
     uint64_t used = 0;
     for (const auto &[k, entry] : entries) used += entry.size;
     // The cache may hold a tenth of the card, and may not fill the card past nine tenths.

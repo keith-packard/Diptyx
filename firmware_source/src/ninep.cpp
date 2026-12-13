@@ -29,6 +29,7 @@
 // instead of losing data. Error numbers in replies are Linux's, as v9fs expects, mapped from
 // picolibc's where they differ.
 
+#include "cardFs.h"
 #include "device.h"
 #include "ninep.h"
 
@@ -129,9 +130,9 @@ static bool isProtected(const std::string &path)
            strcasecmp(path.c_str(), replacedPath.c_str()) != 0;
 }
 
-// Writing over the open book moves it aside first. FatFs's open file follows its clusters,
-// not its name (and FF_FS_LOCK is 0, so an open file may be renamed), so the reader goes on
-// reading it; the main loop reopens the book once the new file is written.
+// Writing over the open book moves it aside first. The card layer renames an open file and
+// its openers follow it, so the reader goes on reading it; the main loop reopens the book
+// once the new file is written.
 static bool moveAside(const std::string &path)
 {
     unlink(Ninep::REPLACED_COPY);
@@ -305,11 +306,11 @@ static void release(Fid &f)
 // that handle to write stale entries over the change, pointing the file at freed
 // clusters. So a file open through some fid is truncated through that fid's handle, and
 // is not removed or renamed until it is closed.
-// The card's open files are shared with the firmware, which needs about ten of them at once
-// (SDCard.cpp's max_files): the server keeps to its own share, answering EMFILE past it.
-// Before, the host could take every one: the device's own opens failed, and its fonts drew
-// letters as blanks, and the host saw EIO for the server's.
-static const int MAX_OPEN_FILES = 8;
+// The card layer (cardFs.h) opens any number of files over a few FatFS handles, up to
+// CARD_OPENS in all, which the firmware shares: about ten of its own at once. The server
+// keeps to its share, answering EMFILE past it, so the firmware's own opens never fail for
+// want of room (they did when the host could take every handle: its fonts drew blanks).
+static const int MAX_OPEN_FILES = 24;
 static int openFiles()
 {
     int count = 0;
@@ -397,7 +398,7 @@ static void startCardWork(bool write, uint32_t fid, int fd, uint64_t offset, uin
 static bool roomToDefer(uint32_t count)
 {
     uint64_t total = 0, free = 0;
-    return esp_vfs_fat_info(ROOT, &total, &free) == ESP_OK && free > LOW_SPACE + count;
+    return esp_vfs_fat_info(CardFs::UNDER, &total, &free) == ESP_OK && free > LOW_SPACE + count;
 }
 
 static void resetSession()
@@ -980,7 +981,7 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
     case Tstatfs: {
         if (!fidOf(in.u32())) return fail(L_EBADF);
         uint64_t total = 0, free = 0;
-        esp_vfs_fat_info(ROOT, &total, &free);
+        esp_vfs_fat_info(CardFs::UNDER, &total, &free);
         begin(o, type + 1, tag);
         o.u32(0x01021997);                          // V9FS_MAGIC
         o.u32(4096);

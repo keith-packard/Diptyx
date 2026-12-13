@@ -11,6 +11,7 @@
 #include "freertos/task.h"
 
 #include "SDCard.h"
+#include "cardFs.h"
 
 static const char *TAG = "SDC";
 
@@ -23,12 +24,8 @@ SDCard::SDCard(const char *mount_point,
     // Mount options
     esp_vfs_fat_sdmmc_mount_config_t mount_config = {
         .format_if_mount_failed = false,
-        // The firmware's own, about ten at most: the book being read and another briefly (a
-        // cover, a new book's details), the two files fonts are read through, Unifont's two
-        // card files, a record or index being saved, and a web or Calibre transfer; and the
-        // 9P server's eight (ninep.cpp's MAX_OPEN_FILES). With 512-byte sectors each costs
-        // about 1 KB.
-        .max_files = 20,
+        // The card layer's handles (cardFs.h), which every open file shares.
+        .max_files = CARD_HANDLES,
         .allocation_unit_size = 16 * 1024};
 
     ESP_LOGI(TAG, "Initializing SD card using SDMMC 1-bit mode");
@@ -53,7 +50,7 @@ SDCard::SDCard(const char *mount_point,
     // from before it, and the first attempt times out; a failed mount releases
     // the host, so each attempt starts from scratch
     for (attempts = 1; attempts <= MAX_MOUNT_ATTEMPTS; attempts++) {
-        ret = esp_vfs_fat_sdmmc_mount(m_mount_point.c_str(),
+        ret = esp_vfs_fat_sdmmc_mount(CardFs::UNDER,
                                       &host,
                                       &slot_config,
                                       &mount_config,
@@ -80,13 +77,20 @@ SDCard::SDCard(const char *mount_point,
 
     // Success — print card info
     sdmmc_card_print_info(stdout, m_card);
+    // Every task sees the card through the layer at the mount point, which shares each
+    // file's FatFS handle among its openers.
+    if (!CardFs::mount(m_mount_point.c_str(), CARD_HANDLES, CARD_OPENS)) {
+        esp_vfs_fat_sdcard_unmount(CardFs::UNDER, m_card);
+        return;
+    }
     mountedSuccesfully = true;
 }
 
 SDCard::~SDCard()
 {
     // Unmount partition and release SDMMC
-    esp_vfs_fat_sdcard_unmount(m_mount_point.c_str(), m_card);
+    CardFs::unmount();
+    esp_vfs_fat_sdcard_unmount(CardFs::UNDER, m_card);
     sdmmc_host_deinit();
     ESP_LOGI(TAG, "Card unmounted");
     mountedSuccesfully = false;
