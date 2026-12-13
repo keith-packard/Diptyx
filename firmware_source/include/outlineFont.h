@@ -45,6 +45,7 @@ public:
         uint16_t pitch = 0;
         uint8_t *bits = nullptr;  // rows of pitch bytes, leftmost pixel in the high bit(s)
         uint8_t depth = 1;        // bits a pixel: 1, inked or not, or 2, a level of ink
+        bool failed = false;      // FreeType could not load or render it: drawn as nothing, not kept
         bool pixel(int row, int col) const { return level(row, col) != 0; }
         // The pixel's ink, 0 (none) to 3 (black).
         int level(int row, int col) const

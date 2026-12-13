@@ -212,7 +212,7 @@ OutlineFont *FontHandler::previewFace(int family, int capHeight)
 
 // fonts.names: a line naming its format, then for each picture a line of tab-separated
 // fields (family, text, cap height, size, time, left, top, width, rows) and its levels' bytes.
-#define NAME_PICTURES_MAGIC "DIPTYX-NAMES 1\n"
+#define NAME_PICTURES_MAGIC "DIPTYX-NAMES 2\n" // 2: pictures with glyphs that failed are discarded
 
 static std::string namePicturesPath()
 {
@@ -309,6 +309,7 @@ const FontHandler::NamePicture *FontHandler::namePicture(int family, const std::
     for (int c : codepoints) {
         if (c != ' ' && !face->hasGlyph(c)) return nullptr;
         const OutlineFont::Glyph &glyph = face->glyph(c, true);
+        if (glyph.failed) return nullptr; // drawn some other way this time, and not saved
         if (glyph.rows > 0 && glyph.width > 0) {
             left = std::min(left, x + glyph.left);
             right = std::max(right, x + glyph.left + glyph.width);

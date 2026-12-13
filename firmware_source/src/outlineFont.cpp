@@ -383,10 +383,23 @@ const OutlineFont::Glyph &OutlineFont::glyph(int codepoint, bool gray)
     // TrueType font without hinting instructions. Gray glyphs keep the same hints: the
     // outline hinted for black and white, rendered as coverage.
     activate();
-    if (FT_Load_Glyph(face, glyphIndex(codepoint), gray ? FT_LOAD_TARGET_MONO : FT_LOAD_RENDER | FT_LOAD_TARGET_MONO) != 0)
-        return glyph;
+    // A glyph that cannot be loaded (its font's file unreadable for the moment, say) is not
+    // kept, so it is tried again when next drawn: kept, it was blank, and of no width, until
+    // the face was closed, and the font picker saved names drawn without it.
+    auto failure = [&](FT_Error error) -> const Glyph & {
+        ESP_LOGW(TAG, "Glyph U+%04X of %s not loaded: FreeType error %d", codepoint,
+                 face->family_name ? face->family_name : "?", error);
+        cache.erase(key);
+        static Glyph failed;
+        failed = Glyph();
+        failed.advance = scaled;
+        failed.failed = true;
+        return failed;
+    };
+    if (FT_Error error = FT_Load_Glyph(face, glyphIndex(codepoint), gray ? FT_LOAD_TARGET_MONO : FT_LOAD_RENDER | FT_LOAD_TARGET_MONO))
+        return failure(error);
     FT_GlyphSlot slot = face->glyph;
-    if (gray && FT_Render_Glyph(slot, FT_RENDER_MODE_NORMAL) != 0) return glyph;
+    if (gray) if (FT_Error error = FT_Render_Glyph(slot, FT_RENDER_MODE_NORMAL)) return failure(error);
     if (gray && slot->bitmap.pixel_mode == FT_PIXEL_MODE_GRAY)
     {
         // Each pixel's coverage, 0 to 255, to the nearest of four levels of ink.
