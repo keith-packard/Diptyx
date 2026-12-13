@@ -180,10 +180,19 @@ List a folder of the card, its top by default, over USB or Wi-Fi.
 Delete files, or empty folders, from the card over USB or Wi-Fi.
 The firmware's own records, and the book open on the Diptyx, cannot be deleted.
 .TP
-.BR mount " [" \-u "] [\fIdir\fR]"
+.BR mount " [" \-u "] [" \-\-umask " \fIbits\fR] [" \-\-dmask " \fIbits\fR] [" \-\-fmask " \fIbits\fR] [\fIdir\fR]"
 Mount the card over USB while the Diptyx is in use, or with
 .B \-u
 unmount it.
+The card is the user's alone, with their group; with
+.BR \-\-umask ,
+.BR \-\-dmask ,
+or
+.B \-\-fmask
+(octal, as vfat's options) it is shown with the modes they leave, and each user's access
+is checked by them, so a
+.B \-\-umask
+of 002 shares it with the user's group.
 Without
 .IR dir ,
 or with the folder

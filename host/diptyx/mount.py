@@ -43,6 +43,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 
 from . import console
 
@@ -72,11 +73,25 @@ def service_folder():
     return folder
 
 
+def octal(text):
+    try:
+        bits = int(text, 8)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text}: not an octal mask")
+    if not 0 <= bits <= 0o777:
+        raise argparse.ArgumentTypeError(f"{text}: not a permission mask")
+    return bits
+
+
 def mount_main(argv=None):
     ap = argparse.ArgumentParser(prog="diptyx mount", description=__doc__.split("\n\n", 1)[1],
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("-u", "--unmount", action="store_true", help="unmount the card")
     ap.add_argument("--msize", type=int, default=16384, help="largest 9P message (default 16384)")
+    for mask, what in (("umask", "files and folders"), ("dmask", "folders"), ("fmask", "files")):
+        ap.add_argument(f"--{mask}", metavar="OCTAL", type=octal,
+                        help=f"permission bits to clear on {what}, as vfat's {mask}= (shares the card "
+                             "with the owner's group, the kernel checking each user's access)")
     ap.add_argument("dir", metavar="DIR", nargs="?",
                     help="where to mount it (default: where diptyx-mount.service does)")
     args = ap.parse_args(argv)
@@ -85,6 +100,8 @@ def mount_main(argv=None):
     folder = service_folder()
     same = lambda a, b: os.path.realpath(a) == os.path.realpath(b)
     if folder and (args.dir is None or same(args.dir, folder)):
+        if not args.unmount and any(getattr(args, m) is not None for m in ("umask", "dmask", "fmask")):
+            ap.error("the service mounts with DIPTYX_UMASK from /etc/default/diptyx: set it there")
         return subprocess.call(["systemctl", "stop" if args.unmount else "start", SERVICE])
     if args.dir is None:
         ap.error("give DIR: diptyx-mount.service is not installed")
@@ -100,16 +117,26 @@ def mount_main(argv=None):
     # from the source), a shell does, as sudo gives it a terminal of its own. Either way the
     # card is this user's alone, with their group (root's own mount: each user as themselves).
     helper = shutil.which("mount.diptyx", path=os.pathsep.join(["/usr/sbin", "/sbin", os.environ.get("PATH", "")]))
+    masks = {m: getattr(args, m) for m in ("umask", "dmask", "fmask") if getattr(args, m) is not None}
     if helper:
-        owner = [] if os.getuid() == 0 else ["-o", f"uid={os.getuid()},gid={os.getgid()}"]
+        owner = [] if os.getuid() == 0 and not masks else ["-o", f"uid={os.getuid()},gid={os.getgid()}"]
+        owner += [o for m, bits in masks.items() for o in ("-o", f"{m}={bits:o}")]
         return subprocess.call(sudo + ["mount", "-t", "diptyx"] + owner +
                                [os.path.realpath(port), os.path.abspath(args.dir)])
     p, d = shlex.quote(os.path.realpath(port)), shlex.quote(os.path.abspath(args.dir))
     # As mount.diptyx's uid= does: uname names the user and group to the firmware.
-    access = "user" if os.getuid() == 0 else f"{os.getuid()},uname={os.getuid()}:{os.getgid()}"
-    options = f"trans=fd,rfdno=3,wfdno=3,version=9p2000.L,msize={args.msize},access={access}"
+    uid, gid = os.getuid(), os.getgid()
+    access = "user" if uid == 0 and not masks else f"{uid},uname={uid}:{gid}"
+    if masks:
+        # As mount.diptyx's masks do: every user attaches as themselves and the kernel checks
+        # their access by the modes the firmware shows, which the aname names.
+        umask = masks.get("umask", 0o022)
+        dmode = 0o777 & ~masks.get("dmask", umask)
+        fmode = 0o666 & ~masks.get("fmask", umask)
+        access = f"client,uname={uid}:{gid},aname=time={int(time.time())};uid={uid};dmode={dmode:o};fmode={fmode:o};gid={gid}"
+    options = f"trans=fd,rfdno=3,wfdno=3,version=9p2000.L,msize={args.msize},access={access},nosuid,nodev,noexec"
     # The port stays open in the kernel's 9P client after this shell exits. TIOCEXCL makes
     # any later open of it fail (EBUSY), so no other program can take the kernel's replies.
     excl = shlex.quote(sys.executable) + " -c 'import fcntl, termios; fcntl.ioctl(3, termios.TIOCEXCL)'"
-    script = f"exec 3<>{p} && stty -F {p} raw -echo -ixon && {excl} && mount -t 9p -o {options} diptyx {d}"
+    script = f"exec 3<>{p} && stty -F {p} raw -echo -ixon && {excl} && mount -t 9p -o {shlex.quote(options)} diptyx {d}"
     return subprocess.call(sudo + ["sh", "-c", script])
