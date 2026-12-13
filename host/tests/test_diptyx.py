@@ -201,6 +201,20 @@ def test_card_mount_found_in_mountinfo(tmp_path, monkeypatch):
     assert console.card_mount() == "/media/my card"
 
 
+def test_mounted_card_refused_is_not_missing(tmp_path, monkeypatch, capsys):
+    # The 9P client refuses every user but the mount's own with EPERM; ls must say so
+    # rather than call the folder missing.
+    import errno
+    def refuse(path):
+        raise PermissionError(errno.EPERM, "Operation not permitted")
+    monkeypatch.setattr(files.os, "scandir", refuse)
+    monkeypatch.setattr(files, "device_for", lambda args, host: files.MountedCard(str(tmp_path)))
+    with pytest.raises(SystemExit) as exit:
+        files.ls_main(["/books"])
+    assert "Operation not permitted" in str(exit.value) and "another user" in str(exit.value)
+    assert "no such folder" not in str(exit.value)
+
+
 def test_mounted_card_copies_lists_and_deletes(tmp_path):
     import io
     card = files.MountedCard(str(tmp_path))

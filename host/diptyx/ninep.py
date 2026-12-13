@@ -281,8 +281,10 @@ class UsbDevice:
         """The folder's entries ({name, dir, size}), or None when it is not a folder."""
         try:
             entries = self.client.listdir(path)
-        except Error:
-            return None
+        except Error as e:
+            if e.errno in (errno.ENOENT, errno.ENOTDIR):
+                return None
+            raise
         result = []
         for name, folder in entries:
             size = 0
