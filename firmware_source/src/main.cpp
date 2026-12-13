@@ -2465,10 +2465,13 @@ static void cdcLineCodingChanged(int itf, cdcacm_event_t *event)
 
 
 
-// Normal mode's USB device: the console and the 9P file server, each a CDC ACM port. File
-// transfer mode (usbMassStorage.cpp) is a device of its own, so the mass storage interface
-// ESP-IDF's default descriptor would add here is left out: with it, two CDC ports would need
-// six IN endpoints, and the ESP32-S3 has five, EP0's included.
+// Normal mode's USB device has two configurations, as the ESP32-S3 has five IN endpoints,
+// EP0's included, too few for everything at once. The first, which a host takes unless told
+// otherwise (Windows and macOS always), is the console's port alone, for MTP to join; the
+// second is the console and the 9P file server, each a CDC ACM port, which the host
+// package's udev rule selects (bConfigurationValue 2). File transfer mode
+// (usbMassStorage.cpp) is a device of its own, so the mass storage interface ESP-IDF's
+// default descriptor would add here is left out.
 enum { ITF_CONSOLE, ITF_CONSOLE_DATA, ITF_FILES, ITF_FILES_DATA, ITF_COUNT };
 static const tusb_desc_device_t usbDevice = {
     .bLength = sizeof(tusb_desc_device_t),
@@ -2484,13 +2487,21 @@ static const tusb_desc_device_t usbDevice = {
     .iManufacturer = 1,
     .iProduct = 2,
     .iSerialNumber = 3,
-    .bNumConfigurations = 1,
+    .bNumConfigurations = 2,
 };
 static const uint8_t usbConfiguration[] = {
-    TUD_CONFIG_DESCRIPTOR(1, ITF_COUNT, 0, TUD_CONFIG_DESC_LEN + 2 * TUD_CDC_DESC_LEN, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
+    TUD_CONFIG_DESCRIPTOR(1, ITF_FILES, 6, TUD_CONFIG_DESC_LEN + TUD_CDC_DESC_LEN, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
+    TUD_CDC_DESCRIPTOR(ITF_CONSOLE, 4, 0x81, 8, 0x02, 0x82, 64),
+};
+static const uint8_t usbFilesConfiguration[] = {
+    TUD_CONFIG_DESCRIPTOR(2, ITF_COUNT, 7, TUD_CONFIG_DESC_LEN + 2 * TUD_CDC_DESC_LEN, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
     TUD_CDC_DESCRIPTOR(ITF_CONSOLE, 4, 0x81, 8, 0x02, 0x82, 64),
     TUD_CDC_DESCRIPTOR(ITF_FILES, 5, 0x83, 8, 0x04, 0x84, 64),
 };
+extern "C" uint8_t const *tinyusb_other_configuration(uint8_t index)
+{
+    return index == 1 ? usbFilesConfiguration : nullptr;
+}
 static const char *usbStrings[] = {
     (const char[]){0x09, 0x04}, // English
     "Diptyx",
@@ -2498,6 +2509,8 @@ static const char *usbStrings[] = {
     "123456",
     "Diptyx serial debug",
     "Diptyx files",
+    "Console",
+    "Console and files",
 };
 
 // USB: the console's port, and with everything, the console's commands and log and the 9P

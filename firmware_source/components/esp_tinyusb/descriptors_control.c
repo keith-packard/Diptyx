@@ -64,9 +64,20 @@ uint8_t const *tud_descriptor_device_cb(void)
  * @param[in] index Index of required configuration
  * @return Pointer to configuration descriptor
  */
+// Diptyx: a device of several configurations gives each after the first here (index 1 is
+// the second); null leaves the index to the one configured.
+__attribute__((weak)) uint8_t const *tinyusb_other_configuration(uint8_t index)
+{
+    (void)index;
+    return NULL;
+}
+
 uint8_t const *tud_descriptor_configuration_cb(uint8_t index)
 {
-    (void)index; // Unused, this driver supports only 1 configuration
+    if (index > 0) {
+        uint8_t const *other = tinyusb_other_configuration(index);
+        if (other) return other;
+    }
     // Return configuration descriptor based on Host speed
     return (TUSB_SPEED_HIGH == tud_speed_get())
            ? s_desc_cfg.hs_cfg

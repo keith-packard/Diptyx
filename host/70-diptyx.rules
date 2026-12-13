@@ -25,6 +25,12 @@
 SUBSYSTEM=="tty", ATTRS{idVendor}=="303a", ATTRS{idProduct}=="4003|1001", \
 	TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
 
+# Firmware with two USB configurations offers the console alone (later with MTP, for
+# computers without this package) first, which every host takes unless told otherwise, and
+# the console with the 9P file server second: take the second, mounted below.
+SUBSYSTEM=="usb", ACTION=="add", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="303a", \
+	ATTR{idProduct}=="4003", ATTR{bNumConfigurations}=="2", ATTR{bConfigurationValue}="2"
+
 # The firmware's 9P file server (interface 02): name it /dev/diptyx-files and mount the card
 # (diptyx-mount.service, through mount.diptyx).
 SUBSYSTEM=="tty", ACTION!="remove", ATTRS{idVendor}=="303a", ATTRS{idProduct}=="4003", \
