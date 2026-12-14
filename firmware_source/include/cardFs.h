@@ -27,6 +27,7 @@
 #include <mutex>
 #include <string>
 #include <vector>
+#include <dirent.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 
@@ -44,10 +45,13 @@
 //   for those reading it; it can be renamed, and its openers follow it (the open book is
 //   moved aside so a new copy may be written in its place).
 //
-// Directories pass through to FatFS.
+// - Directories are shared the same way: any number open over a few FatFS directories, the
+//   one read least recently closed, and reopened when next read, past the entries it had
+//   returned. FatFS counts open directories with open files (FF_FS_LOCK), and a host's
+//   parallel find over 9P held dozens.
 class SharedFiles {
 public:
-    SharedFiles(const std::string &under, int pool, int maxOpens);
+    SharedFiles(const std::string &under, int pool, int maxOpens, int dirPool = 8);
     int open(const char *path, int flags, int mode);
     int close(int fd);
     ssize_t read(int fd, void *dst, size_t size);
@@ -68,6 +72,23 @@ public:
     void closeAll();
     // FatFS handles open now, for tests.
     int realOpen();
+    // An open directory. Its entries are copied into it, so another task taking its FatFS
+    // directory leaves the entry just read whole. dirOpen returns null (errno set) when the
+    // directory cannot be opened.
+    struct Dir {
+        std::string path;
+        DIR *inner = nullptr;   // its FatFS directory, while it holds one
+        long position = 0;      // entries returned
+        uint32_t used = 0;
+        struct dirent entry;
+    };
+    Dir *dirOpen(const char *path);
+    struct dirent *dirRead(Dir *dir);
+    long dirTell(Dir *dir);
+    void dirSeek(Dir *dir, long position);
+    int dirClose(Dir *dir);
+    // FatFS directories open now, for tests.
+    int realDirsOpen();
     // The path under the layer: the FatFS path of a card path.
     std::string under(const char *path) const { return base + path; }
 
@@ -87,7 +108,8 @@ private:
         int flags = 0;
     };
     std::string base;
-    int pool, maxOpens;
+    int pool, maxOpens, dirPool;
+    std::list<Dir> dirs;        // stable addresses
     std::list<Node> nodes;      // stable addresses
     std::vector<Handle> handles;
     std::mutex lock;
@@ -102,6 +124,7 @@ private:
     void closeReal(Node *node);
     ssize_t readAt(Handle *h, void *dst, size_t size, off_t offset);
     ssize_t writeAt(Handle *h, const void *src, size_t size, off_t offset);
+    bool ensureDir(Dir *dir);
 };
 
 // FatFS handles the layer keeps open at most, and files open through it at most (the VFS

@@ -30,8 +30,8 @@
 #include <dirent.h>
 #include <utime.h>
 
-SharedFiles::SharedFiles(const std::string &under, int pool, int maxOpens)
-    : base(under), pool(pool < 1 ? 1 : pool), maxOpens(maxOpens)
+SharedFiles::SharedFiles(const std::string &under, int pool, int maxOpens, int dirPool)
+    : base(under), pool(pool < 1 ? 1 : pool), maxOpens(maxOpens), dirPool(dirPool < 1 ? 1 : dirPool)
 {
 }
 
@@ -380,6 +380,91 @@ void SharedFiles::closeAll()
     for (Node &node : nodes) closeReal(&node);
 }
 
+// Give a directory a FatFS directory, closing the one read least recently if all are taken,
+// and skip the entries it has returned.
+bool SharedFiles::ensureDir(Dir *dir)
+{
+    dir->used = ++clock;
+    if (dir->inner) return true;
+    for (;;) {
+        int open = 0;
+        Dir *oldest = nullptr;
+        for (Dir &d : dirs) {
+            if (!d.inner) continue;
+            open++;
+            if (!oldest || d.used < oldest->used) oldest = &d;
+        }
+        if (open < dirPool || !oldest) break;
+        ::closedir(oldest->inner);
+        oldest->inner = nullptr;
+    }
+    dir->inner = ::opendir((base + dir->path).c_str());
+    if (!dir->inner) return false;
+    for (long skipped = 0; skipped < dir->position; skipped++)
+        if (!::readdir(dir->inner)) break;
+    return true;
+}
+
+SharedFiles::Dir *SharedFiles::dirOpen(const char *path)
+{
+    std::lock_guard<std::mutex> guard(lock);
+    dirs.emplace_back();
+    Dir *dir = &dirs.back();
+    dir->path = path;
+    if (!ensureDir(dir)) {
+        int error = errno;
+        dirs.pop_back();
+        errno = error;
+        return nullptr;
+    }
+    return dir;
+}
+
+struct dirent *SharedFiles::dirRead(Dir *dir)
+{
+    std::lock_guard<std::mutex> guard(lock);
+    if (!ensureDir(dir)) return nullptr;
+    struct dirent *e = ::readdir(dir->inner);
+    if (!e) return nullptr;
+    dir->entry = *e;
+    dir->position++;
+    return &dir->entry;
+}
+
+long SharedFiles::dirTell(Dir *dir)
+{
+    std::lock_guard<std::mutex> guard(lock);
+    return dir->position;
+}
+
+void SharedFiles::dirSeek(Dir *dir, long position)
+{
+    std::lock_guard<std::mutex> guard(lock);
+    if (dir->inner) ::closedir(dir->inner);
+    dir->inner = nullptr;   // reopened, and skipped to there, at the next read
+    dir->position = position < 0 ? 0 : position;
+}
+
+int SharedFiles::dirClose(Dir *dir)
+{
+    std::lock_guard<std::mutex> guard(lock);
+    int r = dir->inner ? ::closedir(dir->inner) : 0;
+    for (auto it = dirs.begin(); it != dirs.end(); ++it)
+        if (&*it == dir) {
+            dirs.erase(it);
+            break;
+        }
+    return r;
+}
+
+int SharedFiles::realDirsOpen()
+{
+    std::lock_guard<std::mutex> guard(lock);
+    int open = 0;
+    for (Dir &d : dirs) open += d.inner != nullptr;
+    return open;
+}
+
 int SharedFiles::realOpen()
 {
     std::lock_guard<std::mutex> guard(lock);
@@ -397,10 +482,10 @@ static const char *TAG = "cardFs";
 static SharedFiles *files;
 static std::string mountedAt;
 
-// Directories pass through, each a DIR of the layer's wrapping one of FatFS's.
-struct Dir {
+// Directories, each a DIR of the VFS's wrapping one of the layer's.
+struct VfsDir {
     DIR dir;      // first: the VFS sets its dd_vfs_idx
-    DIR *inner;
+    SharedFiles::Dir *core;
 };
 
 static std::string below(const char *path)
@@ -424,27 +509,37 @@ static int vRename(void *ctx, const char *from, const char *to) { return static_
 static int vTruncate(void *ctx, const char *path, off_t length) { return static_cast<SharedFiles *>(ctx)->truncate(path, length); }
 static int vFtruncate(void *ctx, int fd, off_t length) { return static_cast<SharedFiles *>(ctx)->ftruncate(fd, length); }
 
-static DIR *vOpendir(void *, const char *name)
+static DIR *vOpendir(void *ctx, const char *name)
 {
-    DIR *inner = ::opendir(below(name).c_str());
-    if (!inner) return nullptr;
-    Dir *dir = new (std::nothrow) Dir();
+    SharedFiles::Dir *core = static_cast<SharedFiles *>(ctx)->dirOpen(name);
+    if (!core) return nullptr;
+    VfsDir *dir = new (std::nothrow) VfsDir();
     if (!dir) {
-        ::closedir(inner);
+        static_cast<SharedFiles *>(ctx)->dirClose(core);
         errno = ENOMEM;
         return nullptr;
     }
-    dir->inner = inner;
+    dir->core = core;
     return &dir->dir;
 }
-static struct dirent *vReaddir(void *, DIR *pdir) { return ::readdir(reinterpret_cast<Dir *>(pdir)->inner); }
-static int vReaddirR(void *, DIR *pdir, struct dirent *entry, struct dirent **out) { return ::readdir_r(reinterpret_cast<Dir *>(pdir)->inner, entry, out); }
-static long vTelldir(void *, DIR *pdir) { return ::telldir(reinterpret_cast<Dir *>(pdir)->inner); }
-static void vSeekdir(void *, DIR *pdir, long offset) { ::seekdir(reinterpret_cast<Dir *>(pdir)->inner, offset); }
-static int vClosedir(void *, DIR *pdir)
+static struct dirent *vReaddir(void *ctx, DIR *pdir) { return static_cast<SharedFiles *>(ctx)->dirRead(reinterpret_cast<VfsDir *>(pdir)->core); }
+static int vReaddirR(void *ctx, DIR *pdir, struct dirent *entry, struct dirent **out)
 {
-    Dir *dir = reinterpret_cast<Dir *>(pdir);
-    int r = ::closedir(dir->inner);
+    struct dirent *e = static_cast<SharedFiles *>(ctx)->dirRead(reinterpret_cast<VfsDir *>(pdir)->core);
+    if (e) {
+        *entry = *e;
+        *out = entry;
+    } else {
+        *out = nullptr;
+    }
+    return 0;
+}
+static long vTelldir(void *ctx, DIR *pdir) { return static_cast<SharedFiles *>(ctx)->dirTell(reinterpret_cast<VfsDir *>(pdir)->core); }
+static void vSeekdir(void *ctx, DIR *pdir, long offset) { static_cast<SharedFiles *>(ctx)->dirSeek(reinterpret_cast<VfsDir *>(pdir)->core, offset); }
+static int vClosedir(void *ctx, DIR *pdir)
+{
+    VfsDir *dir = reinterpret_cast<VfsDir *>(pdir);
+    int r = static_cast<SharedFiles *>(ctx)->dirClose(dir->core);
     delete dir;
     return r;
 }
