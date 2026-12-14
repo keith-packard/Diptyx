@@ -41,6 +41,7 @@
 #include "http.h"
 #include "webServer.h"
 #include "ninep.h"
+#include "mtp.h"
 
 // A computer that mounts the card over USB (9P) answers the USB question as charging does, as
 // it has no need of file transfer mode. The question waits this long after USB power arrives
@@ -712,8 +713,8 @@ void main_task(void *param) {
             int64_t now = esp_timer_get_time();
             return usbMountedAt ? now < usbMountedAt + USB_QUESTION_GRACE_US : now < USB_NO_HOST_GRACE_US;
         };
-        while(!Ninep::attached() && waiting() && gpio_get_level(GPIO_NUM_16)) vTaskDelay(10);
-        if(Ninep::attached())
+        while(!(Ninep::attached() || Mtp::attached()) && waiting() && gpio_get_level(GPIO_NUM_16)) vTaskDelay(10);
+        if((Ninep::attached() || Mtp::attached()))
         {
             ESP_LOGI(TAG, "USB question: answered by the computer attaching to the card");
             device.usb_state=Device::usbState::Charging;
@@ -738,7 +739,7 @@ void main_task(void *param) {
             if(!gpio_get_level(GPIO_NUM_16)) device.usb_state=Device::usbState::Unconnected; // unplugged
             else if(device.takeQueuedPress(PAGE_LEFT_BUTTON)) device.usb_state=Device::usbState::Charging;
             else if(device.takeQueuedPress(PAGE_RIGHT_BUTTON)) device.usb_state=Device::usbState::FileTransfer;
-            else if(Ninep::attached())
+            else if((Ninep::attached() || Mtp::attached()))
             {
                 // The computer mounted the card over USB: it is using the card while the
                 // device runs, so it has no need of file transfer mode.
@@ -1049,7 +1050,7 @@ void main_task(void *param) {
         // already waited on battery.
         bool quick = anyButtonDown || repeating || paginating || listing || Device::inputSettlingNow() ||
                      device.inputPending() || NoteEditor::instance().keyHeld();
-        bool active = wifiUp || WebServer::running() || Calibre::running() || Ninep::attached();
+        bool active = wifiUp || WebServer::running() || Calibre::running() || (Ninep::attached() || Mtp::attached());
         int64_t wait = quick ? 20000 : active ? 1000000 : 60000000;
         // The chip may light-sleep while the loop waits, woken by a button, USB power, the
         // power button, a Bluetooth event, or the wait's end.
@@ -1210,6 +1211,7 @@ void main_task(void *param) {
         Ninep::protect(device.activeBookPath);
         for(auto &change : Ninep::takeChanges()) libraryChanges.push_back({change.path, change.removed});
         if(Ninep::attached()) last_interaction_time = std::max(last_interaction_time, Ninep::lastRequest());
+        if(Mtp::attached()) last_interaction_time = std::max(last_interaction_time, Mtp::lastRequest());
         // What the web server is doing shows under its menu item.
         std::string webActivity;
         if(WebServer::takeActivity(webActivity))
@@ -1616,7 +1618,7 @@ void main_task(void *param) {
                 if(device.buttonFires(pin)) NoteEditor::instance().button(pin);
             if(NoteEditor::instance().poll()) last_interaction_time = esp_timer_get_time();
         }
-        if(device.usb_state==Device::usbState::Query && Ninep::attached())
+        if(device.usb_state==Device::usbState::Query && (Ninep::attached() || Mtp::attached()))
         {
             // The computer mounted the card over USB, which answers the question as
             // charging does: the device goes on running while the computer uses the card.
@@ -2467,7 +2469,7 @@ static void cdcLineCodingChanged(int itf, cdcacm_event_t *event)
 
 // Normal mode's USB device has two configurations, as the ESP32-S3 has five IN endpoints,
 // EP0's included, too few for everything at once. The first, which a host takes unless told
-// otherwise (Windows and macOS always), is the console's port alone, for MTP to join; the
+// otherwise (Windows and macOS always), is the console's port and MTP (mtp.cpp); the
 // second is the console and the 9P file server, each a CDC ACM port, which the host
 // package's udev rule selects (bConfigurationValue 2). File transfer mode
 // (usbMassStorage.cpp) is a device of its own, so the mass storage interface ESP-IDF's
@@ -2489,9 +2491,16 @@ static const tusb_desc_device_t usbDevice = {
     .iSerialNumber = 3,
     .bNumConfigurations = 2,
 };
+// MTP is the Still Image class (6, 1, 1) with bulk OUT and IN endpoints and an interrupt
+// IN for events; its interface is named "MTP", which libmtp looks for.
 static const uint8_t usbConfiguration[] = {
-    TUD_CONFIG_DESCRIPTOR(1, ITF_FILES, 6, TUD_CONFIG_DESC_LEN + TUD_CDC_DESC_LEN, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
+    TUD_CONFIG_DESCRIPTOR(1, Mtp::INTERFACE + 1, 6, TUD_CONFIG_DESC_LEN + TUD_CDC_DESC_LEN + 9 + 3 * 7,
+                          TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
     TUD_CDC_DESCRIPTOR(ITF_CONSOLE, 4, 0x81, 8, 0x02, 0x82, 64),
+    9, TUSB_DESC_INTERFACE, Mtp::INTERFACE, 0, 3, 0x06, 0x01, 0x01, 8,
+    7, TUSB_DESC_ENDPOINT, 0x03, TUSB_XFER_BULK, U16_TO_U8S_LE(64), 0,
+    7, TUSB_DESC_ENDPOINT, 0x83, TUSB_XFER_BULK, U16_TO_U8S_LE(64), 0,
+    7, TUSB_DESC_ENDPOINT, 0x84, TUSB_XFER_INTERRUPT, U16_TO_U8S_LE(64), 10,
 };
 static const uint8_t usbFilesConfiguration[] = {
     TUD_CONFIG_DESCRIPTOR(2, ITF_COUNT, 7, TUD_CONFIG_DESC_LEN + 2 * TUD_CDC_DESC_LEN, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
@@ -2509,8 +2518,9 @@ static const char *usbStrings[] = {
     "123456",
     "Diptyx serial debug",
     "Diptyx files",
-    "Console",
+    "Console and MTP",
     "Console and files",
+    "MTP",
 };
 
 // USB: the console's port, and with everything, the console's commands and log and the 9P
@@ -2542,6 +2552,7 @@ static void startUsb(bool everything)
     if (!everything) return;
     ESP_ERROR_CHECK(tinyusb_console_init(TINYUSB_CDC_ACM_0));
     Ninep::start();
+    Mtp::start();
     memoryCheckpoint("9P");
     ESP_LOGI(TAG, "USB initialization DONE");
 }

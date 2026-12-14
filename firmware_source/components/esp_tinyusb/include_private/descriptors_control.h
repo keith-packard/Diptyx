@@ -12,7 +12,7 @@
 extern "C" {
 #endif
 
-#define USB_STRING_DESCRIPTOR_ARRAY_SIZE            8 // Max 8 string descriptors for a device. LANGID, Manufacturer, Product, Serial number + 4 user defined
+#define USB_STRING_DESCRIPTOR_ARRAY_SIZE            10 // Diptyx: LANGID, Manufacturer, Product, Serial number + 6 user defined
 
 /**
  * @brief Check the TinyUSB configuration

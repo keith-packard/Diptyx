@@ -32,6 +32,7 @@
 #include "cardFs.h"
 #include "device.h"
 #include "ninep.h"
+#include "mtp.h"
 
 #include <algorithm>
 #include <atomic>
@@ -209,11 +210,15 @@ static uint64_t pathHash(const std::string &path)
     return h;
 }
 
+// The types private to this file are in unnamed namespaces: with inline methods, another
+// file's types of the same names (mtp.cpp's In and Out) would be one to the linker.
+namespace {
 struct Qid {
     uint8_t type;
     uint32_t version;
     uint64_t path;
 };
+} // namespace
 
 // FATFS cannot stat its own mount point, so the root is described here
 static bool describe(const std::string &path, struct stat &st)
@@ -233,6 +238,7 @@ static Qid qidOf(const std::string &path, const struct stat &st)
 
 // --- Messages ---
 
+namespace {
 struct In {
     const uint8_t *p, *end;
     bool ok = true;
@@ -244,7 +250,9 @@ struct In {
     std::string str() { uint16_t n = u16(); if (!need(n)) return ""; std::string s((const char *)p, n); p += n; return s; }
     const uint8_t *bytes(size_t n) { if (!need(n)) return nullptr; const uint8_t *b = p; p += n; return b; }
 };
+} // namespace
 
+namespace {
 struct Out {
     uint8_t *buf;
     size_t pos = 0, cap;
@@ -257,9 +265,11 @@ struct Out {
     void bytes(const void *b, size_t n) { if (pos + n > cap) { ok = false; return; } memcpy(buf + pos, b, n); pos += n; }
     void qid(const Qid &q) { u8(q.type); u32(q.version); u64(q.path); }
 };
+} // namespace
 
 // --- Fids ---
 
+namespace {
 struct Fid {
     std::string path;
     bool isDir = false;
@@ -274,6 +284,7 @@ struct Fid {
     uint32_t owner = 0;          // the uid and gid it was attached as, which files are shown
     uint32_t group = NOFID;      // owned by (NOFID: no group, shown as nogroup)
 };
+} // namespace
 
 static std::map<uint32_t, Fid> fids;
 static uint32_t msize = 8192;
@@ -284,10 +295,12 @@ static uint32_t msize = 8192;
 // permissions by what the files report, everyone sees one owner and one set of modes, and a
 // group-writable mount lets the group in. Without them, files are shown as the attaching
 // user's, 0755 and 0644.
+namespace {
 struct Presented {
     uint32_t owner = NOFID, group = NOFID;  // NOFID: the attaching user's (Fid::owner, group)
     uint32_t dirMode = 0755, fileMode = 0644;
 };
+} // namespace
 static Presented presented;
 
 static void release(Fid &f)
@@ -337,6 +350,7 @@ static int openFd(const std::string &path)
 // clunk; with little space left, writes wait for the card instead, so a full card is
 // reported at once.
 
+namespace {
 struct CardJob {
     bool busy = false, write = false;
     uint32_t fid = 0;
@@ -345,6 +359,7 @@ struct CardJob {
     uint32_t count = 0;
     int32_t result = 0;          // bytes done, or -errno
 };
+} // namespace
 
 static const uint64_t LOW_SPACE = 4 << 20;
 static CardJob job;
@@ -516,10 +531,13 @@ static const usbd_class_driver_t driver = {
     .sof = nullptr,
 };
 
+// TinyUSB's application drivers: this one, for the second configuration's 9P port, and
+// MTP's, for the first configuration's MTP interface; each claims only its own interface.
 extern "C" const usbd_class_driver_t *usbd_app_driver_get_cb(uint8_t *count)
 {
-    *count = 1;
-    return &driver;
+    static const usbd_class_driver_t drivers[2] = {driver, *static_cast<const usbd_class_driver_t *>(Mtp::classDriver())};
+    *count = 2;
+    return drivers;
 }
 
 // Receive up to want bytes (a multiple of PACKET, at most CHUNK) into inBuf after what it
@@ -1272,3 +1290,8 @@ void Ninep::protect(const std::string &path)
     std::lock_guard<std::mutex> guard(lock);
     protectedPath = path;
 }
+
+bool Ninep::visible(const std::string &dir, const char *name) { return ::visible(dir, name); }
+void Ninep::noteChange(const std::string &path, bool removed, bool isDir) { ::noteChange(path, removed, isDir); }
+bool Ninep::isProtected(const std::string &path) { return ::isProtected(path); }
+bool Ninep::moveAside(const std::string &path) { return ::moveAside(path); }

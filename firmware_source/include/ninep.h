@@ -73,5 +73,13 @@ namespace Ninep {
     // replacedDone, which deletes the copy. Empty when none is.
     std::string replaced();
     void replacedDone();
+    // Shared with the MTP server (mtp.cpp), which serves the card by the same rules:
+    // whether a name in a folder may be seen; record a changed file, or every file under a
+    // changed folder, for the main loop (takeChanges, takeFontsChanged, lastWrite); whether
+    // a path is the open book; and move the open book aside before it is written over.
+    bool visible(const std::string &dir, const char *name);
+    void noteChange(const std::string &path, bool removed, bool isDir);
+    bool isProtected(const std::string &path);
+    bool moveAside(const std::string &path);
     extern const char *const REPLACED_COPY;
 }
