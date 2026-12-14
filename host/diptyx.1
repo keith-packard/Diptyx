@@ -547,7 +547,13 @@ whoever is at the seat, with the modes
 gives (such as
 .B 002
 for the owner's group to write the card too; see
-.BR mount.diptyx (8));
+.BR mount.diptyx (8)).
+.BI DIPTYX_BIND= folder\fR[\fP: folder\fR]...\fP
+shows the same mount at more folders, bound to it and hidden from the desktop, which lists
+the card once (a desktop shows mounts under
+.I /media
+only, so a container's folder is better given here than as
+.BR DIPTYX_MOUNT ).
 .B systemctl mask diptyx\-mount.service
 turns it off.
 .TP

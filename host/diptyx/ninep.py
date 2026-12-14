@@ -27,6 +27,7 @@ commands that copy files without mounting (diptyx cp, ls, rm over USB) and the t
 import errno
 import os
 import struct
+import time
 
 import serial
 
@@ -87,6 +88,9 @@ class Client:
         self.port.timeout = timeout
         self.port.dtr, self.port.rts = True, False
         self.port.open()
+        # A reply the device was sending when the last session's port closed comes as soon
+        # as the port is open again: let it arrive, and drop it.
+        time.sleep(0.1)
         self.port.reset_input_buffer()
         self.tag = 0
         self.next_fid = 1

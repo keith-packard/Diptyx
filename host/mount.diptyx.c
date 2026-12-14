@@ -297,6 +297,12 @@ int main(int argc, char **argv)
     mode.c_cc[VTIME] = 0;
     if (tcsetattr(fd, TCSANOW, &mode) < 0)
         fail(port, strerror(errno));
+    // A reply the device was sending when the last session's port closed is still queued in
+    // it, and comes as soon as the port is open again: drop it, or the kernel takes it for
+    // the answer to its first request.
+    struct timespec settle = {0, 100 * 1000 * 1000};
+    nanosleep(&settle, NULL);
+    tcflush(fd, TCIFLUSH);
     // Any later open of the port fails (EBUSY), so no other program can take the kernel's
     // replies; diptyx cp, ls, and rm use the mount instead.
     if (ioctl(fd, TIOCEXCL) < 0)
