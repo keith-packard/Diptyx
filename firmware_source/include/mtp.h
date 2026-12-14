@@ -25,9 +25,15 @@
 #include <stdint.h>
 
 // The card served over MTP (Media Transfer Protocol), the standard Windows uses for
-// phones and players (and libmtp elsewhere), in the first USB configuration, which a
-// computer takes unless told otherwise; the second serves 9P to Linux with the host
-// package. MTP is PTP (ISO 15740) over USB, as the Still Image class: each transaction is a
+// phones and players (and libmtp elsewhere), on the interface beside the console. The same
+// interface carries 9P for Linux with the host package, whose relay claims it and passes
+// the kernel's 9P messages through: each exchange is MTP or 9P by its first bytes (an MTP
+// command container's type, 1, at byte 4, where a 9P request's type, never 1, is), and 9P
+// messages go to the 9P server (Ninep::serveSession). The device so has one configuration,
+// as Windows and macOS need to see its functions, and the four IN endpoints the ESP32-S3
+// has beside EP0 suffice: two for the console, two for this interface.
+//
+// MTP is PTP (ISO 15740) over USB, as the Still Image class: each transaction is a
 // command container on the bulk OUT endpoint, data in one direction or none, and a response
 // on the bulk IN endpoint. Objects are the card's files and folders, numbered (handles) as
 // they are listed and remembered by path for the session. The same rules as 9P's apply:
@@ -42,6 +48,12 @@ namespace Mtp {
     bool attached();
     // When the last request arrived, in esp_timer microseconds.
     int64_t lastRequest();
-    // The class driver, for TinyUSB's application drivers (ninep.cpp gives both).
-    const void *classDriver();
+    // The interface's bulk transfers, which the 9P server shares (ninep.cpp): receive one
+    // transfer of at most want bytes (a multiple of 64), returning the bytes received, or -1
+    // when the connection was reset (or the host cancelled); send one transfer of at most
+    // 4096 bytes (0 sends a zero-length packet). gen is the connection the caller serves,
+    // from generation(), which changes at each reset and configuration.
+    int32_t receive(uint8_t *dst, uint32_t want, uint32_t gen);
+    bool send(const uint8_t *src, uint32_t n, uint32_t gen);
+    uint32_t generation();
 }

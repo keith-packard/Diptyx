@@ -62,7 +62,6 @@
 static void readAname(const std::string &aname);
 static const char *TAG = "9P";
 static const char *ROOT = "/sdcard";
-static const uint8_t ITF_FILES_COMM = 2;     // the descriptor's second CDC function (main.cpp)
 static const uint32_t MAX_MSIZE = 16384;
 static const uint32_t NOFID = 0xffffffff;
 
@@ -427,147 +426,51 @@ static void resetSession()
 
 // --- Transport ---
 //
-// The port is a CDC ACM function to the host, but its endpoints are driven here, by a
-// TinyUSB class driver of our own, rather than by TinyUSB's CDC class. The CDC class
-// receives a packet (64 bytes) a transfer, as Linux sends no zero-length packet to end a
-// transfer that fills its buffer, and each packet then waits for TinyUSB's task to store
-// it and ask for the next: about 425 KB/s. 9P messages carry their length, so each receive
-// here asks for what the message still needs, rounded up to whole packets: the transfer
-// ends with the message's last packet, short or exactly filling it, never waiting for a
-// zero-length packet. Replies go out as one transfer each.
-//
-// The controller's DMA reaches only internal RAM, so transfers go through internal bounce
-// buffers and are copied to and from the PSRAM message buffers.
+// The MTP interface's bulk endpoints (mtp.cpp), which carry 9P too: the host package's
+// relay passes the kernel's 9P messages through them. 9P messages carry their length, so
+// each receive asks for what the message still needs, rounded up to whole packets: the
+// transfer ends with the message's last packet, short or exactly filling it, never
+// waiting for a zero-length packet. A reply that is a whole number of packets long ends
+// with a zero-length packet, as the relay reads in larger pieces.
 
 static const uint8_t PACKET = 64;
 static const uint32_t CHUNK = 4096;                 // bytes a transfer, a multiple of PACKET
 
-static uint8_t epOut, epIn, itfComm;
-static std::atomic<uint32_t> generation;                // counts bus resets and configurations
-static SemaphoreHandle_t received, sentSem;
-static std::atomic<uint32_t> receivedBytes;
-static uint8_t *rxBounce, *txBounce;
 static uint8_t *inBuf, *outBuf;
 static uint32_t inHave;                             // bytes of inBuf received so far
-static cdc_line_coding_t lineCoding = {115200, 0, 0, 8};
 
-static void driverInit() {}
-
-static void driverReset(uint8_t)
+void Ninep::connectionReset()
 {
-    epOut = epIn = 0;
-    isAttached = false;     // TinyUSB resets the drivers when the cable is pulled, and at a bus reset
+    isAttached = false;     // the cable was pulled, the bus reset, or the host configured again
     holdsFiles = false;
     Device::wake();         // the main loop looks at USB power
-    generation++;
-    if (received) xSemaphoreGive(received);
-    if (sentSem) xSemaphoreGive(sentSem);
-}
-
-// Adapted from TinyUSB's cdcd_open (src/class/cdc/cdc_device.c), Ha Thach's, whose
-// copyright is at the top of this file.
-static uint16_t driverOpen(uint8_t rhport, const tusb_desc_interface_t *itf, uint16_t maxLen)
-{
-    // Claim the second CDC function only; the console's goes to TinyUSB's CDC class
-    if (itf->bInterfaceClass != TUSB_CLASS_CDC || itf->bInterfaceNumber != ITF_FILES_COMM) return 0;
-    uint16_t len = sizeof(tusb_desc_interface_t);
-    const uint8_t *p = tu_desc_next(itf);
-    while (tu_desc_type(p) == TUSB_DESC_CS_INTERFACE && len <= maxLen) {
-        len += tu_desc_len(p);
-        p = tu_desc_next(p);
-    }
-    if (tu_desc_type(p) == TUSB_DESC_ENDPOINT) {    // notifications: opened, never sent
-        if (!usbd_edpt_open(rhport, (const tusb_desc_endpoint_t *)p)) return 0;
-        len += tu_desc_len(p);
-        p = tu_desc_next(p);
-    }
-    if (tu_desc_type(p) != TUSB_DESC_INTERFACE ||
-        ((const tusb_desc_interface_t *)p)->bInterfaceClass != TUSB_CLASS_CDC_DATA) return 0;
-    len += tu_desc_len(p);
-    p = tu_desc_next(p);
-    if (!usbd_open_edpt_pair(rhport, p, 2, TUSB_XFER_BULK, &epOut, &epIn)) return 0;
-    len += 2 * sizeof(tusb_desc_endpoint_t);
-    itfComm = itf->bInterfaceNumber;
-    generation++;
-    if (received) xSemaphoreGive(received);
-    return len;
-}
-
-static bool driverControl(uint8_t rhport, uint8_t stage, const tusb_control_request_t *request)
-{
-    if (request->bmRequestType_bit.type != TUSB_REQ_TYPE_CLASS || request->wIndex != itfComm) return false;
-    switch (request->bRequest) {
-    case CDC_REQUEST_SET_LINE_CODING:
-    case CDC_REQUEST_GET_LINE_CODING:
-        if (stage == CONTROL_STAGE_SETUP) tud_control_xfer(rhport, request, &lineCoding, sizeof lineCoding);
-        return true;
-    case CDC_REQUEST_SET_CONTROL_LINE_STATE:
-        if (stage == CONTROL_STAGE_SETUP) tud_control_status(rhport, request);
-        return true;
-    default:
-        return false;
-    }
-}
-
-static bool driverXfer(uint8_t, uint8_t ep, xfer_result_t, uint32_t bytes)
-{
-    if (ep == epOut) {
-        receivedBytes = bytes;
-        xSemaphoreGive(received);
-    } else if (ep == epIn) {
-        xSemaphoreGive(sentSem);
-    }
-    return true;
-}
-
-static const usbd_class_driver_t driver = {
-    .name = "9P",
-    .init = driverInit,
-    .deinit = nullptr,
-    .reset = driverReset,
-    .open = driverOpen,
-    .control_xfer_cb = driverControl,
-    .xfer_cb = driverXfer,
-    .sof = nullptr,
-};
-
-// TinyUSB's application drivers: this one, for the second configuration's 9P port, and
-// MTP's, for the first configuration's MTP interface; each claims only its own interface.
-extern "C" const usbd_class_driver_t *usbd_app_driver_get_cb(uint8_t *count)
-{
-    static const usbd_class_driver_t drivers[2] = {driver, *static_cast<const usbd_class_driver_t *>(Mtp::classDriver())};
-    *count = 2;
-    return drivers;
 }
 
 // Receive up to want bytes (a multiple of PACKET, at most CHUNK) into inBuf after what it
-// holds. False when the bus was reset or the port closed, so the caller starts over.
+// holds. False when the connection was reset, so the caller starts over.
 static bool receive(uint32_t want, uint32_t gen)
 {
-    for (;;) {
-        if (gen != generation || !epOut) return false;
-        if (usbd_edpt_claim(0, epOut)) break;
-        vTaskDelay(1);
-    }
-    xSemaphoreTake(received, 0);
-    bool ok = usbd_edpt_xfer(0, epOut, rxBounce, want);
-    usbd_edpt_release(0, epOut);
-    if (!ok) return false;
-    while (xSemaphoreTake(received, pdMS_TO_TICKS(1000)) != pdTRUE)
-        if (gen != generation) return false;
-    if (gen != generation) return false;
-    uint32_t n = std::min<uint32_t>(receivedBytes.load(), want);
-    memcpy(inBuf + inHave, rxBounce, n);
+    int32_t n = Mtp::receive(inBuf + inHave, want, gen);
+    if (n < 0) return false;
     inHave += n;
     return true;
 }
 
-// Read one whole message into inBuf, returning its size (0 when the bus was reset). Bytes
-// past it (a host may send the next message in the same packet) stay for the next call.
+// Whether inBuf begins with an MTP command container (its type, 1, at byte 4: no 9P
+// message's type is 1), which ends a 9P session.
+static bool mtpCommandWaiting()
+{
+    return inHave >= 6 && inBuf[4] == 1 && inBuf[5] == 0;
+}
+
+// Read one whole message into inBuf, returning its size (0 when the connection was reset or
+// an MTP command came). Bytes past it (a host may send the next message in the same
+// transfer) stay for the next call.
 static uint32_t readMessage(uint32_t gen)
 {
-    while (inHave < 4)
+    while (inHave < 6)
         if (!receive(PACKET, gen)) return 0;
+    if (mtpCommandWaiting()) return 0;
     uint32_t size = inBuf[0] | inBuf[1] << 8 | inBuf[2] << 16 | (uint32_t)inBuf[3] << 24;
     if (size < 7 || size > MAX_MSIZE) return UINT32_MAX;
     while (inHave < size) {
@@ -585,31 +488,14 @@ static void consumeMessage(uint32_t size)
     inHave -= size;
 }
 
-// Send a reply. One whose length is a whole number of packets ends with a zero-length
-// packet: Linux's CDC driver reads in requests of two packets, which complete only when
-// full or ended by a short packet, so the reply's last packet would otherwise wait.
 static bool send(const uint8_t *buf, uint32_t n, uint32_t gen)
 {
-    bool zlp = n % PACKET == 0;
-    for (uint32_t sent = 0; sent < n || zlp; ) {
+    for (uint32_t sent = 0; sent < n; ) {
         uint32_t len = std::min(n - sent, CHUNK);
-        if (!len) zlp = false;
-        memcpy(txBounce, buf + sent, len);
-        for (;;) {
-            if (gen != generation || !epIn) return false;
-            if (usbd_edpt_claim(0, epIn)) break;
-            vTaskDelay(1);
-        }
-        xSemaphoreTake(sentSem, 0);
-        bool ok = usbd_edpt_xfer(0, epIn, txBounce, len);
-        usbd_edpt_release(0, epIn);
-        if (!ok) return false;
-        while (xSemaphoreTake(sentSem, pdMS_TO_TICKS(1000)) != pdTRUE)
-            if (gen != generation) return false;
-        if (gen != generation) return false;
+        if (!Mtp::send(buf + sent, len, gen)) return false;
         sent += len;
     }
-    return true;
+    return n % PACKET != 0 || Mtp::send(buf, 0, gen);
 }
 
 // --- Requests ---
@@ -1117,31 +1003,37 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
     }
 }
 
-static void serve(void *)
+// Serve 9P on the MTP interface (mtp.cpp hands it over at a message that is not an MTP
+// command) until the connection resets or an MTP command comes, whose bytes go back.
+static uint32_t sessionGeneration;
+uint32_t Ninep::serveSession(const uint8_t *first, uint32_t n, uint32_t gen, uint8_t *rest, uint32_t restSize)
 {
-    uint32_t gen = generation;
+    if (gen != sessionGeneration) {
+        // A new connection: a new session
+        sessionGeneration = gen;
+        inHave = 0;
+        resetSession();
+    }
+    n = std::min<uint32_t>(n, MAX_MSIZE + PACKET - inHave);
+    memcpy(inBuf + inHave, first, n);
+    inHave += n;
     for (;;) {
-        if (gen != generation) {
-            // The bus was reset or the host configured the device again: a new session
-            gen = generation;
-            inHave = 0;
-            resetSession();
-        }
-        if (!epOut) {
-            // Until a computer configures the port: the driver's open (and a bus reset) gives
-            // this. It looked every 100 ms, which woke the chip from light sleep ten times a
-            // second on battery, with no computer to look for.
-            xSemaphoreTake(received, portMAX_DELAY);
-            continue;
-        }
         uint32_t size = readMessage(gen);
-        if (!size) continue;
+        if (!size) {
+            if (gen == Mtp::generation() && mtpCommandWaiting()) {
+                uint32_t back = std::min(inHave, restSize);
+                memcpy(rest, inBuf, back);
+                inHave = 0;
+                return back;
+            }
+            return 0;
+        }
         if (size == UINT32_MAX) {
             // Not a 9P message: drop what has arrived and wait for the host to start again
             ESP_LOGW(TAG, "bad message size; resynchronizing");
             inHave = 0;
             resetSession();
-            continue;
+            return 0;
         }
         lastRequestTime = esp_timer_get_time();
         In in{inBuf + 7, inBuf + size};
@@ -1155,35 +1047,27 @@ static void serve(void *)
         }
         consumeMessage(size);
         if (!out.ok) error(out, tag, L_EIO);
-        uint32_t n = out.pos;
-        outBuf[0] = n; outBuf[1] = n >> 8; outBuf[2] = n >> 16; outBuf[3] = n >> 24;
-        send(outBuf, n, gen);
+        uint32_t len = out.pos;
+        outBuf[0] = len; outBuf[1] = len >> 8; outBuf[2] = len >> 16; outBuf[3] = len >> 24;
+        if (!send(outBuf, len, gen)) return 0;
+        if (!inHave) return 0;   // nothing more arrived: the MTP task waits for the next
     }
 }
 
 void Ninep::start()
 {
-    received = xSemaphoreCreateBinary();
-    sentSem = xSemaphoreCreateBinary();
     inBuf = (uint8_t *)heap_caps_malloc(MAX_MSIZE + PACKET, MALLOC_CAP_SPIRAM);
     outBuf = (uint8_t *)heap_caps_malloc(MAX_MSIZE, MALLOC_CAP_SPIRAM);
-    rxBounce = (uint8_t *)heap_caps_aligned_alloc(4, CHUNK, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-    txBounce = (uint8_t *)heap_caps_aligned_alloc(4, CHUNK, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-    if (!received || !sentSem || !inBuf || !outBuf || !rxBounce || !txBounce) {
-        ESP_LOGE(TAG, "no memory for the 9P server");
-        return;
-    }
     jobStart = xSemaphoreCreateBinary();
     jobDone = xSemaphoreCreateBinary();
     jobBuf = (uint8_t *)heap_caps_malloc(MAX_MSIZE, MALLOC_CAP_SPIRAM);
-    if (!jobStart || !jobDone || !jobBuf) {
+    if (!inBuf || !outBuf || !jobStart || !jobDone || !jobBuf) {
         ESP_LOGE(TAG, "no memory for the 9P server");
         return;
     }
-    // Stacks are internal RAM: these used at most 1.6 KB and 2.8 KB walking and reading the card.
+    // Its stack is internal RAM: it used at most 1.6 KB reading the card.
     xTaskCreatePinnedToCore(cardWorker, "9p-card", 3072, nullptr, 4, nullptr, 1);
-    xTaskCreatePinnedToCore(serve, "9p", 4608, nullptr, 4, nullptr, 0);
-    ESP_LOGI(TAG, "serving the card on the second USB serial port");
+    ESP_LOGI(TAG, "serving the card over 9P on the MTP interface");
 }
 
 bool Ninep::attached() { return isAttached; }

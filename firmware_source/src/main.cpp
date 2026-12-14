@@ -2467,14 +2467,12 @@ static void cdcLineCodingChanged(int itf, cdcacm_event_t *event)
 
 
 
-// Normal mode's USB device has two configurations, as the ESP32-S3 has five IN endpoints,
-// EP0's included, too few for everything at once. The first, which a host takes unless told
-// otherwise (Windows and macOS always), is the console's port and MTP (mtp.cpp); the
-// second is the console and the 9P file server, each a CDC ACM port, which the host
-// package's udev rule selects (bConfigurationValue 2). File transfer mode
-// (usbMassStorage.cpp) is a device of its own, so the mass storage interface ESP-IDF's
-// default descriptor would add here is left out.
-enum { ITF_CONSOLE, ITF_CONSOLE_DATA, ITF_FILES, ITF_FILES_DATA, ITF_COUNT };
+// Normal mode's USB device: the console's port (a CDC ACM function) and the MTP interface
+// (mtp.cpp), which carries 9P for Linux too, through the host package's relay. One
+// configuration, as Windows and macOS see a device's functions only when it has one; the
+// ESP32-S3's four IN endpoints beside EP0 hold the two functions' two each. File transfer
+// mode (usbMassStorage.cpp) is a device of its own.
+enum { ITF_CONSOLE, ITF_CONSOLE_DATA, ITF_COUNT = Mtp::INTERFACE + 1 };
 static const tusb_desc_device_t usbDevice = {
     .bLength = sizeof(tusb_desc_device_t),
     .bDescriptorType = TUSB_DESC_DEVICE,
@@ -2485,41 +2483,29 @@ static const tusb_desc_device_t usbDevice = {
     .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE,
     .idVendor = 0x303A,
     .idProduct = 0x4003,
-    .bcdDevice = 0x0100,
+    .bcdDevice = 0x0102,   // raised when the functions or OS descriptors change (mtp.cpp)
     .iManufacturer = 1,
     .iProduct = 2,
     .iSerialNumber = 3,
-    .bNumConfigurations = 2,
+    .bNumConfigurations = 1,
 };
 // MTP is the Still Image class (6, 1, 1) with bulk OUT and IN endpoints and an interrupt
 // IN for events; its interface is named "MTP", which libmtp looks for.
 static const uint8_t usbConfiguration[] = {
-    TUD_CONFIG_DESCRIPTOR(1, Mtp::INTERFACE + 1, 6, TUD_CONFIG_DESC_LEN + TUD_CDC_DESC_LEN + 9 + 3 * 7,
+    TUD_CONFIG_DESCRIPTOR(1, ITF_COUNT, 0, TUD_CONFIG_DESC_LEN + TUD_CDC_DESC_LEN + 9 + 3 * 7,
                           TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
     TUD_CDC_DESCRIPTOR(ITF_CONSOLE, 4, 0x81, 8, 0x02, 0x82, 64),
-    9, TUSB_DESC_INTERFACE, Mtp::INTERFACE, 0, 3, 0x06, 0x01, 0x01, 8,
+    9, TUSB_DESC_INTERFACE, Mtp::INTERFACE, 0, 3, 0x06, 0x01, 0x01, 5,
     7, TUSB_DESC_ENDPOINT, 0x03, TUSB_XFER_BULK, U16_TO_U8S_LE(64), 0,
     7, TUSB_DESC_ENDPOINT, 0x83, TUSB_XFER_BULK, U16_TO_U8S_LE(64), 0,
     7, TUSB_DESC_ENDPOINT, 0x84, TUSB_XFER_INTERRUPT, U16_TO_U8S_LE(64), 10,
 };
-static const uint8_t usbFilesConfiguration[] = {
-    TUD_CONFIG_DESCRIPTOR(2, ITF_COUNT, 7, TUD_CONFIG_DESC_LEN + 2 * TUD_CDC_DESC_LEN, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
-    TUD_CDC_DESCRIPTOR(ITF_CONSOLE, 4, 0x81, 8, 0x02, 0x82, 64),
-    TUD_CDC_DESCRIPTOR(ITF_FILES, 5, 0x83, 8, 0x04, 0x84, 64),
-};
-extern "C" uint8_t const *tinyusb_other_configuration(uint8_t index)
-{
-    return index == 1 ? usbFilesConfiguration : nullptr;
-}
 static const char *usbStrings[] = {
     (const char[]){0x09, 0x04}, // English
     "Diptyx",
     "Diptyx E-reader",
     "123456",
     "Diptyx serial debug",
-    "Diptyx files",
-    "Console and MTP",
-    "Console and files",
     "MTP",
 };
 

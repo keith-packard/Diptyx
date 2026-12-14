@@ -142,6 +142,7 @@ static void driverReset(uint8_t)
 {
     epOut = epIn = epEvent = 0;
     isAttached = false;
+    Ninep::connectionReset();
     generation++;
     if (received) xSemaphoreGive(received);
     if (sentSem) xSemaphoreGive(sentSem);
@@ -229,17 +230,60 @@ static const usbd_class_driver_t driver = {
     .sof = nullptr,
 };
 
-const void *Mtp::classDriver() { return &driver; }
+// TinyUSB's application drivers: this one alone, for the MTP interface (which carries 9P
+// too); the console's port is TinyUSB's own CDC class.
+extern "C" const usbd_class_driver_t *usbd_app_driver_get_cb(uint8_t *count)
+{
+    *count = 1;
+    return &driver;
+}
+
+uint32_t Mtp::generation() { return ::generation; }
+
+// Microsoft's OS descriptors (1.0), which tell Windows that the MTP interface wants its MTP
+// driver: the OS string descriptor (index 0xEE) names a vendor request, which Windows then
+// makes for the Extended Compat ID descriptor, giving interface 2 the compatible ID "MTP".
+// Without them Windows may take the Still Image class for a camera. Windows remembers a
+// device's answer by its vendor, product, and release number (bcdDevice), so a release
+// that changes them raises the number.
+static const uint8_t OS_VENDOR_CODE = 0x20;
+
+extern "C" uint16_t const *tinyusb_os_string_descriptor(void)
+{
+    static const uint16_t descriptor[9] = {
+        0x0312, 'M', 'S', 'F', 'T', '1', '0', '0', OS_VENDOR_CODE,
+    };
+    return descriptor;
+}
+
+extern "C" bool tud_vendor_control_xfer_cb(uint8_t rhport, uint8_t stage, tusb_control_request_t const *request)
+{
+    static const uint8_t compat[40] = {
+        40, 0, 0, 0,                    // its length
+        0x00, 0x01,                     // version 1.00
+        0x04, 0x00,                     // the Extended Compat ID descriptor
+        1,                              // one function section
+        0, 0, 0, 0, 0, 0, 0,
+        Mtp::INTERFACE, 1,              // the interface, and a reserved 1
+        'M', 'T', 'P', 0, 0, 0, 0, 0,   // compatible ID
+        0, 0, 0, 0, 0, 0, 0, 0,         // sub-compatible ID
+        0, 0, 0, 0, 0, 0,
+    };
+    if (request->bRequest != OS_VENDOR_CODE || request->wIndex != 0x0004 ||
+        request->bmRequestType_bit.direction != TUSB_DIR_IN) return false;
+    if (stage == CONTROL_STAGE_SETUP) return tud_control_xfer(rhport, request, (void *)compat, std::min<uint16_t>(request->wLength, sizeof compat));
+    return true;
+}
 bool Mtp::attached() { return isAttached; }
 int64_t Mtp::lastRequest() { return lastRequestTime; }
 
 // Receive one transfer of at most want bytes (a multiple of PACKET); it ends early with a
 // short packet. Returns the bytes received, or -1 when the bus was reset or the host
 // cancelled.
-static int32_t receive(uint8_t *dst, uint32_t want, uint32_t gen)
+int32_t Mtp::receive(uint8_t *dst, uint32_t want, uint32_t gen)
 {
     for (;;) {
-        if (gen != generation || !epOut) return -1;
+        if (gen != ::generation || !epOut) return -1;
         if (usbd_edpt_claim(0, epOut)) break;
         vTaskDelay(1);
     }
@@ -248,18 +292,18 @@ static int32_t receive(uint8_t *dst, uint32_t want, uint32_t gen)
     usbd_edpt_release(0, epOut);
     if (!ok) return -1;
     while (xSemaphoreTake(received, pdMS_TO_TICKS(1000)) != pdTRUE)
-        if (gen != generation) return -1;
-    if (gen != generation) return -1;
+        if (gen != ::generation) return -1;
+    if (gen != ::generation) return -1;
     uint32_t n = std::min<uint32_t>(receivedBytes.load(), want);
     memcpy(dst, rxBounce, n);
     return n;
 }
 
-static bool sendRaw(const uint8_t *src, uint32_t n, uint32_t gen)
+bool Mtp::send(const uint8_t *src, uint32_t n, uint32_t gen)
 {
     memcpy(txBounce, src, n);
     for (;;) {
-        if (gen != generation || !epIn) return false;
+        if (gen != ::generation || !epIn) return false;
         if (usbd_edpt_claim(0, epIn)) break;
         vTaskDelay(1);
     }
@@ -268,8 +312,8 @@ static bool sendRaw(const uint8_t *src, uint32_t n, uint32_t gen)
     usbd_edpt_release(0, epIn);
     if (!ok) return false;
     while (xSemaphoreTake(sentSem, pdMS_TO_TICKS(2000)) != pdTRUE)
-        if (gen != generation) return false;
-    return gen == generation;
+        if (gen != ::generation) return false;
+    return gen == ::generation;
 }
 
 // --- Containers ---
@@ -367,7 +411,7 @@ struct DataOut {
     bool flush()
     {
         if (!have || !ok) return ok;
-        ok = sendRaw(buf, have, gen);
+        ok = Mtp::send(buf, have, gen);
         sent += have;
         have = 0;
         return ok;
@@ -393,7 +437,7 @@ struct DataOut {
     bool end()
     {
         flush();
-        if (ok && total % PACKET == 0) ok = sendRaw(buf, 0, gen);
+        if (ok && total % PACKET == 0) ok = Mtp::send(buf, 0, gen);
         return ok;
     }
 };
@@ -417,7 +461,7 @@ static bool respond(const Command &c, uint16_t code, std::initializer_list<uint3
     put32(b + 8, c.transaction);
     int i = 0;
     for (uint32_t p : params) put32(b + 12 + 4 * i++, p);
-    return sendRaw(b, n, gen);
+    return Mtp::send(b, n, gen);
 }
 
 // A data phase from the host: its container's header, then its bytes, which a callback
@@ -428,7 +472,7 @@ static uint8_t *rxData;  // CHUNK bytes in PSRAM
 template <typename Take>
 static bool receiveData(uint64_t &length, Take take)
 {
-    int32_t n = receive(rxData, CHUNK, gen);
+    int32_t n = Mtp::receive(rxData, CHUNK, gen);
     if (n < 12) return false;
     uint32_t total = rxData[0] | rxData[1] << 8 | rxData[2] << 16 | (uint32_t)rxData[3] << 24;
     if (rxData[4] != CONTAINER_DATA) return false;
@@ -438,13 +482,13 @@ static bool receiveData(uint64_t &length, Take take)
     bool keep = take(rxData + 12, n - 12);
     while (!ended && (open || got < total)) {
         uint32_t want = open ? CHUNK : std::min<uint64_t>(CHUNK, (total - got + PACKET - 1) / PACKET * PACKET);
-        n = receive(rxData, want, gen);
+        n = Mtp::receive(rxData, want, gen);
         if (n < 0) return false;
         got += n;
         if (keep && n) keep = take(rxData, n);
         ended = (uint32_t)n < want;
     }
-    if (!ended && !open && total % PACKET == 0 && receive(rxData, PACKET, gen) < 0) return false;
+    if (!ended && !open && total % PACKET == 0 && Mtp::receive(rxData, PACKET, gen) < 0) return false;
     length = got - 12;
     return true;
 }
@@ -1079,28 +1123,40 @@ static void handle(const Command &c)
     }
 }
 
+// Each exchange begins with a transfer from the host: an MTP command container (its type,
+// 1, at byte 4), or a 9P message, which hands the interface to the 9P server until an MTP
+// command comes or the connection resets.
+static uint8_t *firstBuf;  // CHUNK bytes in PSRAM
 static void serve(void *)
 {
+    uint32_t pending = 0;  // bytes the 9P server gave back, an MTP command's
     for (;;) {
         while (!epOut || !epIn) vTaskDelay(pdMS_TO_TICKS(50));
+        if (gen != generation) pending = 0;
         gen = generation;
         cancelled = false;
-        uint8_t buf[64];
-        int32_t n = receive(buf, PACKET, gen);
+        int32_t n = pending;
+        pending = 0;
+        if (!n) n = Mtp::receive(firstBuf, CHUNK, gen);
         if (n < 0) {
             if (cancelled) { cancelled = false; inTransaction = false; }
             continue;
         }
+        if (n < 6) continue;
+        if (!(firstBuf[4] == CONTAINER_COMMAND && firstBuf[5] == 0)) {
+            pending = Ninep::serveSession(firstBuf, n, gen, firstBuf, CHUNK);
+            continue;
+        }
         if (n < 12) continue;
-        uint32_t length = buf[0] | buf[1] << 8 | buf[2] << 16 | (uint32_t)buf[3] << 24;
-        uint16_t type = buf[4] | buf[5] << 8;
-        if (type != CONTAINER_COMMAND || length < 12 || length > 32) continue;
+        uint32_t length = firstBuf[0] | firstBuf[1] << 8 | firstBuf[2] << 16 | (uint32_t)firstBuf[3] << 24;
+        if (length < 12 || length > 32) continue;
         Command c;
-        c.code = buf[6] | buf[7] << 8;
-        c.transaction = buf[8] | buf[9] << 8 | buf[10] << 16 | (uint32_t)buf[11] << 24;
+        c.code = firstBuf[6] | firstBuf[7] << 8;
+        c.transaction = firstBuf[8] | firstBuf[9] << 8 | firstBuf[10] << 16 | (uint32_t)firstBuf[11] << 24;
         c.count = std::min<int>((std::min<int32_t>(n, length) - 12) / 4, 5);
         for (int i = 0; i < c.count; i++)
-            c.params[i] = buf[12 + 4 * i] | buf[13 + 4 * i] << 8 | buf[14 + 4 * i] << 16 | (uint32_t)buf[15 + 4 * i] << 24;
+            c.params[i] = firstBuf[12 + 4 * i] | firstBuf[13 + 4 * i] << 8 | firstBuf[14 + 4 * i] << 16 |
+                          (uint32_t)firstBuf[15 + 4 * i] << 24;
         lastRequestTime = esp_timer_get_time();
         inTransaction = true;
         handle(c);
@@ -1121,10 +1177,13 @@ void Mtp::start()
     rxData = (uint8_t *)heap_caps_malloc(CHUNK, MALLOC_CAP_SPIRAM);
     dataBuf = (uint8_t *)heap_caps_malloc(CHUNK, MALLOC_CAP_SPIRAM);
     fileBuf = (uint8_t *)heap_caps_malloc(CHUNK, MALLOC_CAP_SPIRAM);
-    if (!received || !sentSem || !rxBounce || !txBounce || !rxData || !dataBuf || !fileBuf) {
+    firstBuf = (uint8_t *)heap_caps_malloc(CHUNK, MALLOC_CAP_SPIRAM);
+    if (!received || !sentSem || !rxBounce || !txBounce || !rxData || !dataBuf || !fileBuf || !firstBuf) {
         ESP_LOGE(TAG, "no memory for the MTP server");
         return;
     }
-    xTaskCreatePinnedToCore(serve, "mtp", 6144, nullptr, 4, nullptr, 0);
-    ESP_LOGI(TAG, "serving the card over MTP in the first USB configuration");
+    // Internal RAM: the 9P server's requests run on this stack too (its own task used at
+    // most 2.8 KB walking and reading the card).
+    xTaskCreatePinnedToCore(serve, "usb-files", 8192, nullptr, 4, nullptr, 0);
+    ESP_LOGI(TAG, "serving the card over MTP and 9P");
 }

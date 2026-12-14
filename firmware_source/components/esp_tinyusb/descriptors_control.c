@@ -124,9 +124,19 @@ uint8_t const *tud_descriptor_other_speed_configuration_cb(uint8_t index)
  * @param[in] langid  Language of the descriptor
  * @return Pointer to UTF-16 string descriptor
  */
+// Diptyx: Microsoft's OS string descriptor (index 0xEE), which tells Windows to ask the
+// device which driver each interface wants; null when there is none.
+__attribute__((weak)) uint16_t const *tinyusb_os_string_descriptor(void)
+{
+    return NULL;
+}
+
 uint16_t const *tud_descriptor_string_cb(uint8_t index, uint16_t langid)
 {
     (void) langid; // Unused, this driver supports only one language in string descriptors
+    if (index == 0xEE) {
+        return tinyusb_os_string_descriptor();
+    }
     assert(s_desc_cfg.str);
     uint8_t chr_count;
     static uint16_t _desc_str[MAX_DESC_BUF_SIZE];

@@ -27,8 +27,9 @@
 #include <string>
 #include <vector>
 
-// The card served over the second USB serial port as 9P2000.L, so a computer can mount it
-// (Linux: mount -t 9p -o trans=fd) and copy books and fonts while the Diptyx is in use,
+// The card served as 9P2000.L over the MTP interface (mtp.cpp), through the host package's
+// relay, so a computer can mount it (Linux: mount -t 9p -o trans=fd) and copy books and
+// fonts while the Diptyx is in use,
 // rather than handing the whole card over in drive mode. The firmware stays the card's only
 // writer. book_data (which holds Wi-Fi passwords and catalog logins), hidden files, and
 // Windows' System Volume Information are out of reach, and the book open on the device may
@@ -40,9 +41,15 @@ namespace Ninep {
         bool removed;
     };
 
-    // Serve the second CDC function (interfaces 2 and 3) in a task of its own, through a
-    // TinyUSB class driver of its own; call once USB is up.
+    // Start the card worker; call once USB is up. The MTP interface (mtp.cpp) carries 9P
+    // too, and hands each session here.
     void start();
+    // Serve 9P on the MTP interface, beginning with the n bytes the MTP task received,
+    // until the connection resets (gen is no longer Mtp::generation()) or an MTP command
+    // comes, whose bytes are copied into rest (at most restSize) and their count returned.
+    uint32_t serveSession(const uint8_t *first, uint32_t n, uint32_t gen, uint8_t *rest, uint32_t restSize);
+    // The USB connection was reset, pulled, or configured again: the session is over.
+    void connectionReset();
     // Whether a computer has attached during this USB connection.
     bool attached();
     // What the mounting computer told the device in the attach's aname, a list of key=value
