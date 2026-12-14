@@ -28,13 +28,13 @@
  *   diptyx-automount stop         unmount it
  *
  * The seat is the port's udev ID_SEAT (seat0 unless a rule assigns another), and its user
- * the one logind says is active there. The card is mounted on /media/USER/diptyx, beside
- * udisks' mounts, or on DIPTYX_MOUNT when that is set (diptyx-mount.service reads
+ * the one logind says is active there. The card is mounted on /media/USER/Diptyx, beside
+ * udisks' mounts (named as a desktop shows it, as a USB stick's folder is its label), or on DIPTYX_MOUNT when that is set (diptyx-mount.service reads
  * /etc/default/diptyx), attached as that user alone (mount.diptyx's uid=): the files are
  * theirs, and other users are refused. With nobody logged in at the seat, nothing is
  * mounted. DIPTYX_OWNER=USER[:GROUP] (names or numbers) gives the card to that user instead,
  * whoever is at the seat or none, for a machine whose card serves one account, such as a
- * container's user: the folder is then DIPTYX_MOUNT, or /media/USER/diptyx for a USER the
+ * container's user: the folder is then DIPTYX_MOUNT, or /media/USER/Diptyx for a USER the
  * system knows by name. DIPTYX_UMASK (octal, as vfat's umask=) gives the files modes, so
  * others may be let in, such as 002 for the owner's group to write the card too.
  * DIPTYX_BIND names more folders, separated by colons, where the same mount is shown too
@@ -245,7 +245,7 @@ static int start_for_owner(const char *port, const char *owner)
             fail("DIPTYX_OWNER", "names no user the system knows; set DIPTYX_MOUNT as well");
         char *media;
         if (asprintf(&media, "/media/%s", known->pw_name) < 0 ||
-            asprintf(&folder, "%s/diptyx", media) < 0)
+            asprintf(&folder, "%s/Diptyx", media) < 0)
             fail(user, strerror(ENOMEM));
         make_folder("/media");
         make_folder(media);
@@ -288,7 +288,7 @@ static int start(const char *port)
     } else {
         char *media;
         if (asprintf(&media, "/media/%s", user->pw_name) < 0 ||
-            asprintf(&folder, "%s/diptyx", media) < 0)
+            asprintf(&folder, "%s/Diptyx", media) < 0)
             fail(user->pw_name, strerror(ENOMEM));
         make_folder("/media");
         make_folder(media);

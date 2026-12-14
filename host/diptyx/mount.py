@@ -26,7 +26,7 @@
 The Diptyx serves its card as 9P2000.L on its second USB serial port, and Linux mounts that
 with its own 9P client (the 9p and 9pnet_fd modules), reading and writing the port as a file
 (trans=fd). With the diptyx package installed, the card is mounted whenever the Diptyx is
-plugged in, by diptyx-mount.service, for the user logged in at its seat, at /media/USER/diptyx
+plugged in, by diptyx-mount.service, for the user logged in at its seat, at /media/USER/Diptyx
 (or DIPTYX_MOUNT in /etc/default/diptyx); without DIR, or with that folder, these start and
 stop the service, which the user at the seat may do without a password. Mounting anywhere
 else needs root: mount runs through sudo unless already root.
@@ -62,7 +62,7 @@ def service_folder():
     if state != "loaded":
         return None
     import pwd
-    folder = os.path.join("/media", pwd.getpwuid(os.getuid()).pw_name, "diptyx")
+    folder = os.path.join("/media", pwd.getpwuid(os.getuid()).pw_name, "Diptyx")
     try:
         for line in open("/etc/default/diptyx"):
             name, _, value = line.strip().partition("=")

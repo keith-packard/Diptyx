@@ -59,7 +59,7 @@ else
 as
 .BR sd_seat_get_active (3)
 reports), on
-.IR /media/USER/diptyx ,
+.IR /media/USER/Diptyx ,
 with
 .BI uid= USER\fR,\fP
 so the files are theirs and other users are refused.
@@ -190,14 +190,14 @@ The Diptyx's 9P port, named by the udev rules.
 names the folder
 .B diptyx\-mount.service
 mounts the card on in place of
-.IR /media/USER/diptyx ,
+.IR /media/USER/Diptyx ,
 and
 .BI DIPTYX_OWNER= USER\fR[\fP: GROUP\fR]\fP
 (names or numbers) gives the card to that user, whoever is logged in at the seat or none,
 in place of the user at the seat; the folder is then
 .B DIPTYX_MOUNT
 or, for a user the system knows by name,
-.IR /media/USER/diptyx .
+.IR /media/USER/Diptyx .
 .BI DIPTYX_UMASK= bits
 (octal) passes
 .BI umask= bits\fR,\fP
