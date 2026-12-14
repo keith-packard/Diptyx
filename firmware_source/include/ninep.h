@@ -48,8 +48,11 @@ namespace Ninep {
     // until the connection resets (gen is no longer Mtp::generation()) or an MTP command
     // comes, whose bytes are copied into rest (at most restSize) and their count returned.
     uint32_t serveSession(const uint8_t *first, uint32_t n, uint32_t gen, uint8_t *rest, uint32_t restSize);
-    // The USB connection was reset, pulled, or configured again: the session is over.
+    // The USB connection was reset, pulled, or configured again, or the host closed the
+    // port: the session is over (connectionReset, from the USB task), and endSession, from
+    // the MTP task, closes its files.
     void connectionReset();
+    void endSession();
     // Whether a computer has attached during this USB connection.
     bool attached();
     // What the mounting computer told the device in the attach's aname, a list of key=value

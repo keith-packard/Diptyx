@@ -426,18 +426,29 @@ static void resetSession()
 
 // --- Transport ---
 //
-// The MTP interface's bulk endpoints (mtp.cpp), which carry 9P too: the host package's
-// relay passes the kernel's 9P messages through them. 9P messages carry their length, so
+// The MTP interface's bulk endpoints (mtp.cpp), which carry 9P too: the host package binds
+// Linux's cdc_acm to the interface, and mounts its port. 9P messages carry their length, so
 // each receive asks for what the message still needs, rounded up to whole packets: the
 // transfer ends with the message's last packet, short or exactly filling it, never
 // waiting for a zero-length packet. A reply that is a whole number of packets long ends
-// with a zero-length packet, as the relay reads in larger pieces.
+// with a zero-length packet, as the host reads in larger pieces.
 
 static const uint8_t PACKET = 64;
 static const uint32_t CHUNK = 4096;                 // bytes a transfer, a multiple of PACKET
 
 static uint8_t *inBuf, *outBuf;
 static uint32_t inHave;                             // bytes of inBuf received so far
+static uint32_t sessionGeneration;                  // the connection the session is in, 0 if none
+
+// The connection ended (mtp.cpp): close the session's files now, rather than when the next
+// session begins. Called from the MTP task, between messages.
+void Ninep::endSession()
+{
+    if (!sessionGeneration) return;
+    sessionGeneration = 0;
+    inHave = 0;
+    resetSession();
+}
 
 void Ninep::connectionReset()
 {
@@ -1005,7 +1016,6 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
 
 // Serve 9P on the MTP interface (mtp.cpp hands it over at a message that is not an MTP
 // command) until the connection resets or an MTP command comes, whose bytes go back.
-static uint32_t sessionGeneration;
 uint32_t Ninep::serveSession(const uint8_t *first, uint32_t n, uint32_t gen, uint8_t *rest, uint32_t restSize)
 {
     if (gen != sessionGeneration) {

@@ -2483,7 +2483,7 @@ static const tusb_desc_device_t usbDevice = {
     .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE,
     .idVendor = 0x303A,
     .idProduct = 0x4003,
-    .bcdDevice = 0x0102,   // raised when the functions or OS descriptors change (mtp.cpp)
+    .bcdDevice = 0x0103,   // raised when the functions or OS descriptors change (mtp.cpp)
     .iManufacturer = 1,
     .iProduct = 2,
     .iSerialNumber = 3,
@@ -2492,10 +2492,13 @@ static const tusb_desc_device_t usbDevice = {
 // MTP is the Still Image class (6, 1, 1) with bulk OUT and IN endpoints and an interrupt
 // IN for events; its interface is named "MTP", which libmtp looks for.
 static const uint8_t usbConfiguration[] = {
-    TUD_CONFIG_DESCRIPTOR(1, ITF_COUNT, 0, TUD_CONFIG_DESC_LEN + TUD_CDC_DESC_LEN + 9 + 3 * 7,
+    TUD_CONFIG_DESCRIPTOR(1, ITF_COUNT, 0, TUD_CONFIG_DESC_LEN + TUD_CDC_DESC_LEN + 9 + 5 + 3 * 7,
                           TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
     TUD_CDC_DESCRIPTOR(ITF_CONSOLE, 4, 0x81, 8, 0x02, 0x82, 64),
     9, TUSB_DESC_INTERFACE, Mtp::INTERFACE, 0, 3, 0x06, 0x01, 0x01, 5,
+    // A CDC header descriptor, which Linux's cdc_acm needs to bind the interface (by the
+    // host package's new_id) as a port with its three endpoints, for 9P; MTP hosts skip it.
+    5, TUSB_DESC_CS_INTERFACE, CDC_FUNC_DESC_HEADER, U16_TO_U8S_LE(0x0110),
     7, TUSB_DESC_ENDPOINT, 0x03, TUSB_XFER_BULK, U16_TO_U8S_LE(64), 0,
     7, TUSB_DESC_ENDPOINT, 0x83, TUSB_XFER_BULK, U16_TO_U8S_LE(64), 0,
     7, TUSB_DESC_ENDPOINT, 0x84, TUSB_XFER_INTERRUPT, U16_TO_U8S_LE(64), 10,

@@ -136,12 +136,14 @@ static volatile bool isAttached = false;
 static volatile bool inTransaction = false;
 static volatile bool cancelled = false;
 static volatile int64_t lastRequestTime = 0;
+static volatile bool dtr = false;     // CDC's DTR: the host has the port open (9P)
 
 static void driverInit() {}
 
 static void driverReset(uint8_t)
 {
     epOut = epIn = epEvent = 0;
+    dtr = false;
     isAttached = false;
     Ninep::connectionReset();
     generation++;
@@ -176,11 +178,33 @@ static uint16_t driverOpen(uint8_t rhport, const tusb_desc_interface_t *itf, uin
 
 // The Still Image class's requests: Cancel (0x64) ends the transaction in progress, and
 // Get Device Status (0x67) tells the host whether one is (Windows asks after a cancel).
+// And CDC's, as Linux's cdc_acm makes them of the interface when the host package binds it
+// for 9P (the interface's CDC header descriptor lets it): the line coding is kept, and the
+// control line state's DTR says whether the host has the port open, its 9P mount: when it
+// falls, the 9P session ends, its files closed, as at a reset.
+static uint8_t lineCoding[7] = {0x00, 0xC2, 0x01, 0x00, 0, 0, 8};  // 115200 8N1
 static bool driverControl(uint8_t rhport, uint8_t stage, const tusb_control_request_t *request)
 {
     if (request->bmRequestType_bit.type != TUSB_REQ_TYPE_CLASS || request->wIndex != Mtp::INTERFACE) return false;
     static uint8_t data[8];
     switch (request->bRequest) {
+    case 0x20: // CDC Set Line Coding
+    case 0x21: // CDC Get Line Coding
+        if (stage == CONTROL_STAGE_SETUP) return tud_control_xfer(rhport, request, lineCoding, sizeof lineCoding);
+        return true;
+    case 0x22: // CDC Set Control Line State
+        if (stage == CONTROL_STAGE_SETUP) {
+            bool now = request->wValue & 1;
+            if (dtr && !now) {
+                generation++;  // the transfers waiting end, and the 9P session with them
+                if (received) xSemaphoreGive(received);
+                if (sentSem) xSemaphoreGive(sentSem);
+                Ninep::connectionReset();
+            }
+            dtr = now;
+            tud_control_status(rhport, request);
+        }
+        return true;
     case 0x64: // Cancel: its data is the cancellation code and the transaction's id
         if (stage == CONTROL_STAGE_SETUP) return tud_control_xfer(rhport, request, data, std::min<uint16_t>(request->wLength, 6));
         if (stage == CONTROL_STAGE_DATA) {
@@ -616,11 +640,12 @@ static uint16_t formatOf(const Object &o)
     return FORMAT_UNDEFINED;
 }
 
-// MTP's dates, as the card's: local time, as FAT keeps it.
+// MTP's dates, in the device's zone: Windows takes a date without a zone as its own local
+// time. (The card's FAT times are UTC, the C library's zone, localTime.h.)
 static std::string dateOf(time_t t)
 {
     struct tm tm;
-    localtime_r(&t, &tm);
+    Device::getInstance().localTime(t, tm);
     char s[20];
     snprintf(s, sizeof s, "%04d%02d%02dT%02d%02d%02d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
              tm.tm_hour, tm.tm_min, tm.tm_sec);
@@ -1145,7 +1170,10 @@ static void serve(void *)
     uint32_t pending = 0;  // bytes the 9P server gave back, an MTP command's
     for (;;) {
         while (!epOut || !epIn) vTaskDelay(pdMS_TO_TICKS(50));
-        if (gen != generation) pending = 0;
+        if (gen != generation) {
+            pending = 0;
+            Ninep::endSession();   // a 9P session's files are closed with its connection
+        }
         gen = generation;
         cancelled = false;
         int32_t n = pending;

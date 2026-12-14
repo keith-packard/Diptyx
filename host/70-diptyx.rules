@@ -25,11 +25,15 @@
 SUBSYSTEM=="tty", ATTRS{idVendor}=="303a", ATTRS{idProduct}=="4003|1001", \
 	TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
 
-# Firmware with two USB configurations offers the console alone (later with MTP, for
-# computers without this package) first, which every host takes unless told otherwise, and
-# the console with the 9P file server second: take the second, mounted below.
+# The firmware's MTP interface (02, the Still Image class) carries 9P too: bind Linux's
+# cdc_acm to it, by its class (its CDC header descriptor and three endpoints make it a
+# single-interface port to cdc_acm), so the kernel's 9P client mounts it (below) as it did
+# the firmware's second CDC port; the port's opening and closing tell the firmware a 9P
+# session begins and ends. Keep the desktop's MTP support from claiming it. Firmware
+# before 1.2.0+keithp5 has a CDC port there instead, which the same rules below mount.
 SUBSYSTEM=="usb", ACTION=="add", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="303a", \
-	ATTR{idProduct}=="4003", ATTR{bNumConfigurations}=="2", ATTR{bConfigurationValue}="2"
+	ATTR{idProduct}=="4003", ENV{ID_MTP_DEVICE}="0", \
+	RUN+="/bin/sh -c 'echo 303a 4003 06 > /sys/bus/usb/drivers/cdc_acm/new_id 2>/dev/null || true'"
 
 # The firmware's 9P file server (interface 02): name it /dev/diptyx-files and mount the card
 # (diptyx-mount.service, through mount.diptyx).
