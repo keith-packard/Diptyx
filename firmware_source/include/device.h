@@ -273,6 +273,10 @@ public:
     // The local time to the minute, such as "2:21 PM", in the time zone setting, or the
     // network's; an empty string when the clock has not been set or no time zone is known.
     std::string clockText();
+    // t in the device's time zone (Time zone, or the network's or the mounting computer's
+    // for Automatic), without the C library's zone, which stays UTC so the card's FAT times
+    // are UTC whatever is shown (localTime.h); false, with out in UTC, when no zone is known.
+    bool localTime(time_t t, struct tm &out);
     // Hold back presses for duration microseconds from now, ending any longer hold.
     void resetLatchTimeOut(int duration);
     void pollButtons();

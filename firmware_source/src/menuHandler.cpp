@@ -1495,7 +1495,7 @@ void MenuHandler::openNotes()
         char when[32] = "";
         if (stat(path.c_str(), &st) == 0) {
             struct tm tm;
-            localtime_r(&st.st_mtime, &tm);
+            Device::getInstance().localTime(st.st_mtime, tm);
             strftime(when, sizeof when, "%Y-%m-%d %H:%M", &tm);
         }
         notePaths.push_back(path);

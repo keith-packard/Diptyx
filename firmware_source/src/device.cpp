@@ -4,6 +4,7 @@
 #include "cJSON.h"
 #include "esp_log.h"
 #include "device.h"
+#include "localTime.h"
 #include "frame.h"
 #include <algorithm>
 #include <time.h>
@@ -39,18 +40,22 @@ bool Device::clockSet()
     return Wifi::clockKnown();
 }
 
+bool Device::localTime(time_t t, struct tm &out)
+{
+    int zone = deviceSettings.timeZone > 0 && deviceSettings.timeZone < TIME_ZONE_COUNT ? deviceSettings.timeZone : 0;
+    std::string rule = zone ? TIME_ZONES[zone].rule : Wifi::networkTimeZone();
+    if (localTimeByRule(t, rule, out)) return true;
+    gmtime_r(&t, &out);
+    return false;
+}
+
 std::string Device::clockText()
 {
     time_t now = time(nullptr);
     if (!clockSet()) return "";
     // Without a time zone, chosen or from the network, the time is not shown at all.
-    int zone = deviceSettings.timeZone > 0 && deviceSettings.timeZone < TIME_ZONE_COUNT ? deviceSettings.timeZone : 0;
-    std::string rule = zone ? TIME_ZONES[zone].rule : Wifi::networkTimeZone();
-    if (rule.empty()) return "";
-    setenv("TZ", rule.c_str(), 1);
-    tzset();
     struct tm when; // (not "local", which zlib's zutil.h defines as a macro)
-    localtime_r(&now, &when);
+    if (!localTime(now, when)) return "";
     char text[24];
     strftime(text, sizeof text, "%I:%M %p", &when);
     return text[0] == '0' ? text + 1 : text;

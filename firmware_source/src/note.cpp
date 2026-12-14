@@ -21,6 +21,7 @@
  */
 
 #include "note.h"
+#include "device.h"
 
 #include <dirent.h>
 #include <stdio.h>
@@ -80,7 +81,7 @@ Note Note::fresh(const NoteStyle &style)
     Note note;
     time_t now = time(nullptr);
     struct tm tm;
-    localtime_r(&now, &tm);
+    Device::getInstance().localTime(now, tm);
     char name[64];
     strftime(name, sizeof name, "/note-%Y%m%d-%H%M%S.epub", &tm);
     note.path = std::string(FOLDER) + name;
