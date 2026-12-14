@@ -137,6 +137,8 @@ static volatile bool inTransaction = false;
 static volatile bool cancelled = false;
 static volatile int64_t lastRequestTime = 0;
 static volatile bool dtr = false;     // CDC's DTR: the host has the port open (9P)
+static volatile bool rxArmed = false;  // a transfer armed on the OUT endpoint (Mtp::receive)
+static volatile int32_t rxHeld = -1;   // bytes it received, in rxBounce, not yet taken
 
 static void driverInit() {}
 
@@ -144,6 +146,8 @@ static void driverReset(uint8_t)
 {
     epOut = epIn = epEvent = 0;
     dtr = false;
+    rxArmed = false;
+    rxHeld = -1;
     isAttached = false;
     Ninep::connectionReset();
     generation++;
@@ -171,6 +175,8 @@ static uint16_t driverOpen(uint8_t rhport, const tusb_desc_interface_t *itf, uin
         len += tu_desc_len(p);
         p = tu_desc_next(p);
     }
+    rxArmed = false;
+    rxHeld = -1;
     generation++;
     if (received) xSemaphoreGive(received);
     return len;
@@ -235,6 +241,8 @@ static bool driverXfer(uint8_t, uint8_t ep, xfer_result_t, uint32_t bytes)
 {
     if (ep == epOut) {
         receivedBytes = bytes;
+        rxArmed = false;
+        rxHeld = bytes;
         xSemaphoreGive(received);
     } else if (ep == epIn) {
         xSemaphoreGive(sentSem);
@@ -305,23 +313,40 @@ int64_t Mtp::lastRequest() { return lastRequestTime; }
 // Receive one transfer of at most want bytes (a multiple of PACKET); it ends early with a
 // short packet. Returns the bytes received, or -1 when the bus was reset or the host
 // cancelled.
+// A transfer armed on the OUT endpoint stays armed when its reader gives up (the host
+// closing the 9P port, or cancelling): TinyUSB cannot cancel it, and the next data, the next
+// session's, completes it. So it is remembered (rxArmed), and what it received is held
+// (rxHeld) until a receive takes it, rather than another being armed and the data lost: a
+// mount after an unmount waited forever for the reply to a Tversion that had gone there.
+// A bus reset or configuration cancels transfers, and clears both.
 int32_t Mtp::receive(uint8_t *dst, uint32_t want, uint32_t gen)
 {
     for (;;) {
         if (gen != ::generation || !epOut) return -1;
-        if (usbd_edpt_claim(0, epOut)) break;
-        vTaskDelay(1);
+        int32_t held = rxHeld;
+        if (held >= 0) {
+            uint32_t n = std::min<uint32_t>(held, want);
+            memcpy(dst, rxBounce, n);
+            if ((uint32_t)held > n) memmove(rxBounce, rxBounce + n, held - n);
+            rxHeld = held - n > 0 ? held - n : -1;
+            return n;
+        }
+        if (!rxArmed) {
+            if (!usbd_edpt_claim(0, epOut)) {
+                vTaskDelay(1);
+                continue;
+            }
+            xSemaphoreTake(received, 0);
+            rxArmed = true;
+            bool ok = usbd_edpt_xfer(0, epOut, rxBounce, want);
+            usbd_edpt_release(0, epOut);
+            if (!ok) {
+                rxArmed = false;
+                return -1;
+            }
+        }
+        xSemaphoreTake(received, pdMS_TO_TICKS(1000));
     }
-    xSemaphoreTake(received, 0);
-    bool ok = usbd_edpt_xfer(0, epOut, rxBounce, want);
-    usbd_edpt_release(0, epOut);
-    if (!ok) return -1;
-    while (xSemaphoreTake(received, pdMS_TO_TICKS(1000)) != pdTRUE)
-        if (gen != ::generation) return -1;
-    if (gen != ::generation) return -1;
-    uint32_t n = std::min<uint32_t>(receivedBytes.load(), want);
-    memcpy(dst, rxBounce, n);
-    return n;
 }
 
 bool Mtp::send(const uint8_t *src, uint32_t n, uint32_t gen)
