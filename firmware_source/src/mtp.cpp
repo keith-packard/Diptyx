@@ -25,6 +25,7 @@
 #include "device.h"
 #include "ninep.h"
 #include "SDCard.h"
+#include "wifi.h"
 #include <algorithm>
 #include <atomic>
 #include <dirent.h>
@@ -777,6 +778,15 @@ static void deviceInfo(Out &o)
     o.str("123456");
 }
 
+// The name the reader gave the device (Wi-Fi's "Device name"), as calibre's connection
+// shows it, or "Diptyx": the storage and the device are shown by it, so two Diptyxes on one
+// computer are told apart. The card itself is sealed inside, so not "SD card".
+static std::string ownName()
+{
+    std::string name = Wifi::deviceName();
+    return name.empty() ? "Diptyx" : name;
+}
+
 static void storageInfo(Out &o)
 {
     uint64_t total = 0, free = 0;
@@ -787,7 +797,7 @@ static void storageInfo(Out &o)
     o.u64(total);
     o.u64(free);
     o.u32(0xFFFFFFFF);
-    o.str("SD card");
+    o.str(ownName());
     o.str("");
 }
 
@@ -829,6 +839,9 @@ static uint16_t sendFile(const Command &c, uint32_t handle, uint64_t offset, uin
     return RC_OK;
 }
 
+// The open book may not be deleted or moved: refused as AccessDenied, which Windows reports
+// for that file, rather than ObjectWriteProtected, which it reports as the whole storage
+// being write protected.
 static void handle(const Command &c)
 {
     auto p = [&](int i) { return i < c.count ? c.params[i] : 0; };
@@ -915,7 +928,7 @@ static void handle(const Command &c)
         if (p(0) == 0xFFFFFFFF) { respond(c, RC_OPERATION_NOT_SUPPORTED); return; }
         if (!obj) { respond(c, RC_INVALID_OBJECT_HANDLE); return; }
         if (!removeTree(obj->path, obj->dir)) {
-            respond(c, errno == EBUSY ? RC_OBJECT_WRITE_PROTECTED : RC_ACCESS_DENIED);
+            respond(c, RC_ACCESS_DENIED);
             return;
         }
         std::string prefix = keyOf(obj->path) + "/";
@@ -956,7 +969,7 @@ static void handle(const Command &c)
         }
         // An existing file is replaced, as when copying over it: the open book is moved
         // aside first, as 9P does, so the reader keeps the copy it is reading.
-        if (Ninep::isProtected(path) && !Ninep::moveAside(path)) { respond(c, RC_OBJECT_WRITE_PROTECTED); return; }
+        if (Ninep::isProtected(path) && !Ninep::moveAside(path)) { respond(c, RC_ACCESS_DENIED); return; }
         uint64_t total = 0, free = 0;
         if (esp_vfs_fat_info(CardFs::UNDER, &total, &free) == ESP_OK && size != 0xFFFFFFFF && size > free) {
             respond(c, RC_STORE_FULL);
@@ -1004,7 +1017,7 @@ static void handle(const Command &c)
         std::string dir;
         if (!folderPath(p(2), dir)) { respond(c, RC_INVALID_PARENT_OBJECT); return; }
         if (!move(p(0), dir + "/" + nameOf(obj->path), p(2) == ROOT_HANDLE ? 0 : p(2))) {
-            respond(c, errno == EBUSY ? RC_OBJECT_WRITE_PROTECTED : RC_ACCESS_DENIED);
+            respond(c, RC_ACCESS_DENIED);
             return;
         }
         respond(c, RC_OK);
@@ -1014,7 +1027,7 @@ static void handle(const Command &c)
     case OP_GET_DEVICE_PROP_VALUE: {
         bool desc = c.code == OP_GET_DEVICE_PROP_DESC;
         if (p(0) == DEVICE_PROP_FRIENDLY_NAME) {
-            std::string name = "Diptyx";
+            std::string name = ownName();
             if (desc) { o.u16(DEVICE_PROP_FRIENDLY_NAME); o.u16(TYPE_STRING); o.u8(0); o.str(name); o.str(name); o.u8(0); }
             else o.str(name);
         } else if (p(0) == DEVICE_PROP_BATTERY_LEVEL) {
@@ -1073,7 +1086,7 @@ static void handle(const Command &c)
         std::string dir = folderOf(obj->path);
         if (!in.ok || name.empty() || !Ninep::visible(dir, name.c_str())) { respond(c, RC_INVALID_OBJECT_PROP_VALUE); return; }
         if (!move(p(0), dir + "/" + name, obj->parent)) {
-            respond(c, errno == EBUSY ? RC_OBJECT_WRITE_PROTECTED : RC_ACCESS_DENIED);
+            respond(c, RC_ACCESS_DENIED);
             return;
         }
         respond(c, RC_OK);
