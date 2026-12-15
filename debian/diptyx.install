@@ -2,5 +2,5 @@ host/70-diptyx.rules usr/lib/udev/rules.d/
 host/mount.diptyx usr/sbin/
 host/diptyx-automount usr/libexec/diptyx/
 host/diptyx-mount.service usr/lib/systemd/system/
-host/io.github.keith_packard.diptyx.metainfo.xml usr/share/metainfo/
-host/io.github.keith_packard.diptyx.rules usr/share/polkit-1/rules.d/
+host/com.keithp.diptyx.metainfo.xml usr/share/metainfo/
+host/polkit/diptyx.rules usr/share/polkit-1/rules.d/

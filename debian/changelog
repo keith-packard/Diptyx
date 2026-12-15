@@ -1,8 +1,10 @@
-diptyx (1.2.0+keithp4+dfsg-1) UNRELEASED; urgency=medium
+diptyx (1.2.0+keithp5+dfsg-1) unstable; urgency=medium
 
   * Initial release: the host tool for the Diptyx e-reader at firmware
-    release 1.2.0+keithp4, with the card mounted over 9P (mount.diptyx and
-    diptyx-mount.service, which mounts it for the user at the Diptyx's
-    seat) and copies over USB.
+    release 1.2.0+keithp5, with the card mounted over 9P when the Diptyx
+    is plugged in (mount.diptyx, diptyx-automount, and diptyx-mount.service
+    mount it at /media/USER/Diptyx for the user at its seat, with vfat's
+    umask, dmask, and fmask options to share it through a group), and
+    copies over USB or Wi-Fi.
 
- -- Keith Packard <keithp@keithp.com>  Sun, 13 Dec 2026 07:41:05 -0800
+ -- Keith Packard <keithp@keithp.com>  Tue, 15 Dec 2026 10:39:07 -0800

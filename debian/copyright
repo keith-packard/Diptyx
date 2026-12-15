@@ -122,96 +122,105 @@ Files: firmware_source/lib/stb_image/*
 Copyright: 2017 Sean Barrett
 License: Expat or Unlicense
 
-Files: firmware_source/lib/tinyxml2_local/*
-Copyright: 2000-2023 Lee Thomason
- 2026 Keith Packard <keithp@keithp.com>
-License: Zlib
-Comment: tinyxml2 is placed under the zlib license by its author, with no copyright notice.
-
 Files: firmware_source/lib/tjpgd3/*
 Copyright: 2021 ChaN
 License: TJpgDec
 
-Files: firmware_source/managed_components/espressif__freetype/*
+Files: firmware_source/components/freetype/*
 Copyright: 2021-2025 Espressif Systems (Shanghai) CO LTD
 License: Apache-2.0
-Comment: ESP-IDF's packaging of FreeType: its build files and examples.
+Comment: ESP-IDF's packaging of FreeType, its build files, kept here without its examples.
 
-Files: firmware_source/managed_components/espressif__freetype/freetype/*
+Files: firmware_source/components/freetype/freetype/*
 Copyright: 1996-2026 David Turner, Robert Wilhelm, and Werner Lemberg
+ 2026 Keith Packard <keithp@keithp.com>
 License: FTL or GPL-2+
+Comment: FreeType 2.15.0, with this fork's changes to its CFF loader.
 
-Files: firmware_source/managed_components/espressif__freetype/freetype/src/bdf/*
- firmware_source/managed_components/espressif__freetype/freetype/src/pcf/*
- firmware_source/managed_components/espressif__freetype/freetype/src/base/fthash.c
- firmware_source/managed_components/espressif__freetype/freetype/include/freetype/internal/fthash.h
+Files: firmware_source/components/freetype/freetype/src/bdf/*
+ firmware_source/components/freetype/freetype/src/pcf/*
+ firmware_source/components/freetype/freetype/src/base/fthash.c
+ firmware_source/components/freetype/freetype/include/freetype/internal/fthash.h
 Copyright: 2000 Computing Research Labs, New Mexico State University
  2000-2015 Francesco Zappa Nardelli
 License: Expat
 
-Files: firmware_source/managed_components/espressif__freetype/freetype/src/pcf/pcfutil.c
+Files: firmware_source/components/freetype/freetype/src/pcf/pcfutil.c
 Copyright: 1990, 1994, 1998 The Open Group
 License: MIT-Open-Group
 
-Files: firmware_source/managed_components/espressif__freetype/freetype/src/autofit/ft-hb-decls.h
- firmware_source/managed_components/espressif__freetype/freetype/src/autofit/ft-hb-ft.c
- firmware_source/managed_components/espressif__freetype/freetype/src/autofit/ft-hb-ft.h
- firmware_source/managed_components/espressif__freetype/freetype/src/autofit/ft-hb-types.h
- firmware_source/managed_components/espressif__freetype/freetype/src/autofit/hb-script-list.h
+Files: firmware_source/components/freetype/freetype/src/autofit/ft-hb-decls.h
+ firmware_source/components/freetype/freetype/src/autofit/ft-hb-ft.c
+ firmware_source/components/freetype/freetype/src/autofit/ft-hb-ft.h
+ firmware_source/components/freetype/freetype/src/autofit/ft-hb-types.h
+ firmware_source/components/freetype/freetype/src/autofit/hb-script-list.h
 Copyright: 2009, 2023 Red Hat, Inc.
  2015 Google, Inc.
 License: MIT-Modern-Variant
 
-Files: firmware_source/managed_components/espressif__freetype/freetype/src/base/md5.c
- firmware_source/managed_components/espressif__freetype/freetype/src/base/md5.h
+Files: firmware_source/components/freetype/freetype/src/base/md5.c
+ firmware_source/components/freetype/freetype/src/base/md5.h
 Copyright: 2001 Alexander Peslyak
 License: public-domain-md5
 
-Files: firmware_source/managed_components/espressif__freetype/freetype/src/tools/apinames.c
+Files: firmware_source/components/freetype/freetype/src/tools/apinames.c
 Copyright: public-domain
 License: public-domain
 Comment: Placed in the public domain by David Turner.
 
-Files: firmware_source/managed_components/espressif__freetype/freetype/src/tools/vms_shorten_symbol.c
+Files: firmware_source/components/freetype/freetype/src/tools/vms_shorten_symbol.c
 Copyright: 2010, 2017 Craig A. Berry
 License: Expat
 
-Files: firmware_source/managed_components/espressif__freetype/freetype/src/tools/ftrandom/*
+Files: firmware_source/components/freetype/freetype/src/tools/ftrandom/*
 Copyright: 2005, 2007-2008, 2013 George Williams
 License: BSD-3-clause
 
-Files: firmware_source/managed_components/espressif__freetype/freetype/src/gzip/*
+Files: firmware_source/components/freetype/freetype/src/gzip/*
 Copyright: 1995-2024 Jean-loup Gailly and Mark Adler
 License: Zlib
 
-Files: firmware_source/managed_components/espressif__freetype/freetype/builds/unix/ax_compare_version.m4
- firmware_source/managed_components/espressif__freetype/freetype/builds/unix/ax_prog_python_version.m4
+Files: firmware_source/components/freetype/freetype/builds/unix/ax_compare_version.m4
+ firmware_source/components/freetype/freetype/builds/unix/ax_prog_python_version.m4
 Copyright: 2008 Tim Toolan
  2009 Francesco Salvestrini
 License: FSFAP
 
-Files: firmware_source/managed_components/espressif__freetype/freetype/builds/unix/ax_pthread.m4
+Files: firmware_source/components/freetype/freetype/builds/unix/ax_pthread.m4
 Copyright: 2008 Steven G. Johnson
  2011 Daniel Richard G.
 License: GPL-3+ with Autoconf-data exception
 
-Files: firmware_source/managed_components/espressif__freetype/freetype/builds/unix/pkg.m4
+Files: firmware_source/components/freetype/freetype/builds/unix/pkg.m4
 Copyright: 2004 Scott James Remnant
  2012-2015 Dan Nicholson
 License: GPL-2+ with Autoconf exception
 
-Files: firmware_source/managed_components/espressif__freetype/examples/*/main/*.c
-Copyright: 2021-2025 Espressif Systems (Shanghai) CO LTD
-License: CC0-1.0
+Files: firmware_source/components/expat/*
+Copyright: 1997-2000 Thai Open Source Software Center Ltd
+ 1998-2000 Clark Cooper
+ 2001-2025 Expat maintainers
+License: Expat
+Comment: libexpat 2.7.1's lib/, unchanged.
 
-Files: firmware_source/managed_components/espressif__freetype/examples/*/pytest_*.py
-Copyright: 2021-2025 Espressif Systems (Shanghai) CO LTD
-License: Unlicense
+Files: firmware_source/components/expat/CMakeLists.txt
+ firmware_source/components/expat/lib/expat_config.h
+Copyright: 2026 Keith Packard <keithp@keithp.com>
+License: Expat
 
-Files: firmware_source/managed_components/espressif__freetype/examples/color-emoji-example/main/assets/*
-Copyright: 2013 Google Inc.
-License: OFL-1.1
-Comment: A subset of Noto Color Emoji.
+Files: firmware_source/src/fwrite.c
+Copyright: 2002 Joerg Wunsch
+ 2026 Keith Packard <keithp@keithp.com>
+License: BSD-3-clause and Expat
+Comment: picolibc's fwrite, with this fork's changes.
+
+Files: firmware_source/src/localTime.cpp
+Copyright: 1994 Cygnus Support
+ 2002 Arthur David Olson
+ 2002 Jeff Johnston <jjohnstn@redhat.com>
+ 2026 Keith Packard <keithp@keithp.com>
+License: Expat and BSD-3-clause and Cygnus
+Comment: Adapted from picolibc's libc/time (newlib's, from tzcode).
 
 Files: firmware_source/managed_components/espressif__mdns/*
 Copyright: 2015-2025 Espressif Systems (Shanghai) CO LTD
@@ -707,3 +716,15 @@ License: public-domain-md5
 
 License: public-domain
  These works are in the public domain.
+
+License: Cygnus
+ Redistribution and use in source and binary forms are permitted provided that
+ the above copyright notice and this paragraph are duplicated in all such forms
+ and that any documentation, and/or other materials related to such
+ distribution and use acknowledge that the software was developed at Cygnus
+ Support, Inc.  Cygnus Support, Inc. may not be used to endorse or promote
+ products derived from this software without specific prior written
+ permission.
+ THIS SOFTWARE IS PROVIDED ``AS IS'' AND WITHOUT ANY EXPRESS OR IMPLIED
+ WARRANTIES, INCLUDING, WITHOUT LIMITATION, THE IMPLIED WARRANTIES OF
+ MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE.
