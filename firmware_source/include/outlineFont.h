@@ -30,6 +30,7 @@
 
 struct FT_FaceRec_;
 struct FT_SizeRec_;
+struct hb_font_t;
 
 // A TrueType, OpenType, or Type 1 font rendered by FreeType as monochrome glyphs at one
 // pixel size. Glyphs are hinted by the font's own instructions when it has them, and by
@@ -97,6 +98,27 @@ public:
     // With gray, the glyph is the same hinted outline rendered as coverage, in four levels of
     // ink (frame.h) rather than inked or not; a bitmap font's glyphs are as they are.
     const Glyph &glyph(int codepoint, bool gray = false);
+    // The glyph of index in the font, as shaping gives it, cached beside the code points'.
+    const Glyph &glyphById(uint32_t index, bool gray = false);
+
+    // One glyph of shaped text: its index in the font, the index in the text of the first
+    // character it was made from (its cluster), and its advance and its offset from the pen,
+    // in 64ths of a pixel at the font's size, from the font's unhinted metrics as text is
+    // measured.
+    struct Shaped {
+        uint32_t glyph;
+        uint32_t cluster;
+        int32_t advance;
+        int32_t xOffset;
+        int32_t yOffset;
+    };
+    // Shape text[from, to) with HarfBuzz as one run of one script (HarfBuzz's hb_script_t, an
+    // ISO 15924 tag), direction, and language (a BCP 47 tag, or null), the rest of text its
+    // context (so Arabic letters join across the run's ends). The glyphs come in visual order,
+    // left to right, their clusters descending in right-to-left text. False for a font that
+    // cannot be shaped (a bitmap font), or when memory runs out.
+    bool shape(const std::vector<int> &text, int from, int to, uint32_t script, bool rightToLeft,
+               const char *language, std::vector<Shaped> &glyphs);
     // This returns a code point's advance in pixels, as glyph() would give it, but for an
     // outline font without loading the glyph: laying out text needs only advances.
     int advance(int codepoint);
@@ -120,13 +142,20 @@ public:
     // the shape of its capital I, or its name. kind, when asked for, is its Kind: as the font
     // declares it (OS/2's IBM family class, PANOSE's family kind), else, for an upright face,
     // cursive when its glyphs say so (see kindOf), else text. weight, when asked for, is its
-    // OS/2 weight class (400 regular, 700 bold), else 700 or 400 by bold.
+    // OS/2 weight class (400 regular, 700 bold), else 700 or 400 by bold. ranges, when asked
+    // for, are the four words of OS/2's ulUnicodeRange, the Unicode blocks it declares it
+    // covers (all zero when it has no OS/2 table).
     static bool describe(const std::string &path, std::string &family, std::string &style,
                          bool &bold, bool &italic, bool &setsText, std::vector<int> &strikes, int &fontClass,
-                         int *kind = nullptr, int *weight = nullptr);
+                         int *kind = nullptr, int *weight = nullptr, uint32_t *ranges = nullptr);
 
 private:
     void clearCache();
+    const Glyph &render(int key, uint32_t index, bool gray, int scaled, int codepoint);
+    hb_font_t *harfbuzzFont();
+    // Glyphs asked for by index are cached under their index with this bit, apart from code
+    // points (below 2^21) and below the gray bit (2^30).
+    static const uint32_t GLYPH_ID_KEY = 1u << 29;
     void forget(int key);
     static void trim(const OutlineFont *keeping, int key);
     int outlineAdvance(int codepoint);
@@ -141,6 +170,9 @@ private:
     std::shared_ptr<void> stream;  // the FreeType stream of a face opened by openStream
     std::string streamPath;
     int pixels = 0;
+    hb_font_t *hbFont = nullptr;   // HarfBuzz's font over this face at hbPixels, made when first shaped
+    int hbPixels = 0;
+    uint32_t hbSerial = 0;         // a number no other HarfBuzz font made has had, for the shaped-word cache
     std::unordered_map<int, Glyph> cache;
     std::unordered_map<int, int16_t> advances;   // of code points not yet rendered
     std::unordered_map<int, uint32_t> indexes;   // glyph indexes, 0 where the font has none

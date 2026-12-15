@@ -38,7 +38,13 @@
 #include FT_TRUETYPE_TABLES_H
 #include FT_OUTLINE_H
 #include <algorithm>
+#include <list>
+#include <string>
+#include <unordered_map>
 #include <sys/stat.h>
+
+#include <hb.h>
+#include <hb-ot.h>
 
 static const char *TAG = "outlineFont";
 
@@ -275,6 +281,10 @@ std::vector<int> OutlineFont::strikeSizes() const
 void OutlineFont::close()
 {
     clearCache();
+    // Before the face, whose tables HarfBuzz's face reads through it.
+    if (hbFont) hb_font_destroy(hbFont);
+    hbFont = nullptr;
+    hbPixels = 0;
     if (face) {
         // A shared face's own size may be current; another font's is then made current
         // when it is next used.
@@ -475,6 +485,35 @@ const OutlineFont::Glyph &OutlineFont::glyph(int codepoint, bool gray)
     }
     glyphStats.miss();
     int scaled = face && FT_IS_SCALABLE(face) ? advance(codepoint) : 0;
+    return render(key, face ? glyphIndex(codepoint) : 0, gray, scaled, codepoint);
+}
+
+// A glyph by its index in the font, as shaping gives it, kept beside the code points' glyphs
+// (its key marked GLYPH_ID_KEY).
+const OutlineFont::Glyph &OutlineFont::glyphById(uint32_t index, bool gray)
+{
+    gray = gray && face && FT_IS_SCALABLE(face);
+    int key = (int)(index | GLYPH_ID_KEY | (gray ? 1u << 30 : 0));
+    auto found = cache.find(key);
+    if (found != cache.end()) {
+        glyphStats.hit();
+        glyphsUsed.splice(glyphsUsed.begin(), glyphsUsed, found->second.used);
+        return found->second;
+    }
+    glyphStats.miss();
+    int scaled = 0;
+    if (face && FT_IS_SCALABLE(face)) {
+        FT_Fixed linear = 0;
+        activate();
+        if (FT_Get_Advance(face, index, FT_LOAD_NO_HINTING, &linear) == 0) scaled = (linear + 0x8000) >> 16;
+    }
+    return render(key, index, gray, scaled, -1);
+}
+
+// Render glyph index into the cache under key; codepoint names it in a warning (-1 for one
+// asked for by index).
+const OutlineFont::Glyph &OutlineFont::render(int key, uint32_t index, bool gray, int scaled, int codepoint)
+{
     trim(this, key);
     Glyph &glyph = cache[key];
     glyphsUsed.push_front({this, key});
@@ -490,8 +529,12 @@ const OutlineFont::Glyph &OutlineFont::glyph(int codepoint, bool gray)
     // kept, so it is tried again when next drawn: kept, it was blank, and of no width, until
     // the face was closed, and the font picker saved names drawn without it.
     auto failure = [&](FT_Error error) -> const Glyph & {
-        ESP_LOGW(TAG, "Glyph U+%04X of %s not loaded: FreeType error %d", codepoint,
-                 face->family_name ? face->family_name : "?", error);
+        if (codepoint >= 0)
+            ESP_LOGW(TAG, "Glyph U+%04X of %s not loaded: FreeType error %d", codepoint,
+                     face->family_name ? face->family_name : "?", error);
+        else
+            ESP_LOGW(TAG, "Glyph %u of %s not loaded: FreeType error %d", (unsigned)index,
+                     face->family_name ? face->family_name : "?", error);
         forget(key);
         static Glyph failed;
         failed = Glyph();
@@ -499,7 +542,7 @@ const OutlineFont::Glyph &OutlineFont::glyph(int codepoint, bool gray)
         failed.failed = true;
         return failed;
     };
-    if (FT_Error error = FT_Load_Glyph(face, glyphIndex(codepoint), gray ? FT_LOAD_TARGET_MONO : FT_LOAD_RENDER | FT_LOAD_TARGET_MONO))
+    if (FT_Error error = FT_Load_Glyph(face, index, gray ? FT_LOAD_TARGET_MONO : FT_LOAD_RENDER | FT_LOAD_TARGET_MONO))
         return failure(error);
     FT_GlyphSlot slot = face->glyph;
     if (gray) if (FT_Error error = FT_Render_Glyph(slot, FT_RENDER_MODE_NORMAL)) return failure(error);
@@ -545,6 +588,164 @@ const OutlineFont::Glyph &OutlineFont::glyph(int codepoint, bool gray)
     }
     if (!glyph.bits) glyph.width = glyph.rows = 0;
     return glyph;
+}
+
+// HarfBuzz reads a face's tables through FreeType, which streams them from the card as it
+// streams glyphs: each table HarfBuzz asks for (cmap, GDEF, GSUB, GPOS, hmtx) read whole into
+// memory once and released with the face.
+static hb_blob_t *referenceTable(hb_face_t *, hb_tag_t tag, void *data)
+{
+    if (!tag) return nullptr; // the whole font file, which shaping never needs
+    FT_Face face = static_cast<FT_Face>(data);
+    FT_ULong length = 0;
+    if (FT_Load_Sfnt_Table(face, tag, 0, nullptr, &length) != 0 || !length) return nullptr;
+    void *bytes = memoryAllocate(length);
+    if (!bytes) return nullptr;
+    if (FT_Load_Sfnt_Table(face, tag, 0, static_cast<FT_Byte *>(bytes), &length) != 0) {
+        memoryFree(bytes);
+        return nullptr;
+    }
+    return hb_blob_create(static_cast<const char *>(bytes), length, HB_MEMORY_MODE_WRITABLE, bytes, memoryFree);
+}
+
+// A FreeType face's HarfBuzz face, made when first needed and kept in the face's generic
+// field, so that every size of a shared face (openShared) uses one, destroyed with the face.
+static hb_face_t *harfbuzzFace(FT_Face face)
+{
+    if (!face->generic.data) {
+        hb_face_t *made = hb_face_create_for_tables(referenceTable, face, nullptr);
+        if (!made || made == hb_face_get_empty()) return nullptr;
+        hb_face_set_upem(made, face->units_per_EM);
+        hb_face_set_glyph_count(made, face->num_glyphs);
+        face->generic.data = made;
+        face->generic.finalizer = [](void *object) {
+            hb_face_destroy(static_cast<hb_face_t *>(static_cast<FT_Face>(object)->generic.data));
+        };
+    }
+    return static_cast<hb_face_t *>(face->generic.data);
+}
+
+// HarfBuzz's font over this face, at its pixel size in 26.6 units. HarfBuzz's own OpenType
+// functions read the advances from hmtx, unhinted, as text is measured (outlineAdvance), so a
+// shaped word is as wide as its characters would have been, but for the shaping.
+hb_font_t *OutlineFont::harfbuzzFont()
+{
+    if (!face || !FT_IS_SCALABLE(face) || !pixels) return nullptr;
+    if (hbFont && hbPixels == pixels) return hbFont;
+    if (!hbFont) {
+        hb_face_t *hbFace = harfbuzzFace(face);
+        if (!hbFace) return nullptr;
+        hbFont = hb_font_create(hbFace);
+        if (hbFont == hb_font_get_empty()) {
+            hbFont = nullptr;
+            return nullptr;
+        }
+        static uint32_t serials = 0;
+        hbSerial = ++serials;
+    }
+    hb_font_set_scale(hbFont, pixels * 64, pixels * 64);
+    hb_font_set_ppem(hbFont, pixels, pixels);
+    hbPixels = pixels;
+    return hbFont;
+}
+
+static_assert(sizeof(int) == sizeof(hb_codepoint_t), "text is shaped from its code points in place");
+
+// Shaped words, kept: each page is laid out more than once (counted, drawn, its neighbor
+// prerendered), and running text repeats its words, so most shaping was done before. Keyed
+// by the HarfBuzz font (its serial), its size, the script, direction, and language, and the
+// text; the least recently used goes first, within the budget, and all give way when memory
+// runs short.
+static const size_t SHAPED_BUDGET = 512 * 1024;
+static CacheStats::Counter shapedStats("shaped words", SHAPED_BUDGET);
+namespace {
+struct ShapedWord;
+using ShapedMap = std::unordered_map<std::string, ShapedWord>;
+// The words in order of use, most recent first, each as its entry in the map (whose nodes
+// stay put), so the key is kept once.
+std::list<ShapedMap::iterator> shapedUsed;
+struct ShapedWord {
+    std::vector<OutlineFont::Shaped> glyphs;
+    std::list<ShapedMap::iterator>::iterator used;
+    size_t bytes;
+};
+ShapedMap shapedWords;
+size_t shapedBytes = 0;
+bool releaseShaped()
+{
+    if (shapedUsed.empty()) return false;
+    shapedStats.dropped();
+    std::list<ShapedMap::iterator>().swap(shapedUsed);
+    ShapedMap().swap(shapedWords);
+    shapedBytes = 0;
+    shapedStats.holds(0, 0);
+    return true;
+}
+} // namespace
+
+bool OutlineFont::shape(const std::vector<int> &text, int from, int to, uint32_t script, bool rightToLeft,
+                        const char *language, std::vector<Shaped> &glyphs)
+{
+    ProfileSpan span(PROFILE_SHAPE);
+    glyphs.clear();
+    hb_font_t *font = harfbuzzFont();
+    if (!font) return false;
+    static bool registered = false;
+    if (!registered) {
+        Memory::onShortage(releaseShaped);
+        registered = true;
+    }
+    std::string key;
+    key.reserve(16 + (to - from) * 4);
+    uint32_t head[4] = {hbSerial, (uint32_t)hbPixels, script, rightToLeft};
+    key.append(reinterpret_cast<const char *>(head), sizeof head);
+    key.append(language ? language : "");
+    key.push_back('\0');
+    key.append(reinterpret_cast<const char *>(text.data() + from), (to - from) * sizeof(int));
+    auto found = shapedWords.find(key);
+    if (found != shapedWords.end()) {
+        shapedStats.hit();
+        shapedUsed.splice(shapedUsed.begin(), shapedUsed, found->second.used);
+        glyphs = found->second.glyphs;
+        return true;
+    }
+    shapedStats.miss();
+    // One buffer serves every run, as only the main task lays out text.
+    static hb_buffer_t *buffer = hb_buffer_create();
+    hb_buffer_clear_contents(buffer);
+    hb_buffer_add_codepoints(buffer, reinterpret_cast<const hb_codepoint_t *>(text.data()), (int)text.size(), from,
+                             to - from);
+    hb_buffer_set_direction(buffer, rightToLeft ? HB_DIRECTION_RTL : HB_DIRECTION_LTR);
+    hb_buffer_set_script(buffer, (hb_script_t)script);
+    hb_buffer_set_language(buffer, language && *language ? hb_language_from_string(language, -1) : HB_LANGUAGE_INVALID);
+    activate();
+    hb_shape(font, buffer, nullptr, 0);
+    if (!hb_buffer_allocation_successful(buffer)) return false;
+    unsigned count = 0;
+    const hb_glyph_info_t *info = hb_buffer_get_glyph_infos(buffer, &count);
+    const hb_glyph_position_t *position = hb_buffer_get_glyph_positions(buffer, nullptr);
+    glyphs.reserve(count);
+    for (unsigned i = 0; i < count; i++)
+        glyphs.push_back({info[i].codepoint, info[i].cluster, position[i].x_advance, position[i].x_offset,
+                          position[i].y_offset});
+    // Kept: the key and the glyphs, with their nodes' overhead.
+    size_t bytes = key.size() + count * sizeof(Shaped) + 80;
+    if (bytes <= SHAPED_BUDGET / 16) {
+        Memory::Busy busy;
+        while (shapedBytes + bytes > SHAPED_BUDGET && !shapedUsed.empty()) {
+            auto oldest = shapedUsed.back();
+            shapedBytes -= oldest->second.bytes;
+            shapedUsed.pop_back();
+            shapedWords.erase(oldest);
+            shapedStats.evicted();
+        }
+        auto made = shapedWords.emplace(std::move(key), ShapedWord{glyphs, {}, bytes}).first;
+        shapedUsed.push_front(made);
+        made->second.used = shapedUsed.begin();
+        shapedBytes += bytes;
+        shapedStats.holds(shapedBytes, shapedUsed.size());
+    }
+    return true;
 }
 
 // This returns a face's Class. A face is monospaced if a space, an i, and an M advance
@@ -648,7 +849,7 @@ static int kindOf(FT_Face face, bool italic)
 
 bool OutlineFont::describe(const std::string &path, std::string &family, std::string &style,
                            bool &bold, bool &italic, bool &setsText, std::vector<int> &strikes, int &fontClass,
-                           int *kind, int *weight)
+                           int *kind, int *weight, uint32_t *ranges)
 {
     FT_Face probe;
     if (!library() || FT_New_Face(library(), path.c_str(), 0, &probe) != 0) return false;
@@ -667,7 +868,14 @@ bool OutlineFont::describe(const std::string &path, std::string &family, std::st
         // Some old fonts give the weight in ninths (1 to 9) rather than hundreds.
         weightClass = os2->usWeightClass < 10 ? os2->usWeightClass * 100 : os2->usWeightClass;
         bold |= weightClass >= 600;
+        if (ranges) {
+            ranges[0] = os2->ulUnicodeRange1;
+            ranges[1] = os2->ulUnicodeRange2;
+            ranges[2] = os2->ulUnicodeRange3;
+            ranges[3] = os2->ulUnicodeRange4;
+        }
     }
+    else if (ranges) ranges[0] = ranges[1] = ranges[2] = ranges[3] = 0;
     for (const char *word : {"bold", "demi", "heavy", "black"})
         bold |= lower.find(word) != std::string::npos;
     if (weight) *weight = weightClass > 0 ? weightClass : bold ? 700 : 400;

@@ -102,8 +102,19 @@ public:
     // for the page's 480 pixels.
     static const int POWER_BUTTON_X = 134;
     int drawCharacter(int x, int y, int UTF8Index, bool bold=false,bool italics=false,int size=1,bool color = true, bool uniFont = true);
+    // Draw an outline font's glyph with its origin at x and baseline, overstruck for a
+    // synthesized bold and slanted for a synthesized italic, its pixels scale wide.
+    void drawOutlineGlyph(int x, int baseline, const OutlineFont::Glyph &glyph, bool overstrike, bool slanted, int scale,
+                          bool color);
     // Draw a character of book text in a style with its baseline at y; returns its advance.
     int drawTextCharacter(int x, int baseline, int index, const FontHandler::TextStyle &style, bool color = true);
+    // Draw shaped glyphs (OutlineFont::shape) in a style's face from x, left to right, with
+    // their baseline at y; returns their width, as shapedWidth gives it.
+    int drawShapedGlyphs(int x, int baseline, const std::vector<OutlineFont::Shaped> &glyphs,
+                         const FontHandler::TextStyle &style, bool color = true);
+    // The width of shaped glyphs in a style: their advances' sum, rounded, and a pixel more
+    // for a bold the face synthesizes.
+    int shapedWidth(const std::vector<OutlineFont::Shaped> &glyphs, const FontHandler::TextStyle &style);
     void drawText(int x, int y, int* text, int text_length, int size, bool* boldMask=nullptr,bool* italicsMask=nullptr);
     void drawText(int x, int y, int* text, int text_length, int size, bool* boldMask=nullptr,bool* italicsMask=nullptr,bool color=true);
     void drawText(int x, int y, int* text, int text_length, int size, bool bold,bool italics);

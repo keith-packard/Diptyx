@@ -63,6 +63,8 @@ public:
         // A book's family: whether its regular face has been had (1), could not be (-1), or
         // has not yet been asked for (0), its class unknown until then.
         int bookFontState = 0;
+        // Its regular face's OS/2 Unicode ranges (OutlineFont::describe), all zero if unknown.
+        uint32_t ranges[4] = {};
     };
     // The font pickers' groups of families, in the order they are listed. Serif and Sans serif
     // hold the families one reads books in: text faces with all four of their faces.
@@ -117,6 +119,12 @@ public:
     // This says whether text in a style has its own glyph for a character, rather than
     // Unifont's.
     bool hasTextGlyph(int index, const TextStyle &style);
+    // A family to set text[from, to) in when its style's own face lacks some of its
+    // characters, as a word of Arabic or Devanagari in a Latin book font: a card family whose
+    // OS/2 Unicode ranges include the block of the first character in a script shaping
+    // serves, and whose regular face has every character, preferring a text face of
+    // fontClass. -1 if none.
+    int scriptFamily(const std::vector<int> &text, int from, int to, int fontClass);
     // This returns the advance of a character in a style, in pixels, including the pixel a
     // synthesized bold adds.
     int textWidth(int index, const TextStyle &style);
@@ -146,6 +154,8 @@ public:
     // style names a family, at every layout, and searching the families by name is slow
     // with a card of fonts. Forgotten whenever the families change.
     std::unordered_map<std::string, int> familyByName;
+    // scriptFamily's choices, by Unicode range bit and font class.
+    std::unordered_map<int, int> scriptFamilies;
     // A book's own fonts (@font-face), read from the book font cache while it is read, are
     // families numbered from EMBEDDED_FAMILY, which the font menu does not list.
     static const int EMBEDDED_FAMILY = 10000;

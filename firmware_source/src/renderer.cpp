@@ -609,41 +609,13 @@ int Renderer::drawCharacter(int x, int y, int UTF8Index, bool bold,bool italics,
     }
 }
 
-int Renderer::drawTextCharacter(int x, int baseline, int index, const FontHandler::TextStyle &style, bool color)
+void Renderer::drawOutlineGlyph(int x, int baseline, const OutlineFont::Glyph &glyph, bool overstrike, bool slanted, int scale,
+                                bool color)
 {
-    ProfileSpan span(PROFILE_TEXT);
-    if (index == ' ' || index == 0x00A0) return fontHandler.textWidth(' ', style);
-    if (index == 0x2003) return style.pixels > 0 ? style.pixels : fontHandler.currentFont.pixels; // an em space
-    if (!fontHandler.hasTextGlyph(index, style))
-    {
-        // Unifont's 16-pixel cell has its baseline 2 rows above its bottom.
-        int scale = fontHandler.fallbackScale(style.pixels);
-        const OutlineFont::Glyph &glyph = fontHandler.fallbackGlyph(index);
-        for (int r = 0; r < glyph.rows; r++)
-        {
-            int k = glyph.top - 1 - r; // row above the baseline
-            int slant = style.italic ? (k - 6) / 4 : 0;
-            for (int c = 0; c < glyph.width; c++)
-            {
-                if (!glyph.pixel(r, c)) continue;
-                for (int pass = 0; pass <= style.bold; pass++)
-                    drawRectangle(x + (glyph.left + c + 1 + slant + pass) * scale, baseline + k * scale, scale, scale, color);
-            }
-        }
-        return (glyph.advance + style.bold) * scale;
-    }
-    // A style the family has no face for is synthesized.
-    bool realBold, realItalic;
-    int scale;
-    OutlineFont &face = fontHandler.textFace(style, realBold, realItalic, scale);
-    // Text in gray, but a bitmap strike scaled up, drawn in whole pixels of its own.
-    bool gray = scale == 1;
-    const OutlineFont::Glyph &glyph = face.glyph(index, gray);
-    bool overstrike = style.bold && !realBold;
     for (int r = 0; r < glyph.rows; r++)
     {
         int k = glyph.top - 1 - r; // row above the baseline
-        int slant = (style.italic && !realItalic) ? syntheticSlant(k) : 0;
+        int slant = slanted ? syntheticSlant(k) : 0;
         if (glyph.depth == 2)
         {
             // As inkLevel for each pixel, with the row's bit worked out once: a row of the
@@ -679,6 +651,70 @@ int Renderer::drawTextCharacter(int x, int baseline, int index, const FontHandle
                 drawRectangle(x + (glyph.left + c + slant + pass) * scale, baseline + k * scale, scale, scale, color);
         }
     }
+}
+
+int Renderer::shapedWidth(const std::vector<OutlineFont::Shaped> &glyphs, const FontHandler::TextStyle &style)
+{
+    bool realBold, realItalic;
+    int scale;
+    fontHandler.textFace(style, realBold, realItalic, scale);
+    int32_t pen = 0; // in 64ths of a pixel
+    for (const auto &g : glyphs) pen += g.advance;
+    return ((pen + 32) >> 6) + (style.bold && !realBold);
+}
+
+int Renderer::drawShapedGlyphs(int x, int baseline, const std::vector<OutlineFont::Shaped> &glyphs,
+                               const FontHandler::TextStyle &style, bool color)
+{
+    ProfileSpan span(PROFILE_TEXT);
+    bool realBold, realItalic;
+    int scale;
+    OutlineFont &face = fontHandler.textFace(style, realBold, realItalic, scale);
+    bool overstrike = style.bold && !realBold;
+    // Each glyph at the pen, rounded to a pixel, plus its offset (a mark over its letter), up
+    // being positive here as in HarfBuzz.
+    int32_t pen = 0; // in 64ths of a pixel
+    for (const auto &g : glyphs) {
+        const OutlineFont::Glyph &glyph = face.glyphById(g.glyph, true);
+        drawOutlineGlyph(x + ((pen + g.xOffset + 32) >> 6), baseline + ((g.yOffset + 32) >> 6), glyph, overstrike,
+                         style.italic && !realItalic, 1, color);
+        pen += g.advance;
+    }
+    return ((pen + 32) >> 6) + overstrike;
+}
+
+int Renderer::drawTextCharacter(int x, int baseline, int index, const FontHandler::TextStyle &style, bool color)
+{
+    ProfileSpan span(PROFILE_TEXT);
+    if (index == ' ' || index == 0x00A0) return fontHandler.textWidth(' ', style);
+    if (index == 0x2003) return style.pixels > 0 ? style.pixels : fontHandler.currentFont.pixels; // an em space
+    if (!fontHandler.hasTextGlyph(index, style))
+    {
+        // Unifont's 16-pixel cell has its baseline 2 rows above its bottom.
+        int scale = fontHandler.fallbackScale(style.pixels);
+        const OutlineFont::Glyph &glyph = fontHandler.fallbackGlyph(index);
+        for (int r = 0; r < glyph.rows; r++)
+        {
+            int k = glyph.top - 1 - r; // row above the baseline
+            int slant = style.italic ? (k - 6) / 4 : 0;
+            for (int c = 0; c < glyph.width; c++)
+            {
+                if (!glyph.pixel(r, c)) continue;
+                for (int pass = 0; pass <= style.bold; pass++)
+                    drawRectangle(x + (glyph.left + c + 1 + slant + pass) * scale, baseline + k * scale, scale, scale, color);
+            }
+        }
+        return (glyph.advance + style.bold) * scale;
+    }
+    // A style the family has no face for is synthesized.
+    bool realBold, realItalic;
+    int scale;
+    OutlineFont &face = fontHandler.textFace(style, realBold, realItalic, scale);
+    // Text in gray, but a bitmap strike scaled up, drawn in whole pixels of its own.
+    bool gray = scale == 1;
+    const OutlineFont::Glyph &glyph = face.glyph(index, gray);
+    bool overstrike = style.bold && !realBold;
+    drawOutlineGlyph(x, baseline, glyph, overstrike, style.italic && !realItalic, scale, color);
     return (glyph.advance + overstrike) * scale;
 }
 

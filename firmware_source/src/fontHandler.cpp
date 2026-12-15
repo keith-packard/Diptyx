@@ -1,6 +1,7 @@
 #include "cacheStats.h"
 #include "allocation.h"
 #include <array>
+#include <cinttypes>
 #include <cmath>
 #include <climits>
 #include <cstring>
@@ -661,6 +662,61 @@ OutlineFont &FontHandler::chooseTextFace(const TextStyle &text, bool &realBold, 
     return *base;
 }
 
+// The OS/2 ulUnicodeRange bit (OpenType's OS/2 table) of the Unicode block holding a code
+// point, for the scripts shaping serves, or -1.
+static int unicodeRangeBit(int c)
+{
+    static const struct { int first, last, bit; } blocks[] = {
+        {0x0530, 0x058F, 10}, {0x0590, 0x05FF, 11}, {0x0600, 0x06FF, 13}, {0x0700, 0x074F, 71},
+        {0x0750, 0x077F, 13}, {0x0780, 0x07BF, 72}, {0x07C0, 0x07FF, 14}, {0x08A0, 0x08FF, 13},
+        {0x0900, 0x097F, 15}, {0x0980, 0x09FF, 16}, {0x0A00, 0x0A7F, 17}, {0x0A80, 0x0AFF, 18},
+        {0x0B00, 0x0B7F, 19}, {0x0B80, 0x0BFF, 20}, {0x0C00, 0x0C7F, 21}, {0x0C80, 0x0CFF, 22},
+        {0x0D00, 0x0D7F, 23}, {0x0D80, 0x0DFF, 73}, {0x0E00, 0x0E7F, 24}, {0x0E80, 0x0EFF, 25},
+        {0x0F00, 0x0FFF, 70}, {0x1000, 0x109F, 74}, {0x10A0, 0x10FF, 26}, {0x1200, 0x137F, 75},
+        {0x1780, 0x17FF, 80}, {0x1800, 0x18AF, 81}, {0xA8E0, 0xA8FF, 15}, {0xFB1D, 0xFB4F, 58},
+        {0xFB50, 0xFDFF, 63}, {0xFE70, 0xFEFF, 67},
+    };
+    for (const auto &b : blocks)
+        if (c >= b.first && c <= b.last) return b.bit;
+    return -1;
+}
+
+int FontHandler::scriptFamily(const std::vector<int> &text, int from, int to, int fontClass)
+{
+    int bit = -1;
+    for (int i = from; i < to && bit < 0; i++) bit = unicodeRangeBit(text[i]);
+    if (bit < 0) return -1;
+    auto covers = [&](int family) {
+        TextStyle style;
+        style.family = family;
+        bool realBold, realItalic;
+        int scale;
+        OutlineFont &face = textFace(style, realBold, realItalic, scale);
+        if (!face.isScalable()) return false;
+        for (int i = from; i < to; i++)
+            if (text[i] != ' ' && text[i] != 0x00A0 && !face.hasGlyph(text[i])) return false;
+        return true;
+    };
+    int key = bit * 4 + fontClass;
+    auto known = scriptFamilies.find(key);
+    if (known != scriptFamilies.end() && (known->second < 0 || covers(known->second))) return known->second;
+    // A text face of the style's own kind (serif, sans serif), then any text face, then any.
+    int chosen = -1;
+    for (int pass = 0; pass < 3 && chosen < 0; pass++)
+        for (int i = 0; i < (int)families.size() && chosen < 0; i++) {
+            const fontFamily &fam = families[i];
+            if (fam.stylePaths[0].empty() || !fam.strikes.empty()) continue;
+            if (!(fam.ranges[bit / 32] & (1u << (bit % 32)))) continue;
+            if (pass == 0 && (fam.fontClass != fontClass || fam.kind != OutlineFont::TEXT)) continue;
+            if (pass == 1 && fam.kind != OutlineFont::TEXT) continue;
+            if (covers(i)) chosen = i;
+        }
+    if (chosen >= 0) ESP_LOGI(TAG, "%s sets text in Unicode range %d", families[chosen].name.c_str(), bit);
+    // A search that found nothing is not kept: another word of the script may be covered.
+    if (chosen >= 0) scriptFamilies[key] = chosen;
+    return chosen;
+}
+
 bool FontHandler::hasTextGlyph(int index, const TextStyle &style)
 {
     if (uniFontEnabled) return false;
@@ -910,6 +966,7 @@ bool FontHandler::checkCharExist(int index, bool bold, bool italic)
 void FontHandler::indexFonts() {
     forgetTextFace();
     families.clear();
+    scriptFamilies.clear();
     familyByName.clear();
     // Indexing again, after fonts arrive while the device runs, replaces the card's fallbacks,
     // which come before the built-in ones in the chain.
@@ -1072,7 +1129,7 @@ void FontHandler::applyClassFiles(const char *dir, const std::vector<std::string
 // named the firmware build instead, so every update indexed the fonts again (5.5 s for 24
 // families).
 #define FONT_INDEX_MAGIC "DIPTYX-FONTS"
-#define FONT_INDEX_VERSION 4   // 3: each file's Kind, and monospace as declared; 4: its weight
+#define FONT_INDEX_VERSION 5   // 3: each file's Kind, and monospace as declared; 4: its weight; 5: its Unicode ranges
 
 struct FontIndexEntry {
     long size = 0;
@@ -1083,6 +1140,7 @@ struct FontIndexEntry {
     int fontClass = OutlineFont::SERIF;
     int kind = OutlineFont::TEXT;
     int weight = 400;
+    uint32_t ranges[4] = {};
     std::vector<int> strikes;
 };
 
@@ -1128,6 +1186,9 @@ static std::map<std::string, FontIndexEntry> readFontIndex()
             }
             if (fields.size() > 11) entry.kind = atoi(fields[11].c_str());
             if (fields.size() > 12) entry.weight = atoi(fields[12].c_str());
+            if (fields.size() > 13)
+                sscanf(fields[13].c_str(), "%" SCNx32 ",%" SCNx32 ",%" SCNx32 ",%" SCNx32, &entry.ranges[0],
+                       &entry.ranges[1], &entry.ranges[2], &entry.ranges[3]);
         }
         index[fields[0]] = entry;
     }
@@ -1145,9 +1206,10 @@ static void writeFontIndex(const std::map<std::string, FontIndexEntry> &index)
     for (const auto &[name, entry] : index) {
         std::string strikes;
         for (int strike : entry.strikes) strikes += (strikes.empty() ? "" : ",") + std::to_string(strike);
-        ok = ok && fprintf(f, "%s\t%ld\t%lld\t%d\t%s\t%s\t%d\t%d\t%d\t%d\t%s\t%d\t%d\n", name.c_str(), entry.size, entry.mtime,
-                           entry.usable, entry.family.c_str(), entry.style.c_str(), entry.bold, entry.italic, entry.setsText,
-                           entry.fontClass, strikes.c_str(), entry.kind, entry.weight) > 0;
+        ok = ok && fprintf(f, "%s\t%ld\t%lld\t%d\t%s\t%s\t%d\t%d\t%d\t%d\t%s\t%d\t%d\t%08" PRIx32 ",%08" PRIx32 ",%08" PRIx32 ",%08" PRIx32 "\n",
+                           name.c_str(), entry.size, entry.mtime, entry.usable, entry.family.c_str(), entry.style.c_str(),
+                           entry.bold, entry.italic, entry.setsText, entry.fontClass, strikes.c_str(), entry.kind,
+                           entry.weight, entry.ranges[0], entry.ranges[1], entry.ranges[2], entry.ranges[3]) > 0;
     }
     ok = Memory::released(f, fclose) == 0 && ok;
     if (ok) {
@@ -1160,7 +1222,7 @@ static void writeFontIndex(const std::map<std::string, FontIndexEntry> &index)
 
 void FontHandler::indexOutlineFonts(const std::vector<std::string> &fileNames,
                                     const std::map<std::string, std::pair<long, long long>> &listed) {
-    struct Face { std::string path, family, style; bool bold, italic, setsText; std::vector<int> strikes; int fontClass, kind, weight; };
+    struct Face { std::string path, family, style; bool bold, italic, setsText; std::vector<int> strikes; int fontClass, kind, weight; uint32_t ranges[4]; };
     std::vector<Face> faces;
     int64_t r0 = esp_timer_get_time();
     std::map<std::string, FontIndexEntry> cached = readFontIndex(), index;
@@ -1197,7 +1259,8 @@ void FontHandler::indexOutlineFonts(const std::vector<std::string> &fileNames,
             entry.size = size;
             entry.mtime = mtime;
             entry.usable = OutlineFont::describe(face.path, entry.family, entry.style, entry.bold, entry.italic,
-                                                 entry.setsText, entry.strikes, entry.fontClass, &entry.kind, &entry.weight);
+                                                 entry.setsText, entry.strikes, entry.fontClass, &entry.kind, &entry.weight,
+                                                 entry.ranges);
         }
         index[fileName] = entry;
         if (!entry.usable) {
@@ -1213,6 +1276,7 @@ void FontHandler::indexOutlineFonts(const std::vector<std::string> &fileNames,
         face.fontClass = entry.fontClass;
         face.kind = entry.kind;
         face.weight = entry.weight;
+        memcpy(face.ranges, entry.ranges, sizeof face.ranges);
         if (face.family.rfind("Unifont", 0) == 0) {
             cardFallbacks.push_back(face.path);   // opened when first needed (fallbackGlyph)
             continue;
@@ -1282,6 +1346,7 @@ void FontHandler::indexOutlineFonts(const std::vector<std::string> &fileNames,
         fam.strikes = face.strikes;
         fam.fontClass = face.fontClass;
         fam.kind = face.kind;
+        memcpy(fam.ranges, face.ranges, sizeof fam.ranges);
         std::sort(fam.strikes.begin(), fam.strikes.end());
         families.push_back(fam);
         static const char *const classes[] = {"serif", "sans serif", "monospace"};
