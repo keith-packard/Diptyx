@@ -53,9 +53,23 @@ enum {
     PROFILE_COUNT
 };
 extern int64_t profileUs[PROFILE_COUNT];
+// Each component's time less the time of the spans within it, so the components' times add
+// up to the whole, for a model of where time goes (tools/cache-test, layout-check --read).
+extern int64_t profileSelfUs[PROFILE_COUNT];
 extern uint32_t profileCalls[PROFILE_COUNT];
+extern const char *const profileNames[PROFILE_COUNT];
+// The time of spans within the innermost open span, which a span adds itself to as it ends.
+extern int64_t *profileInner;
 #ifdef DIPTYX_PROFILE
-#define PROFILE_ADD(which, from) (profileUs[which] += esp_timer_get_time() - (from), profileCalls[which]++)
+static inline void profileAdd(int which, int64_t from)
+{
+    int64_t spent = esp_timer_get_time() - from;
+    profileUs[which] += spent;
+    profileSelfUs[which] += spent;
+    profileCalls[which]++;
+    if (profileInner) *profileInner += spent;
+}
+#define PROFILE_ADD(which, from) profileAdd(which, from)
 #define PROFILE_NOW() esp_timer_get_time()
 #define PROFILE_LOG(tag, ...) ESP_LOGI(tag, __VA_ARGS__)
 #else
@@ -70,11 +84,17 @@ extern uint32_t profileCalls[PROFILE_COUNT];
 struct ProfileSpan {
     int which;
     int64_t from;
-    explicit ProfileSpan(int which) : which(which), from(esp_timer_get_time()) {}
+    int64_t inner = 0;   // the time of spans within this one
+    int64_t *outer;
+    explicit ProfileSpan(int which) : which(which), from(esp_timer_get_time()), outer(profileInner) { profileInner = &inner; }
     ~ProfileSpan()
     {
-        profileUs[which] += esp_timer_get_time() - from;
+        int64_t spent = esp_timer_get_time() - from;
+        profileUs[which] += spent;
+        profileSelfUs[which] += spent - inner;
         profileCalls[which]++;
+        profileInner = outer;
+        if (outer) *outer += spent;
     }
 };
 

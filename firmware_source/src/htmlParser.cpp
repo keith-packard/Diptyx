@@ -1,3 +1,5 @@
+#include "cacheStats.h"
+#include "allocation.h"
 #include "profile.h"
 #include <htmlParser.h>
 #include <strings.h>
@@ -11,6 +13,16 @@
 #include "hyphenator.h"
 
 //This code is a heavily modified version of Atomic 14's Epub reader
+
+extern CacheStats::Counter styleSheetStats;
+// Style sheets parsed again at each reading of a chapter, as nothing keeps them: a chapter's
+// own <style> sheets, and the sheets it links after one.
+static CacheStats::Counter inlineStyleStats("chapter style sheets");
+// Pictures' own sizes, kept for a book while it is open (Book::ImageSizes); Image::prepare
+// counts every reading of a picture's header.
+static CacheStats::Counter imageSizeStats("picture sizes");
+// Text nodes before a preview's page: skipped whole without decoding (hits), or decoded (misses).
+static CacheStats::Counter skippedTextStats("text skipped undecoded");
 static const char *TAG = "HTML Parser";
 
 const std::vector<std::string_view> HEADER_TAGS = {"h1", "h2", "h3", "h4", "h5", "h6"};
@@ -128,39 +140,53 @@ HtmlParser::HtmlParser(const char *html, int length, const std::string &base_pat
   this->htmlRaw = html;
 }
 
+// A chapter read from source, length bytes long, rather than from memory.
+HtmlParser::HtmlParser(xml::Source source, void *context, size_t length, const std::string &base_path, int page,
+                       EpubParser *epub, unsigned char *leftScreenBuffer, unsigned char *rightScreenBuffer)
+  : HtmlParser(nullptr, (int)length, base_path, page, epub, leftScreenBuffer, rightScreenBuffer)
+{
+  this->source = source;
+  this->sourceContext = context;
+}
+
 HtmlParser::~HtmlParser()
 {
   delete contentParser;
 }
 
-// A chapter laid out as it is parsed allocates in small pieces: tinyxml2's nodes, in 4 KB
-// blocks, and the layout's lines and styles. The walk stops once free PSRAM falls below
-// this, which leaves room for any one of them, so no allocation fails during a chapter.
-static const size_t PARSE_RESERVE = 256 * 1024;
-
-bool HtmlParser::outOfMemory()
+// Whether the walk stops for a press waiting, which a spread laid out ahead gives way to.
+bool HtmlParser::givingWay()
 {
   if (abandonOnInput && Device::getInstance().inputPending()) {
     abandoned = doneParsing = true;
     return true;
   }
-  if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) >= PARSE_RESERVE) return false;
-  ESP_LOGE(TAG, "Memory is low, so the rest of the chapter is left out");
-  doneParsing = true;
-  return true;
+  return false;
 }
 
 // Compute an element's style: its parent's, with the style sheet's declarations for it
 // applied. The block argument returns whether it is laid out as a block.
-Style HtmlParser::elementStyle(const tinyxml2::XMLElement &element, bool &block, bool floating)
+// Element styles worked out as a start tag is read (keptTogether) and taken again by the
+// element's visit (hits), or worked out for the visit (misses).
+static CacheStats::Counter startStyleStats("start tag styles");
+
+Style HtmlParser::elementStyle(const xml::XMLElement &element, bool &block, bool floating)
 {
+  if (startStyle.element == &element && !floating && startStyle.depth == styleHierarchy.size())
+  {
+    startStyleStats.hit();
+    startStyle.element = nullptr;
+    block = startStyle.block;
+    return startStyle.style;
+  }
+  startStyleStats.miss();
   Style style(styleHierarchy.empty() ? nullptr : &styleHierarchy.back());
   const StyleMap &declarations = styleSheet.computed(element);
   std::string tag = element.Name();
   for (char &c : tag) c = tolower((unsigned char)c);
   block = matches(tag, BLOCK_TAGS);
   // A table's rows are lines, and their cells run along them.
-  const tinyxml2::XMLNode *parent = element.Parent();
+  const xml::XMLNode *parent = element.Parent();
   if ((tag == "td" || tag == "th") && parent && parent->ToElement() && strcasecmp(parent->ToElement()->Name(), "tr") == 0)
     block = false;
   auto display = declarations.find("display");
@@ -181,7 +207,7 @@ Style HtmlParser::elementStyle(const tinyxml2::XMLElement &element, bool &block,
 }
 
 // Return the width a table cell's text would take on a line.
-int HtmlParser::cellWidth(const tinyxml2::XMLElement &cell, const Style &style)
+int HtmlParser::cellWidth(const xml::XMLElement &cell, const Style &style)
 {
   FontHandler::TextStyle text;
   text.pixels = style.pixels;
@@ -190,11 +216,11 @@ int HtmlParser::cellWidth(const tinyxml2::XMLElement &cell, const Style &style)
   text.family = renderer->fontHandler.runFamily(style.fontClass, style.namedFamily, style.bodyClass,
                                                 Device::getInstance().renderSettings.fontUsage);
   int width = 0;
-  for (const tinyxml2::XMLNode *node = cell.FirstChild(); node; node = node->NextSibling())
+  for (const xml::XMLNode *node = cell.FirstChild(); node; node = node->NextSibling())
   {
     // Each element's text in its own style (a <small> page heading, say), computed beneath
     // this one's, as the cascade will set it.
-    if (const tinyxml2::XMLElement *child = node->ToElement())
+    if (const xml::XMLElement *child = node->ToElement())
     {
       styleHierarchy.push_back(style);
       bool block;
@@ -214,24 +240,24 @@ int HtmlParser::cellWidth(const tinyxml2::XMLElement &cell, const Style &style)
 // line, the first column's text wraps, and the others are set against the table's right edge,
 // so a list's page numbers stay flush right. The columns are empty when the table has fewer
 // than two, or the first would be left less than a third of the line.
-TableColumns HtmlParser::measureColumns(const tinyxml2::XMLElement &table, const Style &style)
+TableColumns HtmlParser::measureColumns(const xml::XMLElement &table, const Style &style)
 {
   std::vector<int> widths;
-  std::vector<const tinyxml2::XMLElement *> rows;
-  for (const tinyxml2::XMLElement *child = table.FirstChildElement(); child; child = child->NextSiblingElement())
+  std::vector<const xml::XMLElement *> rows;
+  for (const xml::XMLElement *child = table.FirstChildElement(); child; child = child->NextSiblingElement())
   {
     if (strcasecmp(child->Name(), "tr") == 0) rows.push_back(child);
-    else for (const tinyxml2::XMLElement *row = child->FirstChildElement("tr"); row; row = row->NextSiblingElement("tr")) rows.push_back(row);
+    else for (const xml::XMLElement *row = child->FirstChildElement("tr"); row; row = row->NextSiblingElement("tr")) rows.push_back(row);
   }
   // Each cell in its own style beneath the table's and its row's, as they will be set (the
   // table not yet among the open elements' styles as it is measured).
   styleHierarchy.push_back(style);
-  for (const tinyxml2::XMLElement *row : rows)
+  for (const xml::XMLElement *row : rows)
   {
     bool block;
     styleHierarchy.push_back(elementStyle(*row, block));
     size_t column = 0;
-    for (const tinyxml2::XMLElement *cell = row->FirstChildElement(); cell; cell = cell->NextSiblingElement(), column++)
+    for (const xml::XMLElement *cell = row->FirstChildElement(); cell; cell = cell->NextSiblingElement(), column++)
     {
       Style cellStyle = elementStyle(*cell, block);
       int width = cellWidth(*cell, cellStyle) + 1;
@@ -286,11 +312,8 @@ void HtmlParser::registerFontFaces()
     const StyleSheet::FontFace &face = styleSheet.fontFaces()[fontFacesRegistered];
     std::string path = resolve_relative_path(face.base, face.url, epub->get_base_path());
     if (path.empty()) continue; // on the web, outside the book
-    // A font that cannot be cached is not used; its text is set in the card's fonts.
-    int fontClass;
-    std::string cached = epub->cache_font(path, fontClass);
-    if (cached.empty()) continue;
-    renderer->fontHandler.addEmbeddedFace(epub->get_path(), face.family, face.bold, face.italic, cached, fontClass);
+    // Written out to the card only when first needed (FontHandler::addEmbeddedFace).
+    renderer->fontHandler.addEmbeddedFace(epub->get_path(), face.family, face.bold, face.italic, path);
   }
 }
 
@@ -362,18 +385,18 @@ void HtmlParser::layoutImage(const std::string &imagePath, Style style)
   image.cover = imagePath == epub->getCoverImagePath();
   bool drawPage = drawingPage();
   bool known = false;
-  if(!drawPage && indexingMode == false)
+  // A picture's own size is the same however the page is laid out, so the table serves
+  // counting and drawing too: drawing a spread read the header of each picture on it again.
+  if(imageSizes)
   {
-    for(size_t i=0;i<cachedImages.size();i++)
+    int width, height;
+    if(imageSizes->find(imagePath, width, height))
     {
-      if(cachedImages[i].filePath==imagePath)
-      {
-        image.cached=true;
-        image.imageHeight = cachedImages[i].height;
-        image.imageWidth = cachedImages[i].width;
-        known = true;
-        break;
-      }
+      imageSizeStats.hit();
+      image.cached=true;
+      image.imageHeight = height;
+      image.imageWidth = width;
+      known = true;
     }
   }
   // The cache holds pictures' own sizes, read here before layout, which leaves the size the
@@ -382,6 +405,7 @@ void HtmlParser::layoutImage(const std::string &imagePath, Style style)
   // smaller than the counting that wrote it, and the pages' starts no longer matched.
   if(!image.cached)
   {
+    if(imageSizes) imageSizeStats.miss();
     image.prepare();
     image.cached = true;   // parseImage need not read its size again
   }
@@ -404,7 +428,7 @@ void HtmlParser::layoutImage(const std::string &imagePath, Style style)
       contentParser->parseOverflowedImage(styleHierarchy.back(), drawPage);
   }
 
-  if(!known) cachedImages.emplace_back(imagePath,ownWidth,ownHeight);
+  if(!known && imageSizes) imageSizes->add(imagePath,ownWidth,ownHeight);
   this->styleHierarchy.pop_back();
 }
 
@@ -441,7 +465,7 @@ void HtmlParser::layoutFloat()
   if (onlySpace && captured.images == 0) return;
   if (captured.images == 0 && !captured.block)
   {
-    ContentParser::FloatResult result = contentParser->parseFloatText(captured.text, captured.style, drawingPage());
+    ContentParser::FloatResult result = contentParser->parseFloatText(captured.text, captured.style, drawingPage(), &captured.around);
     if (result == ContentParser::FLOAT_NO_ROOM)
     {
       // The page ends before it: its line, and the float, begin the next. That page begins
@@ -455,7 +479,7 @@ void HtmlParser::layoutFloat()
       textNodeIndex = node;
       textNodeLength = length;
       if (doneParsing) return;
-      result = contentParser->parseFloatText(captured.text, captured.style, drawingPage());
+      result = contentParser->parseFloatText(captured.text, captured.style, drawingPage(), &captured.around);
     }
     if (result == ContentParser::FLOAT_PLACED) return;
   }
@@ -498,10 +522,10 @@ void HtmlParser::layoutFloat()
   }
 }
 
-bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2::XMLAttribute *firstAttribute)
+bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttribute *firstAttribute)
 {
     ProfileSpan span(PROFILE_VISIT);
-  if(doneParsing || outOfMemory()) return false;
+  if(doneParsing || givingWay()) return false;
   const char *tag_name = element.Name();
   if (tocAnchors && !measuring)
     if (const char *id = element.Attribute("id"))
@@ -519,7 +543,8 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
     if (matches(tag_name, IMAGE_TAGS))
     {
       const char *src = element.Attribute("src");
-      std::string path = src ? resolve_relative_path(base_path, attributePath(src), epub->get_base_path()) : "";
+      // A page without a book (Book settings' example) has no pictures to find.
+      std::string path = src && epub ? resolve_relative_path(base_path, attributePath(src), epub->get_base_path()) : "";
       if (!path.empty())
       {
         floatCapture.images++;
@@ -614,8 +639,11 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
   }
   else if (strcasecmp(tag_name, "style") == 0) // a style sheet in the chapter
   {
-    for (const tinyxml2::XMLNode *child = element.FirstChild(); child; child = child->NextSibling())
-      if (child->ToText()) styleSheet.parse(child->Value(), base_path);
+    for (const xml::XMLNode *child = element.FirstChild(); child; child = child->NextSibling())
+      if (child->ToText()) {
+        inlineStyleStats.miss(strlen(child->Value()));
+        styleSheet.parse(child->Value(), base_path);
+      }
     sheetsShared = false; // no other chapter has this sheet
     registerFontFaces();
     return false;
@@ -630,6 +658,21 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
     this->styleHierarchy.emplace_back();
     this->styleHierarchy.back().apply(styleSheet.computed(element), false);
     this->styleHierarchy.back().bodyClass = this->styleHierarchy.back().fontClass;
+    // The chapter's language, for hyphenation: the body's, else the html element's, else the
+    // book's (Style::bookLanguage). Without, a chapter marked as another language than its
+    // book's was hyphenated by the book's patterns, and Book settings' Example Page, which
+    // has no book, by those of whatever book was open last.
+    for (const xml::XMLNode *node = &element; node && node->ToElement(); node = node->Parent())
+    {
+      const xml::XMLElement *e = node->ToElement();
+      const char *lang = e->Attribute("xml:lang");
+      if (!lang) lang = e->Attribute("lang");
+      if (lang && *lang)
+      {
+        this->styleHierarchy.back().language = Hyphenator::languageId(lang);
+        break;
+      }
+    }
     // The status line is set in the face the body text is set in.
     if (renderer)
     {
@@ -692,6 +735,10 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
               ESP_LOGI(TAG, "css path: %s", css_path.c_str());
               std::string sequence = sheetSequence + css_path + "\n";
               const StyleSheet *kept = sheetsShared ? this->epub->styleSheetAfter(sequence) : nullptr;
+              if (sheetsShared) {
+                  if (kept) styleSheetStats.hit();
+                  else styleSheetStats.miss();
+              }
               if (kept) {
                   styleSheet = *kept;
                   registerFontFaces();
@@ -701,6 +748,8 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
                   if (raw_css) {
                       std::string css(reinterpret_cast<char *>(raw_css), css_size); // construct with length
                       free(raw_css);
+                      if (sheetsShared) styleSheetStats.missBytes += css_size;
+                      else inlineStyleStats.miss(css_size);
                       styleSheet.parse(css, css_path);
                       registerFontFaces();
                   }
@@ -731,7 +780,7 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
       fitFigure(element);
       if (doneParsing) return false;
     }
-    if (!hidden && style.floatSide != FLOAT_NONE && epub && !list && !table)
+    if (!hidden && style.floatSide != FLOAT_NONE && !list && !table)
     {
       // A floated element, such as a drop cap or a figure, is gathered whole and set when it
       // ends: an image in it floats as the image, a few letters float as a box of text.
@@ -740,6 +789,7 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
       floatCapture.element = &element;
       floatCapture.block = block;
       floatCapture.flow = style;
+      floatCapture.around = styleHierarchy.back();
       bool asBlock;
       floatCapture.style = elementStyle(element, asBlock, true);
       block = false;
@@ -795,7 +845,7 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
           element.PreviousSiblingElement() && !(previewElement >= 0 && !previewStarted))
       {
         int column = 0;
-        for (const tinyxml2::XMLElement *cell = element.PreviousSiblingElement(); cell; cell = cell->PreviousSiblingElement()) column++;
+        for (const xml::XMLElement *cell = element.PreviousSiblingElement(); cell; cell = cell->PreviousSiblingElement()) column++;
         if (!tableColumns.empty() && column < (int)tableColumns.back().start.size())
         {
           // The cell's text set in its column by its own text-align.
@@ -842,11 +892,11 @@ bool HtmlParser::VisitEnter(const tinyxml2::XMLElement &element, const tinyxml2:
   return true;
 }
 /// Visit a text node.
-bool HtmlParser::Visit(const tinyxml2::XMLText &text)
+bool HtmlParser::Visit(const xml::XMLText &text)
 {
     ProfileSpan span(PROFILE_VISIT);
   
-  if(doneParsing || outOfMemory()) return false;
+  if(doneParsing || givingWay()) return false;
   if(styleHierarchy.empty()) return true; // outside the body
   // The text is copied into a buffer kept between nodes, so it is rarely allocated.
   std::string &textValue = this->textValue;
@@ -861,13 +911,12 @@ bool HtmlParser::Visit(const tinyxml2::XMLText &text)
   if(nodeLeadingSpace) textValue += ' ';
   textValue += text.Value();
 
-  // The chapter is parsed in place, so a text node's place in the buffer says how far
-  // through it layout has got.
+  // How far the parser has read says how far through the chapter layout has got.
   if(!progressTitle.empty() && !measuring)
   {
-    const char *at = text.Value();
-    if(at >= htmlRaw && at < htmlRaw + htmlLength)
-      Device::getInstance().notificationHandler->bookProgress(progressTitle, (int)(100LL * (at - htmlRaw) / htmlLength));
+    long at = text.GetDocument()->BytesRead();
+    if(at >= 0 && at < htmlLength)
+      Device::getInstance().notificationHandler->bookProgress(progressTitle, (int)(100LL * at / htmlLength));
   }
 
   if(this->indexingMode && !measuring)
@@ -911,6 +960,29 @@ bool HtmlParser::visitText(std::string_view textValue)
   const Style &style = styleHierarchy.back();
   bool keepSpaces = style.whiteSpace == WHITE_SPACE_PRE;
   bool keepNewlines = style.whiteSpace != WHITE_SPACE_NORMAL;
+  // A whole text node before a preview's page is skipped without decoding it, as all it
+  // sets is whether it is white space alone; a spread late in a chapter decoded all the
+  // chapter's text before it, a tenth of drawing it. Not preformatted text (its columns
+  // count), nor text with references, which may stand for anything.
+  if(previewElement >= 0 && !previewStarted && !floatCapture.element && !keepNewlines &&
+     (encoding == UTF8 || encoding == ISO8859_1) && textNodeIndex + 1 < previewElement &&
+     textValue.find('&') == std::string_view::npos)
+  {
+    skippedTextStats.hit();
+    preStart = false;
+    textNodeIndex++;
+    textNodeLength = 0;   // read only by a page's start, which none before the preview's records
+    bool blank = std::all_of(textValue.begin(), textValue.end(), [](char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; });
+    if(contentParser->line.empty() && blank) return true;
+    if(breakPending) breakPage();
+    if(!tocPending.empty() && !measuring) placeTocEntries();
+    firstLetterBlock = nullptr;
+    if(this->isNewLine) contentParser->afterHeading = false;
+    this->isNewLine = false;
+    this->afterBreak = false;
+    return true;
+  }
+  if(previewElement >= 0 && !previewStarted) skippedTextStats.miss();
   std::vector<int> &intArray = decoded;
   intArray.clear();
   if(encoding==UTF8) utf8ToCodePoints(textValue, codePoints);
@@ -1033,7 +1105,7 @@ void HtmlParser::layoutFirstLetter(std::vector<int> &text, bool newLine, bool dr
   if (firstLetterStyle.floatSide != FLOAT_NONE)
   {
     // A drop cap. Should the page have no room left for it, it is set in the line.
-    if (contentParser->parseFloatText(letter, firstLetterStyle, draw) == ContentParser::FLOAT_PLACED) return;
+    if (contentParser->parseFloatText(letter, firstLetterStyle, draw, styleHierarchy.empty() ? nullptr : &styleHierarchy.back()) == ContentParser::FLOAT_PLACED) return;
   }
   contentParser->parseTextBlock(letter, newLine, firstLetterStyle, draw);
 }
@@ -1060,7 +1132,7 @@ void HtmlParser::emptyTextOverflow()
 }
 
 
-bool HtmlParser::VisitExit(const tinyxml2::XMLElement &element)
+bool HtmlParser::VisitExit(const xml::XMLElement &element)
 {
     ProfileSpan span(PROFILE_VISIT);
   if(figure == &element)
@@ -1116,60 +1188,26 @@ bool HtmlParser::VisitExit(const tinyxml2::XMLElement &element)
   return true;
 }
 
-Encoding HtmlParser::detectEncoding(const char* html, size_t length)
-{
-    // The XML declaration can only begin the document, after a byte order mark and white
-    // space at most, so a chapter is not copied whole to find it.
-    std::string raw(html, std::min<size_t>(length, 1024));
-
-    size_t start = raw.find("<?xml");
-    if (start == std::string::npos) {
-        return UTF8; // XML default
-    }
-
-    size_t end = raw.find("?>", start);
-    if (end == std::string::npos) {
-        return UTF8;
-    }
-
-    std::string declaration = raw.substr(start, end - start);
-
-    // Encoding names are ASCII; normalize to lowercase.
-    std::transform(declaration.begin(), declaration.end(),
-                   declaration.begin(),
-                   [](unsigned char c) { return std::tolower(c); });
-
-    if (declaration.find("windows-1252") != std::string::npos ||
-        declaration.find("cp1252") != std::string::npos) {
-          ESP_LOGI(TAG, "Detected iso8859-1 encoding");
-        return ISO8859_1;
-        
-    }
-
-    if (declaration.find("iso-8859-1") != std::string::npos ||
-        declaration.find("iso8859-1") != std::string::npos) {
-          ESP_LOGI(TAG, "Detected iso8859-1 encoding");
-        return ISO8859_1;
-    }
-ESP_LOGI(TAG, "Detected UTF8");
-    return UTF8;
-}
-
 // Tables are measured from all their rows before they are laid out, style elements read
 // from their text, and blocks kept together measured before they are laid out (fitFigure),
 // so these are parsed whole before they are visited.
 static HtmlParser *parsing = nullptr;
-static bool parsedWhole(const tinyxml2::XMLElement &element)
+static bool parsedWhole(const xml::XMLElement &element)
 {
   return strcasecmp(element.Name(), "table") == 0 || strcasecmp(element.Name(), "style") == 0 ||
          (parsing && parsing->keptTogether(element));
 }
 
-bool HtmlParser::keptTogether(const tinyxml2::XMLElement &element)
+bool HtmlParser::keptTogether(const xml::XMLElement &element)
 {
+  startStyle.element = nullptr;
   if (styleHierarchy.empty() || floatCapture.element) return false;
   bool block;
   Style style = elementStyle(element, block);
+  startStyle.element = &element;
+  startStyle.depth = styleHierarchy.size();
+  startStyle.style = style;
+  startStyle.block = block;
   return block && style.keepTogether && style.floatSide == FLOAT_NONE && style.display != DISPLAY_NONE;
 }
 
@@ -1198,7 +1236,7 @@ void HtmlParser::restore(const State &s)
   *contentParser = s.content;
 }
 
-int HtmlParser::measureFigure(const tinyxml2::XMLElement &element, int imageLimit, int &images, int &imageHeight)
+int HtmlParser::measureFigure(const xml::XMLElement &element, int imageLimit, int &images, int &imageHeight)
 {
   State before = save();
   measuring = true;
@@ -1217,7 +1255,7 @@ int HtmlParser::measureFigure(const tinyxml2::XMLElement &element, int imageLimi
 
 // The largest height, low or more, its one picture can have for the figure to fit where it
 // begins: low, then halving the gap to the whole. 0 when even low does not fit.
-int HtmlParser::shrinkFigure(const tinyxml2::XMLElement &element, int natural, int low)
+int HtmlParser::shrinkFigure(const xml::XMLElement &element, int natural, int low)
 {
   int images, height, high = natural, fitting = 0;
   if (measureFigure(element, low, images, height) == 0) fitting = low;
@@ -1230,7 +1268,7 @@ int HtmlParser::shrinkFigure(const tinyxml2::XMLElement &element, int natural, i
   return doneParsing ? 0 : fitting;
 }
 
-void HtmlParser::fitFigure(const tinyxml2::XMLElement &element)
+void HtmlParser::fitFigure(const xml::XMLElement &element)
 {
   // Measured from where it begins, below what comes before it.
   int images, height;
@@ -1268,8 +1306,9 @@ void HtmlParser::fitFigure(const tinyxml2::XMLElement &element)
 
 void HtmlParser::parse()
 {
-  tinyxml2::XMLDocument doc(false, tinyxml2::PEDANTIC_WHITESPACE);
-  encoding = detectEncoding(htmlRaw,htmlLength);
+  xml::XMLDocument doc(false, xml::PEDANTIC_WHITESPACE);
+  // Expat gives every chapter's text as UTF-8, converted from the encoding it declares.
+  encoding = UTF8;
   // A chapter is laid out as it is parsed, holding only the open elements and their
   // earlier siblings, so even a chapter of tens of thousands of elements fits in memory.
   parsing = this;
@@ -1281,10 +1320,26 @@ void HtmlParser::parse()
     contentParser->forcedBreak = true;
     nextPage(-1);
   }
-  if (parseInPlace) { ProfileSpan span(PROFILE_PARSE); doc.ParseVisiting(const_cast<char *>(htmlRaw), htmlLength, this, parsedWhole); }
+  if (parseInPlace)
+  {
+    ProfileSpan span(PROFILE_PARSE);
+    // Memory that runs out, once the caches have given way, ends the chapter where it ran
+    // out, as pages are drawn and counted as they go: the rest of it is left out. (A walk that
+    // stopped below a fixed amount of free PSRAM, which this replaces, left out chapters that
+    // would have fit.) Failing in the visit leaves only this parser half done, and it is not
+    // used again.
+    try {
+      if (source) doc.ParseVisiting(source, sourceContext, this, parsedWhole);
+      else doc.ParseVisiting(htmlRaw, htmlLength, this, parsedWhole);
+    } catch (const std::bad_alloc &) {
+      ESP_LOGE(TAG, "Memory ran out, so the rest of the chapter is left out");
+      doneParsing = true;
+    }
+  }
   else
   {
-    doc.Parse(htmlRaw, htmlLength);
+    if (source) doc.Parse(source, sourceContext);
+    else doc.Parse(htmlRaw, htmlLength);
     doc.Accept(this);
   }
   parsing = nullptr;

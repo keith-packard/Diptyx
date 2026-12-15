@@ -64,9 +64,20 @@ uint8_t const *tud_descriptor_device_cb(void)
  * @param[in] index Index of required configuration
  * @return Pointer to configuration descriptor
  */
+// Diptyx: a device of several configurations gives each after the first here (index 1 is
+// the second); null leaves the index to the one configured.
+__attribute__((weak)) uint8_t const *tinyusb_other_configuration(uint8_t index)
+{
+    (void)index;
+    return NULL;
+}
+
 uint8_t const *tud_descriptor_configuration_cb(uint8_t index)
 {
-    (void)index; // Unused, this driver supports only 1 configuration
+    if (index > 0) {
+        uint8_t const *other = tinyusb_other_configuration(index);
+        if (other) return other;
+    }
     // Return configuration descriptor based on Host speed
     return (TUSB_SPEED_HIGH == tud_speed_get())
            ? s_desc_cfg.hs_cfg
@@ -113,9 +124,19 @@ uint8_t const *tud_descriptor_other_speed_configuration_cb(uint8_t index)
  * @param[in] langid  Language of the descriptor
  * @return Pointer to UTF-16 string descriptor
  */
+// Diptyx: Microsoft's OS string descriptor (index 0xEE), which tells Windows to ask the
+// device which driver each interface wants; null when there is none.
+__attribute__((weak)) uint16_t const *tinyusb_os_string_descriptor(void)
+{
+    return NULL;
+}
+
 uint16_t const *tud_descriptor_string_cb(uint8_t index, uint16_t langid)
 {
     (void) langid; // Unused, this driver supports only one language in string descriptors
+    if (index == 0xEE) {
+        return tinyusb_os_string_descriptor();
+    }
     assert(s_desc_cfg.str);
     uint8_t chr_count;
     static uint16_t _desc_str[MAX_DESC_BUF_SIZE];

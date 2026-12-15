@@ -15,7 +15,7 @@
 
 
 #define MAX_BOOK_NAME 128
-extern RTC_NOINIT_ATTR char rtc_currently_parsing_book[MAX_BOOK_NAME];
+extern char rtc_currently_parsing_book[MAX_BOOK_NAME];   // in RTC memory, kept through resets
 
 enum class BookSortingMethod {
     Author,
@@ -42,7 +42,7 @@ public:
     };
     // The page layout's version. It is raised when the firmware lays books out differently,
     // so books are paginated again.
-    static const int LAYOUT_VERSION = 25;
+    static const int LAYOUT_VERSION = 26;
 
     struct BookMark {
         int pageIndex = 0;
@@ -50,10 +50,45 @@ public:
         int elementIndex = 0;
     };
 
-    struct cachedImage {
-        std::string filePath;
-        int width = 0;
-        int height = 0;
+    // Pictures' own sizes, by path, read as the book is counted, so laying out the pages
+    // before the one drawn need not read each picture's header again. The most recently
+    // used LIMIT are kept, as the list grew with the book and was copied into every layout;
+    // a picture missing from it has its header read again.
+    class ImageSizes {
+    public:
+        static constexpr size_t LIMIT = 256;
+        bool find(const std::string &path, int &width, int &height)
+        {
+            for (Entry &e : entries)
+                if (e.path == path) {
+                    width = e.width;
+                    height = e.height;
+                    e.used = ++clock;
+                    return true;
+                }
+            return false;
+        }
+        void add(const std::string &path, int width, int height)
+        {
+            int w, h;
+            if (find(path, w, h)) return;
+            if (entries.size() >= LIMIT) {
+                auto oldest = entries.begin();
+                for (auto it = entries.begin(); it != entries.end(); ++it)
+                    if (it->used < oldest->used) oldest = it;
+                entries.erase(oldest);
+            }
+            entries.push_back({path, width, height, ++clock});
+        }
+        void clear() { std::vector<Entry>().swap(entries); }
+    private:
+        struct Entry {
+            std::string path;
+            int width, height;
+            uint32_t used;
+        };
+        std::vector<Entry> entries;
+        uint32_t clock = 0;
     };
 
 
@@ -124,7 +159,7 @@ public:
     std::vector<BookMark> bookMarks;
     // The sizes of the book's pictures, found while it is open; not saved, as reading a
     // picture's size takes only its header.
-    std::vector<cachedImage> cachedImages;
+    ImageSizes imageSizes;
     // Read from the library index, which keeps only what the library shows: the page counts
     // and bookmarks are left out, to be read from the book's own record when they are needed
     // (BookHandler::complete).
@@ -200,6 +235,11 @@ public:
     // index holds, so the library does not hold every opened book's page starts, page
     // counts, and picture sizes (3 MB over 190 books on the device).
     void release(Book *book);
+    // Drop what only a book's own record holds, keeping what the index holds: for a book
+    // just read whole from its record, as the library is listed without an index (after
+    // file transfer), which otherwise kept every book's page starts and counts (2.4 MB over
+    // 677 books on the device).
+    static void summarize(Book *book);
     // The book being read, its record read from its own file before the library is listed,
     // so a start can show its page first; the listing then takes it as the library's entry
     // for its path, rather than the index's, and leaves its position and file alone.
@@ -209,7 +249,7 @@ public:
     bool quietListing = false; // listing under an open book: no notices drawn over it
     void writeIndex();
     void invalidateIndex();
-    // "Refresh library": delete the index and have the next start, which the caller makes,
+    // "Check card and library", after the check: delete the index and have the next start, which the caller makes,
     // read every book's record from its file and every book's details from the book again
     // (keeping positions, bookmarks, and favorites), retrying books that could not be read.
     // The remedy for a library that looks wrong, and after running upstream's firmware,
@@ -230,6 +270,14 @@ public:
     void refreshFavorites();
     Folder* getParentFolder(Book* book);
     Book* findBookByPath(std::string bookPath);
+    // The built-in manual, read in the reader as any book is, with a record of its own (its
+    // place, page counts, and bookmarks) but no place in the library. Its record has a name
+    // no book on the card has, and is discarded when the manual's file changes. Null if the
+    // manual cannot be read.
+    static constexpr const char *MANUAL_PATH = "/assets/userManual.epub";
+    static constexpr const char *MANUAL_RECORD = ".diptyx-manual";
+    Book *manualBook();
+    Book *manual = nullptr;
 
     std::vector<Book*> bookList;
 
@@ -239,7 +287,7 @@ public:
 
     std::map<std::string, Book*> indexedBooks;
     // Where the last listing's time went, for the console's "status".
-    char listTimings[160] = "";
+    char listTimings[256] = "";   // room for every field at its widest
     char indexTimings[96] = "";
 private:
     bool indexCurrent = false; // the index on disk, without a journal, holds the cached books as they are

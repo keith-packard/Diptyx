@@ -1,8 +1,10 @@
+#include "allocation.h"
 #include "profile.h"
 #include "frame.h"
 #include <cmath>
 #include "lineBreak.h"
 #include "ninep.h"
+#include "mtp.h"
 #include "bluetooth.h"
 #include <map>
 #include "renderer.h"
@@ -515,6 +517,15 @@ void Renderer::renderChecker(void)
 }
 
 
+// How far right a synthesized italic moves the row k rows above the baseline: a slope of
+// one in four (14 degrees, near FreeType's 12), about the baseline as type is slanted, so a
+// word's foot stays where its advances put it. Slanting about the middle of a tall line box
+// moved the whole word left of its place, over the space before it.
+static int syntheticSlant(int k)
+{
+    return k >= 0 ? k / 4 : -((3 - k) / 4);
+}
+
 int Renderer::drawCharacter(int x, int y, int UTF8Index, bool bold,bool italics, int size,bool color, bool uniFont)
 {
     if(uniFont) // interface text: from Vera Sans or the icon font, at the size's real pixel size
@@ -575,11 +586,10 @@ int Renderer::drawCharacter(int x, int y, int UTF8Index, bool bold,bool italics,
         OutlineFont &face = fontHandler.bookFace(bold, italics, size, realBold, realItalic, scale);
         const OutlineFont::Glyph &glyph = face.glyph(UTF8Index);
         int descent = -face.descender;
-        int height = face.ascender + descent;
         for(int r=0;r<glyph.rows;r++)
         {
             int j = descent + glyph.top - 1 - r;
-            int italicsOffset = (italics && !realItalic) ? (j-height/2)/2 : 0;
+            int italicsOffset = (italics && !realItalic) ? syntheticSlant(j - descent) : 0;
             for(int c=0;c<glyph.width;c++)
             {
                 if(glyph.pixel(r,c)) drawRectangle(x+(glyph.left+c+italicsOffset)*scale,y+j*scale,scale,scale,color);
@@ -590,7 +600,7 @@ int Renderer::drawCharacter(int x, int y, int UTF8Index, bool bold,bool italics,
             for(int r=0;r<glyph.rows;r++)
             {
                 int j = descent + glyph.top - 1 - r;
-                int italicsOffset = (italics && !realItalic) ? (j-height/2)/2 : 0;
+                int italicsOffset = (italics && !realItalic) ? syntheticSlant(j - descent) : 0;
                 for(int c=0;c<glyph.width;c++)
                     if(glyph.pixel(r,c)) drawRectangle(x+(glyph.left+c+italicsOffset+1)*scale,y+j*scale,scale,scale,color);
             }
@@ -629,12 +639,11 @@ int Renderer::drawTextCharacter(int x, int baseline, int index, const FontHandle
     // Text in gray, but a bitmap strike scaled up, drawn in whole pixels of its own.
     bool gray = scale == 1;
     const OutlineFont::Glyph &glyph = face.glyph(index, gray);
-    int height = face.ascender - face.descender;
     bool overstrike = style.bold && !realBold;
     for (int r = 0; r < glyph.rows; r++)
     {
         int k = glyph.top - 1 - r; // row above the baseline
-        int slant = (style.italic && !realItalic) ? (k - face.descender - height / 2) / 2 : 0;
+        int slant = (style.italic && !realItalic) ? syntheticSlant(k) : 0;
         if (glyph.depth == 2)
         {
             // As inkLevel for each pixel, with the row's bit worked out once: a row of the
@@ -1084,7 +1093,14 @@ struct EngravingDraw {
     int x, top;
 };
 
-static void drawEngravingRow(PNGDRAW *row)
+static void drawEngravingRowBody(PNGDRAW *row);
+// Called from C, so nothing may be thrown back into it.
+static void drawEngravingRow(PNGDRAW *row) noexcept
+{
+    Memory::guarded("drawEngravingRow", [&] { drawEngravingRowBody(row); });
+}
+
+static void drawEngravingRowBody(PNGDRAW *row)
 {
     auto *at = static_cast<EngravingDraw *>(row->pUser);
     int depth = row->iBpp, perByte = 8 / depth, white = (1 << depth) - 1;
@@ -1238,8 +1254,10 @@ void Renderer::drawBattery(unsigned char* framebuffer,int level,bool overBook)
     int digits = text.digitHeight();
     const int height = std::max(9, digits), width = 2 * height, nub = std::max(2, height / 5);
     std::string levelString = std::to_string(level) + "%";
-    // On USB power, a plug; while a computer is using the card, the USB trident.
-    std::string mark = Ninep::inUse() ? "\uE1E0" : "🔌";
+    // On USB power, a plug; while a computer is using the card (a 9P mount, an MTP session),
+    // the USB trident. Both take the wider's room, drawn at its right, so the change moves
+    // nothing.
+    std::string mark = Ninep::inUse() || Mtp::inUse() ? "\uE1E0" : "🔌";
     // At the right, from the edge inward, equally spaced: the percentage, a battery filled
     // to the level, when USB is connected, the USB mark, and while Bluetooth runs, its
     // rune. Over
@@ -1247,7 +1265,7 @@ void Renderer::drawBattery(unsigned char* framebuffer,int level,bool overBook)
     // far as its strength, and ⇅ while the web server runs.
     Device::usbState usb = Device::getInstance().usb_state;
     bool battery = Device::getInstance().deviceSettings.displayBattery;
-    bool plugged = battery && (usb == Device::usbState::Charging || usb == Device::usbState::Query);
+    bool plugged = battery && usb == Device::usbState::Charging;
     bool wifi = !overBook && Wifi::online();
     bool serving = wifi && WebServer::running();
     int fan = std::min(band - 2, std::max(9, digits * 5 / 4)); // the arcs' outer radius
@@ -1260,7 +1278,10 @@ void Renderer::drawBattery(unsigned char* framebuffer,int level,bool overBook)
         levelX = place(text.width(levelString));
         batteryX = place(width + nub);
     }
-    if (plugged) markX = place(uiTextWidth(mark, false, pixels));
+    if (plugged) {
+        int slot = std::max(uiTextWidth("\uE1E0", false, pixels), uiTextWidth("🔌", false, pixels));
+        markX = place(slot) + slot - uiTextWidth(mark, false, pixels);
+    }
     // While Bluetooth runs (listening for a keyboard or connected to one), its rune.
     bool bluetooth = Bluetooth::running();
     int bluetoothX = 0;
@@ -1345,6 +1366,16 @@ void Renderer::drawScreen(bool screenID)
 }
 
 void Renderer::drawImage(Image& image,int startX, int startY)
+{
+    // Dithering allocates too; a picture that runs out of memory is left out of the page.
+    try {
+        drawImageUnguarded(image, startX, startY);
+    } catch (const std::bad_alloc &) {
+        Memory::report(image.path().c_str(), "out of memory drawing; the picture is left out");
+    }
+}
+
+void Renderer::drawImageUnguarded(Image& image,int startX, int startY)
 {
     if (image.imageData.empty() || image.imageWidth == 0 || image.imageHeight == 0) {
     ESP_LOGE(TAG, "No image data available for drawing");

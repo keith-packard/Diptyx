@@ -29,8 +29,11 @@
 // instead of losing data. Error numbers in replies are Linux's, as v9fs expects, mapped from
 // picolibc's where they differ.
 
+#include "allocation.h"
+#include "cardFs.h"
 #include "device.h"
 #include "ninep.h"
+#include "mtp.h"
 
 #include <algorithm>
 #include <atomic>
@@ -60,7 +63,6 @@
 static void readAname(const std::string &aname);
 static const char *TAG = "9P";
 static const char *ROOT = "/sdcard";
-static const uint8_t ITF_FILES_COMM = 2;     // the descriptor's second CDC function (main.cpp)
 static const uint32_t MAX_MSIZE = 16384;
 static const uint32_t NOFID = 0xffffffff;
 
@@ -75,8 +77,9 @@ enum : uint8_t {
 
 // Linux's error numbers
 enum : uint32_t {
-    L_EPERM = 1, L_ENOENT = 2, L_EIO = 5, L_EBADF = 9, L_EACCES = 13, L_EBUSY = 16,
-    L_EEXIST = 17, L_EXDEV = 18, L_ENOTDIR = 20, L_EISDIR = 21, L_EINVAL = 22, L_EFBIG = 27,
+    L_EPERM = 1, L_ENOENT = 2, L_EIO = 5, L_EBADF = 9, L_ENOMEM = 12, L_EACCES = 13, L_EBUSY = 16,
+    L_EEXIST = 17, L_EXDEV = 18, L_ENOTDIR = 20, L_EISDIR = 21, L_EINVAL = 22, L_ENFILE = 23,
+    L_EMFILE = 24, L_EFBIG = 27,
     L_ENOSPC = 28, L_EROFS = 30, L_ENAMETOOLONG = 36, L_ENOTEMPTY = 39, L_EPROTO = 71,
     L_EOPNOTSUPP = 95,
 };
@@ -89,6 +92,8 @@ static uint32_t linuxErrno(int e)
     case EBADF: return L_EBADF;
     case EACCES: return L_EACCES;
     case EBUSY: return L_EBUSY;
+    case ENFILE: return L_ENFILE;
+    case EMFILE: return L_EMFILE;
     case EEXIST: return L_EEXIST;
     case EXDEV: return L_EXDEV;
     case ENOTDIR: return L_ENOTDIR;
@@ -126,9 +131,9 @@ static bool isProtected(const std::string &path)
            strcasecmp(path.c_str(), replacedPath.c_str()) != 0;
 }
 
-// Writing over the open book moves it aside first. FatFs's open file follows its clusters,
-// not its name (and FF_FS_LOCK is 0, so an open file may be renamed), so the reader goes on
-// reading it; the main loop reopens the book once the new file is written.
+// Writing over the open book moves it aside first. The card layer renames an open file and
+// its openers follow it, so the reader goes on reading it; the main loop reopens the book
+// once the new file is written.
 static bool moveAside(const std::string &path)
 {
     unlink(Ninep::REPLACED_COPY);
@@ -172,9 +177,10 @@ static void noteChange(const std::string &path, bool removed, bool isDir)
 {
     if (isDir) {
         if (DIR *d = opendir(path.c_str())) {
+            auto unwind_d = Memory::onUnwind([&] { if (d) closedir(d); });
             while (struct dirent *e = readdir(d))
                 if (e->d_name[0] != '.') noteChange(path + "/" + e->d_name, removed, e->d_type == DT_DIR);
-            closedir(d);
+            Memory::released(d, closedir);
         }
         return;
     }
@@ -205,11 +211,15 @@ static uint64_t pathHash(const std::string &path)
     return h;
 }
 
+// The types private to this file are in unnamed namespaces: with inline methods, another
+// file's types of the same names (mtp.cpp's In and Out) would be one to the linker.
+namespace {
 struct Qid {
     uint8_t type;
     uint32_t version;
     uint64_t path;
 };
+} // namespace
 
 // FATFS cannot stat its own mount point, so the root is described here
 static bool describe(const std::string &path, struct stat &st)
@@ -229,6 +239,7 @@ static Qid qidOf(const std::string &path, const struct stat &st)
 
 // --- Messages ---
 
+namespace {
 struct In {
     const uint8_t *p, *end;
     bool ok = true;
@@ -240,7 +251,9 @@ struct In {
     std::string str() { uint16_t n = u16(); if (!need(n)) return ""; std::string s((const char *)p, n); p += n; return s; }
     const uint8_t *bytes(size_t n) { if (!need(n)) return nullptr; const uint8_t *b = p; p += n; return b; }
 };
+} // namespace
 
+namespace {
 struct Out {
     uint8_t *buf;
     size_t pos = 0, cap;
@@ -253,9 +266,11 @@ struct Out {
     void bytes(const void *b, size_t n) { if (pos + n > cap) { ok = false; return; } memcpy(buf + pos, b, n); pos += n; }
     void qid(const Qid &q) { u8(q.type); u32(q.version); u64(q.path); }
 };
+} // namespace
 
 // --- Fids ---
 
+namespace {
 struct Fid {
     std::string path;
     bool isDir = false;
@@ -270,9 +285,24 @@ struct Fid {
     uint32_t owner = 0;          // the uid and gid it was attached as, which files are shown
     uint32_t group = NOFID;      // owned by (NOFID: no group, shown as nogroup)
 };
+} // namespace
 
 static std::map<uint32_t, Fid> fids;
 static uint32_t msize = 8192;
+
+// The owner, group, and modes the mount gives every file, from the attach's aname (uid, gid,
+// dmode, fmode), as vfat's mount options do. Every attach of a mount carries the same aname,
+// so under access=client, where each user attaches as themselves and the client checks
+// permissions by what the files report, everyone sees one owner and one set of modes, and a
+// group-writable mount lets the group in. Without them, files are shown as the attaching
+// user's, 0755 and 0644.
+namespace {
+struct Presented {
+    uint32_t owner = NOFID, group = NOFID;  // NOFID: the attaching user's (Fid::owner, group)
+    uint32_t dirMode = 0755, fileMode = 0644;
+};
+} // namespace
+static Presented presented;
 
 static void release(Fid &f)
 {
@@ -290,6 +320,18 @@ static void release(Fid &f)
 // that handle to write stale entries over the change, pointing the file at freed
 // clusters. So a file open through some fid is truncated through that fid's handle, and
 // is not removed or renamed until it is closed.
+// The card layer (cardFs.h) opens any number of files over a few FatFS handles, up to
+// CARD_OPENS in all, which the firmware shares: about ten of its own at once. The server
+// keeps to its share, answering EMFILE past it, so the firmware's own opens never fail for
+// want of room (they did when the host could take every handle: its fonts drew blanks).
+static const int MAX_OPEN_FILES = 24;
+static int openFiles()
+{
+    int count = 0;
+    for (auto &[id, f] : fids) count += f.fd >= 0;
+    return count;
+}
+
 static int openFd(const std::string &path)
 {
     for (auto &[id, f] : fids)
@@ -309,6 +351,7 @@ static int openFd(const std::string &path)
 // clunk; with little space left, writes wait for the card instead, so a full card is
 // reported at once.
 
+namespace {
 struct CardJob {
     bool busy = false, write = false;
     uint32_t fid = 0;
@@ -317,13 +360,22 @@ struct CardJob {
     uint32_t count = 0;
     int32_t result = 0;          // bytes done, or -errno
 };
+} // namespace
 
 static const uint64_t LOW_SPACE = 4 << 20;
 static CardJob job;
 static uint8_t *jobBuf;
 static SemaphoreHandle_t jobStart, jobDone;
 
-static void cardWorker(void *)
+static void cardWorkerBody(void * a0);
+// A task, so nothing may be thrown back into FreeRTOS, nor may it return.
+static void cardWorker(void * a0) noexcept
+{
+    Memory::guarded("9p-card", [&] { cardWorkerBody(a0); });
+    vTaskDelete(nullptr);   // a task may not return, even when its work threw
+}
+
+static void cardWorkerBody(void * a0)
 {
     for (;;) {
         xSemaphoreTake(jobStart, portMAX_DELAY);
@@ -370,7 +422,7 @@ static void startCardWork(bool write, uint32_t fid, int fd, uint64_t offset, uin
 static bool roomToDefer(uint32_t count)
 {
     uint64_t total = 0, free = 0;
-    return esp_vfs_fat_info(ROOT, &total, &free) == ESP_OK && free > LOW_SPACE + count;
+    return esp_vfs_fat_info(CardFs::UNDER, &total, &free) == ESP_OK && free > LOW_SPACE + count;
 }
 
 static void resetSession()
@@ -379,148 +431,67 @@ static void resetSession()
     for (auto &[id, f] : fids) release(f);
     fids.clear();
     holdsFiles = false;
+    presented = Presented();
 }
 
 // --- Transport ---
 //
-// The port is a CDC ACM function to the host, but its endpoints are driven here, by a
-// TinyUSB class driver of our own, rather than by TinyUSB's CDC class. The CDC class
-// receives a packet (64 bytes) a transfer, as Linux sends no zero-length packet to end a
-// transfer that fills its buffer, and each packet then waits for TinyUSB's task to store
-// it and ask for the next: about 425 KB/s. 9P messages carry their length, so each receive
-// here asks for what the message still needs, rounded up to whole packets: the transfer
-// ends with the message's last packet, short or exactly filling it, never waiting for a
-// zero-length packet. Replies go out as one transfer each.
-//
-// The controller's DMA reaches only internal RAM, so transfers go through internal bounce
-// buffers and are copied to and from the PSRAM message buffers.
+// The MTP interface's bulk endpoints (mtp.cpp), which carry 9P too: the host package binds
+// Linux's cdc_acm to the interface, and mounts its port. 9P messages carry their length, so
+// each receive asks for what the message still needs, rounded up to whole packets: the
+// transfer ends with the message's last packet, short or exactly filling it, never
+// waiting for a zero-length packet. A reply that is a whole number of packets long ends
+// with a zero-length packet, as the host reads in larger pieces.
 
 static const uint8_t PACKET = 64;
 static const uint32_t CHUNK = 4096;                 // bytes a transfer, a multiple of PACKET
 
-static uint8_t epOut, epIn, itfComm;
-static std::atomic<uint32_t> generation;                // counts bus resets and configurations
-static SemaphoreHandle_t received, sentSem;
-static std::atomic<uint32_t> receivedBytes;
-static uint8_t *rxBounce, *txBounce;
 static uint8_t *inBuf, *outBuf;
 static uint32_t inHave;                             // bytes of inBuf received so far
-static cdc_line_coding_t lineCoding = {115200, 0, 0, 8};
+static uint32_t sessionGeneration;                  // the connection the session is in, 0 if none
 
-static void driverInit() {}
-
-static void driverReset(uint8_t)
+// The connection ended (mtp.cpp): close the session's files now, rather than when the next
+// session begins. Called from the MTP task, between messages.
+void Ninep::endSession()
 {
-    epOut = epIn = 0;
-    isAttached = false;     // TinyUSB resets the drivers when the cable is pulled, and at a bus reset
+    if (!sessionGeneration) return;
+    sessionGeneration = 0;
+    inHave = 0;
+    resetSession();
+}
+
+void Ninep::connectionReset()
+{
+    isAttached = false;     // the cable was pulled, the bus reset, or the host configured again
     holdsFiles = false;
     Device::wake();         // the main loop looks at USB power
-    generation++;
-    if (received) xSemaphoreGive(received);
-    if (sentSem) xSemaphoreGive(sentSem);
-}
-
-// Adapted from TinyUSB's cdcd_open (src/class/cdc/cdc_device.c), Ha Thach's, whose
-// copyright is at the top of this file.
-static uint16_t driverOpen(uint8_t rhport, const tusb_desc_interface_t *itf, uint16_t maxLen)
-{
-    // Claim the second CDC function only; the console's goes to TinyUSB's CDC class
-    if (itf->bInterfaceClass != TUSB_CLASS_CDC || itf->bInterfaceNumber != ITF_FILES_COMM) return 0;
-    uint16_t len = sizeof(tusb_desc_interface_t);
-    const uint8_t *p = tu_desc_next(itf);
-    while (tu_desc_type(p) == TUSB_DESC_CS_INTERFACE && len <= maxLen) {
-        len += tu_desc_len(p);
-        p = tu_desc_next(p);
-    }
-    if (tu_desc_type(p) == TUSB_DESC_ENDPOINT) {    // notifications: opened, never sent
-        if (!usbd_edpt_open(rhport, (const tusb_desc_endpoint_t *)p)) return 0;
-        len += tu_desc_len(p);
-        p = tu_desc_next(p);
-    }
-    if (tu_desc_type(p) != TUSB_DESC_INTERFACE ||
-        ((const tusb_desc_interface_t *)p)->bInterfaceClass != TUSB_CLASS_CDC_DATA) return 0;
-    len += tu_desc_len(p);
-    p = tu_desc_next(p);
-    if (!usbd_open_edpt_pair(rhport, p, 2, TUSB_XFER_BULK, &epOut, &epIn)) return 0;
-    len += 2 * sizeof(tusb_desc_endpoint_t);
-    itfComm = itf->bInterfaceNumber;
-    generation++;
-    if (received) xSemaphoreGive(received);
-    return len;
-}
-
-static bool driverControl(uint8_t rhport, uint8_t stage, const tusb_control_request_t *request)
-{
-    if (request->bmRequestType_bit.type != TUSB_REQ_TYPE_CLASS || request->wIndex != itfComm) return false;
-    switch (request->bRequest) {
-    case CDC_REQUEST_SET_LINE_CODING:
-    case CDC_REQUEST_GET_LINE_CODING:
-        if (stage == CONTROL_STAGE_SETUP) tud_control_xfer(rhport, request, &lineCoding, sizeof lineCoding);
-        return true;
-    case CDC_REQUEST_SET_CONTROL_LINE_STATE:
-        if (stage == CONTROL_STAGE_SETUP) tud_control_status(rhport, request);
-        return true;
-    default:
-        return false;
-    }
-}
-
-static bool driverXfer(uint8_t, uint8_t ep, xfer_result_t, uint32_t bytes)
-{
-    if (ep == epOut) {
-        receivedBytes = bytes;
-        xSemaphoreGive(received);
-    } else if (ep == epIn) {
-        xSemaphoreGive(sentSem);
-    }
-    return true;
-}
-
-static const usbd_class_driver_t driver = {
-    .name = "9P",
-    .init = driverInit,
-    .deinit = nullptr,
-    .reset = driverReset,
-    .open = driverOpen,
-    .control_xfer_cb = driverControl,
-    .xfer_cb = driverXfer,
-    .sof = nullptr,
-};
-
-extern "C" const usbd_class_driver_t *usbd_app_driver_get_cb(uint8_t *count)
-{
-    *count = 1;
-    return &driver;
 }
 
 // Receive up to want bytes (a multiple of PACKET, at most CHUNK) into inBuf after what it
-// holds. False when the bus was reset or the port closed, so the caller starts over.
+// holds. False when the connection was reset, so the caller starts over.
 static bool receive(uint32_t want, uint32_t gen)
 {
-    for (;;) {
-        if (gen != generation || !epOut) return false;
-        if (usbd_edpt_claim(0, epOut)) break;
-        vTaskDelay(1);
-    }
-    xSemaphoreTake(received, 0);
-    bool ok = usbd_edpt_xfer(0, epOut, rxBounce, want);
-    usbd_edpt_release(0, epOut);
-    if (!ok) return false;
-    while (xSemaphoreTake(received, pdMS_TO_TICKS(1000)) != pdTRUE)
-        if (gen != generation) return false;
-    if (gen != generation) return false;
-    uint32_t n = std::min<uint32_t>(receivedBytes.load(), want);
-    memcpy(inBuf + inHave, rxBounce, n);
+    int32_t n = Mtp::receive(inBuf + inHave, want, gen);
+    if (n < 0) return false;
     inHave += n;
     return true;
 }
 
-// Read one whole message into inBuf, returning its size (0 when the bus was reset). Bytes
-// past it (a host may send the next message in the same packet) stay for the next call.
+// Whether inBuf begins with an MTP command container (its type, 1, at byte 4: no 9P
+// message's type is 1), which ends a 9P session.
+static bool mtpCommandWaiting()
+{
+    return inHave >= 6 && inBuf[4] == 1 && inBuf[5] == 0;
+}
+
+// Read one whole message into inBuf, returning its size (0 when the connection was reset or
+// an MTP command came). Bytes past it (a host may send the next message in the same
+// transfer) stay for the next call.
 static uint32_t readMessage(uint32_t gen)
 {
-    while (inHave < 4)
+    while (inHave < 6)
         if (!receive(PACKET, gen)) return 0;
+    if (mtpCommandWaiting()) return 0;
     uint32_t size = inBuf[0] | inBuf[1] << 8 | inBuf[2] << 16 | (uint32_t)inBuf[3] << 24;
     if (size < 7 || size > MAX_MSIZE) return UINT32_MAX;
     while (inHave < size) {
@@ -538,31 +509,14 @@ static void consumeMessage(uint32_t size)
     inHave -= size;
 }
 
-// Send a reply. One whose length is a whole number of packets ends with a zero-length
-// packet: Linux's CDC driver reads in requests of two packets, which complete only when
-// full or ended by a short packet, so the reply's last packet would otherwise wait.
 static bool send(const uint8_t *buf, uint32_t n, uint32_t gen)
 {
-    bool zlp = n % PACKET == 0;
-    for (uint32_t sent = 0; sent < n || zlp; ) {
+    for (uint32_t sent = 0; sent < n; ) {
         uint32_t len = std::min(n - sent, CHUNK);
-        if (!len) zlp = false;
-        memcpy(txBounce, buf + sent, len);
-        for (;;) {
-            if (gen != generation || !epIn) return false;
-            if (usbd_edpt_claim(0, epIn)) break;
-            vTaskDelay(1);
-        }
-        xSemaphoreTake(sentSem, 0);
-        bool ok = usbd_edpt_xfer(0, epIn, txBounce, len);
-        usbd_edpt_release(0, epIn);
-        if (!ok) return false;
-        while (xSemaphoreTake(sentSem, pdMS_TO_TICKS(1000)) != pdTRUE)
-            if (gen != generation) return false;
-        if (gen != generation) return false;
+        if (!Mtp::send(buf + sent, len, gen)) return false;
         sent += len;
     }
-    return true;
+    return n % PACKET != 0 || Mtp::send(buf, 0, gen);
 }
 
 // --- Requests ---
@@ -665,12 +619,16 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
         f.isDir = true;
         f.owner = uid;
         f.group = gid;
-        fids[id] = f;
+        // The table changes only once the fid is whole, by moves that allocate nothing but
+        // the map's node, which emplace allocates before inserting: a failure leaves no fid
+        // half made under a number the client will use again.
+        fids.erase(id);
+        fids.emplace(id, std::move(f));
         struct stat st;
         describe(ROOT, st);
         readAname(aname);
         isAttached = true;
-        Device::wake();   // the attach answers the USB question, and sets the clock
+        Device::wake();   // the attach sets the clock
         ESP_LOGI(TAG, "attached as %s (%u)", uname.c_str(), (unsigned)uid);
         begin(o, type + 1, tag);
         o.qid(qidOf(ROOT, st));
@@ -705,8 +663,11 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
             nf.isDir = isDir;
             nf.owner = f->owner;
             nf.group = f->group;
-            if (newid == id) release(*f);
-            fids[newid] = nf;
+            if (newid == id) {
+                release(*f);
+                *f = std::move(nf);
+            }
+            else fids.emplace(newid, std::move(nf));   // as Tattach does
         }
         begin(o, type + 1, tag);
         o.u16(qids.size());
@@ -722,9 +683,9 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
         begin(o, type + 1, tag);
         o.u64(0x7ff);                               // the basic fields
         o.qid(qidOf(f->path, st));
-        o.u32(dir ? 0040755 : 0100644);
-        o.u32(f->owner);
-        o.u32(f->group);
+        o.u32(dir ? 0040000 | presented.dirMode : 0100000 | presented.fileMode);
+        o.u32(presented.owner != NOFID ? presented.owner : f->owner);
+        o.u32(presented.group != NOFID ? presented.group : f->group);
         o.u64(dir ? 2 : 1);                         // nlink
         o.u64(0);                                   // rdev
         o.u64(st.st_size);
@@ -783,6 +744,7 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
         } else {
             bool moved = false;
             if (writes(flags) && isProtected(f->path) && !(moved = moveAside(f->path))) return fail(L_EBUSY);
+            if (openFiles() >= MAX_OPEN_FILES) return fail(L_EMFILE);
             f->fd = open(f->path.c_str(), (localFlags(flags) & ~(O_CREAT | O_EXCL)) | (moved ? O_CREAT : 0), 0644);
             if (f->fd < 0) return fail(linuxErrno(errno));
             if (flags & 01000) f->wrote = true;
@@ -803,6 +765,7 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
         if (!visible(f->path, name.c_str())) return fail(L_EACCES);
         std::string path = f->path + "/" + name;
         if (isProtected(path) && !moveAside(path)) return fail(L_EBUSY);
+        if (openFiles() >= MAX_OPEN_FILES) return fail(L_EMFILE);
         int fd = open(path.c_str(), localFlags(flags) | O_CREAT, 0644);
         if (fd < 0) return fail(linuxErrno(errno));
         struct stat st;
@@ -932,11 +895,16 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
         uint32_t id = in.u32();
         Fid *f = fidOf(id);
         if (!f) return fail(L_EBADF);
-        std::string path = f->path;
-        bool isDir = f->isDir;
-        uint32_t late = f->lateError;
-        release(*f);
+        // The client forgets the fid whatever the answer, and uses its number again, so it is
+        // taken out of the table before anything that could fail (moving it allocates
+        // nothing): a clunk that ran out of memory left it behind, and every later walk to
+        // that number was refused as in use.
+        Fid gone = std::move(*f);
         fids.erase(id);
+        const std::string &path = gone.path;
+        bool isDir = gone.isDir;
+        uint32_t late = gone.lateError;
+        release(gone);
         if (late) return fail(late);
         if (type == Tremove) {
             if (path == ROOT) return fail(L_EACCES);
@@ -950,7 +918,7 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
     case Tstatfs: {
         if (!fidOf(in.u32())) return fail(L_EBADF);
         uint64_t total = 0, free = 0;
-        esp_vfs_fat_info(ROOT, &total, &free);
+        esp_vfs_fat_info(CardFs::UNDER, &total, &free);
         begin(o, type + 1, tag);
         o.u32(0x01021997);                          // V9FS_MAGIC
         o.u32(4096);
@@ -1068,73 +1036,75 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
     }
 }
 
-static void serve(void *)
+// Serve 9P on the MTP interface (mtp.cpp hands it over at a message that is not an MTP
+// command) until the connection resets or an MTP command comes, whose bytes go back.
+uint32_t Ninep::serveSession(const uint8_t *first, uint32_t n, uint32_t gen, uint8_t *rest, uint32_t restSize)
 {
-    uint32_t gen = generation;
+    if (gen != sessionGeneration) {
+        // A new connection: a new session
+        sessionGeneration = gen;
+        inHave = 0;
+        resetSession();
+    }
+    n = std::min<uint32_t>(n, MAX_MSIZE + PACKET - inHave);
+    memcpy(inBuf + inHave, first, n);
+    inHave += n;
     for (;;) {
-        if (gen != generation) {
-            // The bus was reset or the host configured the device again: a new session
-            gen = generation;
-            inHave = 0;
-            resetSession();
-        }
-        if (!epOut) {
-            // Until a computer configures the port: the driver's open (and a bus reset) gives
-            // this. It looked every 100 ms, which woke the chip from light sleep ten times a
-            // second on battery, with no computer to look for.
-            xSemaphoreTake(received, portMAX_DELAY);
-            continue;
-        }
         uint32_t size = readMessage(gen);
-        if (!size) continue;
+        if (!size) {
+            if (gen == Mtp::generation() && mtpCommandWaiting()) {
+                uint32_t back = std::min(inHave, restSize);
+                memcpy(rest, inBuf, back);
+                inHave = 0;
+                return back;
+            }
+            return 0;
+        }
         if (size == UINT32_MAX) {
             // Not a 9P message: drop what has arrived and wait for the host to start again
             ESP_LOGW(TAG, "bad message size; resynchronizing");
             inHave = 0;
             resetSession();
-            continue;
+            return 0;
         }
         lastRequestTime = esp_timer_get_time();
         In in{inBuf + 7, inBuf + size};
         uint8_t type = inBuf[4];
         uint16_t tag = inBuf[5] | inBuf[6] << 8;
         Out out{outBuf, 0, MAX_MSIZE};
-        handle(in, out, type, tag);
+        try {
+            handle(in, out, type, tag);
+        } catch (const std::bad_alloc &) {
+            Memory::report("9p request", "out of memory");
+            error(out, tag, L_ENOMEM);
+        }
         if (holdsFiles != !fids.empty()) {
             holdsFiles = !fids.empty();
             Device::wake();   // the status line's USB mark changes
         }
         consumeMessage(size);
         if (!out.ok) error(out, tag, L_EIO);
-        uint32_t n = out.pos;
-        outBuf[0] = n; outBuf[1] = n >> 8; outBuf[2] = n >> 16; outBuf[3] = n >> 24;
-        send(outBuf, n, gen);
+        uint32_t len = out.pos;
+        outBuf[0] = len; outBuf[1] = len >> 8; outBuf[2] = len >> 16; outBuf[3] = len >> 24;
+        if (!send(outBuf, len, gen)) return 0;
+        if (!inHave) return 0;   // nothing more arrived: the MTP task waits for the next
     }
 }
 
 void Ninep::start()
 {
-    received = xSemaphoreCreateBinary();
-    sentSem = xSemaphoreCreateBinary();
-    inBuf = (uint8_t *)heap_caps_malloc(MAX_MSIZE + PACKET, MALLOC_CAP_SPIRAM);
-    outBuf = (uint8_t *)heap_caps_malloc(MAX_MSIZE, MALLOC_CAP_SPIRAM);
-    rxBounce = (uint8_t *)heap_caps_aligned_alloc(4, CHUNK, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-    txBounce = (uint8_t *)heap_caps_aligned_alloc(4, CHUNK, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-    if (!received || !sentSem || !inBuf || !outBuf || !rxBounce || !txBounce) {
-        ESP_LOGE(TAG, "no memory for the 9P server");
-        return;
-    }
+    inBuf = (uint8_t *)Memory::allocate(MAX_MSIZE + PACKET, MALLOC_CAP_SPIRAM);
+    outBuf = (uint8_t *)Memory::allocate(MAX_MSIZE, MALLOC_CAP_SPIRAM);
     jobStart = xSemaphoreCreateBinary();
     jobDone = xSemaphoreCreateBinary();
-    jobBuf = (uint8_t *)heap_caps_malloc(MAX_MSIZE, MALLOC_CAP_SPIRAM);
-    if (!jobStart || !jobDone || !jobBuf) {
+    jobBuf = (uint8_t *)Memory::allocate(MAX_MSIZE, MALLOC_CAP_SPIRAM);
+    if (!inBuf || !outBuf || !jobStart || !jobDone || !jobBuf) {
         ESP_LOGE(TAG, "no memory for the 9P server");
         return;
     }
-    // Stacks are internal RAM: these used at most 1.6 KB and 2.8 KB walking and reading the card.
+    // Its stack is internal RAM: it used at most 1.6 KB reading the card.
     xTaskCreatePinnedToCore(cardWorker, "9p-card", 3072, nullptr, 4, nullptr, 1);
-    xTaskCreatePinnedToCore(serve, "9p", 4608, nullptr, 4, nullptr, 0);
-    ESP_LOGI(TAG, "serving the card on the second USB serial port");
+    ESP_LOGI(TAG, "serving the card over 9P on the MTP interface");
 }
 
 bool Ninep::attached() { return isAttached; }
@@ -1163,7 +1133,9 @@ static int hexDigit(char c)
 }
 
 // The aname's key=value pairs, separated by ";", each value percent-encoded (so a time zone
-// rule's commas survive the comma-separated mount options). Unknown keys are ignored.
+// rule's commas survive the comma-separated mount options): time and tz set the clock; uid,
+// gid (decimal), dmode, and fmode (octal) give every file its owner and modes (Presented).
+// Unknown keys are ignored.
 static void readAname(const std::string &aname)
 {
     time_t seconds = 0;
@@ -1187,6 +1159,15 @@ static void readAname(const std::string &aname)
         }
         if (key == "time") seconds = (time_t)strtoll(value.c_str(), nullptr, 10);
         else if (key == "tz") zone = value;
+        else if (key == "uid" || key == "gid" || key == "dmode" || key == "fmode") {
+            char *end;
+            unsigned long number = strtoul(value.c_str(), &end, key == "uid" || key == "gid" ? 10 : 8);
+            if (value.empty() || *end) continue;
+            if (key == "uid" && number < NOFID) presented.owner = number;
+            else if (key == "gid" && number < NOFID) presented.group = number;
+            else if (key == "dmode" && number <= 0777) presented.dirMode = number;
+            else if (key == "fmode" && number <= 0777) presented.fileMode = number;
+        }
     }
     // A time before 2026 is no computer's clock.
     if (seconds < 1767225600) return;
@@ -1230,3 +1211,8 @@ void Ninep::protect(const std::string &path)
     std::lock_guard<std::mutex> guard(lock);
     protectedPath = path;
 }
+
+bool Ninep::visible(const std::string &dir, const char *name) { return ::visible(dir, name); }
+void Ninep::noteChange(const std::string &path, bool removed, bool isDir) { ::noteChange(path, removed, isDir); }
+bool Ninep::isProtected(const std::string &path) { return ::isProtected(path); }
+bool Ninep::moveAside(const std::string &path) { return ::moveAside(path); }

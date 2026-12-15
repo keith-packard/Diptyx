@@ -1,9 +1,11 @@
+#include "allocation.h"
 #include <cmath>
 #include "nvs_flash.h"
 #include "nvs.h"
 #include "cJSON.h"
 #include "esp_log.h"
 #include "device.h"
+#include "localTime.h"
 #include "frame.h"
 #include <algorithm>
 #include <time.h>
@@ -39,26 +41,31 @@ bool Device::clockSet()
     return Wifi::clockKnown();
 }
 
+bool Device::localTime(time_t t, struct tm &out)
+{
+    int zone = deviceSettings.timeZone > 0 && deviceSettings.timeZone < TIME_ZONE_COUNT ? deviceSettings.timeZone : 0;
+    std::string rule = zone ? TIME_ZONES[zone].rule : Wifi::networkTimeZone();
+    if (localTimeByRule(t, rule, out)) return true;
+    gmtime_r(&t, &out);
+    return false;
+}
+
 std::string Device::clockText()
 {
     time_t now = time(nullptr);
     if (!clockSet()) return "";
     // Without a time zone, chosen or from the network, the time is not shown at all.
-    int zone = deviceSettings.timeZone > 0 && deviceSettings.timeZone < TIME_ZONE_COUNT ? deviceSettings.timeZone : 0;
-    std::string rule = zone ? TIME_ZONES[zone].rule : Wifi::networkTimeZone();
-    if (rule.empty()) return "";
-    setenv("TZ", rule.c_str(), 1);
-    tzset();
     struct tm when; // (not "local", which zlib's zutil.h defines as a macro)
-    localtime_r(&now, &when);
+    if (!localTime(now, when)) return "";
     char text[24];
     strftime(text, sizeof text, "%I:%M %p", &when);
     return text[0] == '0' ? text + 1 : text;
 }
 #include "engravings.h"
 #include <sys/stat.h>
-#include "driver/adc.h"
-#include "esp_adc_cal.h"
+#include "esp_adc/adc_oneshot.h"
+#include "esp_adc/adc_cali.h"
+#include "esp_adc/adc_cali_scheme.h"
 #include "esp_timer.h"
 #include "esp_pm.h"
 #include "esp_littlefs.h"
@@ -66,7 +73,6 @@ std::string Device::clockText()
 static const char *TAG = "DEVICE_SETTINGS";
 
 
-#define DEFAULT_VREF    1100        
 #define NO_OF_SAMPLES   32         
 
 gpio_num_t button_pins[] = {
@@ -74,7 +80,11 @@ gpio_num_t button_pins[] = {
 };
 
 
-static esp_adc_cal_characteristics_t adc2_chars;
+// The battery's divided voltage, on ADC2 channel 2, read one sample at a time, and the
+// calibration of its readings from the chip's eFuse (curve fitting, as ESP-IDF's legacy
+// calibration also used on the ESP32-S3); null if the chip has none.
+static adc_oneshot_unit_handle_t adc2 = nullptr;
+static adc_cali_handle_t adc2Cali = nullptr;
 
 typedef struct {
     float voltage;
@@ -191,6 +201,7 @@ void Device::loadSettings() {
     if (nvs_get_blob(nvs, "settings", buffer.data(), &len) == ESP_OK) {
         ESP_LOGI("Device", "Loaded settings JSON: %s", buffer.data());
         cJSON *root = cJSON_Parse(buffer.data());
+        auto unwind_root = Memory::onUnwind([&] { if (root) cJSON_Delete(root); });
         if (root) {
             cJSON *j;
 
@@ -311,7 +322,7 @@ void Device::loadSettings() {
                     *setting.value = j->valueint;
             }
 
-            cJSON_Delete(root);
+            Memory::released(root, cJSON_Delete);
         } else {
             ESP_LOGW("Device", "Failed to parse settings JSON, using defaults");
         }
@@ -358,36 +369,24 @@ void Device::loadFont()
 
 void Device::initADC()
 {
-    adc2_config_channel_atten(ADC2_CHANNEL_2, ADC_ATTEN_DB_11);
-
-    // Characterize ADC
-    esp_adc_cal_characterize(ADC_UNIT_2,
-                             ADC_ATTEN_DB_11,
-                             ADC_WIDTH_BIT_12,
-                             DEFAULT_VREF,
-                             &adc2_chars);
+    adc_oneshot_unit_init_cfg_t unit = {};
+    unit.unit_id = ADC_UNIT_2;
+    unit.ulp_mode = ADC_ULP_MODE_DISABLE;
+    if (adc_oneshot_new_unit(&unit, &adc2) != ESP_OK) {
+        adc2 = nullptr;
+        return;
+    }
+    adc_oneshot_chan_cfg_t channel = {};
+    channel.atten = ADC_ATTEN_DB_12;
+    channel.bitwidth = ADC_BITWIDTH_12;
+    adc_oneshot_config_channel(adc2, ADC_CHANNEL_2, &channel);
+    adc_cali_curve_fitting_config_t calibration = {};
+    calibration.unit_id = ADC_UNIT_2;
+    calibration.chan = ADC_CHANNEL_2;
+    calibration.atten = ADC_ATTEN_DB_12;
+    calibration.bitwidth = ADC_BITWIDTH_12;
+    if (adc_cali_create_scheme_curve_fitting(&calibration, &adc2Cali) != ESP_OK) adc2Cali = nullptr;
 }
-
-// float Device::getBatteryVoltage()
-// {
-//     int raw = 0;
-//     int sum = 0;
-
-//     // Take multiple samples
-//     for (int i = 0; i < NO_OF_SAMPLES; i++) {
-//         int val;
-//         if (adc2_get_raw(ADC2_CHANNEL_2, ADC_WIDTH_BIT_12, &val) == ESP_OK) {
-//             sum += val;
-//         }
-//     }
-//     raw = sum / NO_OF_SAMPLES;
-
-//     // Convert raw reading to voltage (mV at ADC pin)
-//     uint32_t voltage_mv = esp_adc_cal_raw_to_voltage(raw, &adc2_chars);
-
-//     // Scale up for divider (100k / 100k = ×2)
-//     return (voltage_mv / 1000.0f) * 2.0f;
-// }
 
 float Device::getBatteryVoltage()
 {
@@ -400,14 +399,16 @@ float Device::getBatteryVoltage()
     // Take multiple samples
     for (int i = 0; i < NO_OF_SAMPLES; i++) {
         int val;
-        if (adc2_get_raw(ADC2_CHANNEL_2, ADC_WIDTH_BIT_12, &val) == ESP_OK) {
+        if (adc2 && adc_oneshot_read(adc2, ADC_CHANNEL_2, &val) == ESP_OK) {
             sum += val;
         }
     }
     raw = sum / NO_OF_SAMPLES;
 
-    // Convert raw reading to voltage (mV at ADC pin)
-    uint32_t voltage_mv = esp_adc_cal_raw_to_voltage(raw, &adc2_chars);
+    // Convert raw reading to voltage (mV at ADC pin); uncalibrated, the nominal full scale
+    // at 12 dB, about 3.1 V.
+    int voltage_mv = raw * 3100 / 4095;
+    if (adc2Cali) adc_cali_raw_to_voltage(adc2Cali, raw, &voltage_mv);
 
     // Scale up for divider (100k / 100k = ×2)
     gpio_set_level(B_SENSE_CTRL, 0);
@@ -476,7 +477,15 @@ static void armButtons()
     }
 }
 
-static void inputTaskMain(void *)
+static void inputTaskMainBody(void * a0);
+// A task, so nothing may be thrown back into FreeRTOS, nor may it return.
+static void inputTaskMain(void * a0) noexcept
+{
+    Memory::guarded("input", [&] { inputTaskMainBody(a0); });
+    vTaskDelete(nullptr);   // a task may not return, even when its work threw
+}
+
+static void inputTaskMainBody(void * a0)
 {
     Device &device = Device::getInstance();
     // Awake while a change settles: light sleep would stop the debouncing delays.
@@ -871,7 +880,7 @@ static void standbyCover(Renderer *renderer, const std::string &message)
 {
     unsigned char *cover = renderer->framebuffer;
     unsigned char *right = standbyRightPage(renderer);
-    renderer->epd.forceRefresh();
+    renderer->epd.fullUpdateNext();
     if (!right) {
         renderer->epd.DisplayPicture(true, cover);
         return;
@@ -916,7 +925,7 @@ void Device::displayOffScreen(std::string message)
         renderer->drawStandbyBand(message, width, height);
         renderer->framebuffer = menuHandler->leftPageFrameBuffer;
 
-        renderer->epd.forceRefresh();
+        renderer->epd.fullUpdateNext();
         renderer->epd.DisplayPictureBoth(menuHandler->leftPageFrameBuffer,menuHandler->rightPageFrameBuffer);
     } 
     else if(Device::getInstance().deviceSettings.standbyScreen==1 && Device::getInstance().state==Device::State::Reading) //Idle screen 2: the cover of the current book
@@ -925,17 +934,6 @@ void Device::displayOffScreen(std::string message)
         //ESP_LOGI(TAG, "data: %s",reader->epub->get_path().c_str());
         renderer->framebuffer = reader->leftPageFrameBuffer; //set the renderer framebuffer to the current left page, just in case the cover can't be loaded
         Image cover_image = Image(reader->fileParser->getCoverImagePath(),reader->fileParser->getPath());
-        cover_image.decodeToPage(EPD_HEIGHT,EPD_WIDTH);
-        cover_image.floydSteinbergDither();
-        renderer->drawImage(cover_image,0,0);
-        standbyCover(renderer, message);
-    }
-    else if(Device::getInstance().deviceSettings.standbyScreen==1 && Device::getInstance().state==Device::State::simpleReader) //Idle screen 2: the cover of the current book
-    {
-        //ESP_LOGI(TAG, "data: %s",simpleReader->epub->get_cover_image_item().c_str());
-        //ESP_LOGI(TAG, "data: %s",simpleReader->epub->get_path().c_str());
-        renderer->framebuffer = reader->leftPageFrameBuffer; //set the renderer framebuffer to the current left page, just in case the cover can't be loaded
-        Image cover_image = Image(simpleReader->fileParser->getCoverImagePath(),simpleReader->fileParser->getPath());
         cover_image.decodeToPage(EPD_HEIGHT,EPD_WIDTH);
         cover_image.floydSteinbergDither();
         renderer->drawImage(cover_image,0,0);
@@ -1008,6 +1006,7 @@ void Device::loadAppState() {
     std::vector<char> buffer(len + 1, 0);
     if (nvs_get_blob(nvs, "app_state", buffer.data(), &len) == ESP_OK) {
         cJSON *root = cJSON_Parse(buffer.data());
+        auto unwind_root = Memory::onUnwind([&] { if (root) cJSON_Delete(root); });
         if (root) {
             cJSON *jpath = cJSON_GetObjectItem(root, "activeBookPath");
             cJSON *jstate = cJSON_GetObjectItem(root, "state");
@@ -1019,11 +1018,16 @@ void Device::loadAppState() {
             if (cJSON_IsNumber(jstate)) {
                 Device::getInstance().state = (Device::State) jstate->valueint;  
             }
+            // The manual was read by a reader of its own; it is now a book like any other.
+            if (Device::getInstance().state == State::retiredManual) {
+                Device::getInstance().state = State::Reading;
+                Device::getInstance().activeBookPath = BookHandler::MANUAL_PATH;
+            }
             if (cJSON_IsString(jrecent)) {
                 Device::getInstance().recentBookPath = jrecent->valuestring;  
             }
 
-            cJSON_Delete(root);
+            Memory::released(root, cJSON_Delete);
         }
     }
 

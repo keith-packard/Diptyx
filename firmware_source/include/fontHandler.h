@@ -4,6 +4,7 @@
 #include <vector>
 #include <memory>
 #include <map>
+#include <unordered_map>
 #include <functional>
 #include "outlineFont.h"
 
@@ -18,7 +19,7 @@ extern "C" {
 class FontHandler {
 public:
     // Where indexing the fonts at startup spent its time, for the console's "status".
-    char indexTimings[200] = "";
+    char indexTimings[320] = "";   // room for every field at its widest
     char outlineTimings[100] = "";
 
     // The book font in use is a family's faces at one size.
@@ -59,6 +60,9 @@ public:
         std::vector<std::pair<int, int>> sizes() const;
         // This returns the offered size nearest pixels, in pixels.
         int nearestPixels(int pixels) const;
+        // A book's family: whether its regular face has been had (1), could not be (-1), or
+        // has not yet been asked for (0), its class unknown until then.
+        int bookFontState = 0;
     };
     // The font pickers' groups of families, in the order they are listed. Serif and Sans serif
     // hold the families one reads books in: text faces with all four of their faces.
@@ -138,6 +142,10 @@ public:
     // This returns the family a CSS font-family name names, ignoring case, or -1. The book's
     // own font of that name comes before the card's.
     int findFamily(const std::string &name);
+    // findFamily's answers, by the name in lowercase: it is asked for every element whose
+    // style names a family, at every layout, and searching the families by name is slow
+    // with a card of fonts. Forgotten whenever the families change.
+    std::unordered_map<std::string, int> familyByName;
     // A book's own fonts (@font-face), read from the book font cache while it is read, are
     // families numbered from EMBEDDED_FAMILY, which the font menu does not list.
     static const int EMBEDDED_FAMILY = 10000;
@@ -145,10 +153,24 @@ public:
     // Record the book being read. Another book's faces are released; those this one loads
     // are kept.
     void useBook(const std::string &book);
-    // Add a face of the book's, named family in its CSS, from the cached font at path, of
-    // class fontClass. A different book replaces the last one's fonts.
+    // Add a face of the book's, named family in its CSS, from the font at path in the book.
+    // A different book replaces the last one's fonts. The font is written out to the card
+    // (BookFontCache) only when it is first needed: when a style first names its family,
+    // which needs its class, or when text is first set in the face. Writing every font a
+    // book's style sheets declare took a first opening seconds a font, many never used.
     void addEmbeddedFace(const std::string &book, const std::string &family, bool bold, bool italic,
-                         const std::string &path, int fontClass);
+                         const std::string &path);
+    // Where a book's fonts are written out to the card and found there, by their paths in
+    // the book, giving their class (EpubParser::cache_font): each parser of a book offers
+    // itself as it loads and withdraws as it goes, and the latest serves, so a parser of a
+    // moment (a sample page's) gives the reader's back.
+    using BookFonts = std::function<std::string(const std::string &path, int &fontClass)>;
+    void offerBookFonts(const void *owner, BookFonts fonts);
+    void withdrawBookFonts(const void *owner);
+    std::string bookFont(const std::string &path, int &fontClass);
+    // Whether the family numbered index can be used: a book's family is not once its regular
+    // face cannot be had, which its first asking finds out, setting its class.
+    bool familyUsable(int index);
     // This returns the family numbered index, the card's or the book's, or nullptr.
     const fontFamily *familyAt(int index) const;
     // This returns Unifont's scale for a character it supplies in text of a size.
@@ -176,6 +198,8 @@ public:
     OutlineFont outline; // the current font's regular face, which also sets the line metrics
 
 private:
+    bool openFontPath(OutlineFont &font, const std::string &path);
+    std::vector<std::pair<const void *, BookFonts>> bookFontSources;
     // The face textFace chose for the last style, as text comes in long runs of one style.
     struct LastFace {
         OutlineFont *face = nullptr;

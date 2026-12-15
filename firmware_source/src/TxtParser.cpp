@@ -1,20 +1,21 @@
+#include "allocation.h"
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <esp_log.h>
 #include <map>
-#include "tinyxml2.h"
+#include "xmlTree.h"
 #include "ZipFile.h"
 #include "TxtParser.h"
 #include "device.h"
 #include <cstdio>
 #include "styleHandler.h"
 
-static const char *TAG = "TXT_PARSER";
 
 char* readTxtFile(const char* path, size_t& fileSize)
 {
     FILE* file = fopen(path, "rb");
+    auto unwind_file = Memory::onUnwind([&] { if (file) fclose(file); });
     if (file == nullptr)
         return nullptr;
 
@@ -22,14 +23,14 @@ char* readTxtFile(const char* path, size_t& fileSize)
     long size = ftell(file);
 
     if (size < 0 || fseek(file, 0, SEEK_SET) != 0) {
-        fclose(file);
+        Memory::released(file, fclose);
         return nullptr;
     }
 
     char* content = new char[size + 1];
 
     size_t bytesRead = fread(content, 1, size, file);
-    fclose(file);
+    Memory::released(file, fclose);
 
     if (bytesRead != static_cast<size_t>(size)) {
         delete[] content;
@@ -106,7 +107,6 @@ bool TxtParser::renderPageToBuffers(int pageNumber, unsigned char *leftScreenBuf
     {
         Device::getInstance().renderer->clearScreenBuffer(leftScreenBuffer);
         Device::getInstance().renderer->clearScreenBuffer(rightScreenBuffer);
-        HtmlParser *parser = nullptr;
         parseTxtFile(content, fileSize,pageNumber, leftScreenBuffer, rightScreenBuffer,false);
         //pageElementIndex[pageCacheIndex] = parser->currentElementIndex;
         pageChapterIndex[pageCacheIndex] = this->currentLineIndex;
@@ -122,7 +122,7 @@ bool TxtParser::renderPageToBuffers(int pageNumber, unsigned char *leftScreenBuf
 bool TxtParser::indexChapters() {
     //txt files don't really need indexing; the file is a single chapter
     activeBook->chapterPageCounts.clear();
-    activeBook->cachedImages.clear();
+    activeBook->imageSizes.clear();
     activeBook->totalPageCount = 0;
     activeBook->chapterCount = 0;
     
@@ -130,7 +130,6 @@ bool TxtParser::indexChapters() {
     char* content = readTxtFile(filePath.c_str(),fileSize);
     if(content)
     {
-        HtmlParser *parser = nullptr;
         int parsedPages = parseTxtFile(content, fileSize,-2, nullptr, nullptr,true); 
         parsedPages += 1;
         if(parsedPages%2) parsedPages+=1;
@@ -185,10 +184,6 @@ int TxtParser::parseTxtFile(char* content, size_t contentLength,int targetPage, 
         line = lineEnd + 1;
     }
 
-    // Process the final line
-    if (*line != '\0') {
-        size_t lineLength = strlen(line);
-    }
     bool drawPage = (currentPage==targetPage)||(currentPage==targetPage+1);
     contentParser->finishLine(drawPage);
     contentParser->finishPage(drawPage);

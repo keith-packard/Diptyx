@@ -20,6 +20,7 @@
  * DEALINGS IN THE SOFTWARE.
  */
 
+#include "allocation.h"
 #include "wifi.h"
 #include <ctype.h>
 #include <string.h>
@@ -96,7 +97,14 @@ static void logMemory(const char *when)
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 }
 
-static void onEvent(void *, esp_event_base_t base, int32_t id, void *data)
+static void onEventBody(void * a0, esp_event_base_t base, int32_t id, void *data);
+// Called from C, so nothing may be thrown back into it.
+static void onEvent(void * a0, esp_event_base_t base, int32_t id, void *data) noexcept
+{
+    Memory::guarded("wifiEvent", [&] { onEventBody(a0, base, id, data); });
+}
+
+static void onEventBody(void * a0, esp_event_base_t base, int32_t id, void *data)
 {
     if (base == WIFI_EVENT && id == WIFI_EVENT_SCAN_DONE) scanFinished = true;
     else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
@@ -630,15 +638,17 @@ static void setNvsNetwork(const std::string *ssid, const std::string *password)
 static bool readNetworks(std::vector<Wifi::KnownNetwork> &networks)
 {
     FILE *f = fopen(NETWORKS_PATH, "r");
+    auto unwind_f = Memory::onUnwind([&] { if (f) fclose(f); });
     if (!f) return false;
     std::string text;
     char buffer[512];
     for (size_t n; (n = fread(buffer, 1, sizeof buffer, f)) > 0;) text.append(buffer, n);
-    fclose(f);
+    Memory::released(f, fclose);
     cJSON *root = cJSON_Parse(text.c_str());
+    auto unwind_root = Memory::onUnwind([&] { if (root) cJSON_Delete(root); });
     if (!cJSON_IsArray(root)) {
         ESP_LOGE(TAG, "%s is not a list of networks", NETWORKS_PATH);
-        cJSON_Delete(root);
+        Memory::released(root, cJSON_Delete);
         return false;
     }
     cJSON *entry;
@@ -647,7 +657,7 @@ static bool readNetworks(std::vector<Wifi::KnownNetwork> &networks)
         const char *password = cJSON_GetStringValue(cJSON_GetObjectItem(entry, "password"));
         if (ssid && *ssid) networks.push_back({ssid, password ? password : ""});
     }
-    cJSON_Delete(root);
+    Memory::released(root, cJSON_Delete);
     return true;
 }
 
@@ -667,8 +677,9 @@ static void writeNetworks(const std::vector<Wifi::KnownNetwork> &networks)
     mkdir("/sdcard/book_data", 0777);
     std::string temp = std::string(NETWORKS_PATH) + ".tmp";
     FILE *f = fopen(temp.c_str(), "w");
+    auto unwind_f = Memory::onUnwind([&] { if (f) fclose(f); });
     bool ok = f && fputs(text, f) >= 0 && fputc('\n', f) != EOF;
-    ok = f && fclose(f) == 0 && ok;
+    ok = f && Memory::released(f, fclose) == 0 && ok;
     cJSON_free(text);
     unlink(NETWORKS_PATH);
     if (!ok || rename(temp.c_str(), NETWORKS_PATH) != 0) {

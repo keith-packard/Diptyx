@@ -39,27 +39,16 @@ from . import console
 MODE_TIMEOUT = 30  # seconds for the disk to appear or go
 
 
-def main(argv=None):
-    ap = argparse.ArgumentParser(prog="diptyx transfer", description=__doc__,
-                                 formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--eject", action="store_true", help="end drive mode and return the card to the device")
-    args = ap.parse_args(argv)
+def eject(disk):
+    """End drive mode, returning the card; the Diptyx then restarts."""
+    # eject matches the node to a drive; a node mirrored outside /dev needs -F
+    if subprocess.call(["eject", "-s", disk], stderr=subprocess.DEVNULL) != 0 and \
+       subprocess.call(["eject", "-F", "-s", disk]) != 0:
+        sys.exit(f"could not eject {disk}")
 
-    disk = console.find_disk()
-    if args.eject:
-        if not disk:
-            sys.exit("the Diptyx's card is not open as a drive")
-        # eject matches the node to a drive; a node mirrored outside /dev needs -F
-        if subprocess.call(["eject", "-s", disk], stderr=subprocess.DEVNULL) != 0 and \
-           subprocess.call(["eject", "-F", "-s", disk]) != 0:
-            sys.exit(f"could not eject {disk}")
-        print("card returned; the Diptyx restarts")
-        return 0
 
-    if disk:
-        where = console.mount_point(disk + "1")
-        print(f"the card is already open as {disk}1" + (f", mounted on {where}" if where else ""))
-        return 0
+def open_drive():
+    """Switch the Diptyx to drive mode and return its disk once its partition appears."""
     port = console.require_port()
     state = console.status(port)
     if state and state.get("usb") == "question":
@@ -72,6 +61,28 @@ def main(argv=None):
             sys.exit("the card did not appear; the device may be busy, or waiting at its USB question")
         time.sleep(0.5)
     time.sleep(2)  # a desktop mounts it as it appears
+    return disk
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="diptyx transfer", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--eject", action="store_true", help="end drive mode and return the card to the device")
+    args = ap.parse_args(argv)
+
+    disk = console.find_disk()
+    if args.eject:
+        if not disk:
+            sys.exit("the Diptyx's card is not open as a drive")
+        eject(disk)
+        print("card returned; the Diptyx restarts")
+        return 0
+
+    if disk:
+        where = console.mount_point(disk + "1")
+        print(f"the card is already open as {disk}1" + (f", mounted on {where}" if where else ""))
+        return 0
+    disk = open_drive()
     where = console.mount_point(disk + "1")
     print(f"the card is open as {disk}1" + (f", mounted on {where}" if where else "") +
           "; end with: diptyx transfer --eject")

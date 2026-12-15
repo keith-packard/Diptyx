@@ -465,6 +465,40 @@ typedef struct
 STBIDEF stbi_uc *stbi_load_from_memory   (stbi_uc           const *buffer, int len   , int *x, int *y, int *channels_in_file, int desired_channels);
 STBIDEF stbi_uc *stbi_load_from_callbacks(stbi_io_callbacks const *clbk  , void *user, int *x, int *y, int *channels_in_file, int desired_channels);
 
+// Diptyx: decode a JPEG as gray rows, reduced by 1 << shift (0 to 3), within about budget
+// bytes. Each component keeps only the coefficients its reduced size needs, and
+// a picture whose coefficients would not fit is decoded a stripe of rows at a time, the file
+// read again from its start (rewind) for each, as every scan refines every block; should even
+// the bits saying which coefficients are nonzero not fit, the reduction is raised. size is
+// told the result's size, the reduction taken, and the passes it will take, before any row;
+// row is given each row in order. Either returns 0 to stop. Returns 0 on failure
+// (stbi_failure_reason).
+typedef struct
+{
+   int      (*read)  (void *user,char *data,int size);
+   void     (*skip)  (void *user,int n);
+   int      (*eof)   (void *user);
+   int      (*rewind)(void *user);
+   int      (*size)  (void *user,int width,int height,int shift,int passes);
+   int      (*row)   (void *user,const unsigned char *gray,int width);
+} stbi_diptyx_rows;
+
+STBIDEF int stbi_diptyx_jpeg_rows(stbi_diptyx_rows const *io, void *user, int shift, size_t budget);
+
+// Diptyx: a JPEG's header, read through the same callbacks (size and row unused): its size,
+// whether it is progressive, its components, which of them its gray rows need (a bit each),
+// and their sampling factors.
+typedef struct
+{
+   int width, height;
+   int progressive;
+   int components;
+   int used;
+   int h[4], v[4];
+} stbi_diptyx_jpeg_info;
+
+STBIDEF int stbi_diptyx_jpeg_header(stbi_diptyx_rows const *io, void *user, stbi_diptyx_jpeg_info *info);
+
 #ifndef STBI_NO_STDIO
 STBIDEF stbi_uc *stbi_load            (char const *filename, int *x, int *y, int *channels_in_file, int desired_channels);
 STBIDEF stbi_uc *stbi_load_from_file  (FILE *f, int *x, int *y, int *channels_in_file, int desired_channels);
@@ -2049,6 +2083,7 @@ typedef struct
    int            code_bits;   // number of valid bits
    unsigned char  marker;      // marker seen while filling entropy buffer
    int            nomore;      // flag if we saw a marker so must stop
+   int            pad_bits;    // Diptyx: zero bits added to code_buffer since the marker
 
    int            progressive;
    int            spec_start;
@@ -2059,8 +2094,7 @@ typedef struct
    int            jfif;
    int            app14_color_transform; // Adobe APP14 tag
    int            rgb;
-   int            want_luma_only; // Diptyx: the caller asked for one component
-   int            luma_only;      // Diptyx: Cb and Cr are parsed but not kept
+   struct stbi__diptyx_plan *diptyx; // Diptyx: decoding in stripes (stbi_diptyx_jpeg_rows)
 
    int scan_n, order[4];
    int restart_interval, todo;
@@ -2147,6 +2181,7 @@ static void stbi__grow_buffer_unsafe(stbi__jpeg *j)
 {
    do {
       unsigned int b = j->nomore ? 0 : stbi__get8(j->s);
+      if (j->nomore) j->pad_bits += 8;
       if (b == 0xff) {
          int c = stbi__get8(j->s);
          while (c == 0xff) c = stbi__get8(j->s); // consume fill bytes
@@ -3008,6 +3043,7 @@ static void stbi__jpeg_reset(stbi__jpeg *j)
    j->code_bits = 0;
    j->code_buffer = 0;
    j->nomore = 0;
+   j->pad_bits = 0;
    j->img_comp[0].dc_pred = j->img_comp[1].dc_pred = j->img_comp[2].dc_pred = j->img_comp[3].dc_pred = 0;
    j->marker = STBI__MARKER_none;
    j->todo = j->restart_interval ? j->restart_interval : 0x7fffffff;
@@ -3016,11 +3052,19 @@ static void stbi__jpeg_reset(stbi__jpeg *j)
    // since we don't even allow 1<<30 pixels
 }
 
-static stbi_uc stbi__skip_jpeg_junk_at_end(stbi__jpeg *j); // Diptyx: used to skip scans
+static int stbi__diptyx_parse_scan(stbi__jpeg *z); // Diptyx
+
+// Diptyx: whether a scan's data is spent: the marker after it has been read, and the bits
+// before it used up, leaving only the zeros added since.
+static int stbi__diptyx_out_of_data(stbi__jpeg *z)
+{
+   return z->nomore && z->code_bits <= z->pad_bits;
+}
 
 static int stbi__parse_entropy_coded_data(stbi__jpeg *z)
 {
    stbi__jpeg_reset(z);
+   if (z->diptyx) return stbi__diptyx_parse_scan(z); // Diptyx
    if (!z->progressive) {
       if (z->scan_n == 1) {
          int i,j;
@@ -3036,8 +3080,7 @@ static int stbi__parse_entropy_coded_data(stbi__jpeg *z)
             for (i=0; i < w; ++i) {
                int ha = z->img_comp[n].ha;
                if (!stbi__jpeg_decode_block(z, data, z->huff_dc+z->img_comp[n].hd, z->huff_ac+ha, z->fast_ac[ha], n, z->dequant[z->img_comp[n].tq])) return 0;
-               if (z->img_comp[n].data)
-                  z->idct_block_kernel(z->img_comp[n].data+z->img_comp[n].w2*j*8+i*8, z->img_comp[n].w2, data);
+               z->idct_block_kernel(z->img_comp[n].data+z->img_comp[n].w2*j*8+i*8, z->img_comp[n].w2, data);
                // every data block is an MCU, so countdown the restart interval
                if (--z->todo <= 0) {
                   if (z->code_bits < 24) stbi__grow_buffer_unsafe(z);
@@ -3065,8 +3108,7 @@ static int stbi__parse_entropy_coded_data(stbi__jpeg *z)
                         int y2 = (j*z->img_comp[n].v + y)*8;
                         int ha = z->img_comp[n].ha;
                         if (!stbi__jpeg_decode_block(z, data, z->huff_dc+z->img_comp[n].hd, z->huff_ac+ha, z->fast_ac[ha], n, z->dequant[z->img_comp[n].tq])) return 0;
-                        if (z->img_comp[n].data)
-                           z->idct_block_kernel(z->img_comp[n].data+z->img_comp[n].w2*y2+x2, z->img_comp[n].w2, data);
+                        z->idct_block_kernel(z->img_comp[n].data+z->img_comp[n].w2*y2+x2, z->img_comp[n].w2, data);
                      }
                   }
                }
@@ -3091,18 +3133,14 @@ static int stbi__parse_entropy_coded_data(stbi__jpeg *z)
          // component has, independent of interleaved MCU blocking and such
          int w = (z->img_comp[n].x+7) >> 3;
          int h = (z->img_comp[n].y+7) >> 3;
-         // Diptyx: the scan's data, up to the next marker other than a restart, is skipped.
-         if (!z->img_comp[n].coeff) {
-            do z->marker = stbi__skip_jpeg_junk_at_end(z);
-            while (STBI__RESTART(z->marker));
-            return 1;
-         }
          for (j=0; j < h; ++j) {
             for (i=0; i < w; ++i) {
                short *data = z->img_comp[n].coeff + 64 * (i + j * z->img_comp[n].coeff_w);
                // if we're out of data, just skip decoding this MCU
                // progressive coeffs got initialized at setup so this is fine
-               if (!z->nomore) {
+               // Diptyx: out of data once the bits before the marker are spent, not when it is
+               // first seen, which can come before the scan's last blocks are decoded.
+               if (!stbi__diptyx_out_of_data(z)) {
                   if (z->spec_start == 0) {
                      if (!stbi__jpeg_decode_block_prog_dc(z, data, &z->huff_dc[z->img_comp[n].hd], n))
                         return 0;
@@ -3123,7 +3161,6 @@ static int stbi__parse_entropy_coded_data(stbi__jpeg *z)
          return 1;
       } else { // interleaved
          int i,j,k,x,y;
-         short scratch[64]; // Diptyx: for components not kept
          for (j=0; j < z->img_mcu_y; ++j) {
             for (i=0; i < z->img_mcu_x; ++i) {
                // scan an interleaved mcu... process scan_n components in order
@@ -3135,7 +3172,7 @@ static int stbi__parse_entropy_coded_data(stbi__jpeg *z)
                      for (x=0; x < z->img_comp[n].h; ++x) {
                         int x2 = (i*z->img_comp[n].h + x);
                         int y2 = (j*z->img_comp[n].v + y);
-                        short *data = z->img_comp[n].coeff ? z->img_comp[n].coeff + 64 * (x2 + y2 * z->img_comp[n].coeff_w) : scratch;
+                        short *data = z->img_comp[n].coeff + 64 * (x2 + y2 * z->img_comp[n].coeff_w);
                         if (!stbi__jpeg_decode_block_prog_dc(z, data, &z->huff_dc[z->img_comp[n].hd], n))
                            return 0;
                      }
@@ -3170,7 +3207,6 @@ static void stbi__jpeg_finish(stbi__jpeg *z)
       for (n=0; n < z->s->img_n; ++n) {
          int w = (z->img_comp[n].x+7) >> 3;
          int h = (z->img_comp[n].y+7) >> 3;
-         if (!z->img_comp[n].coeff) continue; // Diptyx: not kept
          for (j=0; j < h; ++j) {
             for (i=0; i < w; ++i) {
                short *data = z->img_comp[n].coeff + 64 * (i + j * z->img_comp[n].coeff_w);
@@ -3178,10 +3214,6 @@ static void stbi__jpeg_finish(stbi__jpeg *z)
                z->idct_block_kernel(z->img_comp[n].data+z->img_comp[n].w2*j*8+i*8, z->img_comp[n].w2, data);
             }
          }
-         // Diptyx: the coefficients are no longer needed.
-         STBI_FREE(z->img_comp[n].raw_coeff);
-         z->img_comp[n].raw_coeff = 0;
-         z->img_comp[n].coeff = 0;
       }
    }
 }
@@ -3408,12 +3440,6 @@ static int stbi__process_frame_header(stbi__jpeg *z, int scan)
    z->img_mcu_x = (s->img_x + z->img_mcu_w-1) / z->img_mcu_w;
    z->img_mcu_y = (s->img_y + z->img_mcu_h-1) / z->img_mcu_h;
 
-   // Diptyx: a YCbCr image wanted as gray needs only its Y component, so Cb and Cr get no
-   // planes or coefficients (load_jpeg_image would ignore them), saving two thirds of the
-   // memory of an unsubsampled progressive image.
-   z->luma_only = z->want_luma_only && s->img_n == 3 &&
-                  !(z->rgb == 3 || (z->app14_color_transform == 0 && !z->jfif));
-
    for (i=0; i < s->img_n; ++i) {
       // number of effective pixels (e.g. for non-interleaved MCU)
       z->img_comp[i].x = (s->img_x * z->img_comp[i].h + h_max-1) / h_max;
@@ -3430,7 +3456,12 @@ static int stbi__process_frame_header(stbi__jpeg *z, int scan)
       z->img_comp[i].coeff = 0;
       z->img_comp[i].raw_coeff = 0;
       z->img_comp[i].linebuf = NULL;
-      if (z->luma_only && i > 0) continue;
+      // Diptyx: decoding in stripes keeps its own coefficients and planes.
+      if (z->diptyx) {
+         z->img_comp[i].coeff_w = z->img_comp[i].w2 / 8;
+         z->img_comp[i].coeff_h = z->img_comp[i].h2 / 8;
+         continue;
+      }
       z->img_comp[i].raw_data = stbi__malloc_mad2(z->img_comp[i].w2, z->img_comp[i].h2, 15);
       if (z->img_comp[i].raw_data == NULL)
          return stbi__free_jpeg_components(z, i+1, stbi__err("outofmem", "Out of memory"));
@@ -3972,7 +4003,6 @@ static stbi_uc *load_jpeg_image(stbi__jpeg *z, int *out_x, int *out_y, int *comp
    if (req_comp < 0 || req_comp > 4) return stbi__errpuc("bad req_comp", "Internal error");
 
    // load a jpeg image from whichever source, but leave in YCbCr format
-   z->want_luma_only = req_comp == 1; // Diptyx
    if (!stbi__decode_jpeg_image(z)) { stbi__cleanup_jpeg(z); return NULL; }
 
    // determine actual number of components to generate
@@ -4125,6 +4155,496 @@ static stbi_uc *load_jpeg_image(stbi__jpeg *z, int *out_x, int *out_y, int *comp
       if (comp) *comp = z->s->img_n >= 3 ? 3 : 1; // report original components, not output
       return output;
    }
+}
+
+
+// Diptyx: JPEGs decoded reduced and in stripes (stbi_diptyx_jpeg_rows), progressive ones
+// above all, and baseline ones whose colors JPEGDEC does not convert to gray (RGB, CMYK).
+//
+// A component reduced by 1 << sx across and 1 << sy down keeps the top-left kw by kh
+// coefficients of each block (8 >> sx by 8 >> sy), which are all its reduced pixels depend on
+// once each block's pixels are averaged in boxes of that size. A subsampled component is
+// reduced less, by its share of the reduction, so that it still covers the output as stb's
+// own upsampling expects. The values are kept only for the block rows of the stripe being
+// drawn (and one MCU row either side, for upsampling); for every block, a bit for each of its
+// 64 coefficients says whether it is nonzero, as refinement scans read a correction bit for
+// each nonzero coefficient, and so cannot be followed without knowing which are. A component
+// keeping only its DC needs no bits: its AC scans are skipped whole. A baseline picture's
+// blocks are each whole as they are read, and need no bits either.
+typedef struct
+{
+   int kept;               // whether the gray output needs this component
+   int sx, sy;             // its own reduction, as shifts across and down
+   int kw, kh;             // coefficients kept a block, across and down
+   int hs, vs;             // output pixels a plane pixel, across and down
+   int x, y;               // its reduced plane's size
+   int plane_w;            // a plane row's length: coeff_w * kw
+   unsigned long long *mask;  // each block's nonzero coefficients; null when only DC is kept
+   short *values;          // the kept coefficients of the block rows held, kw * kh a block
+   stbi_uc *plane;         // their pixels
+   stbi_uc *linebuf;
+   int row0, row1;         // the block rows held this pass
+   resample_row_func resample;
+} stbi__diptyx_comp;
+
+typedef struct stbi__diptyx_plan
+{
+   int shift, out_w, out_h;
+   int out_mcu_h;          // output rows an MCU row
+   int stripe;             // MCU rows drawn a pass
+   stbi_uc *gray;
+   stbi__diptyx_comp c[4];
+} stbi__diptyx_plan;
+
+// A component sampled ratio times more coarsely than the finest takes that much of the
+// reduction already; a ratio that is no power of two (3) is upsampled by stb's generic path.
+static int stbi__diptyx_own_shift(int ratio, int shift)
+{
+   int log = 0;
+   if (ratio & (ratio - 1)) return shift;
+   while ((1 << log) < ratio) ++log;
+   return shift > log ? shift - log : 0;
+}
+
+static int stbi__diptyx_held(stbi__diptyx_comp *c, int by)
+{
+   return by >= c->row0 && by < c->row1;
+}
+
+// A block made whole in scratch for the block decoders: its kept values where held, and
+// elsewhere, with markers, 1 for each coefficient known to be nonzero, which is all that the
+// decoders ask of a value they are not keeping.
+static short *stbi__diptyx_expand(stbi__jpeg *z, int n, int bx, int by, short scratch[64], int markers)
+{
+   stbi__diptyx_comp *c = &z->diptyx->c[n];
+   int pos;
+   size_t b = (size_t) by * z->img_comp[n].coeff_w + bx;
+   unsigned long long bits = markers && c->mask ? c->mask[b] : 0;
+   short *kept = stbi__diptyx_held(c, by)
+      ? c->values + ((size_t) (by - c->row0) * z->img_comp[n].coeff_w + bx) * c->kw * c->kh : NULL;
+   for (pos = 0; pos < 64; ++pos) {
+      int u = pos & 7, v = pos >> 3;
+      scratch[pos] = kept && u < c->kw && v < c->kh ? kept[v * c->kw + u] : (short) (bits >> pos & 1);
+   }
+   return scratch;
+}
+
+static void stbi__diptyx_keep(stbi__jpeg *z, int n, int bx, int by, const short scratch[64])
+{
+   stbi__diptyx_comp *c = &z->diptyx->c[n];
+   int pos;
+   size_t b = (size_t) by * z->img_comp[n].coeff_w + bx;
+   if (c->mask) {
+      unsigned long long bits = 0;
+      for (pos = 0; pos < 64; ++pos)
+         if (scratch[pos]) bits |= (unsigned long long) 1 << pos;
+      c->mask[b] = bits;
+   }
+   if (stbi__diptyx_held(c, by)) {
+      short *kept = c->values + ((size_t) (by - c->row0) * z->img_comp[n].coeff_w + bx) * c->kw * c->kh;
+      int u, v;
+      for (v = 0; v < c->kh; ++v)
+         for (u = 0; u < c->kw; ++u) kept[v * c->kw + u] = scratch[v * 8 + u];
+   }
+}
+
+static void stbi__diptyx_skip_scan(stbi__jpeg *z)
+{
+   do z->marker = stbi__skip_jpeg_junk_at_end(z);
+   while (STBI__RESTART(z->marker));
+}
+
+// A progressive scan, as stbi__parse_entropy_coded_data reads one, into the stripe.
+static int stbi__diptyx_parse_scan(stbi__jpeg *z)
+{
+   stbi__diptyx_plan *p = z->diptyx;
+   short scratch[64];
+   memset(scratch, 0, sizeof(scratch));
+   if (!z->progressive) {
+      // Baseline: each block decoded (and dequantized) whole, its kept values kept.
+      if (z->scan_n == 1) {
+         int i, j, n = z->order[0];
+         int w = (z->img_comp[n].x+7) >> 3;
+         int h = (z->img_comp[n].y+7) >> 3;
+         int ha = z->img_comp[n].ha;
+         if (!p->c[n].kept) {
+            stbi__diptyx_skip_scan(z);
+            return 1;
+         }
+         for (j=0; j < h; ++j) {
+            for (i=0; i < w; ++i) {
+               if (!stbi__jpeg_decode_block(z, scratch, z->huff_dc+z->img_comp[n].hd, z->huff_ac+ha, z->fast_ac[ha], n, z->dequant[z->img_comp[n].tq])) return 0;
+               stbi__diptyx_keep(z, n, i, j, scratch);
+               if (--z->todo <= 0) {
+                  if (z->code_bits < 24) stbi__grow_buffer_unsafe(z);
+                  if (!STBI__RESTART(z->marker)) return 1;
+                  stbi__jpeg_reset(z);
+               }
+            }
+         }
+      } else {
+         int i, j, k, x, y;
+         for (j=0; j < z->img_mcu_y; ++j) {
+            for (i=0; i < z->img_mcu_x; ++i) {
+               for (k=0; k < z->scan_n; ++k) {
+                  int n = z->order[k];
+                  int ha = z->img_comp[n].ha;
+                  for (y=0; y < z->img_comp[n].v; ++y) {
+                     for (x=0; x < z->img_comp[n].h; ++x) {
+                        if (!stbi__jpeg_decode_block(z, scratch, z->huff_dc+z->img_comp[n].hd, z->huff_ac+ha, z->fast_ac[ha], n, z->dequant[z->img_comp[n].tq])) return 0;
+                        if (p->c[n].kept) stbi__diptyx_keep(z, n, i*z->img_comp[n].h + x, j*z->img_comp[n].v + y, scratch);
+                     }
+                  }
+               }
+               if (--z->todo <= 0) {
+                  if (z->code_bits < 24) stbi__grow_buffer_unsafe(z);
+                  if (!STBI__RESTART(z->marker)) return 1;
+                  stbi__jpeg_reset(z);
+               }
+            }
+         }
+      }
+      return 1;
+   }
+   if (z->scan_n == 1) {
+      int i, j, n = z->order[0];
+      stbi__diptyx_comp *c = &p->c[n];
+      int w = (z->img_comp[n].x+7) >> 3;
+      int h = (z->img_comp[n].y+7) >> 3;
+      if (!c->kept || (z->spec_start > 0 && !c->mask)) {
+         stbi__diptyx_skip_scan(z);
+         return 1;
+      }
+      for (j=0; j < h; ++j) {
+         for (i=0; i < w; ++i) {
+            short *data = stbi__diptyx_expand(z, n, i, j, scratch, 1);
+            if (!stbi__diptyx_out_of_data(z)) {
+               if (z->spec_start == 0) {
+                  if (!stbi__jpeg_decode_block_prog_dc(z, data, &z->huff_dc[z->img_comp[n].hd], n))
+                     return 0;
+               } else {
+                  int ha = z->img_comp[n].ha;
+                  if (!stbi__jpeg_decode_block_prog_ac(z, data, &z->huff_ac[ha], z->fast_ac[ha]))
+                     return 0;
+               }
+            }
+            stbi__diptyx_keep(z, n, i, j, data);
+            if (--z->todo <= 0) {
+               if (z->code_bits < 24) stbi__grow_buffer_unsafe(z);
+               if (!STBI__RESTART(z->marker)) return 1;
+               stbi__jpeg_reset(z);
+            }
+         }
+      }
+      return 1;
+   } else {
+      int i, j, k, x, y;
+      for (j=0; j < z->img_mcu_y; ++j) {
+         for (i=0; i < z->img_mcu_x; ++i) {
+            for (k=0; k < z->scan_n; ++k) {
+               int n = z->order[k];
+               for (y=0; y < z->img_comp[n].v; ++y) {
+                  for (x=0; x < z->img_comp[n].h; ++x) {
+                     int x2 = i*z->img_comp[n].h + x;
+                     int y2 = j*z->img_comp[n].v + y;
+                     short *data = p->c[n].kept ? stbi__diptyx_expand(z, n, x2, y2, scratch, 1) : scratch;
+                     if (!stbi__jpeg_decode_block_prog_dc(z, data, &z->huff_dc[z->img_comp[n].hd], n))
+                        return 0;
+                     if (p->c[n].kept) stbi__diptyx_keep(z, n, x2, y2, data);
+                  }
+               }
+            }
+            if (--z->todo <= 0) {
+               if (z->code_bits < 24) stbi__grow_buffer_unsafe(z);
+               if (!STBI__RESTART(z->marker)) return 1;
+               stbi__jpeg_reset(z);
+            }
+         }
+      }
+      return 1;
+   }
+}
+
+// Every scan of the file, as stbi__decode_jpeg_image reads them, for one pass.
+static int stbi__diptyx_scans(stbi__jpeg *j)
+{
+   int m;
+   if (!stbi__decode_jpeg_header(j, STBI__SCAN_load)) return 0;
+   m = stbi__get_marker(j);
+   while (!stbi__EOI(m)) {
+      if (stbi__SOS(m)) {
+         if (!stbi__process_scan_header(j)) return 0;
+         if (!stbi__parse_entropy_coded_data(j)) return 0;
+         if (j->marker == STBI__MARKER_none)
+            j->marker = stbi__skip_jpeg_junk_at_end(j);
+         m = stbi__get_marker(j);
+         if (STBI__RESTART(m))
+            m = stbi__get_marker(j);
+      } else if (stbi__DNL(m)) {
+         int Ld = stbi__get16be(j->s);
+         stbi__uint32 NL = stbi__get16be(j->s);
+         if (Ld != 4) return stbi__err("bad DNL len", "Corrupt JPEG");
+         if (NL != j->s->img_y) return stbi__err("bad DNL height", "Corrupt JPEG");
+         m = stbi__get_marker(j);
+      } else {
+         if (!stbi__process_marker(j, m)) return 0;
+         m = stbi__get_marker(j);
+      }
+   }
+   return 1;
+}
+
+// The held blocks' pixels: each block from its kept coefficients, the rest zero, averaged in
+// boxes of 1 << sx by 1 << sy. A baseline block's were dequantized as they were read.
+static void stbi__diptyx_draw_blocks(stbi__jpeg *z, int n)
+{
+   stbi__diptyx_comp *c = &z->diptyx->c[n];
+   int w = (z->img_comp[n].x+7) >> 3, h = (z->img_comp[n].y+7) >> 3;
+   int bw = 1 << c->sx, bh = 1 << c->sy, by, bx, x, y, u, v;
+   for (by = c->row0; by < c->row1 && by < h; ++by) {
+      for (bx = 0; bx < w; ++bx) {
+         STBI__SIMD_ALIGN(short, scratch[64]);
+         stbi_uc pixels[64];
+         short *data = stbi__diptyx_expand(z, n, bx, by, scratch, 0);
+         if (z->progressive) stbi__jpeg_dequantize(data, z->dequant[z->img_comp[n].tq]);
+         z->idct_block_kernel(pixels, 8, data);
+         for (y = 0; y < c->kh; ++y) {
+            stbi_uc *out = c->plane + (size_t) ((by - c->row0) * c->kh + y) * c->plane_w + bx * c->kw;
+            for (x = 0; x < c->kw; ++x) {
+               int sum = 0;
+               for (v = 0; v < bh; ++v)
+                  for (u = 0; u < bw; ++u) sum += pixels[(y * bh + v) * 8 + x * bw + u];
+               out[x] = (stbi_uc) ((sum + bw * bh / 2) >> (c->sx + c->sy));
+            }
+         }
+      }
+   }
+}
+
+// Output rows first to last (exclusive), from the planes held, upsampled as stb's
+// load_jpeg_image does and made gray as it makes them for one component asked for.
+static int stbi__diptyx_rows(stbi__jpeg *z, stbi_diptyx_rows const *io, void *user, int first, int last)
+{
+   stbi__diptyx_plan *p = z->diptyx;
+   int row, n, i;
+   int is_rgb = z->s->img_n == 3 && (z->rgb == 3 || (z->app14_color_transform == 0 && !z->jfif));
+   for (row = first; row < last; ++row) {
+      stbi_uc *co[4] = { NULL, NULL, NULL, NULL };
+      stbi_uc *gray = p->gray;
+      for (n = 0; n < z->s->img_n; ++n) {
+         stbi__diptyx_comp *c = &p->c[n];
+         int t, r0, r1, bottom;
+         stbi_uc *line0, *line1;
+         if (!c->kept) continue;
+         // The rows stb's walk down the plane would have reached, near and far.
+         t = row + (c->vs >> 1);
+         r1 = t / c->vs;
+         if (r1 > c->y - 1) r1 = c->y - 1;
+         r0 = t / c->vs - 1;
+         if (r0 > c->y - 1) r0 = c->y - 1;
+         if (r0 < 0) r0 = 0;
+         bottom = t % c->vs >= (c->vs >> 1);
+         line0 = c->plane + (size_t) (r0 - c->row0 * c->kh) * c->plane_w;
+         line1 = c->plane + (size_t) (r1 - c->row0 * c->kh) * c->plane_w;
+         co[n] = c->resample(c->linebuf, bottom ? line1 : line0, bottom ? line0 : line1,
+                             (p->out_w + c->hs - 1) / c->hs, c->hs);
+      }
+      if (is_rgb) {
+         for (i=0; i < p->out_w; ++i) gray[i] = stbi__compute_y(co[0][i], co[1][i], co[2][i]);
+      } else if (z->s->img_n == 4 && z->app14_color_transform == 0) {
+         for (i=0; i < p->out_w; ++i) {
+            stbi_uc m = co[3][i];
+            gray[i] = stbi__compute_y(stbi__blinn_8x8(co[0][i], m), stbi__blinn_8x8(co[1][i], m), stbi__blinn_8x8(co[2][i], m));
+         }
+      } else if (z->s->img_n == 4 && z->app14_color_transform == 2) {
+         for (i=0; i < p->out_w; ++i) gray[i] = stbi__blinn_8x8(255 - co[0][i], co[3][i]);
+      } else {
+         gray = co[0];
+      }
+      if (!io->row(user, gray, p->out_w)) return stbi__err("stopped", "Stopped by the caller");
+   }
+   return 1;
+}
+
+// The components the gray output needs, as load_jpeg_image would use them for one component.
+static void stbi__diptyx_choose(stbi__jpeg *z, stbi__diptyx_plan *p)
+{
+   int n, img_n = z->s->img_n;
+   int is_rgb = img_n == 3 && (z->rgb == 3 || (z->app14_color_transform == 0 && !z->jfif));
+   for (n = 0; n < img_n; ++n) p->c[n].kept = n == 0;
+   if (is_rgb || (img_n == 4 && z->app14_color_transform == 0))
+      for (n = 0; n < img_n; ++n) p->c[n].kept = 1;
+   else if (img_n == 4 && z->app14_color_transform == 2)
+      p->c[3].kept = 1;
+}
+
+// The plan at a reduction: each component's shape, and the bytes its nonzero bits take
+// (mask) and an MCU row of its values and pixels takes (row).
+static void stbi__diptyx_shape(stbi__jpeg *z, stbi__diptyx_plan *p, int shift, size_t *mask, size_t *row)
+{
+   int n;
+   p->shift = shift;
+   p->out_w = (z->s->img_x + (1 << shift) - 1) >> shift;
+   p->out_h = (z->s->img_y + (1 << shift) - 1) >> shift;
+   p->out_mcu_h = z->img_mcu_h >> shift;
+   *mask = *row = 0;
+   for (n = 0; n < z->s->img_n; ++n) {
+      stbi__diptyx_comp *c = &p->c[n];
+      int hs = z->img_h_max / z->img_comp[n].h, vs = z->img_v_max / z->img_comp[n].v;
+      c->sx = stbi__diptyx_own_shift(hs, shift);
+      c->sy = stbi__diptyx_own_shift(vs, shift);
+      c->kw = 8 >> c->sx;
+      c->kh = 8 >> c->sy;
+      c->hs = (hs << c->sx) >> shift;
+      c->vs = (vs << c->sy) >> shift;
+      c->x = (z->img_comp[n].x + (1 << c->sx) - 1) >> c->sx;
+      c->y = (z->img_comp[n].y + (1 << c->sy) - 1) >> c->sy;
+      c->plane_w = z->img_comp[n].coeff_w * c->kw;
+      if (!c->kept) continue;
+      if (z->progressive && c->kw * c->kh > 1)
+         *mask += (size_t) z->img_comp[n].coeff_w * z->img_comp[n].coeff_h * sizeof(unsigned long long);
+      *row += (size_t) z->img_comp[n].coeff_w * z->img_comp[n].v * c->kw * c->kh * sizeof(short)
+            + (size_t) c->plane_w * z->img_comp[n].v * c->kh;
+   }
+}
+
+static void stbi__diptyx_free(stbi__diptyx_plan *p)
+{
+   int n;
+   for (n = 0; n < 4; ++n) {
+      STBI_FREE(p->c[n].mask);
+      STBI_FREE(p->c[n].values);
+      STBI_FREE(p->c[n].plane);
+      STBI_FREE(p->c[n].linebuf);
+   }
+   STBI_FREE(p->gray);
+   STBI_FREE(p);
+}
+
+// Begin a pass: the file from its start, with the decoder's state afresh.
+static int stbi__diptyx_start(stbi__jpeg *j, stbi__context *s, stbi_diptyx_rows const *io, void *user, stbi__diptyx_plan *p)
+{
+   stbi_io_callbacks callbacks;
+   if (!io->rewind(user)) return stbi__err("rewind", "Could not read the file again");
+   callbacks.read = io->read;
+   callbacks.skip = io->skip;
+   callbacks.eof = io->eof;
+   stbi__start_callbacks(s, &callbacks, user);
+   memset(j, 0, sizeof(*j));
+   j->s = s;
+   stbi__setup_jpeg(j);
+   j->diptyx = p;
+   return 1;
+}
+
+STBIDEF int stbi_diptyx_jpeg_rows(stbi_diptyx_rows const *io, void *user, int shift, size_t budget)
+{
+   stbi__context s;
+   stbi__jpeg *j = (stbi__jpeg *) stbi__malloc(sizeof(stbi__jpeg));
+   stbi__diptyx_plan *p = (stbi__diptyx_plan *) stbi__malloc(sizeof(stbi__diptyx_plan));
+   size_t mask = 0, row = 0;
+   int ok = 0, n, m0, mcu_y, held, passes;
+   if (!j || !p) {
+      STBI_FREE(j);
+      STBI_FREE(p);
+      return stbi__err("outofmem", "Out of memory");
+   }
+   memset(p, 0, sizeof(*p));
+   if (shift < 0) shift = 0;
+   if (shift > 3) shift = 3;
+
+   // The header, for the picture's shape; then the finest reduction asked for or coarser
+   // whose nonzero bits and three MCU rows (one drawn, its neighbors) fit the budget, else an
+   // eighth, the coarsest, a row at a time (a component as fine as the output then keeps its
+   // DC alone, and needs no bits).
+   if (!stbi__diptyx_start(j, &s, io, user, p) || !stbi__decode_jpeg_header(j, STBI__SCAN_load)) goto done;
+   stbi__diptyx_choose(j, p);
+   mcu_y = j->img_mcu_y;
+   for (;; ++shift) {
+      stbi__diptyx_shape(j, p, shift, &mask, &row);
+      if (shift == 3 || mask + 3 * row <= budget) break;
+   }
+   p->stripe = mask + 3 * row <= budget ? (int) ((budget - mask) / row) - 2 : 1;
+   if (p->stripe >= mcu_y) p->stripe = mcu_y;
+   held = p->stripe + 2 < mcu_y ? p->stripe + 2 : mcu_y;
+   passes = (mcu_y + p->stripe - 1) / p->stripe;
+   for (n = 0; n < j->s->img_n; ++n) {
+      stbi__diptyx_comp *c = &p->c[n];
+      if (!c->kept) continue;
+      if (j->progressive && c->kw * c->kh > 1) {
+         c->mask = (unsigned long long *) stbi__malloc_mad3(j->img_comp[n].coeff_w, j->img_comp[n].coeff_h, sizeof(unsigned long long), 0);
+         if (!c->mask) { stbi__err("outofmem", "Out of memory"); goto done; }
+      }
+      c->values = (short *) stbi__malloc_mad3(j->img_comp[n].coeff_w * c->kw * c->kh, held * j->img_comp[n].v, sizeof(short), 0);
+      c->plane = (stbi_uc *) stbi__malloc_mad3(c->plane_w, held * j->img_comp[n].v, c->kh, 0);
+      c->linebuf = (stbi_uc *) stbi__malloc(p->out_w + 3);
+      if (!c->values || !c->plane || !c->linebuf) { stbi__err("outofmem", "Out of memory"); goto done; }
+      {
+         int hs = c->hs, vs = c->vs;
+         if      (hs == 1 && vs == 1) c->resample = resample_row_1;
+         else if (hs == 1 && vs == 2) c->resample = stbi__resample_row_v_2;
+         else if (hs == 2 && vs == 1) c->resample = stbi__resample_row_h_2;
+         else if (hs == 2 && vs == 2) c->resample = j->resample_row_hv_2_kernel;
+         else                         c->resample = stbi__resample_row_generic;
+      }
+   }
+   p->gray = (stbi_uc *) stbi__malloc(p->out_w);
+   if (!p->gray) { stbi__err("outofmem", "Out of memory"); goto done; }
+   if (!io->size(user, p->out_w, p->out_h, p->shift, passes)) { stbi__err("stopped", "Stopped by the caller"); goto done; }
+
+   // Each stripe: every scan read again, keeping its MCU rows and a row either side.
+   for (m0 = 0; m0 < mcu_y; m0 += p->stripe) {
+      int m1 = m0 + p->stripe < mcu_y ? m0 + p->stripe : mcu_y;
+      int h0 = m0 > 0 ? m0 - 1 : 0, h1 = m1 < mcu_y ? m1 + 1 : mcu_y;
+      int last = m1 * p->out_mcu_h < p->out_h ? m1 * p->out_mcu_h : p->out_h;
+      for (n = 0; n < j->s->img_n; ++n) {
+         stbi__diptyx_comp *c = &p->c[n];
+         if (!c->kept) continue;
+         c->row0 = h0 * j->img_comp[n].v;
+         c->row1 = h1 * j->img_comp[n].v;
+         memset(c->values, 0, (size_t) (c->row1 - c->row0) * j->img_comp[n].coeff_w * c->kw * c->kh * sizeof(short));
+         if (c->mask) memset(c->mask, 0, (size_t) j->img_comp[n].coeff_w * j->img_comp[n].coeff_h * sizeof(unsigned long long));
+      }
+      if (!stbi__diptyx_start(j, &s, io, user, p) || !stbi__diptyx_scans(j)) goto done;
+      for (n = 0; n < j->s->img_n; ++n)
+         if (p->c[n].kept) stbi__diptyx_draw_blocks(j, n);
+      if (!stbi__diptyx_rows(j, io, user, m0 * p->out_mcu_h, last)) goto done;
+   }
+   ok = 1;
+done:
+   stbi__diptyx_free(p);
+   STBI_FREE(j);
+   return ok;
+}
+
+STBIDEF int stbi_diptyx_jpeg_header(stbi_diptyx_rows const *io, void *user, stbi_diptyx_jpeg_info *info)
+{
+   stbi__context s;
+   stbi__jpeg *j = (stbi__jpeg *) stbi__malloc(sizeof(stbi__jpeg));
+   stbi__diptyx_plan *p = (stbi__diptyx_plan *) stbi__malloc(sizeof(stbi__diptyx_plan));
+   int ok = 0, n;
+   if (j && p) {
+      memset(p, 0, sizeof(*p));
+      if (stbi__diptyx_start(j, &s, io, user, p) && stbi__decode_jpeg_header(j, STBI__SCAN_load)) {
+         stbi__diptyx_choose(j, p);
+         memset(info, 0, sizeof(*info));
+         info->width = j->s->img_x;
+         info->height = j->s->img_y;
+         info->progressive = j->progressive;
+         info->components = j->s->img_n;
+         for (n = 0; n < j->s->img_n; ++n) {
+            if (p->c[n].kept) info->used |= 1 << n;
+            info->h[n] = j->img_comp[n].h;
+            info->v[n] = j->img_comp[n].v;
+         }
+         ok = 1;
+      }
+   } else {
+      stbi__err("outofmem", "Out of memory");
+   }
+   STBI_FREE(p);
+   STBI_FREE(j);
+   return ok;
 }
 
 static void *stbi__jpeg_load(stbi__context *s, int *x, int *y, int *comp, int req_comp, stbi__result_info *ri)

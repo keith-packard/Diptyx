@@ -3,8 +3,6 @@
 #include <stdio.h>
 
 
-static const char *TAG = "pageShowcase";
-
 extern "C" {
 extern const uint8_t binary_pageShowcase_html_start[] asm("_binary_pageShowcase_html_start");
 extern const uint8_t binary_pageShowcase_html_end[] asm("_binary_pageShowcase_html_end");

@@ -7,4 +7,12 @@
 #define STBI_NO_LINEAR
 #define STBI_NO_HDR
 #define STBI_MAX_DIMENSIONS 8192
+// Its allocations ask the book caches to give way before failing (Memory::allocate).
+#include <stddef.h>
+#include <stdlib.h>
+void *memoryAllocate(size_t bytes);
+void *memoryReallocate(void *p, size_t bytes);
+#define STBI_MALLOC(bytes) memoryAllocate(bytes)
+#define STBI_REALLOC(p, bytes) memoryReallocate(p, bytes)
+#define STBI_FREE(p) free(p)
 #include "stb_image.h"

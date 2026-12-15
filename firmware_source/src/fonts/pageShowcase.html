@@ -1,25 +1,51 @@
 <?xml version="1.0" encoding="utf-8" standalone="no"?>
-<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN"
-  "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">
-
-<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en">
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en-US" lang="en-US">
 <head>
-  <title>E-Reader Layout Test</title>
+  <title>Example Page</title>
+  <style type="text/css">
+    p { text-align: justify; }
+    h1 { text-align: center; font-size: 1.6em; margin: 0 0 0.1em 0; }
+    p.subtitle { text-align: center; font-style: italic; font-size: 0.9em; text-indent: 0; margin: 0 0 0.8em 0; }
+    p.first { text-indent: 0; }
+    span.initial { initial-letter: 3; margin-right: 0.1em; font-weight: bold; }
+    span.sc { font-variant: small-caps; }
+    table { margin: 0 0 0.8em 0; border-collapse: collapse; }
+    th { font-weight: bold; text-align: left; padding: 0 2em 0 0; }
+    td { padding: 0 2em 0 0; }
+    th.number, td.number { text-align: right; }
+    blockquote { margin: 0.8em 1.5em; font-style: italic; }
+    p.source { text-align: right; font-style: normal; font-variant: small-caps; text-indent: 0; }
+    code { font-family: monospace; }
+  </style>
 </head>
-
 <body>
-  <h1 id="heading_id_1"><a id="a1"></a>Example Page</h1>
+  <h1>Book Settings Sample</h1>
+  <p class="subtitle">Each change you make is shown here</p>
 
-  <p>
-    This is an example page meant for showcasing the different rendering settings. By default, the stylesheet in a book defines whether text is <b>bold</b> or <i> italic</i>, but you can also enable text to be bold by default for better readability.
-  </p>
+  <table>
+    <tr><th>Setting</th><th class="number">Value</th></tr>
+    <tr><td>Font</td><td class="number">{Font}</td></tr>
+    <tr><td>Font size</td><td class="number">{Font size}</td></tr>
+    <tr><td>Line height</td><td class="number">{Line height}</td></tr>
+    <tr><td>Paragraph spacing</td><td class="number">{Paragraph spacing}</td></tr>
+    <tr><td>Paragraph indent</td><td class="number">{Paragraph indent}</td></tr>
+    <tr><td>Margins</td><td class="number">{Margins}</td></tr>
+    <tr><td>Hyphenation</td><td class="number">{Hyphenation}</td></tr>
+  </table>
 
-  <p>
-Similarly, normal text is displayed at the default font-size and things such as titles are displayed in a larger font, but this is overridden by the stylesheet of the 
-book.
-  </p>
-  <p>
-    !"#$%&'()*+,-./0123456789:;&lt;=&gt;?@[\]^_`{|}~
-  </p>
+  <p class="first"><span class="initial">Q</span>uietly, this page is set as your books will
+  be. Headings, <i>italic</i>, <b>bold</b>, and <span class="sc">Small Capitals</span> come from
+  each book’s styles; long words such as <i>internationalization</i> show hyphenation, and the
+  lines beside this letter wait for its tail.</p>
+
+  <p>Marks: 1,234.56, ½, 10<sup>3</sup>, H<sub>2</sub>O, “quotes,” a dash—and
+  <code>code()</code>.</p>
+
+  <blockquote>
+    <p>“Begin at the beginning,” the King said, very gravely, “and go on till you come to the
+    end: then stop.”</p>
+    <p class="source">Lewis Carroll</p>
+  </blockquote>
 </body>
 </html>

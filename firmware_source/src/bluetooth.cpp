@@ -20,11 +20,13 @@
  * DEALINGS IN THE SOFTWARE.
  */
 
+#include "allocation.h"
 #include "bluetooth.h"
 
 #include <stdlib.h>
 #include <string.h>
 #include <algorithm>
+#include <atomic>
 #include <string>
 #include <utility>
 #include <vector>
@@ -73,7 +75,7 @@ static void (*wakeHook)() = nullptr;
 // Something the main loop shows or acts on changed: it is woken to look.
 static void changed()
 {
-    changeCount++;
+    changeCount = changeCount + 1;
     if (wakeHook) wakeHook();
 }
 // When a key last went down, or Bluetooth started: the main loop stops Bluetooth once it has
@@ -83,6 +85,7 @@ static void reconnectLater();
 static volatile bool passkeyPending = false;
 static volatile uint32_t passkeyShown = 0;
 static const char *NVS_NAMES = "bluetooth";  // each paired device's name, by its address
+static const char *NVS_KEPT = "btkept";      // each paired device's reports and map, by its address
 static std::string connectingName;            // the name of the device being connected to
 
 // A field of a report, from the report map: count values of size bits each, from bit offset.
@@ -127,6 +130,12 @@ struct Peer {
     std::vector<Held> held;  // what each input report holds down
     size_t step = 0;  // the report whose reference or configuration is being dealt with
     bool ready = false;
+    // A media remote: its report map offers the track keys besides volume, so the track keys
+    // can turn pages and volume move up and down (Bluetooth::keyFor).
+    bool media = false;
+    // Set up from the handles and report map kept from its last connection (loadKept), so
+    // its reports are read from the moment the link is encrypted.
+    bool kept = false;
 };
 static Peer peer;
 
@@ -247,6 +256,17 @@ static void parseMap(Peer &p)
         }
     }
     ESP_LOGI(TAG, "report map: %u bytes, %u input fields", (unsigned)m.size(), (unsigned)p.fields.size());
+    // What the remote offers, rather than which it is: clones of one design share its report
+    // map under many names, and one name covers different designs.
+    auto offers = [&p](uint16_t page, uint16_t usage) {
+        for (const Field &f : p.fields)
+            if (f.page == page && (std::find(f.usages.begin(), f.usages.end(), usage) != f.usages.end() ||
+                                   (f.usages.empty() && usage >= f.usageMin && usage <= f.usageMax)))
+                return true;
+        return false;
+    };
+    p.media = offers(0x0C, 0xB5) && offers(0x0C, 0xB6) && offers(0x0C, 0xE9) && offers(0x0C, 0xEA);
+    if (p.media) ESP_LOGI(TAG, "a media remote: track keys turn pages, volume moves up and down, play is Center");
 }
 
 static uint32_t bits(const uint8_t *data, size_t length, unsigned offset, unsigned size)
@@ -289,6 +309,10 @@ int64_t Bluetooth::lastKey()
 // in typing the link is slowed to an event every 100 to 150 ms, and the first key down speeds
 // it up again, so that key arrives up to about 150 ms late and the rest at once.
 static bool linkSlow = false;
+// When a refused change of pace may be asked for again: one asked while the link is changing
+// already (the remote's own change, as it connects) is refused, and asked again at once from
+// the main loop it was refused a hundred times a second.
+static int64_t paceRetryAt = 0;
 static const int64_t LINK_SLOW_AFTER_US = 5000000;
 
 // The last few link events, for "status": what each was, when, and its detail.
@@ -324,6 +348,7 @@ static void setLinkPace(bool slow)
     params.supervision_timeout = 600;    // 6 s, in 10 ms
     int rc = ble_gap_update_params(peer.conn, &params);
     if (rc == 0) linkSlow = slow;
+    else paceRetryAt = esp_timer_get_time() + 1000000;
     noteLink(slow ? 's' : 'f', rc);
     ESP_LOGI(TAG, "asking for a %s link: %d", slow ? "slow" : "fast", rc);
 }
@@ -334,25 +359,46 @@ void Bluetooth::setWakeHook(void (*hook)())
 }
 
 static int64_t reconnectCheckedAt = 0;
+static bool waitAgain = false;  // reconnect cancelled a wait, to start it again
+static int scanWanted = 0;      // seconds of a scan waiting for a wait's cancellation to be reported
+// The links open, a bit for each connection handle, as their connection and disconnection
+// events report them: what the session's record is checked against (maintain).
+static std::atomic<uint32_t> openLinks{0};
 
 int64_t Bluetooth::nextDue()
 {
     if (!running()) return INT64_MAX;
     if (peer.conn != BLE_HS_CONN_HANDLE_NONE)
-        return !linkSlow && peer.ready ? lastKeyAt + LINK_SLOW_AFTER_US + 1000 : INT64_MAX;
+        return !linkSlow && peer.ready ? std::max(lastKeyAt + LINK_SLOW_AFTER_US + 1000, paceRetryAt) : INT64_MAX;
     return reconnectCheckedAt + 3000000;
 }
 
 void Bluetooth::maintain()
 {
     if (running() && !linkSlow && peer.conn != BLE_HS_CONN_HANDLE_NONE && peer.ready &&
-        esp_timer_get_time() - lastKeyAt > LINK_SLOW_AFTER_US)
+        esp_timer_get_time() - lastKeyAt > LINK_SLOW_AFTER_US && esp_timer_get_time() >= paceRetryAt)
         setLinkPace(true);
     // Nothing connected and nothing waiting (an attempt that ended without an event, or
     // the host reset): wait for the bonded device again, at most every few seconds.
     int64_t now = esp_timer_get_time();
     if (!running() || now - reconnectCheckedAt < 3000000) return;
     reconnectCheckedAt = now;
+    // The host's links against the session's: a link the session does not know (it lost
+    // track of it) is ended, so the device connects again and is set up, as it otherwise
+    // stays connected and ignored. Only one unknown at two checks in a row, as a link just
+    // made is the host's a moment before the session's (its connection event, on the host's
+    // task, sets peer.conn).
+    static uint16_t unknown = BLE_HS_CONN_HANDLE_NONE;
+    uint16_t seen = BLE_HS_CONN_HANDLE_NONE;
+    uint32_t links = openLinks;
+    for (uint16_t handle = 0; handle < 32; handle++)
+        if ((links >> handle & 1) && handle != peer.conn) seen = handle;
+    if (seen != BLE_HS_CONN_HANDLE_NONE && seen == unknown) {
+        ESP_LOGW(TAG, "a link the session did not know (%u): ending it", (unsigned)seen);
+        ble_gap_terminate(seen, BLE_ERR_REM_USER_CONN_TERM);
+        seen = BLE_HS_CONN_HANDLE_NONE;
+    }
+    unknown = seen;
     if (peer.conn == BLE_HS_CONN_HANDLE_NONE && !ble_gap_conn_active() && !ble_gap_disc_active()) {
         ESP_LOGI(TAG, "not waiting for a device: waiting again");
         reconnectLater();
@@ -384,6 +430,15 @@ int Bluetooth::character(const KeyEvent &e)
 bool Bluetooth::keyFor(const KeyEvent &event, Key &key)
 {
     uint32_t usage = (uint32_t)event.page << 16 | event.usage;
+    // A media remote (track keys and volume both, as its report map says) turns pages with
+    // its track keys and moves through menus with volume, Play/Pause as Center; a remote with
+    // volume alone (a camera shutter, a page-turner clicker) turns pages with volume, below.
+    static const struct { uint32_t usage; Key key; } media[] = {
+        {0x0C00B6, Key::PageLeft}, {0x0C00B5, Key::PageRight}, {0x0C00E9, Key::Up}, {0x0C00EA, Key::Down}, {0x0C00CD, Key::Middle},
+    };
+    if (peer.media)
+        for (const auto &k : media)
+            if (k.usage == usage) { key = k.key; return true; }
     // Escape is Back, and so is ` (0x35), which compact keyboards put on Escape's key, some
     // sending Escape only with Fn and Shift; text boxes and notes, which are given keys
     // first, still type it. The consumer page's AC Home and AC Back (0x223, 0x224) are Back
@@ -398,6 +453,9 @@ bool Bluetooth::keyFor(const KeyEvent &event, Key &key)
         if (k.usage == usage) { key = k.key; return true; }
     return false;
 }
+
+// Whether each notification is logged as it came (the console's "bt raw on").
+static bool logRaw = false;
 
 static void inputReport(Peer &p, uint8_t id, const uint8_t *data, size_t length)
 {
@@ -492,16 +550,88 @@ static void releaseAll(Peer &p)
 
 static void reconnectLater();
 
+static void forgetKept(const ble_addr_t &address);
+
 static void setupFailed(Peer &p, const char *what, int status)
 {
     ESP_LOGW(TAG, "%s failed: %d (0x%x)", what, status, status);
+    // What was kept may no longer be so (the device's firmware changed): found afresh next time.
+    ble_gap_conn_desc desc;
+    if (p.kept && ble_gap_conn_find(p.conn, &desc) == 0) forgetKept(desc.peer_id_addr);
     ble_gap_terminate(p.conn, BLE_ERR_REM_USER_CONN_TERM);
 }
 
 static void nextStep(Peer &p);
 
+// A paired device's reports and report map, kept from its last setup so that reconnecting
+// need not find its service, characteristics, and descriptors and read its map again (two
+// and a half seconds of the remote's three, while the key that woke it waited): a version
+// byte, the map's handle, the count of reports and each one's value and configuration
+// handles, id, and type, then the map.
+static const uint8_t KEPT_VERSION = 1;
+
+static void keep(const Peer &p)
+{
+    ble_gap_conn_desc desc;
+    if (ble_gap_conn_find(p.conn, &desc) != 0 || !desc.sec_state.bonded || p.reports.size() > 255) return;
+    std::vector<uint8_t> blob = {KEPT_VERSION, (uint8_t)p.mapHandle, (uint8_t)(p.mapHandle >> 8), (uint8_t)p.reports.size()};
+    for (const Report &r : p.reports)
+        blob.insert(blob.end(), {(uint8_t)r.valueHandle, (uint8_t)(r.valueHandle >> 8), (uint8_t)r.configurationHandle,
+                                 (uint8_t)(r.configurationHandle >> 8), r.id, r.type});
+    blob.insert(blob.end(), p.map.begin(), p.map.end());
+    nvs_handle_t nvs;
+    if (nvs_open(NVS_KEPT, NVS_READWRITE, &nvs) != ESP_OK) return;
+    nvs_set_blob(nvs, nameKey(desc.peer_id_addr).c_str(), blob.data(), blob.size());
+    nvs_commit(nvs);
+    nvs_close(nvs);
+}
+
+static bool loadKept(Peer &p, const ble_addr_t &address)
+{
+    nvs_handle_t nvs;
+    if (nvs_open(NVS_KEPT, NVS_READONLY, &nvs) != ESP_OK) return false;
+    size_t length = 0;
+    std::vector<uint8_t> blob;
+    if (nvs_get_blob(nvs, nameKey(address).c_str(), nullptr, &length) == ESP_OK && length >= 4) {
+        blob.resize(length);
+        if (nvs_get_blob(nvs, nameKey(address).c_str(), blob.data(), &length) != ESP_OK) blob.clear();
+    }
+    nvs_close(nvs);
+    if (blob.size() < 4 || blob[0] != KEPT_VERSION) return false;
+    size_t count = blob[3], at = 4;
+    if (blob.size() < at + 6 * count) return false;
+    p.mapHandle = blob[1] | blob[2] << 8;
+    p.reports.clear();
+    for (size_t i = 0; i < count; i++, at += 6) {
+        Report r;
+        r.valueHandle = blob[at] | blob[at + 1] << 8;
+        r.configurationHandle = blob[at + 2] | blob[at + 3] << 8;
+        r.id = blob[at + 4];
+        r.type = blob[at + 5];
+        p.reports.push_back(r);
+    }
+    p.map.assign(blob.begin() + at, blob.end());
+    return !p.map.empty();
+}
+
+static void forgetKept(const ble_addr_t &address)
+{
+    nvs_handle_t nvs;
+    if (nvs_open(NVS_KEPT, NVS_READWRITE, &nvs) != ESP_OK) return;
+    nvs_erase_key(nvs, nameKey(address).c_str());
+    nvs_commit(nvs);
+    nvs_close(nvs);
+}
+
 // The device's own name, from its GAP service, kept as its paired name.
-static int nameRead(uint16_t conn, const ble_gatt_error *error, ble_gatt_attr *attr, void *)
+static int nameReadBody(uint16_t conn, const ble_gatt_error *error, ble_gatt_attr *attr, void * a3);
+// Called from C, so nothing may be thrown back into it.
+static int nameRead(uint16_t conn, const ble_gatt_error *error, ble_gatt_attr *attr, void * a3) noexcept
+{
+    return Memory::guarded("nameRead", (int)(BLE_HS_ENOMEM), [&] { return nameReadBody(conn, error, attr, a3); });
+}
+
+static int nameReadBody(uint16_t conn, const ble_gatt_error *error, ble_gatt_attr *attr, void * a3)
 {
     if (error->status != 0 || !attr) return 0;
     char name[64] = {};
@@ -516,7 +646,14 @@ static int nameRead(uint16_t conn, const ble_gatt_error *error, ble_gatt_attr *a
     return 0;
 }
 
-static int configured(uint16_t conn, const ble_gatt_error *error, ble_gatt_attr *, void *)
+static int configuredBody(uint16_t conn, const ble_gatt_error *error, ble_gatt_attr * a2, void * a3);
+// Called from C, so nothing may be thrown back into it.
+static int configured(uint16_t conn, const ble_gatt_error *error, ble_gatt_attr * a2, void * a3) noexcept
+{
+    return Memory::guarded("configured", (int)(BLE_HS_ENOMEM), [&] { return configuredBody(conn, error, a2, a3); });
+}
+
+static int configuredBody(uint16_t conn, const ble_gatt_error *error, ble_gatt_attr * a2, void * a3)
 {
     if (error->status != 0) {
         setupFailed(peer, "subscribing", error->status);
@@ -527,7 +664,14 @@ static int configured(uint16_t conn, const ble_gatt_error *error, ble_gatt_attr 
     return 0;
 }
 
-static int referenceRead(uint16_t conn, const ble_gatt_error *error, ble_gatt_attr *attr, void *)
+static int referenceReadBody(uint16_t conn, const ble_gatt_error *error, ble_gatt_attr *attr, void * a3);
+// Called from C, so nothing may be thrown back into it.
+static int referenceRead(uint16_t conn, const ble_gatt_error *error, ble_gatt_attr *attr, void * a3) noexcept
+{
+    return Memory::guarded("referenceRead", (int)(BLE_HS_ENOMEM), [&] { return referenceReadBody(conn, error, attr, a3); });
+}
+
+static int referenceReadBody(uint16_t conn, const ble_gatt_error *error, ble_gatt_attr *attr, void * a3)
 {
     if (error->status != 0) {
         setupFailed(peer, "reading a report reference", error->status);
@@ -542,7 +686,14 @@ static int referenceRead(uint16_t conn, const ble_gatt_error *error, ble_gatt_at
     return 0;
 }
 
-static int mapRead(uint16_t conn, const ble_gatt_error *error, ble_gatt_attr *attr, void *)
+static int mapReadBody(uint16_t conn, const ble_gatt_error *error, ble_gatt_attr *attr, void * a3);
+// Called from C, so nothing may be thrown back into it.
+static int mapRead(uint16_t conn, const ble_gatt_error *error, ble_gatt_attr *attr, void * a3) noexcept
+{
+    return Memory::guarded("mapRead", (int)(BLE_HS_ENOMEM), [&] { return mapReadBody(conn, error, attr, a3); });
+}
+
+static int mapReadBody(uint16_t conn, const ble_gatt_error *error, ble_gatt_attr *attr, void * a3)
 {
     if (error->status == 0 && attr) {
         size_t at = peer.map.size(), length = OS_MBUF_PKTLEN(attr->om);
@@ -579,6 +730,7 @@ static void nextStep(Peer &p)
         return;
     }
     p.ready = true;
+    if (!p.kept) keep(p);
     for (const Report &r : p.reports)
         ESP_LOGI(TAG, "report %d, type %d, handle %d%s", r.id, r.type, r.valueHandle, r.configurationHandle ? ", notifies" : "");
     ESP_LOGI(TAG, "ready for keys");
@@ -591,7 +743,14 @@ static void findDescriptors(Peer &p);
 
 // A report's descriptors, found one characteristic at a time: NimBLE reports each
 // descriptor against the start of the range it was asked about.
-static int descriptorFound(uint16_t conn, const ble_gatt_error *error, uint16_t valueHandle, const ble_gatt_dsc *dsc, void *)
+static int descriptorFoundBody(uint16_t conn, const ble_gatt_error *error, uint16_t valueHandle, const ble_gatt_dsc *dsc, void * a4);
+// Called from C, so nothing may be thrown back into it.
+static int descriptorFound(uint16_t conn, const ble_gatt_error *error, uint16_t valueHandle, const ble_gatt_dsc *dsc, void * a4) noexcept
+{
+    return Memory::guarded("descriptorFound", (int)(BLE_HS_ENOMEM), [&] { return descriptorFoundBody(conn, error, valueHandle, dsc, a4); });
+}
+
+static int descriptorFoundBody(uint16_t conn, const ble_gatt_error *error, uint16_t valueHandle, const ble_gatt_dsc *dsc, void * a4)
 {
     if (error->status == 0) {
         uint16_t uuid = ble_uuid_u16(&dsc->uuid.u);
@@ -627,7 +786,14 @@ static void findDescriptors(Peer &p)
     if (rc) setupFailed(p, "reading the report map", rc);
 }
 
-static int characteristicFound(uint16_t conn, const ble_gatt_error *error, const ble_gatt_chr *chr, void *)
+static int characteristicFoundBody(uint16_t conn, const ble_gatt_error *error, const ble_gatt_chr *chr, void * a3);
+// Called from C, so nothing may be thrown back into it.
+static int characteristicFound(uint16_t conn, const ble_gatt_error *error, const ble_gatt_chr *chr, void * a3) noexcept
+{
+    return Memory::guarded("characteristicFound", (int)(BLE_HS_ENOMEM), [&] { return characteristicFoundBody(conn, error, chr, a3); });
+}
+
+static int characteristicFoundBody(uint16_t conn, const ble_gatt_error *error, const ble_gatt_chr *chr, void * a3)
 {
     if (error->status == 0) {
         uint16_t uuid = ble_uuid_u16(&chr->uuid.u);
@@ -654,7 +820,14 @@ static int characteristicFound(uint16_t conn, const ble_gatt_error *error, const
     return 0;
 }
 
-static int serviceFound(uint16_t conn, const ble_gatt_error *error, const ble_gatt_svc *service, void *)
+static int serviceFoundBody(uint16_t conn, const ble_gatt_error *error, const ble_gatt_svc *service, void * a3);
+// Called from C, so nothing may be thrown back into it.
+static int serviceFound(uint16_t conn, const ble_gatt_error *error, const ble_gatt_svc *service, void * a3) noexcept
+{
+    return Memory::guarded("serviceFound", (int)(BLE_HS_ENOMEM), [&] { return serviceFoundBody(conn, error, service, a3); });
+}
+
+static int serviceFoundBody(uint16_t conn, const ble_gatt_error *error, const ble_gatt_svc *service, void * a3)
 {
     if (error->status == 0) {
         if (!peer.start) {
@@ -676,6 +849,17 @@ static int serviceFound(uint16_t conn, const ble_gatt_error *error, const ble_ga
 // themselves, may be read only over an encrypted link.
 static void encrypted(Peer &p)
 {
+    ble_gap_conn_desc desc;
+    if (ble_gap_conn_find(p.conn, &desc) == 0 && desc.sec_state.bonded && loadKept(p, desc.peer_id_addr)) {
+        // Subscribing again, though a bonded device keeps its subscriptions, as not all do.
+        p.kept = true;
+        parseMap(p);
+        ESP_LOGI(TAG, "set up from what was kept: %u reports", (unsigned)p.reports.size());
+        p.step = p.reports.size();
+        nextStep(p);
+        return;
+    }
+    p.kept = false;
     p.start = p.end = p.mapHandle = 0;
     p.reports.clear();
     p.definitions.clear();
@@ -684,7 +868,14 @@ static void encrypted(Peer &p)
     if (rc) setupFailed(p, "finding the HID service", rc);
 }
 
-static int connectionEvent(struct ble_gap_event *event, void *)
+static int connectionEventBody(struct ble_gap_event *event, void * a1);
+// Called from C, so nothing may be thrown back into it.
+static int connectionEvent(struct ble_gap_event *event, void * a1) noexcept
+{
+    return Memory::guarded("connectionEvent", (int)(0), [&] { return connectionEventBody(event, a1); });
+}
+
+static int connectionEventBody(struct ble_gap_event *event, void * a1)
 {
     switch (event->type) {
     case BLE_GAP_EVENT_CONNECT:
@@ -695,9 +886,17 @@ static int connectionEvent(struct ble_gap_event *event, void *)
             if (event->connect.status != BLE_HS_EAPP) {
                 ESP_LOGW(TAG, "connection failed: %d", event->connect.status);
                 reconnectLater();
+            } else if (scanWanted) {
+                int seconds = scanWanted;
+                scanWanted = 0;
+                Bluetooth::scan(seconds);
+            } else if (waitAgain) {
+                waitAgain = false;
+                reconnectLater();
             }
             return 0;
         }
+        if (event->connect.conn_handle < 32) openLinks |= 1u << event->connect.conn_handle;
         peer = Peer();
         peer.conn = event->connect.conn_handle;
         {
@@ -713,6 +912,14 @@ static int connectionEvent(struct ble_gap_event *event, void *)
         ble_gap_security_initiate(peer.conn);
         return 0;
     case BLE_GAP_EVENT_DISCONNECT:
+        if (event->disconnect.conn.conn_handle < 32) openLinks &= ~(1u << event->disconnect.conn.conn_handle);
+        // Another link's end (one replaced, say) leaves this one as it is: clearing it would
+        // leave the device connected and ignored.
+        if (peer.conn != BLE_HS_CONN_HANDLE_NONE && event->disconnect.conn.conn_handle != peer.conn) {
+            ESP_LOGI(TAG, "another link ended (%u): reason 0x%x", (unsigned)event->disconnect.conn.conn_handle,
+                     event->disconnect.reason);
+            return 0;
+        }
         ESP_LOGI(TAG, "disconnected: reason 0x%x", event->disconnect.reason);
         noteLink('d', event->disconnect.reason);
         releaseAll(peer);
@@ -743,6 +950,7 @@ static int connectionEvent(struct ble_gap_event *event, void *)
         ble_gap_conn_desc desc;
         ble_gap_conn_find(event->repeat_pairing.conn_handle, &desc);
         ble_store_util_delete_peer(&desc.peer_id_addr);
+        forgetKept(desc.peer_id_addr);
         return BLE_GAP_REPEAT_PAIRING_RETRY;
     }
     case BLE_GAP_EVENT_PASSKEY_ACTION:
@@ -759,10 +967,23 @@ static int connectionEvent(struct ble_gap_event *event, void *)
         }
         return 0;
     case BLE_GAP_EVENT_NOTIFY_RX: {
-        if (!peer.ready) return 0;
+        // With what was kept, the reports are known from encryption on, so a key sent then
+        // (the one that woke the device) is taken while the subscriptions are renewed.
+        if (!peer.ready && !peer.kept) return 0;
+        if (event->notify_rx.conn_handle != peer.conn) return 0;
         uint8_t data[64];
         size_t length = std::min<size_t>(OS_MBUF_PKTLEN(event->notify_rx.om), sizeof data);
         ble_hs_mbuf_to_flat(event->notify_rx.om, data, length, nullptr);
+        if (logRaw) {
+            // Every notification as it came, for learning what a remote sends ("bt raw on"),
+            // reports the report map does not describe among them.
+            char hex[3 * sizeof data + 1] = "";
+            for (size_t i = 0; i < length; i++) snprintf(hex + 3 * i, 4, " %02x", data[i]);
+            int id = -1;
+            for (const Report &r : peer.reports)
+                if (r.valueHandle == event->notify_rx.attr_handle) id = r.id;
+            ESP_LOGI(TAG, "raw: handle %u, report %d:%s", (unsigned)event->notify_rx.attr_handle, id, hex);
+        }
         for (const Report &r : peer.reports)
             if (r.valueHandle == event->notify_rx.attr_handle && r.type == 1) inputReport(peer, r.id, data, length);
         return 0;
@@ -772,7 +993,14 @@ static int connectionEvent(struct ble_gap_event *event, void *)
     }
 }
 
-static void onSync()
+static void onSyncBody(void);
+// Called from C, so nothing may be thrown back into it.
+static void onSync(void) noexcept
+{
+    Memory::guarded("onSync", [&] { onSyncBody(); });
+}
+
+static void onSyncBody(void)
 {
     if (ble_hs_util_ensure_addr(0) != 0 || ble_hs_id_infer_auto(0, &ownAddressType) != 0) {
         ESP_LOGE(TAG, "no address to use");
@@ -783,13 +1011,28 @@ static void onSync()
     reconnectLater();
 }
 
-static void onReset(int reason)
+static void onResetBody(int reason);
+// Called from C, so nothing may be thrown back into it.
+static void onReset(int reason) noexcept
+{
+    Memory::guarded("onReset", [&] { onResetBody(reason); });
+}
+
+static void onResetBody(int reason)
 {
     ESP_LOGW(TAG, "host reset, reason %d", reason);
     synced = false;
 }
 
-static void hostTask(void *)
+static void hostTaskBody(void * a0);
+// A task, so nothing may be thrown back into FreeRTOS, nor may it return.
+static void hostTask(void * a0) noexcept
+{
+    Memory::guarded("hostTask", [&] { hostTaskBody(a0); });
+    vTaskDelete(nullptr);   // a task may not return, even when its work threw
+}
+
+static void hostTaskBody(void * a0)
 {
     nimble_port_run();  // returns once nimble_port_stop is called
     nimble_port_freertos_deinit();
@@ -852,7 +1095,14 @@ bool Bluetooth::keyboardConnected()
     return false;
 }
 
-static int scanEvent(struct ble_gap_event *event, void *)
+static int scanEventBody(struct ble_gap_event *event, void * a1);
+// Called from C, so nothing may be thrown back into it.
+static int scanEvent(struct ble_gap_event *event, void * a1) noexcept
+{
+    return Memory::guarded("scanEvent", (int)(0), [&] { return scanEventBody(event, a1); });
+}
+
+static int scanEventBody(struct ble_gap_event *event, void * a1)
 {
     if (event->type == BLE_GAP_EVENT_DISC_COMPLETE) {
         ESP_LOGI(TAG, "scan done");
@@ -881,7 +1131,13 @@ static int scanEvent(struct ble_gap_event *event, void *)
 void Bluetooth::scan(int seconds)
 {
     if (!running() && !start()) return;
-    if (ble_gap_conn_active()) ble_gap_conn_cancel();  // a scan and a connection cannot both wait
+    // A scan and a connection cannot both wait: the wait is cancelled, and the scan starts as
+    // the cancellation is reported (the controller is busy until then, and refused it).
+    if (ble_gap_conn_active()) {
+        scanWanted = seconds;
+        if (ble_gap_conn_cancel() == 0) return;
+        scanWanted = 0;
+    }
     found.clear();
     ble_gap_disc_params params = {};
     params.filter_duplicates = 1;
@@ -908,9 +1164,16 @@ static void reconnectLater()
 {
     if (!synced || peer.conn != BLE_HS_CONN_HANDLE_NONE || ble_gap_conn_active() || ble_gap_disc_active()) return;
     connectingName.clear();  // a paired device has its saved name
-    ble_addr_t peers[1];
+    // Every bonded device, a remote and a keyboard say: the one that advertises first is
+    // connected. Asked for with room for one, NimBLE refused when two were bonded, and
+    // nothing was waited for at all.
+    ble_addr_t peers[CONFIG_BT_NIMBLE_MAX_BONDS];
     int count = 0;
-    if (ble_store_util_bonded_peers(peers, &count, 1) != 0 || count == 0) return;
+    int rc = ble_store_util_bonded_peers(peers, &count, CONFIG_BT_NIMBLE_MAX_BONDS);
+    if (rc != 0 || count == 0) {
+        if (rc) ESP_LOGW(TAG, "the bonded devices could not be listed: %d", rc);
+        return;
+    }
     ble_gap_conn_params params = {};
     params.scan_itvl = 0x0800;   // 1.28 s, in 0.625 ms units
     params.scan_window = 0x0030; // 30 ms
@@ -918,14 +1181,29 @@ static void reconnectLater()
     params.itvl_max = 40;        // 50 ms
     params.latency = 0;
     params.supervision_timeout = 400;  // 4 s, in 10 ms units
-    int rc = ble_gap_connect(ownAddressType, &peers[0], BLE_HS_FOREVER, &params, connectionEvent, nullptr);
-    if (rc) ESP_LOGW(TAG, "waiting for %s: %d", addressText(peers[0]).c_str(), rc);
-    else ESP_LOGI(TAG, "waiting for %s", addressText(peers[0]).c_str());
+    if (count == 1) {
+        rc = ble_gap_connect(ownAddressType, &peers[0], BLE_HS_FOREVER, &params, connectionEvent, nullptr);
+        if (rc) ESP_LOGW(TAG, "waiting for %s: %d", addressText(peers[0]).c_str(), rc);
+        else ESP_LOGI(TAG, "waiting for %s", addressText(peers[0]).c_str());
+        return;
+    }
+    // Several: the controller's accept list holds them all, and a connection without an
+    // address takes whichever of them it hears first.
+    rc = ble_gap_wl_set(peers, count);
+    if (rc == 0) rc = ble_gap_connect(ownAddressType, nullptr, BLE_HS_FOREVER, &params, connectionEvent, nullptr);
+    if (rc) ESP_LOGW(TAG, "waiting for %d devices: %d", count, rc);
+    else ESP_LOGI(TAG, "waiting for any of %d devices", count);
 }
 
+// Wait for the bonded device afresh. A wait already pending is cancelled first, and the wait
+// starts again once its cancellation is reported (waitAgain).
 static void reconnect()
 {
-    if (ble_gap_conn_active()) ble_gap_conn_cancel();
+    if (ble_gap_conn_active()) {
+        waitAgain = true;
+        if (ble_gap_conn_cancel() == 0) return;
+        waitAgain = false;
+    }
     reconnectLater();
 }
 
@@ -1029,7 +1307,20 @@ void Bluetooth::console(const char *command)
     }
     else if (strcmp(command, "reconnect") == 0) reconnect();
     else if (strcmp(command, "dump") == 0) dump();
-    else if (strcmp(command, "forget") == 0) { ble_store_clear(); ESP_LOGI(TAG, "bonds forgotten"); }
+    else if (strcmp(command, "forget") == 0) {
+        ble_store_clear();
+        nvs_handle_t nvs;
+        if (nvs_open(NVS_KEPT, NVS_READWRITE, &nvs) == ESP_OK) {
+            nvs_erase_all(nvs);
+            nvs_commit(nvs);
+            nvs_close(nvs);
+        }
+        ESP_LOGI(TAG, "bonds forgotten");
+    }
     else if (strcmp(command, "memory") == 0) logMemory("now");
-    else ESP_LOGW(TAG, "bt %s: no such command (start, stop, scan, connect N, reconnect, dump, forget, memory)", command);
+    else if (strcmp(command, "raw on") == 0 || strcmp(command, "raw off") == 0) {
+        logRaw = command[5] == 'n';
+        ESP_LOGI(TAG, "raw reports %s", logRaw ? "logged" : "not logged");
+    }
+    else ESP_LOGW(TAG, "bt %s: no such command (start, stop, scan, connect N, reconnect, dump, forget, memory, raw on, raw off)", command);
 }

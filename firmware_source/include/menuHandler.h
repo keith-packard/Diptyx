@@ -18,6 +18,8 @@
 #include "UIElements.h"
 #include "textEntry.h"
 
+#include "cardFs.h"
+
 class MenuHandler
 {
     public:
@@ -92,6 +94,7 @@ class MenuHandler
         void showMenu();
         void showValue();
         void showSelection();
+        std::string showcasePage();
     public:
         std::shared_ptr<UIElement> currentElement;
         std::shared_ptr<MenuElement> mainMenu;
@@ -120,10 +123,10 @@ class MenuHandler
         // is kept by its key: a server found on the network by its host name, port, and
         // path, which stay the same when its address changes; any other by its first feed.
         struct Library {
-            std::string name, url, search, detail;
-            std::string user, password, scheme;
+            std::string name{}, url{}, search{}, detail{};
+            std::string user{}, password{}, scheme{};
             bool saved = false, adding = false;
-            std::string key;
+            std::string key{};
             const std::string &id() const { return key.empty() ? url : key; }
             bool plainLogin = false; // it asked for its login by Basic over plain HTTP, readable on the network
         };
@@ -138,6 +141,9 @@ class MenuHandler
         void layoutBluetoothMenu();
         void pollBluetooth();
         uint32_t bluetoothSeen = 0;
+        bool passkeyNotice = false;  // a pairing's passkey is shown over the menu
+        // The password last refused for each network, offered again to correct (not saved).
+        std::map<std::string, std::string> refusedPasswords;
         // Whether the keyboard panel is open, and a key of a Bluetooth keyboard typed into it.
         bool typingText() const { return textEntry != nullptr; }
         void textKey(const Bluetooth::KeyEvent &event);
@@ -206,6 +212,13 @@ class MenuHandler
         bool tickClock();
         // Draw the right page again for a change in its status line.
         void refreshStatus();
+        // One line saying what a card check found, for its menu item and notices; ok is false,
+        // with why, when the card could not be checked.
+        static std::string cardCheckSummary(bool ok, const CardCheck::Report &report, const std::string &why);
+        // Show what a card check found: as a third line of Device settings' check item, and, when
+        // the card is damaged, as an error notice (only if the menu is shown, when notice).
+        void showCardCheck(bool ok, const CardCheck::Report &report, const std::string &why, bool notice);
+        std::shared_ptr<ActionElement> cardCheckItem;
     private:
         void joinNetwork(const std::string &ssid, bool open, int channel);
         void connectTo(const std::string &ssid, const std::string &password, int channel);

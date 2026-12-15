@@ -23,7 +23,8 @@
 
   conspicilla  Conspicilla, spectacle sellers and readers, plate 15 of Stradanus's Nova
       Reperta (Jan Collaert after Jan van der Straet, c. 1590; Rijksmuseum
-      RP-P-2004-74-115, CC0), in art/conspicilla.png
+      RP-P-2004-74-115, CC0), in art/conspicilla.png; made for the USB question, which
+      is gone, so not built into the firmware
   casse  a composing room, "L'Opération de la casse", the vignette of Imprimerie en
       Lettres, plate 1, from the plates of Diderot and d'Alembert's Encyclopédie (Robert
       Bénard after Louis-Jacques Goussier, 1760s; Paris Musées, Musée Carnavalet G.33153,

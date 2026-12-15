@@ -117,6 +117,7 @@ public:
     // book font; otherwise, in the interface font at the menu text size.
     void drawBattery(unsigned char* framebuffer,int level,bool overBook = true);
     void drawImage(Image& image, int x, int y);
+    void drawImageUnguarded(Image& image, int x, int y);
     // Draw a bookmarked page's dog-ear (value true; false does nothing, as a removed mark
     // is cleared by drawing the page again).
     void drawBookMark(unsigned char* framebuffer,bool value);

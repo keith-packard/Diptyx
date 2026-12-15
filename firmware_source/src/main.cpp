@@ -1,3 +1,7 @@
+#include "cacheStats.h"
+#include "stdioFix.h"
+#include "profile.h"
+#include "allocation.h"
 #include <map>
 #include <sys/stat.h>
 #include <stdio.h>
@@ -14,7 +18,6 @@
 #include <dirent.h>
 #include "esp_task_wdt.h"
 #include "reader.h"
-#include "simpleReader.h"
 #include "renderer.h"
 #include "esp_sleep.h"
 #include "soc/rtc.h"
@@ -23,7 +26,6 @@
 #include "nvs_flash.h"
 #include "esp_timer.h"
 #include "usbMassStorage.h"
-#include "driver/adc.h"
 #include "tinyusb.h"
 #include "tinyusb_cdc_acm.h"
 #include "tinyusb_console.h"
@@ -42,21 +44,23 @@
 #include "http.h"
 #include "webServer.h"
 #include "ninep.h"
+#include "mtp.h"
+#include "cardFs.h"
 
-// A computer that mounts the card over USB (9P) answers the USB question as charging does, as
-// it has no need of file transfer mode. The question waits this long after USB power arrives
-// for it to attach, so a computer that does is never asked.
-static constexpr int64_t USB_QUESTION_GRACE_US = 1000000;
-// The question's grace runs from when a host enumerated the device (a computer's automount
-// attaches about 0.1 s after), or, with no host by then, this long after USB power arrived (a
-// charger, or a host slow to enumerate: a plug-in during light sleep is reconnected first).
-static constexpr int64_t USB_NO_HOST_GRACE_US = 3000000;
-static volatile int64_t usbMountedAt = 0;   // when a host last enumerated the device; 0 if none
-static int64_t usbPluggedAt = 0;        // when USB power arrived, for the pending question
-static bool usbQuestionShown = false;   // whether the pending question is drawn yet
+// USB power is charging, and the device goes on as it was: a computer uses the card while it
+// runs, over MTP or 9P (the device asked, before those, whether to charge or to give the card
+// to the computer as a drive; drive mode is the menu's "Transfer files" now).
+static bool usbMarkChanged = false;   // USB power came: the status line's plug is to be drawn
 // Whether the console's "show" drew a notice over the screen, which the status line's
 // redraws must leave alone until the screen is drawn again.
 static bool noticeShown = false;
+// Whether the main loop's last pass took its latched presses: a pass that ended before acting
+// on them leaves them to the next.
+static bool latchesTaken = true;
+// After a crash, the only thing that interrupts a write on a sealed device, the card is
+// checked (cardCheck.h) once the device has been left alone for CARD_CHECK_IDLE_US.
+static bool cardCheckOwed = false;
+static const int64_t CARD_CHECK_IDLE_US = 10000000;
 #include "tusb.h"
 #include "calibre.h"
 #include "bluetooth.h"
@@ -156,7 +160,7 @@ static volatile bool stripeTestRequested = false;
 // The console changed the panel tuning, for the main loop to save.
 static volatile bool panelSaveRequested = false;
 
-// "refresh library": as Device settings' "Refresh library", a restart that reads every book again
+// "refresh library": as Device settings' "Check card and library" without the check, a restart that reads every book again
 static volatile bool consoleRefreshRequested = false;
 // A 38400 bps line coding change dumps the displayed screens from the main loop.
 static volatile bool debugDumpRequested = false;
@@ -177,6 +181,10 @@ static volatile int chapterRequested = -1;
 static char openRequest[256];
 static volatile bool openRequested = false;
 static volatile bool libraryRequested = false;
+// A book whose pages, position, and saved fonts the host asked to forget ("cache forget
+// PATH"), so its next opening is its first.
+static char forgetRequest[256];
+static volatile bool forgetRequested = false;
 // A Wi-Fi scan the host asked for ("wifi scan"), which the main loop runs and logs.
 static volatile bool wifiScanRequested = false;
 // Example networks in the menus ("wifi examples on" or "off"), or -1.
@@ -204,12 +212,19 @@ static void printScreen();
 // A startup that hangs without a panic would hold the latch for good, as the task watchdog
 // only warns: if startup goes this long without progress (a step done, or a progress bar
 // moved), it aborts, for a core dump and a reset the count above takes. Waiting on the
-// reader (the USB question, storage access) does not count.
+// reader (storage access) does not count.
 #define STARTUP_STALL_US 120000000
 static esp_timer_handle_t startupDeadline;
 static const char *startupStep = "app_main";
 static volatile uint32_t startupCount;   // progress made, for "status", so a host can tell slow from stuck
-static void startupStuck(void *)
+static void startupStuckBody(void * a0);
+// Called from C, so nothing may be thrown back into it.
+static void startupStuck(void * a0) noexcept
+{
+    Memory::guarded("startupStuck", [&] { startupStuckBody(a0); });
+}
+
+static void startupStuckBody(void * a0)
 {
     ESP_LOGE("EPD_MAIN", "Startup made no progress for %d s after %s", STARTUP_STALL_US / 1000000, startupStep);
     abort();
@@ -218,7 +233,7 @@ void Device::startupProgress(const char *step)
 {
     if (mainLoopRunning) return;
     if (step) startupStep = step;
-    startupCount++;
+    startupCount = startupCount + 1;
     if (startupDeadline) esp_timer_restart(startupDeadline, STARTUP_STALL_US);
 }
 static void pauseStartupDeadline()
@@ -232,7 +247,14 @@ static void pauseStartupDeadline()
 static const int64_t POWER_OFF_HOLD_US = 3000000;
 static int64_t holdPressedAt;
 static esp_timer_handle_t holdTimer;
-static void holdTick(void *)
+static void holdTickBody(void * a0);
+// Called from C, so nothing may be thrown back into it.
+static void holdTick(void * a0) noexcept
+{
+    Memory::guarded("holdTick", [&] { holdTickBody(a0); });
+}
+
+static void holdTickBody(void * a0)
 {
     if (!gpio_get_level(GPIO_NUM_42)) return;   // let go: the LED stays as it was
     int64_t held = esp_timer_get_time() - holdPressedAt;
@@ -310,19 +332,19 @@ static IRAM_ATTR esp_err_t countLightSleep(int64_t sleptUs, void *)
 {
     // Called after every try, including those that never slept (a wake source already
     // pending, or the Bluetooth controller refusing): only a sleep that lasted counts.
-    if (sleptUs <= 0) { sleepRecord.rejected++; return ESP_OK; }
-    sleepRecord.taken++;
-    sleepRecord.asleepUs += sleptUs;
+    if (sleptUs <= 0) { sleepRecord.rejected = sleepRecord.rejected + 1; return ESP_OK; }
+    sleepRecord.taken = sleepRecord.taken + 1;
+    sleepRecord.asleepUs = sleepRecord.asleepUs + sleptUs;
     esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
-    if (cause == ESP_SLEEP_WAKEUP_TIMER) sleepRecord.byTimer++;
+    if (cause == ESP_SLEEP_WAKEUP_TIMER) sleepRecord.byTimer = sleepRecord.byTimer + 1;
     else if (cause == ESP_SLEEP_WAKEUP_GPIO) {
-        sleepRecord.byGpio++;
+        sleepRecord.byGpio = sleepRecord.byGpio + 1;
         sleepRecord.gpioIn = REG_READ(GPIO_IN_REG);
         sleepRecord.gpioIn1 = REG_READ(GPIO_IN1_REG);
         sleepRecord.gpioStatus = REG_READ(GPIO_STATUS_REG);
         sleepRecord.gpioStatus1 = REG_READ(GPIO_STATUS1_REG);
     }
-    else sleepRecord.byOther++;
+    else sleepRecord.byOther = sleepRecord.byOther + 1;
     return ESP_OK;
 }
 // Where a key goes, taken by the main loop in its place among the presses (Device::latchQueued):
@@ -403,7 +425,14 @@ static RTC_NOINIT_ATTR uint32_t crashBoots;
 #define TRANSFER_DEADLINE_US 15000000
 static RTC_NOINIT_ATTR uint32_t transferStep;
 static esp_timer_handle_t transferDeadline;
-static void transferStuck(void *)
+static void transferStuckBody(void * a0);
+// Called from C, so nothing may be thrown back into it.
+static void transferStuck(void * a0) noexcept
+{
+    Memory::guarded("transferStuck", [&] { transferStuckBody(a0); });
+}
+
+static void transferStuckBody(void * a0)
 {
     ESP_LOGE("EPD_MAIN", "File transfer mode stuck at step %u", (unsigned)(transferStep & 0xff));
     abort();
@@ -418,7 +447,6 @@ static SDCard *sd = nullptr;
 BookHandler *bookHandler = nullptr;
 MenuHandler *menuHandler = nullptr;
 Reader *reader = nullptr;
-SimpleReader *simpleReader = nullptr;
 NotificationHandler *notificationHandler = nullptr;
 Renderer *renderer = nullptr;
 
@@ -572,7 +600,52 @@ static void listLibraryNow()
     while(libraryPending) listLibraryStep();
 }
 
+// A pass of the main loop threw, most likely for want of memory, and its work was abandoned
+// as it unwound. Free what is kept only to save time, leave the book if one was open (its
+// pages, part laid out, are not to be trusted), and say so; the next press goes on from the
+// menu. Failures one after another with nothing between them end in an abort, for a core
+// dump and a restart into the menu, rather than a loop.
+static bool memoryNoticeShown = false;   // until Close (Page Left) is pressed
+static void recoverFromShortage(const char *what)
+{
+    static int inARow = 0;
+    static int64_t last = 0;
+    Memory::report("main loop", what);
+    int64_t now = esp_timer_get_time();
+    inARow = now - last < 10000000 ? inARow + 1 : 1;
+    last = now;
+    if (inARow > 3) {
+        ESP_LOGE(TAG, "memory: failures one after another; restarting");
+        abort();
+    }
+    try {
+        Device &device = Device::getInstance();
+        Memory::release();
+        // The book is closed at once, read or being opened, as freeing it is what makes room;
+        // the notice says so and waits for Close.
+        bool bookClosed = reader->book != nullptr;
+        if (bookClosed) reader->close();   // saved, and its pages and caches freed
+        device.state = Device::State::Menu;
+        device.clearButtonLatches();
+        device.clearQueuedButtons();
+        notificationHandler->drawMemoryNotice(bookClosed);
+        memoryNoticeShown = true;
+        ESP_LOGI(TAG, "memory: recovered, in the %s", device.state == Device::State::Menu ? "menu" : "same mode");
+        ESP_LOGI(TAG, "ready");
+    } catch (...) {
+        ESP_LOGE(TAG, "memory: recovering failed too; restarting");
+        abort();
+    }
+}
+
 void main_task(void *param) {
+    Memory::setMainTask();
+    // Other tasks short of memory ask this one to give way, waking its loop.
+    Memory::setWaker(Device::wake);
+    // cJSON's trees (Calibre, the web server, settings, catalogs) are allocated as the rest
+    // are, the caches giving way should they not fit.
+    static cJSON_Hooks hooks = {memoryAllocate, free};
+    cJSON_InitHooks(&hooks);
     memoryCheckpoint("main task");
     esp_sleep_wakeup_cause_t wakeupReason = esp_sleep_get_wakeup_cause();
     bool debugStandbyWake = wakeupReason==ESP_SLEEP_WAKEUP_TIMER && debugStandbyMagic==DEBUG_STANDBY_MAGIC;
@@ -604,8 +677,6 @@ void main_task(void *param) {
     reader = new Reader();
     memoryCheckpoint("reader");
     device.reader = reader;
-    simpleReader = new SimpleReader();
-    device.simpleReader = simpleReader;
     renderer->framebuffer = reader->leftPageFrameBuffer; //set it to something, just to be sure
     notificationHandler = new NotificationHandler(renderer);
     device.notificationHandler = notificationHandler;
@@ -677,14 +748,12 @@ void main_task(void *param) {
 
     // Booting with USB connected asks first whether to charge or to connect to the
     // computer, before the library loads, so books can be added without waiting for it.
-    // The question needs the menu font and size, so the fonts are indexed and the settings
-    // read first. Connecting goes straight to file transfer, which restarts the device
-    // when the computer is done.
     bool timerShutdown = wakeupReason==ESP_SLEEP_WAKEUP_TIMER && !debugStandbyWake;
     bool usbAtBoot = !timerShutdown && gpio_get_level(GPIO_NUM_16) && !gpio_get_level(USB_POWER_TRIGGER);
-    if(!usbAtBoot) notificationHandler->splashDueAt = esp_timer_get_time() + SPLASH_GRACE_US; // while the fonts and library load
+    notificationHandler->splashDueAt = esp_timer_get_time() + SPLASH_GRACE_US; // while the fonts and library load
     renderer->fontHandler.indexFonts(); //load the fonts
     memoryCheckpoint("fonts indexed");
+    BookFontCache::emptyIfAsked();   // here, rather than in the opening a test then times
 
     menuHandler =  new MenuHandler(renderer); //populate the handlers
     memoryCheckpoint("menus");
@@ -703,69 +772,17 @@ void main_task(void *param) {
     menuHandler->updateMenuSize();
     device.saveSettings();
 
-    bool connectAtBoot = false;
-    bool answeredByHost = false;
     if(usbAtBoot)
     {
-        device.usb_state=Device::usbState::Query;
-        // USB came up as the firmware started; a computer mounting the card has usually
-        // attached by now, the fonts and settings having loaded meanwhile.
-        while(!Ninep::attached() && esp_timer_get_time() < USB_QUESTION_GRACE_US && gpio_get_level(GPIO_NUM_16)) vTaskDelay(10);
-        if(Ninep::attached())
-        {
-            ESP_LOGI(TAG, "USB question: answered by the computer attaching to the card");
-            device.usb_state=Device::usbState::Charging;
-            answeredByHost = true;
-        }
-        else
-        {
-            notificationHandler->drawUSBQuery();
-            ESP_LOGI(TAG, "USB question: pageleft charges, pageright connects"); // for a host pressing buttons
-        }
-        // The reader may take any time to answer.
-        pauseStartupDeadline();
-        // The question takes its answer from the presses queued after it is asked; none is
-        // latched meanwhile.
-        device.resetLatchTimeOut(INT32_MAX);
-        device.clearButtonLatches();
-        device.clearQueuedButtons();
-        while(device.usb_state==Device::usbState::Query)
-        {
-            vTaskDelay(10);
-            serveRebootNotice();
-            if(!gpio_get_level(GPIO_NUM_16)) device.usb_state=Device::usbState::Unconnected; // unplugged
-            else if(device.takeQueuedPress(PAGE_LEFT_BUTTON)) device.usb_state=Device::usbState::Charging;
-            else if(device.takeQueuedPress(PAGE_RIGHT_BUTTON)) device.usb_state=Device::usbState::FileTransfer;
-            else if(Ninep::attached())
-            {
-                // The computer mounted the card over USB: it is using the card while the
-                // device runs, so it has no need of file transfer mode.
-                ESP_LOGI(TAG, "USB question: answered by the computer attaching to the card");
-                device.usb_state=Device::usbState::Charging;
-                answeredByHost = true;
-            }
-        }
-        Device::startupProgress();
-        // The answer, and any presses made while it was asked, are not for the menus.
-        device.clearQueuedButtons();
-        device.clearButtonLatches();
-        device.resetLatchTimeOut(0);
-        if(device.usb_state!=Device::usbState::Unconnected)
-        {
-            if(!answeredByHost) Device::buzz();
-            gpio_wakeup_disable(USB_POWER_TRIGGER);
-            gpio_wakeup_enable(USB_POWER_TRIGGER,GPIO_INTR_HIGH_LEVEL);
-            esp_sleep_enable_gpio_wakeup();
-        }
-        while(device.buttonStates[PAGE_LEFT_BUTTON] || device.buttonStates[PAGE_RIGHT_BUTTON]) vTaskDelay(10); // until it is let go
-        connectAtBoot = device.usb_state==Device::usbState::FileTransfer;
-        if(!connectAtBoot) notificationHandler->splashDueAt = esp_timer_get_time() + SPLASH_GRACE_US;
+        device.usb_state=Device::usbState::Charging;
+        gpio_wakeup_disable(USB_POWER_TRIGGER);
+        gpio_wakeup_enable(USB_POWER_TRIGGER,GPIO_INTR_HIGH_LEVEL);
+        esp_sleep_enable_gpio_wakeup();
     }
 
     esp_reset_reason_t resetReason = esp_reset_reason();
     bool afterCrash = resetReason==ESP_RST_PANIC || resetReason==ESP_RST_INT_WDT || resetReason==ESP_RST_TASK_WDT || resetReason==ESP_RST_WDT;
-    if(connectAtBoot) device.state=Device::State::USB_FileTransfer;
-    else
+    cardCheckOwed = afterCrash;
     {
         if(device.safeBoot) renderer->fontHandler.loadFont(-1, 0); //in safeboot we use unifont only
         else device.loadFont();
@@ -799,7 +816,7 @@ void main_task(void *param) {
             }
         }
     }
-    if(!connectAtBoot && !libraryPending)
+    if(!libraryPending)
     {
         bookHandler->listBooks();
         memoryCheckpoint("library");
@@ -857,10 +874,6 @@ void main_task(void *param) {
                 menuHandler->drawMenu();
             }
         }
-        else if(device.state==Device::State::simpleReader) //or boot into the simplereader
-        {
-            simpleReader->init(Device::getInstance().activeBookPath,renderer);
-        }
     }
 
     if(wakeupReason==ESP_SLEEP_WAKEUP_TIMER && !debugStandbyWake) //if we have woken up from deep sleep because of a timer, this will trigger and shutdown the device
@@ -912,7 +925,7 @@ void main_task(void *param) {
     EpdIf::skipHook = []() { return Device::getInstance().drawOwed; };
     Bluetooth::setWakeHook(Device::wake);
     pauseStartupDeadline();
-    while(1) //this is the main interaction loop
+    while(1) try //this is the main interaction loop; a pass that throws is abandoned (recoverFromShortage)
     {
         // Record when the last actions finished, for key repeat. Once an action has finished
         // and its display update is done, "ready" tells a host pressing buttons to go on.
@@ -920,11 +933,18 @@ void main_task(void *param) {
         // nothing to its left): its latch is cleared below, its iteration over.
         static bool readyOwed = true; // also owed once the main loop starts
         static unsigned readiedPress = 0;
-        readyOwed |= device.finishButtonActions();
-        readyOwed |= device.lastPress != readiedPress;
-        if(device.lastPress != readiedPress) noticeShown = false;   // the press draws the screen
-        Device::getInstance().resetLatchTimeOut(10000);
-        Device::getInstance().clearButtonLatches();
+        // A pass that ended before the buttons were acted on (the panels powering down, USB
+        // power arriving) leaves its latched press to the next pass, which acts on it: cleared
+        // here, it was lost, as a press that came just as the panels powered down after an
+        // idle spell was.
+        if(latchesTaken)
+        {
+            readyOwed |= device.finishButtonActions();
+            readyOwed |= device.lastPress != readiedPress;
+            if(device.lastPress != readiedPress) noticeShown = false;   // the press draws the screen
+            Device::getInstance().resetLatchTimeOut(10000);
+            Device::getInstance().clearButtonLatches();
+        }
         // Draw what the presses and keys acted on left owed, once none waits and the panels
         // show the last update: presses that came while they updated have all been taken,
         // and the screen shows where they ended. The display task wakes the loop as it
@@ -1006,6 +1026,34 @@ void main_task(void *param) {
         bool paginating = false;
         if(device.state==Device::State::Reading && reader->book && !anyButtonDown && !device.inputPending() && !device.drawOwed)
             paginating = reader->paginateInBackground();
+        // The card check a crash left owed, in a pause: it keeps every task off the card for
+        // about five seconds.
+        // Quiet means no press and no request from a computer using the card, so the check
+        // never stalls a copy. (last_interaction_time is reset by every pass of the loop.)
+        static unsigned checkPressSeen = 0;
+        static int64_t checkQuietSince = 0;
+        if(device.lastPress != checkPressSeen)
+        {
+            checkPressSeen = device.lastPress;
+            checkQuietSince = esp_timer_get_time();
+        }
+        if(Ninep::attached()) checkQuietSince = std::max(checkQuietSince, Ninep::lastRequest());
+        if(Mtp::attached()) checkQuietSince = std::max(checkQuietSince, Mtp::lastRequest());
+        if(cardCheckOwed && !paginating && !libraryPending && !indexOwed && !anyButtonDown && !device.inputPending() &&
+           !device.drawOwed && (device.state==Device::State::Menu || device.state==Device::State::Reading))
+        {
+            if(esp_timer_get_time() - checkQuietSince >= CARD_CHECK_IDLE_US)
+            {
+                cardCheckOwed = false;
+                CardCheck::Report report;
+                std::string why;
+                bool ok = CardFs::check(true, report, why);
+                ESP_LOGI(TAG, "card check after a crash: %s", MenuHandler::cardCheckSummary(ok, report, why).c_str());
+                menuHandler->showCardCheck(ok, report, why, true);
+                if(!ok || report.damaged()) noticeShown |= device.state==Device::State::Menu;
+            }
+            else dueBy(checkQuietSince + CARD_CHECK_IDLE_US);
+        }
         // Light sleep would stop USB, and drop the Wi-Fi connection while the radio is up.
         // Bluetooth's connection keeps through it.
         bool usbPowered = gpio_get_level(GPIO_NUM_16), repeating = device.repeatUnfinished();
@@ -1017,15 +1065,12 @@ void main_task(void *param) {
         // The display task keeps the chip awake while it draws, with its own lock.
         bool inputBusy = Device::inputSettlingNow() || device.inputPending() || anyButtonDown || device.drawOwed;
         // The rest of what is due: standby after the chosen idle minutes, a note's save after
-        // a pause in typing, the USB question once its grace period passes without a computer
-        // attaching, and Bluetooth's stop after its idle minutes.
+        // a pause in typing, and Bluetooth's stop after its idle minutes.
         if(device.deviceSettings.standbyTimeout > 0)   // 0 is Never
             dueBy(last_interaction_time + device.deviceSettings.standbyTimeout*60000000LL + 100000);
         dueBy(NoteEditor::instance().saveDue());
         dueBy(NoteEditor::instance().finishDue());
         if(device.state != Device::State::Notes) dueBy(renderer->epd.draftsFinishDue());
-        if(device.usb_state==Device::usbState::Query && !usbQuestionShown)
-            dueBy(usbMountedAt ? usbMountedAt + USB_QUESTION_GRACE_US : usbPluggedAt + USB_NO_HOST_GRACE_US);
         // Bluetooth wakes the loop for its changes; its own deadlines are its link's slowing
         // after a pause in typing and, with nothing connected, looking again for the keyboard.
         if(bluetoothUp) dueBy(Bluetooth::nextDue());
@@ -1051,16 +1096,18 @@ void main_task(void *param) {
         // already waited on battery.
         bool quick = anyButtonDown || repeating || paginating || listing || Device::inputSettlingNow() ||
                      device.inputPending() || NoteEditor::instance().keyHeld();
-        bool active = wifiUp || WebServer::running() || Calibre::running() || Ninep::attached();
+        bool active = wifiUp || WebServer::running() || Calibre::running() || (Ninep::attached() || Mtp::attached());
         int64_t wait = quick ? 20000 : active ? 1000000 : 60000000;
         // The chip may light-sleep while the loop waits, woken by a button, USB power, the
         // power button, a Bluetooth event, or the wait's end.
         if(mayRest) esp_pm_lock_release(loopAwake);
         Device::waitForInput(std::min<int64_t>(wait, untilDue == INT64_MAX ? wait : std::max<int64_t>(due - esp_timer_get_time(), 0)));
         if(mayRest) esp_pm_lock_acquire(loopAwake);
+        Memory::serveRequests();
         // The input task reads the buttons as they change; the next press it queued is
         // latched here, if it has not been already.
         device.deferDraws = true;   // keys typed into a note change it; it is drawn above
+        latchesTaken = false;
         device.latchQueued();
         device.deferDraws = false;
         // Presses made while the actions below run are held back until the latches they
@@ -1167,9 +1214,52 @@ void main_task(void *param) {
                     device.bookHandler->saveBook(reader->book);
                     device.state = Device::State::Menu;
                 }
-                menuHandler->openBook(found);
+                // The book replaces the notice that memory ran out, if it is shown, and so
+                // its wait for Close, which would otherwise take every press in the book.
+                memoryNoticeShown = false;
+                try {
+                    menuHandler->openBook(found);
+                } catch (...) {
+                    // The host waits for an outcome; the main loop's guard recovers.
+                    ESP_LOGI(TAG, "open %s: failed", path.c_str());
+                    throw;
+                }
             }
             ESP_LOGI(TAG, "open %s: %s", path.c_str(), outcome);
+            readyOwed = true;
+        }
+        if(forgetRequested)
+        {
+            // As if never opened: no page counts or starts, at its first page, and the books'
+            // fonts gone from the card when the firmware next starts (the host restarts it,
+            // so nothing kept in memory serves the opening either).
+            forgetRequested = false;
+            std::string path = forgetRequest;
+            if(path.rfind("/sdcard/", 0) != 0) path = "/sdcard" + std::string(path[0] == '/' ? "" : "/") + path;
+            Book *found = nullptr;
+            for(Book *book : device.bookHandler->bookList)
+                if(book->path == path) found = book;
+            const char *outcome = "forgotten";
+            if(!found) outcome = "no such book";
+            else if(device.state == Device::State::Reading && reader->book == found) outcome = "leave the book first";
+            else
+            {
+                if(reader->book == found) reader->close();
+                device.bookHandler->complete(found);
+                found->chapterPageCounts.clear();
+                found->chapterEstimated.clear();
+                found->pageStarts.clear();
+                found->tocPages.clear();
+                found->imageSizes.clear();
+                found->locatedPage = -1;
+                found->totalPageCount = 0;
+                found->currentPage = 0;
+                found->currentPageElementIndex = 0;
+                found->currentPageChapterIndex = 0;
+                device.bookHandler->saveBook(found);
+                BookFontCache::forgetAtStart();
+            }
+            ESP_LOGI(TAG, "cache forget %s: %s", path.c_str(), outcome);
             readyOwed = true;
         }
         if(chapterRequested >= 0)
@@ -1212,6 +1302,7 @@ void main_task(void *param) {
         Ninep::protect(device.activeBookPath);
         for(auto &change : Ninep::takeChanges()) libraryChanges.push_back({change.path, change.removed});
         if(Ninep::attached()) last_interaction_time = std::max(last_interaction_time, Ninep::lastRequest());
+        if(Mtp::attached()) last_interaction_time = std::max(last_interaction_time, Mtp::lastRequest());
         // What the web server is doing shows under its menu item.
         std::string webActivity;
         if(WebServer::takeActivity(webActivity))
@@ -1379,26 +1470,12 @@ void main_task(void *param) {
                 vTaskDelay(pdMS_TO_TICKS(20));
                 tud_connect();
             }
-            if(device.state!=Device::State::simpleReader)
-            {
-                // The question is drawn once the grace period passes without a computer
-                // attaching to the card (below).
-                device.usb_state=Device::usbState::Query;
-                usbPluggedAt = esp_timer_get_time();
-                usbQuestionShown = false;
-                gpio_wakeup_disable(USB_POWER_TRIGGER);
-                gpio_wakeup_enable(USB_POWER_TRIGGER,GPIO_INTR_HIGH_LEVEL);
-                esp_sleep_enable_gpio_wakeup();
-                continue;
-            }
-            else
-            {
-                device.usb_state=Device::usbState::Charging;
-                gpio_wakeup_disable(USB_POWER_TRIGGER);
-                gpio_wakeup_enable(USB_POWER_TRIGGER,GPIO_INTR_HIGH_LEVEL);
-                esp_sleep_enable_gpio_wakeup();
-                continue;
-            }
+            device.usb_state=Device::usbState::Charging;
+            gpio_wakeup_disable(USB_POWER_TRIGGER);
+            gpio_wakeup_enable(USB_POWER_TRIGGER,GPIO_INTR_HIGH_LEVEL);
+            esp_sleep_enable_gpio_wakeup();
+            usbMarkChanged = true;   // the status line's plug, below
+            continue;
         }
 
         if(!gpio_get_level(GPIO_NUM_16) && device.usb_state!=Device::usbState::Unconnected) //check if the usb cable is now disconnected
@@ -1416,7 +1493,7 @@ void main_task(void *param) {
             {
                 NoteEditor::instance().redraw();
             }
-            else if(device.state!=Device::State::simpleReader)
+            else
             {
                 menuHandler->drawMenu();
             }
@@ -1434,11 +1511,10 @@ void main_task(void *param) {
             // and the loop may wait a minute before the next.
             if(device.state==Device::State::Menu) menuHandler->pollBluetooth();
         }
-        // The status line's marks are redrawn as they change, except over the USB question or
-        // a notice, which the reader's or menu's right page would replace: the next drawing
-        // of the screen shows them.
+        // The status line's marks are redrawn as they change, except over a notice, which the
+        // reader's or menu's right page would replace: the next drawing of the screen shows them.
         auto refreshStatusLine = [&]() {
-            if(noticeShown || usbQuestionShown) return;
+            if(noticeShown) return;
             if(device.state==Device::State::Reading) reader->refreshStatus();
             else if(device.state==Device::State::Menu) menuHandler->refreshStatus();
             else if(device.state==Device::State::Notes) NoteEditor::instance().redraw();
@@ -1451,11 +1527,13 @@ void main_task(void *param) {
             refreshStatusLine();
         }
         // The status line's USB mark shows whether a computer is using the card; it is drawn
-        // while charging, and the question's answer draws it as it was then (below).
+        // while charging, and as USB power comes (usbMarkChanged).
         static bool markInUse = false;
-        if(device.usb_state==Device::usbState::Charging && Ninep::inUse() != markInUse)
+        bool inUse = Ninep::inUse() || Mtp::inUse();
+        if(usbMarkChanged || (device.usb_state==Device::usbState::Charging && inUse != markInUse))
         {
-            markInUse = Ninep::inUse();
+            usbMarkChanged = false;
+            markInUse = inUse;
             refreshStatusLine();
         }
         // A computer mounting the card gives its time and time zone.
@@ -1620,63 +1698,36 @@ void main_task(void *param) {
         {
         DeferDraws deferring;
         //Now, we check if the buttons are pressed, and act depending on the current state:
+        latchesTaken = true;   // from here on, every latched press is acted on (or taken unanswered)
         // A note being written takes the buttons, its keys, and its saves, unless the device
         // is asking about USB.
-        if(device.state==Device::State::Notes && device.usb_state!=Device::usbState::Query)
+        if(device.state==Device::State::Notes)
         {
             static const gpio_num_t noteButtons[] = {PAGE_LEFT_BUTTON, MIDDLE_BUTTON, ARROW_UP_BUTTON, ARROW_DOWN_BUTTON, PAGE_RIGHT_BUTTON};
             for(gpio_num_t pin : noteButtons)
                 if(device.buttonFires(pin)) NoteEditor::instance().button(pin);
             if(NoteEditor::instance().poll()) last_interaction_time = esp_timer_get_time();
         }
-        if(device.usb_state==Device::usbState::Query && Ninep::attached())
+        // The notice that memory ran out takes no press but Close, above Page Left, which
+        // shows the menu.
+        if(memoryNoticeShown)
         {
-            // The computer mounted the card over USB, which answers the question as
-            // charging does: the device goes on running while the computer uses the card.
-            ESP_LOGI(TAG, "USB question: answered by the computer attaching to the card, %lld ms after USB power",
-                     (long long)((esp_timer_get_time() - usbPluggedAt) / 1000));
-            device.usb_state=Device::usbState::Charging;
-            // The question, if drawn, is cleared by drawing the screen again; otherwise only
-            // the status line changes, for its USB mark.
-            markInUse = Ninep::inUse();
-            if(usbQuestionShown)
+            // Every button is asked, as the dispatch below asks each, so a press it leaves
+            // unanswered is still taken, and owed "ready".
+            bool close = device.buttonFires(PAGE_LEFT_BUTTON);
+            for(gpio_num_t pin : {PAGE_RIGHT_BUTTON, ARROW_UP_BUTTON, ARROW_DOWN_BUTTON, ARROW_LEFT_BUTTON, ARROW_RIGHT_BUTTON, MIDDLE_BUTTON})
+                device.buttonFires(pin);
+            if(close)
             {
-                device.notificationHandler->drawUSBQuery();
-                if(device.state==Device::State::Reading) reader->openPage();
-                else if(device.state==Device::State::Notes) NoteEditor::instance().redraw();
-                else menuHandler->drawMenu();
+                memoryNoticeShown = false;
+                ESP_LOGI(TAG, "memory: notice closed");
+                menuHandler->drawMenu();
             }
-            else if(device.state==Device::State::Reading) reader->refreshStatus();
-            else if(device.state==Device::State::Menu) menuHandler->refreshStatus();
-            else if(device.state==Device::State::Notes) NoteEditor::instance().redraw();
-            continue;
-        }
-        if(device.usb_state==Device::usbState::Query && !usbQuestionShown)
-        {
-            int64_t now = esp_timer_get_time();
-            if(usbMountedAt ? now - usbMountedAt < USB_QUESTION_GRACE_US : now - usbPluggedAt < USB_NO_HOST_GRACE_US) continue;
-            device.notificationHandler->drawUSBQuery();
-            ESP_LOGI(TAG, "USB question: pageleft charges, pageright connects"); // for a host pressing buttons
-            usbQuestionShown = true;
-            // Presses made before it was asked do not answer it.
-            device.clearButtonLatches();
-            device.clearQueuedButtons();
             continue;
         }
         if(device.buttonFires(PAGE_LEFT_BUTTON))
         {
-            if(device.usb_state==Device::usbState::Query)
-            {
-                Device::buzz();
-                device.usb_state=Device::usbState::Charging;
-                device.notificationHandler->drawUSBQuery();
-                if(device.state==Device::State::Reading) reader->openPage();
-                else if(device.state==Device::State::Notes) NoteEditor::instance().redraw();
-                else menuHandler->drawMenu();
-                Device::buzz();
-                continue;
-            }
-            else if(device.state==Device::State::Menu)
+            if(device.state==Device::State::Menu)
             {
                 menuHandler->leftPageAction();
             }
@@ -1684,14 +1735,10 @@ void main_task(void *param) {
             {
                 reader->leftPageAction();
             }
-            else if(device.state==Device::State::simpleReader)
-            {
-                simpleReader->leftPageAction();
-            }
         }
         if(device.buttonFires(MIDDLE_BUTTON))
         {
-            if(device.usb_state==Device::usbState::FileTransfer || device.usb_state==Device::usbState::Query)
+            if(device.usb_state==Device::usbState::FileTransfer)
             {
 
             }
@@ -1703,18 +1750,10 @@ void main_task(void *param) {
             {
                 reader->middleButtonAction();
             }
-            else if(device.state==Device::State::simpleReader)
-            {
-                simpleReader->middleButtonAction();
-            }
         }
         if(device.buttonFires(ARROW_UP_BUTTON))
         {
-            if(device.usb_state==Device::usbState::Query)
-            {
-                continue;
-            }
-            else if(device.state==Device::State::Menu)
+            if(device.state==Device::State::Menu)
             {
                 menuHandler->upButtonAction();
             }
@@ -1726,11 +1765,7 @@ void main_task(void *param) {
         if(device.buttonFires(ARROW_DOWN_BUTTON))
         {   
             ESP_LOGI("MAIN", "Main loop button press");
-            if(device.usb_state==Device::usbState::Query)
-            {
-                continue;
-            }
-            else if(device.state==Device::State::Menu)
+            if(device.state==Device::State::Menu)
             {
                 menuHandler->downButtonAction();
             }
@@ -1741,26 +1776,13 @@ void main_task(void *param) {
         }
         if(device.buttonFires(PAGE_RIGHT_BUTTON))
         {
-            if(device.usb_state==Device::usbState::Query)
-            {
-                Device::buzz();
-                device.usb_state=Device::usbState::FileTransfer;
-                if(device.state==Device::State::Notes) NoteEditor::instance().save(); // before the card goes to the computer
-                device.notificationHandler->drawUSBQuery();
-                device.state=Device::State::USB_FileTransfer;
-                Device::buzz();
-            }
-            else if(device.state==Device::State::Menu)
+            if(device.state==Device::State::Menu)
             {
                 menuHandler->rightPageAction();
             }
             else if(device.state==Device::State::Reading)
             {
                 reader->rightPageAction();
-            }
-            else if(device.state==Device::State::simpleReader)
-            {
-                simpleReader->rightPageAction();
             }
         }
         }
@@ -1861,6 +1883,9 @@ void main_task(void *param) {
 
 
     }
+    // A press whose action threw is taken, so it is not tried again and again.
+    catch (const std::bad_alloc &) { latchesTaken = true; recoverFromShortage("out of memory"); }
+    catch (const std::exception &e) { latchesTaken = true; recoverFromShortage(e.what()); }
 
     vTaskDelete(NULL);  
 }
@@ -1871,7 +1896,15 @@ static void serveRebootNotice()
     if(!rebootNoticeRequested) return;
     rebootNoticeRequested = false;
     Device &device = Device::getInstance();
+    // The last image until the device starts again, perhaps minutes later, as firmware is
+    // installed: it takes the full update owed by the interface's partial ones, as the
+    // splash notices do, rather than leave the menus' ghosts under it all that while.
+    Epd &epd = device.renderer->epd;
+    bool owed = epd.idleRefreshPending;
+    if(owed) epd.idleFullRefresh = true;
     device.notificationHandler->drawNotification(rebootNotices[rebootNotice].text);
+    epd.idleFullRefresh = false;
+    if(owed) epd.idleRefreshPending = false;
     device.renderer->epd.waitForRefresh();
     ESP_LOGI(TAG, "reboot notice: %s", rebootNotices[rebootNotice].name);
     rebootNoticeShown = true;
@@ -1917,7 +1950,15 @@ static void serveRebootNotice()
     while (true) {}
 }
 
-static void rebootToBootloader(void *param)
+static void rebootToBootloaderBody(void *param);
+// A task, so nothing may be thrown back into FreeRTOS, nor may it return.
+static void rebootToBootloader(void *param) noexcept
+{
+    Memory::guarded("rebootToBootloader", [&] { rebootToBootloaderBody(param); });
+    vTaskDelete(nullptr);   // a task may not return, even when its work threw
+}
+
+static void rebootToBootloaderBody(void *param)
 {
     vTaskDelay(pdMS_TO_TICKS(100)); // let TinyUSB finish the host's control transfer
     if(rebootNotice >= 0)
@@ -1929,7 +1970,15 @@ static void rebootToBootloader(void *param)
     enterRomBootloader(true);
 }
 
-static void printSdDiagnostics(void *param)
+static void printSdDiagnosticsBody(void *param);
+// A task, so nothing may be thrown back into FreeRTOS, nor may it return.
+static void printSdDiagnostics(void *param) noexcept
+{
+    Memory::guarded("printSdDiagnostics", [&] { printSdDiagnosticsBody(param); });
+    vTaskDelete(nullptr);   // a task may not return, even when its work threw
+}
+
+static void printSdDiagnosticsBody(void *param)
 {
     sdDiagPrint();
     vTaskDelete(NULL);
@@ -1971,9 +2020,17 @@ static void printScreen()
     printf("screen: %s\n", json.c_str());
 }
 
-static void printEarlyScreen(void *param)
+static void printEarlyScreenBody(void *param);
+// A task, so nothing may be thrown back into FreeRTOS, nor may it return.
+static void printEarlyScreen(void *param) noexcept
 {
-    printf("screen: {\"mode\":\"%s\"}\n", Device::getInstance().usb_state == Device::usbState::Query ? "question" : "starting");
+    Memory::guarded("printEarlyScreen", [&] { printEarlyScreenBody(param); });
+    vTaskDelete(nullptr);   // a task may not return, even when its work threw
+}
+
+static void printEarlyScreenBody(void *param)
+{
+    printf("screen: {\"mode\":\"starting\"}\n");
     vTaskDelete(NULL);
 }
 
@@ -1982,14 +2039,22 @@ static void printEarlyScreen(void *param)
 static uint64_t appMainAt;
 
 // Answer "status" with one line a host can read: whether the main loop runs, the state, the
-// USB state ("question" while asking whether to charge or connect), the web server and
+// USB state, the web server and
 // calibre's connection, and the firmware's version. It is answered outside the main loop, so
 // a host learns why the main loop does not answer other commands.
-static void printStatus(void *param)
+static void printStatusBody(void *param);
+// A task, so nothing may be thrown back into FreeRTOS, nor may it return.
+static void printStatus(void *param) noexcept
+{
+    Memory::guarded("printStatus", [&] { printStatusBody(param); });
+    vTaskDelete(nullptr);   // a task may not return, even when its work threw
+}
+
+static void printStatusBody(void *param)
 {
     Device &device = Device::getInstance();
     static const char *const states[] = {"reading", "menu", "transfer", "manual", "notes"};
-    static const char *const usb[] = {"none", "question", "charging", "transfer"};
+    static const char *const usb[] = {"none", "charging", "transfer"};
     // Why the device last started (a test after the fact catches a crash it did not see) and
     // how many boots in a row followed a crash (the crash guard's count).
     static const char *const resets[] = {"unknown", "poweron", "ext", "sw", "panic", "int_wdt", "task_wdt",
@@ -2069,7 +2134,13 @@ static void printStatus(void *param)
 // authors, one line each, and
 // "wifi scan" for a list of the networks in range ("wifi examples on" shows example networks
 // in the menus instead, for pictures of them). "panels off" stops driving the panels,
-// so tests run without waiting for them, and "panels on" drives them again.
+// so tests run without waiting for them, and "panels on" drives them again. "card write
+// PATH TEXT", "card mkdir PATH", and "card rm PATH" change the card from this task (PATH
+// below /sdcard), as the firmware's own changes are, for tests of what a computer using the
+// card is told (MTP's events); each answers "card: ok" or "card: error MESSAGE". "card check"
+// checks the card's allocation (cardCheck.h), freeing lost clusters, and "card check -n" only
+// reports them: a "card check: problem PATH: WHAT" line for each problem found, then one
+// "card check: files=N ... ms=N" line, or "card check: error WHY".
 
 // Heap debugging from the console. "heap map" lays out PSRAM as runs of used blocks and
 // the free gaps of 16 KB or more between them, which is what decides the largest block a
@@ -2106,7 +2177,15 @@ static bool heapMapBlock(walker_heap_into_t heap, walker_block_info_t block, voi
     return true;
 }
 
-static void heapCommand(void *param)
+static void heapCommandBody(void *param);
+// A task, so nothing may be thrown back into FreeRTOS, nor may it return.
+static void heapCommand(void *param) noexcept
+{
+    Memory::guarded("heapCommand", [&] { heapCommandBody(param); });
+    vTaskDelete(nullptr);   // a task may not return, even when its work threw
+}
+
+static void heapCommandBody(void *param)
 {
     const char *what = (const char *)param;
     if(strcmp(what, "map") == 0)
@@ -2186,7 +2265,14 @@ static void heapCommand(void *param)
     vTaskDelete(NULL);
 }
 
-static void cdcReceived(int itf, cdcacm_event_t *event)
+static void cdcReceivedBody(int itf, cdcacm_event_t *event);
+// Called from C, so nothing may be thrown back into it.
+static void cdcReceived(int itf, cdcacm_event_t *event) noexcept
+{
+    Memory::guarded("cdcReceived", [&] { cdcReceivedBody(itf, event); });
+}
+
+static void cdcReceivedBody(int itf, cdcacm_event_t *event)
 {
     static char line[288]; // room for "fetch " and a long address
     static size_t length = 0;
@@ -2213,17 +2299,6 @@ static void cdcReceived(int itf, cdcacm_event_t *event)
             }
             line[length] = 0;
             length = 0;
-            // While the device asks at boot whether to charge or connect, the main loop has not
-            // started and the library is not loaded, so the commands it serves are answered here
-            // at once, telling the host why, rather than left for whenever someone answers.
-            if(!mainLoopRunning && Device::getInstance().usb_state == Device::usbState::Query &&
-               (strncmp(line, "open ", 5) == 0 || strcmp(line, "library") == 0 ||
-                strncmp(line, "chapter ", 8) == 0 || strncmp(line, "show ", 5) == 0 ||
-                strcmp(line, "wifi scan") == 0 || strncmp(line, "fetch ", 6) == 0 || strncmp(line, "set ", 4) == 0))
-            {
-                ESP_LOGI(TAG, "%s: answer the USB question first", line);
-                continue;
-            }
             if(strncmp(line, "open ", 5) == 0)
             {
                 strlcpy(openRequest, line + 5, sizeof openRequest);
@@ -2249,7 +2324,7 @@ static void cdcReceived(int itf, cdcacm_event_t *event)
             }
             if(strcmp(line, "screen") == 0)
             {
-                if(mainLoopRunning && Device::getInstance().usb_state != Device::usbState::Query) screenRequested = true;
+                if(mainLoopRunning) screenRequested = true;
                 else xTaskCreate(printEarlyScreen, "printScreen", 3072, NULL, 5, NULL);
                 continue;
             }
@@ -2294,11 +2369,24 @@ static void cdcReceived(int itf, cdcacm_event_t *event)
             {
                 // Bluetooth's commands start and stop the radio, which takes a moment, so each
                 // runs in a task of its own rather than in the USB callback.
-                xTaskCreate([](void *command) {
-                    Bluetooth::console((const char *)command);
+                xTaskCreate([](void *command) noexcept {
+                    Memory::guarded("btConsole", [&] { Bluetooth::console((const char *)command); });
                     free(command);
                     vTaskDelete(NULL);
                 }, "btConsole", 6144, strdup(line + 3), 5, NULL);
+                continue;
+            }
+            // "oom N" fails the Nth allocation from now, on any task, as if memory had run
+            // out; "oom main N" counts the main task's alone; "oom 0" turns it off. For
+            // testing that each piece of work recovers (Memory::failAfter).
+            if(strncmp(line, "oom ", 4) == 0)
+            {
+                bool main = strncmp(line + 4, "main ", 5) == 0;
+                unsigned long count = strtoul(line + (main ? 9 : 4), nullptr, 10);
+                if(main) Memory::failOnMainTask(count);
+                else Memory::failAfter(count);
+                printf("oom: allocation %lu from now fails%s; %u failed so far\n", count,
+                       main ? " on the main task" : "", (unsigned)Memory::failures());
                 continue;
             }
             // "crash": a panic, for testing the crash guard and reading core dumps; its dump
@@ -2307,6 +2395,87 @@ static void cdcReceived(int itf, cdcacm_event_t *event)
             {
                 ESP_LOGE(TAG, "crash: aborting, as asked");
                 abort();
+            }
+            // "memory take BYTES": from a task of its own, a block of PSRAM that size, the main
+            // task's caches giving way if need be, then freed: says whether it fit.
+            if(strncmp(line, "memory take ", 12) == 0)
+            {
+                static size_t takeBytes;
+                takeBytes = strtoul(line + 12, nullptr, 10);
+                xTaskCreate([](void *) noexcept {
+                    int64_t began = esp_timer_get_time();
+                    void *block = Memory::allocate(takeBytes, MALLOC_CAP_SPIRAM);
+                    printf("memory take: %u bytes %s in %lld ms; PSRAM %u free, largest %u\n", (unsigned)takeBytes,
+                           block ? "taken" : "refused", (long long)((esp_timer_get_time() - began) / 1000),
+                           (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+                           (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
+                    free(block);
+                    vTaskDelete(NULL);
+                }, "memoryTake", 4096, NULL, 5, NULL);
+                continue;
+            }
+            // "stdio check": whether a file's buffer stays within its size (StdioFix).
+            if(strcmp(line, "stdio check") == 0)
+            {
+                xTaskCreate([](void *) noexcept {
+                    Memory::guarded("stdioCheck", [] {
+                        bool kept = StdioFix::check("/sdcard/book_data/stdio-check.tmp");
+                        printf("stdio check: %s\n", kept ? "the buffer kept within its size" : "the buffer overran");
+                    });
+                    vTaskDelete(NULL);
+                }, "stdioCheck", 4096, NULL, 5, NULL);
+                continue;
+            }
+            // "cache stats" prints each cache's counts, "cache reset" zeroes them, and
+            // "cache forget PATH" makes the book's next opening its first (the main loop's).
+            if(strcmp(line, "cache stats") == 0)
+            {
+                // From a task of its own: this callback runs on the USB task, which must be
+                // free to send what is written, or a write longer than the port's buffer waits
+                // for room that never comes and is cut short.
+                xTaskCreate([](void *) noexcept {
+                    Memory::guarded("cacheStats", [] { CacheStats::print(stdout, "cache:"); });
+                    vTaskDelete(NULL);
+                }, "cacheStats", 4096, NULL, 5, NULL);
+                continue;
+            }
+            // "profile": each component's own time since the last asking, with -D DIPTYX_PROFILE.
+            if(strcmp(line, "profile") == 0)
+            {
+#ifdef DIPTYX_PROFILE
+                xTaskCreate([](void *) noexcept {
+                    Memory::guarded("profile", [] { profileReport("profile"); });
+                    vTaskDelete(NULL);
+                }, "profile", 4096, NULL, 5, NULL);
+#else
+                printf("profile: off (build with -D DIPTYX_PROFILE)\n");
+#endif
+                continue;
+            }
+            if(strcmp(line, "cache reset") == 0)
+            {
+                CacheStats::reset();
+                printf("cache: reset\n");
+                continue;
+            }
+            // "cache budget NAME=BYTES...": a cache's budget (chapters, items, dithered) until
+            // the firmware starts again; for measuring.
+            if(strncmp(line, "cache budget", 12) == 0)
+            {
+                std::string out = "cache budget:";
+                char name[32];
+                unsigned long bytes;
+                int used;
+                for(const char *q = line + 12; sscanf(q, " %31[^=]=%lu%n", name, &bytes, &used) == 2; q += used)
+                    out += std::string(" ") + name + (CacheStats::setBudget(name, bytes) ? "=" + std::to_string(bytes) : " unknown");
+                printf("%s\n", out.c_str());
+                continue;
+            }
+            if(strncmp(line, "cache forget ", 13) == 0)
+            {
+                strlcpy(forgetRequest, line + 13, sizeof forgetRequest);
+                forgetRequested = true;
+                continue;
             }
             if(strcmp(line, "refresh library") == 0)
             {
@@ -2405,10 +2574,60 @@ static void cdcReceived(int itf, cdcacm_event_t *event)
                 selectRequested = true;
                 continue;
             }
+            if(strncmp(line, "card ", 5) == 0)
+            {
+                const char *rest = line + 5;
+                if(strcmp(rest, "check") == 0 || strcmp(rest, "check -n") == 0)
+                {
+                    CardCheck::Report r;
+                    std::string why;
+                    int64_t started = esp_timer_get_time();
+                    if(!CardFs::check(rest[5] == 0, r, why))
+                    {
+                        printf("card check: error %s\n", why.c_str());
+                        continue;
+                    }
+                    for(const std::string &p : r.problems) printf("card check: problem %s\n", p.c_str());
+                    printf("card check: files=%u folders=%u used=%u free=%u lost=%u freed=%u shared=%u "
+                           "mismatched=%u broken=%u bad=%u io=%d ms=%lld\n",
+                           (unsigned)r.files, (unsigned)r.folders, (unsigned)r.used, (unsigned)r.free,
+                           (unsigned)r.lost, (unsigned)r.freed, (unsigned)r.shared, (unsigned)r.mismatched,
+                           (unsigned)r.broken, (unsigned)r.badEntries, r.ioError,
+                           (esp_timer_get_time() - started) / 1000);
+                    continue;
+                }
+                bool write = strncmp(rest, "write ", 6) == 0, mkdirs = strncmp(rest, "mkdir ", 6) == 0,
+                     rm = strncmp(rest, "rm ", 3) == 0;
+                std::string arg = rest + (write || mkdirs ? 6 : rm ? 3 : 0), text;
+                if(write)
+                {
+                    size_t space = arg.find(' ');
+                    if(space != std::string::npos) { text = arg.substr(space + 1); arg.resize(space); }
+                }
+                std::string path = "/sdcard" + arg;
+                bool ok = false;
+                if(arg.empty() || arg[0] != '/' || arg.find("..") != std::string::npos) errno = EINVAL;
+                else if(write)
+                {
+                    FILE *f = fopen(path.c_str(), "w");
+                    ok = f && fwrite(text.data(), 1, text.size(), f) == text.size();
+                    if(f && fclose(f) != 0) ok = false;
+                }
+                else if(mkdirs) ok = mkdir(path.c_str(), 0775) == 0;
+                else if(rm)
+                {
+                    struct stat st;
+                    ok = stat(path.c_str(), &st) == 0 && (S_ISDIR(st.st_mode) ? rmdir(path.c_str()) : unlink(path.c_str())) == 0;
+                }
+                else errno = EINVAL;
+                if(ok) printf("card: ok\n");
+                else printf("card: error %s\n", strerror(errno));
+                continue;
+            }
             if(strcmp(line, "restart") == 0)
             {
                 // A software restart, leaving the bus first so the host sees the device go.
-                xTaskCreate([](void *) {
+                xTaskCreate([](void *) noexcept {
                     vTaskDelay(pdMS_TO_TICKS(100));
                     tud_disconnect();
                     vTaskDelay(pdMS_TO_TICKS(200));
@@ -2490,11 +2709,12 @@ static void cdcLineCodingChanged(int itf, cdcacm_event_t *event)
 
 
 
-// Normal mode's USB device: the console and the 9P file server, each a CDC ACM port. File
-// transfer mode (usbMassStorage.cpp) is a device of its own, so the mass storage interface
-// ESP-IDF's default descriptor would add here is left out: with it, two CDC ports would need
-// six IN endpoints, and the ESP32-S3 has five, EP0's included.
-enum { ITF_CONSOLE, ITF_CONSOLE_DATA, ITF_FILES, ITF_FILES_DATA, ITF_COUNT };
+// Normal mode's USB device: the console's port (a CDC ACM function) and the MTP interface
+// (mtp.cpp), which carries 9P for Linux too, through the host package's relay. One
+// configuration, as Windows and macOS see a device's functions only when it has one; the
+// ESP32-S3's four IN endpoints beside EP0 hold the two functions' two each. File transfer
+// mode (usbMassStorage.cpp) is a device of its own.
+enum { ITF_CONSOLE, ITF_CONSOLE_DATA, ITF_COUNT = Mtp::INTERFACE + 1 };
 static const tusb_desc_device_t usbDevice = {
     .bLength = sizeof(tusb_desc_device_t),
     .bDescriptorType = TUSB_DESC_DEVICE,
@@ -2505,16 +2725,25 @@ static const tusb_desc_device_t usbDevice = {
     .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE,
     .idVendor = 0x303A,
     .idProduct = 0x4003,
-    .bcdDevice = 0x0100,
+    .bcdDevice = 0x0103,   // raised when the functions or OS descriptors change (mtp.cpp)
     .iManufacturer = 1,
     .iProduct = 2,
     .iSerialNumber = 3,
     .bNumConfigurations = 1,
 };
+// MTP is the Still Image class (6, 1, 1) with bulk OUT and IN endpoints and an interrupt
+// IN for events; its interface is named "MTP", which libmtp looks for.
 static const uint8_t usbConfiguration[] = {
-    TUD_CONFIG_DESCRIPTOR(1, ITF_COUNT, 0, TUD_CONFIG_DESC_LEN + 2 * TUD_CDC_DESC_LEN, TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
+    TUD_CONFIG_DESCRIPTOR(1, ITF_COUNT, 0, TUD_CONFIG_DESC_LEN + TUD_CDC_DESC_LEN + 9 + 5 + 3 * 7,
+                          TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
     TUD_CDC_DESCRIPTOR(ITF_CONSOLE, 4, 0x81, 8, 0x02, 0x82, 64),
-    TUD_CDC_DESCRIPTOR(ITF_FILES, 5, 0x83, 8, 0x04, 0x84, 64),
+    9, TUSB_DESC_INTERFACE, Mtp::INTERFACE, 0, 3, 0x06, 0x01, 0x01, 5,
+    // A CDC header descriptor, which Linux's cdc_acm needs to bind the interface (by the
+    // host package's new_id) as a port with its three endpoints, for 9P; MTP hosts skip it.
+    5, TUSB_DESC_CS_INTERFACE, CDC_FUNC_DESC_HEADER, U16_TO_U8S_LE(0x0110),
+    7, TUSB_DESC_ENDPOINT, 0x03, TUSB_XFER_BULK, U16_TO_U8S_LE(64), 0,
+    7, TUSB_DESC_ENDPOINT, 0x83, TUSB_XFER_BULK, U16_TO_U8S_LE(64), 0,
+    7, TUSB_DESC_ENDPOINT, 0x84, TUSB_XFER_INTERRUPT, U16_TO_U8S_LE(64), 10,
 };
 static const char *usbStrings[] = {
     (const char[]){0x09, 0x04}, // English
@@ -2522,7 +2751,7 @@ static const char *usbStrings[] = {
     "Diptyx E-reader",
     "123456",
     "Diptyx serial debug",
-    "Diptyx files",
+    "MTP",
 };
 
 // USB: the console's port, and with everything, the console's commands and log and the 9P
@@ -2538,22 +2767,19 @@ static void startUsb(bool everything)
     tusb_cfg.descriptor.full_speed_config = usbConfiguration;
     tusb_cfg.descriptor.string = usbStrings;
     tusb_cfg.descriptor.string_count = sizeof usbStrings / sizeof usbStrings[0];
-    // A host's enumerating the device, or leaving, wakes the main loop (the USB question).
-    tusb_cfg.event_cb = [](tinyusb_event_t *event, void *) {
-        usbMountedAt = event->id == TINYUSB_EVENT_ATTACHED ? esp_timer_get_time() : 0;
-        Device::wake();
-    };
+    // A host's enumerating the device, or leaving, wakes the main loop.
+    tusb_cfg.event_cb = [](tinyusb_event_t *, void *) { Device::wake(); };
     ESP_ERROR_CHECK(tinyusb_driver_install(&tusb_cfg));
     memoryCheckpoint("USB");
-    tinyusb_config_cdcacm_t acm_cfg = {
-        .cdc_port = TINYUSB_CDC_ACM_0,
-        .callback_rx = everything ? cdcReceived : nullptr,
-        .callback_line_coding_changed = cdcLineCodingChanged,
-    };
+    tinyusb_config_cdcacm_t acm_cfg = {};
+    acm_cfg.cdc_port = TINYUSB_CDC_ACM_0;
+    acm_cfg.callback_rx = everything ? cdcReceived : nullptr;
+    acm_cfg.callback_line_coding_changed = cdcLineCodingChanged;
     ESP_ERROR_CHECK(tinyusb_cdcacm_init(&acm_cfg));
     if (!everything) return;
     ESP_ERROR_CHECK(tinyusb_console_init(TINYUSB_CDC_ACM_0));
     Ninep::start();
+    Mtp::start();
     memoryCheckpoint("9P");
     ESP_LOGI(TAG, "USB initialization DONE");
 }

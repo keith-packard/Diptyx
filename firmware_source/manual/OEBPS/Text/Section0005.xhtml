@@ -15,15 +15,15 @@ After finishing this manual, you can connect the Diptyx E-reader to your compute
 </p>
 
 <p>
-When the cable is connected, the device asks whether to charge or to transfer files: press the <b>Right</b> button to enable file transfer mode. You can also choose <b>Transfer files over USB</b> in the main menu. The e-reader will then appear on your other device as a removable storage device named DIPTYX.
+With the cable connected, the Diptyx charges and goes on running, and its card appears on a Windows or Linux computer as the device Diptyx, in the file manager (under This PC on Windows). Copy books there while you read: they appear in the library as they arrive.
 </p>
 
 <p>
-You can then copy your ebooks onto the device. The Diptyx reads unencrypted EPUB books, comics in CBZ format, and plain txt files. You can upload your books to the root of your SD card, or sort them into folders. Books protected by DRM cannot be read.
+The Diptyx reads unencrypted EPUB books, comics in CBZ format, and plain txt files. You can put your books at the top of the card, or sort them into folders. Books protected by DRM cannot be read.
 </p>
 
 <p>
-Once the transfer is complete, safely eject the storage device from your computer or mobile device and unplug the USB cable. The Diptyx will automatically restart and update the library with your uploaded books.
+On a Mac, or on a phone or tablet, choose <b>Transfer files over USB</b> in the main menu instead. The e-reader then appears as a removable drive named DIPTYX. When you have finished, eject the drive and unplug the cable: the Diptyx restarts and adds your books to its library.
 </p>
 
 <p>
@@ -42,7 +42,19 @@ To mark a book as a favorite, select it and press <b>Right</b>; press it again t
 </p>
 
 <p>
-If the library looks wrong, with a book missing, listed twice, or under the wrong title, open <b>Settings</b>, then <b>Device settings</b>, and choose <b>Refresh library</b>. The e-reader restarts and reads every book again, which takes a few minutes for a large library; reading positions, bookmarks, and favorites are kept as they were last saved. Refresh the library also after running the original Diptyx firmware and then installing this one again: the original firmware saves its records without telling this one what changed.
+If the library looks wrong, with a book missing, listed twice, or under the wrong title, open <b>Settings</b>, then <b>Device settings</b>, and choose <b>Check card and library</b>. The e-reader first checks the card, which takes a few seconds, then restarts and reads every book again, which takes a few minutes for a large library; reading positions, bookmarks, and favorites are kept as they were last saved. Do this also after running the original Diptyx firmware and then installing this one again: the original firmware saves its records without telling this one what changed.
+</p>
+
+<br />
+
+<h1>Checking the Card</h1>
+
+<p>
+A crash in the middle of saving a file can leave part of the card marked as used, though no file uses it. After a crash, the e-reader checks the card by itself once it has been left alone for ten seconds, and frees any such space; <b>Check card and library</b> does the same. What the last check found is shown under <b>Check card and library</b>.
+</p>
+
+<p>
+If the check finds the card damaged in any other way, with files sharing space or folders that cannot be right, it changes nothing, as the e-reader cannot tell which file is whole; it says so, and the library is not read again. Repair the card from a computer: choose <b>Transfer files over USB</b> and connect the cable, so the card appears as a drive, then use the computer's own checker: on Windows, <b>chkdsk</b> with <b>/f</b> and the drive's letter; on a Mac, <b>First Aid</b> in Disk Utility; on Linux, <b>fsck.fat -a</b> with the drive's partition, not mounted. Then eject the drive and choose <b>Check card and library</b>.
 </p>
 
 <br />

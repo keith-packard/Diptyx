@@ -20,6 +20,9 @@
  * DEALINGS IN THE SOFTWARE.
  */
 
+#include "cacheStats.h"
+#include "cardFs.h"
+#include "allocation.h"
 #include "bookFontCache.h"
 #include "outlineFont.h"
 #include <dirent.h>
@@ -28,6 +31,7 @@
 #include <string.h>
 #include <algorithm>
 #include <map>
+#include <set>
 #include <vector>
 #include "esp_log.h"
 #include "esp_vfs_fat.h"
@@ -36,6 +40,8 @@ static const char *TAG = "FONT_CACHE";
 static const char CACHE_DIR[] = "/sdcard/book_data/fonts";
 static const char INDEX_PATH[] = "/sdcard/book_data/fonts/cache.idx";
 static const char INDEX_TEMP[] = "/sdcard/book_data/fonts/cache.idx.tmp";
+// Present, the cache is emptied as it is first read (forgetAtStart).
+static const char FORGET_PATH[] = "/sdcard/book_data/fonts/forget";
 
 // Each cached font's class, size, and when it was last used, as a count that grows with
 // each use. The card's file times cannot serve, as the clock is not set.
@@ -47,6 +53,14 @@ struct Entry {
 static std::map<std::string, Entry> entries;
 static uint32_t useCount = 0;
 static bool loaded = false;
+// Uses counted since the index was last written, which closeFiles writes: a book's opening
+// finds each of its fonts, and writing the index at each (a new file, renamed over the
+// old) took about half a second on the card, 9 s for a book of 19 fonts. Should the
+// device stop first, only the order fonts would be removed in is lost.
+static bool unsaved = false;
+// The fonts whose files were found since the files were last closed; a font is looked for
+// only the first time.
+static std::set<std::string> present;
 
 static std::string fontPath(const std::string &key)
 {
@@ -63,7 +77,9 @@ static bool endsWith(const std::string &s, const char *suffix)
 // written to a temporary file and renamed into place.
 static void save()
 {
+    unsaved = false;
     FILE *file = fopen(INDEX_TEMP, "w");
+    auto unwind_file = Memory::onUnwind([&] { if (file) fclose(file); });
     if (!file) {
         ESP_LOGE(TAG, "Could not write %s", INDEX_TEMP);
         return;
@@ -72,7 +88,7 @@ static void save()
     for (const auto &[key, entry] : entries)
         ok &= fprintf(file, "%s %d %lu %lu\n", key.c_str(), entry.fontClass, (unsigned long)entry.size,
                       (unsigned long)entry.used) > 0;
-    ok &= fclose(file) == 0;
+    ok &= Memory::released(file, fclose) == 0;
     unlink(INDEX_PATH);
     if (!ok || rename(INDEX_TEMP, INDEX_PATH) != 0) ESP_LOGE(TAG, "Could not write %s", INDEX_PATH);
 }
@@ -85,7 +101,15 @@ static void load()
     loaded = true;
     mkdir("/sdcard/book_data", 0777);
     mkdir(CACHE_DIR, 0777);
+    struct stat forget;
+    if (stat(FORGET_PATH, &forget) == 0) {
+        // Every font then has no entry, and is removed below as a stray.
+        unlink(INDEX_PATH);
+        unlink(FORGET_PATH);
+        ESP_LOGI(TAG, "Emptying the cache, as asked");
+    }
     FILE *file = fopen(INDEX_PATH, "r");
+    auto unwind_file = Memory::onUnwind([&] { if (file) fclose(file); });
     if (file) {
         char key[64];
         int fontClass;
@@ -94,16 +118,17 @@ static void load()
             entries[key] = {fontClass, size, (uint32_t)used};
             useCount = std::max(useCount, (uint32_t)used);
         }
-        fclose(file);
+        Memory::released(file, fclose);
     }
     std::vector<std::string> stray;
     if (DIR *dir = opendir(CACHE_DIR)) {
+        auto unwind_dir = Memory::onUnwind([&] { if (dir) closedir(dir); });
         while (struct dirent *e = readdir(dir)) {
             std::string name = e->d_name;
             if (endsWith(name, ".tmp")) stray.push_back(name);
             else if (endsWith(name, ".fnt") && !entries.count(name.substr(0, name.size() - 4))) stray.push_back(name);
         }
-        closedir(dir);
+        Memory::released(dir, closedir);
     }
     for (const auto &name : stray) unlink((std::string(CACHE_DIR) + "/" + name).c_str());
     bool changed = !stray.empty();
@@ -119,21 +144,32 @@ static void load()
     ESP_LOGI(TAG, "%u fonts cached", (unsigned)entries.size());
 }
 
+// Books' fonts, written out whole on the card, and found there again.
+static CacheStats::Counter cardFontStats("book fonts on the card");
+
 std::string BookFontCache::find(const std::string &key, int &fontClass)
 {
     load();
     auto it = entries.find(key);
-    if (it == entries.end()) return "";
-    std::string path = fontPath(key);
-    struct stat st;
-    if (stat(path.c_str(), &st) != 0) {
-        // The font was removed, perhaps while the card was on a computer.
-        entries.erase(it);
-        save();
+    if (it == entries.end()) {
+        cardFontStats.miss();
         return "";
     }
+    std::string path = fontPath(key);
+    struct stat st;
+    if (!present.count(key)) {
+        if (stat(path.c_str(), &st) != 0) {
+            // The font was removed, perhaps while the card was on a computer.
+            entries.erase(it);
+            save();
+            cardFontStats.miss();
+            return "";
+        }
+        present.insert(key);
+    }
+    cardFontStats.hit();
     it->second.used = ++useCount;
-    save();
+    unsaved = true;
     fontClass = it->second.fontClass;
     return path;
 }
@@ -143,7 +179,7 @@ std::string BookFontCache::add(const std::string &key, size_t size, const std::f
 {
     load();
     uint64_t total = 0, available = 0;
-    if (esp_vfs_fat_info("/sdcard", &total, &available) != ESP_OK) return "";
+    if (esp_vfs_fat_info(CardFs::UNDER, &total, &available) != ESP_OK) return "";
     uint64_t used = 0;
     for (const auto &[k, entry] : entries) used += entry.size;
     // The cache may hold a tenth of the card, and may not fill the card past nine tenths.
@@ -192,9 +228,23 @@ std::string BookFontCache::add(const std::string &key, size_t size, const std::f
         return "";
     }
     entries[key] = {fontClass, size, ++useCount};
+    present.insert(key);
     save();
     ESP_LOGI(TAG, "Cached %s (%s, %u bytes)", key.c_str(), family.c_str(), (unsigned)size);
     return path;
+}
+
+void BookFontCache::emptyIfAsked()
+{
+    struct stat st;
+    if (stat(FORGET_PATH, &st) == 0) load();
+}
+
+void BookFontCache::forgetAtStart()
+{
+    mkdir("/sdcard/book_data", 0777);
+    mkdir(CACHE_DIR, 0777);
+    if (FILE *file = fopen(FORGET_PATH, "w")) fclose(file);
 }
 
 bool BookFontCache::holds(const std::string &path)
@@ -205,4 +255,6 @@ bool BookFontCache::holds(const std::string &path)
 void BookFontCache::closeFiles()
 {
     OutlineFont::closeStreamFiles();
+    present.clear();   // the card may go to a computer
+    if (unsaved) save();
 }

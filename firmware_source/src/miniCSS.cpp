@@ -1,6 +1,7 @@
 #include "profile.h"
+#include "cacheStats.h"
 #include "miniCSS.h"
-#include <tinyxml2.h>
+#include "xmlTree.h"
 #include <sstream>
 #include <algorithm>
 #include <strings.h>
@@ -323,7 +324,7 @@ void StyleSheet::addRule(const std::string &selectors, const StyleMap &declarati
     }
 }
 
-static bool hasClass(const tinyxml2::XMLElement &element, const std::string &name)
+static bool hasClass(const xml::XMLElement &element, const std::string &name)
 {
     const char *classes = element.Attribute("class");
     if (!classes) return false;
@@ -335,7 +336,7 @@ static bool hasClass(const tinyxml2::XMLElement &element, const std::string &nam
 }
 
 static bool compoundMatches(const std::vector<std::string> &classes, const std::string &tag, const std::string &id,
-                            const tinyxml2::XMLElement &element)
+                            const xml::XMLElement &element)
 {
     if (!tag.empty() && strcasecmp(tag.c_str(), element.Name()) != 0) return false;
     if (!id.empty()) {
@@ -347,11 +348,12 @@ static bool compoundMatches(const std::vector<std::string> &classes, const std::
     return true;
 }
 
-bool StyleSheet::matches(const std::vector<Compound> &selector, int last, const tinyxml2::XMLElement *element)
+bool StyleSheet::matches(const std::vector<Compound> &selector, int last, const xml::XMLElement *element)
 {
     const Compound &compound = selector[last];
     if (!element || !compoundMatches(compound.classes, compound.tag, compound.id, *element)) return false;
-    if (compound.firstChild && element->PreviousSiblingElement()) return false;
+    // By its index, as a chapter read as it is parsed keeps only a few earlier siblings.
+    if (compound.firstChild && element->ElementIndex() > 0) return false;
     // An element's later siblings are known only once its parent is complete: in a chapter
     // laid out as it is parsed, inside an element parsed whole (a table, a block kept
     // together), so :last-child matches nothing elsewhere there.
@@ -360,19 +362,23 @@ bool StyleSheet::matches(const std::vector<Compound> &selector, int last, const 
     // A sibling combinator matches the element just before this one (+), or any before it (~).
     if (compound.combinator == '+') return matches(selector, last - 1, element->PreviousSiblingElement());
     if (compound.combinator == '~') {
-        for (const tinyxml2::XMLElement *sibling = element->PreviousSiblingElement(); sibling; sibling = sibling->PreviousSiblingElement())
+        for (const xml::XMLElement *sibling = element->PreviousSiblingElement(); sibling; sibling = sibling->PreviousSiblingElement())
             if (matches(selector, last - 1, sibling)) return true;
         return false;
     }
-    const tinyxml2::XMLNode *parent = element->Parent();
-    const tinyxml2::XMLElement *ancestor = parent ? parent->ToElement() : nullptr;
+    const xml::XMLNode *parent = element->Parent();
+    const xml::XMLElement *ancestor = parent ? parent->ToElement() : nullptr;
     if (compound.combinator == '>') return matches(selector, last - 1, ancestor);
     for (; ancestor; ancestor = ancestor->Parent() ? ancestor->Parent()->ToElement() : nullptr)
         if (matches(selector, last - 1, ancestor)) return true;
     return false;
 }
 
-const StyleMap &StyleSheet::computed(const tinyxml2::XMLElement &element) const
+// Hits are elements whose style was remembered; misses, those matched against the rules,
+// with "cascade unremembered" counting the misses whose result depends on where the element is.
+static CacheStats::Counter memoStats("cascade"), contextStats("cascade unremembered");
+
+const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
 {
     ProfileSpan span(PROFILE_STYLE);
     const char *id = element.Attribute("id");
@@ -386,7 +392,11 @@ const StyleMap &StyleSheet::computed(const tinyxml2::XMLElement &element) const
         if (part) memoKey += part;
     }
     auto memoized = data->memo.find(memoKey);
-    if (memoized != data->memo.end() && memoized->second.contextFree) return memoized->second.styles;
+    if (memoized != data->memo.end() && memoized->second.contextFree) {
+        memoStats.hit();
+        return memoized->second.styles;
+    }
+    memoStats.miss();
 
     // Find the rules whose last compound could match: by id, by each class, by tag, and any.
     std::vector<int> &candidates = work.candidates;
@@ -437,9 +447,14 @@ const StyleMap &StyleSheet::computed(const tinyxml2::XMLElement &element) const
         const Rule &rule = data->rules[candidate];
         if (rule.selector.size() > 1 || rule.selector.back().firstChild || rule.selector.back().lastChild) contextFree = false;
     }
+    if (!contextFree) contextStats.miss();
     if (memoized == data->memo.end()) {
-        if (data->memo.size() >= 512) data->memo.clear();
+        if (data->memo.size() >= 512) {
+            memoStats.evicted(data->memo.size());
+            data->memo.clear();
+        }
         data->memo[memoKey].contextFree = contextFree;
+        memoStats.holds(0, data->memo.size());
     }
     StyleMap &styles = contextFree ? data->memo[memoKey].styles : work.styles;
     styles.clear();
@@ -460,7 +475,7 @@ const StyleMap &StyleSheet::computed(const tinyxml2::XMLElement &element) const
     return styles;
 }
 
-const StyleMap &StyleSheet::firstLetter(const tinyxml2::XMLElement &element) const
+const StyleMap &StyleSheet::firstLetter(const xml::XMLElement &element) const
 {
     StyleMap &styles = work.firstLetter;
     styles.clear();

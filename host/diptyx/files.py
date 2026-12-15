@@ -73,6 +73,10 @@ def parser(name, summary):
     return ap
 
 
+# The errors that mean a path is not a folder; any other means the card could not be read.
+NOT_A_FOLDER = (errno.ENOENT, errno.ENOTDIR)
+
+
 def device_for(args, host):
     """The USB file server when the Diptyx is connected and no host was named, else Wi-Fi."""
     if host:
@@ -97,13 +101,20 @@ class MountedCard:
         return os.path.join(self.root, path.lstrip("/"))
 
     def list(self, path):
-        """The folder's entries ({name, dir, size}), or None when it is not a folder."""
+        """The folder's entries ({name, dir, size}), or None when it is not a folder.
+
+        Any other failure is raised: the kernel refuses every user but the one the card was
+        mounted for (EPERM), which is not a missing folder."""
         try:
             with os.scandir(self.local(path)) as entries:
                 return [{"name": e.name, "dir": e.is_dir(), "size": 0 if e.is_dir() else e.stat().st_size}
                         for e in entries]
-        except OSError:
-            return None
+        except OSError as e:
+            if e.errno in NOT_A_FOLDER:
+                return None
+            if e.errno in (errno.EPERM, errno.EACCES):
+                raise OSError(e.errno, f"{e.strerror} (the card at {self.root} is mounted for another user)") from e
+            raise
 
     def mkdir(self, folder):
         os.makedirs(self.local(folder), exist_ok=True)
@@ -226,6 +237,13 @@ def cp_main(argv=None):
     args = ap.parse_args(argv)
     sources = [remote(s) for s in args.sources]
     target = remote(args.target)
+    try:
+        return copy(ap, args, sources, target)
+    except OSError as e:
+        sys.exit(f"{e.strerror or e}")
+
+
+def copy(ap, args, sources, target):
     if target and not any(sources):
         device = device_for(args, target[0])
         failed = push(device, args.sources, target[1], args.recursive, args.target.endswith("/"))
@@ -254,7 +272,10 @@ def ls_main(argv=None):
     ap.add_argument("path", nargs="?", default="/", metavar="PATH")
     args = ap.parse_args(argv)
     path = card_arg(args, args.path)
-    entries = device_for(args, None).list(path)
+    try:
+        entries = device_for(args, None).list(path)
+    except OSError as e:
+        sys.exit(f"{args.path}: {e.strerror or e}")
     if entries is None:
         sys.exit(f"{args.path}: no such folder on the card")
     for entry in sorted(entries, key=lambda e: (not e["dir"], e["name"].lower())):

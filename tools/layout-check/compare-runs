@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+#
+# Copyright © 2026 Keith Packard
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy of this
+# software and associated documentation files (the "Software"), to deal in the Software
+# without restriction, including without limitation the rights to use, copy, modify, merge,
+# publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+# to whom the Software is furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all copies or
+# substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+# INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+# PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+# FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+# OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+# DEALINGS IN THE SOFTWARE.
+
+"""Compare two layout-check runs: compare-runs BEFORE.out AFTER.out
+
+Each file holds layout-check's output, one line per book. A book differs when its status,
+chapter count, or page count changed, or when it is missing from one run. Prints each
+difference and a count, and exits 1 if any book differs.
+"""
+import sys
+
+
+def load(path):
+    books = {}
+    for line in open(path, encoding="utf-8", errors="replace"):
+        fields = line.rstrip("\n").split("\t")
+        if len(fields) > 5 and fields[0] in ("OK", "FAIL", "CRASH", "HANG"):
+            books[fields[5]] = tuple(fields[:3])
+    return books
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    before, after = load(sys.argv[1]), load(sys.argv[2])
+    differ = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
+    for book in differ:
+        print(f"{before.get(book, '-')} -> {after.get(book, '-')}  {book}")
+    print(f"{len(after)} books, {len(differ)} differ")
+    sys.exit(1 if differ else 0)
+
+
+main()

@@ -32,6 +32,7 @@ COMMANDS = {
     "backup": ("settings", "backup_main", "save the Diptyx's settings to a file"),
     "restore": ("settings", "restore_main", "write saved settings back"),
     "transfer": ("transfer", "main", "open the card as a USB drive, or with --eject give it back"),
+    "check": ("check", "main", "check the card with this computer's checker, and repair it"),
     "cp": ("files", "cp_main", "copy files to or from the card, as scp does, by USB or Wi-Fi"),
     "ls": ("files", "ls_main", "list a folder of the card, by USB or Wi-Fi"),
     "rm": ("files", "rm_main", "delete files from the card, by USB or Wi-Fi"),

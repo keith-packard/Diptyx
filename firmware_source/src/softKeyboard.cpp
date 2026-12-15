@@ -116,6 +116,19 @@ void SoftKeyboard::selectLast()
     column = keyRows[row].keys.size() - 1;
 }
 
+bool SoftKeyboard::select(Kind kind)
+{
+    std::vector<Row> keyRows = rows();
+    for (int r = 0; r < (int)keyRows.size(); r++)
+        for (int c = 0; c < (int)keyRows[r].keys.size(); c++)
+            if (keyRows[r].keys[c].kind == kind) {
+                row = r;
+                column = c;
+                return true;
+            }
+    return false;
+}
+
 // Where each key is drawn: on the left page, centered, or across both pages, each row
 // split at the hinge with its halves against it.
 std::vector<std::vector<SoftKeyboard::Place>> SoftKeyboard::places(const std::vector<Row> &keyRows) const

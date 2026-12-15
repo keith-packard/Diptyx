@@ -34,8 +34,6 @@ struct Engraving {
     extern const uint8_t name##_png_start[] asm("_binary_" #name "_png_start"); \
     extern const uint8_t name##_png_end[] asm("_binary_" #name "_png_end"); \
     inline const Engraving engraving_##name = {name##_png_start, name##_png_end};
-EMBEDDED_ENGRAVING(conspicilla_left)
-EMBEDDED_ENGRAVING(conspicilla_right)
 EMBEDDED_ENGRAVING(casse_left)
 EMBEDDED_ENGRAVING(casse_right)
 EMBEDDED_ENGRAVING(impressio_left)
@@ -56,8 +54,6 @@ static const int INSET_WIDTH = 160, INSET_HEIGHT = 216;
 // Where each engraving is shown.
 #define ENGRAVING_LIBRARY_LEFT &engraving_impressio_left          // the boot splash, loading the library
 #define ENGRAVING_LIBRARY_RIGHT &engraving_impressio_right
-#define ENGRAVING_QUESTION_LEFT &engraving_conspicilla_left       // the USB question
-#define ENGRAVING_QUESTION_RIGHT &engraving_conspicilla_right
 #define ENGRAVING_TRANSFER_LEFT &engraving_casse_left             // file transfer and debug storage access
 #define ENGRAVING_TRANSFER_RIGHT &engraving_casse_right
 #define ENGRAVING_STANDBY_LEFT &engraving_impressio_left          // standby, without a picture on the card

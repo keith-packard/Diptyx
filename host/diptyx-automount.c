@@ -28,15 +28,20 @@
  *   diptyx-automount stop         unmount it
  *
  * The seat is the port's udev ID_SEAT (seat0 unless a rule assigns another), and its user
- * the one logind says is active there. The card is mounted on /media/USER/diptyx, beside
- * udisks' mounts, or on DIPTYX_MOUNT when that is set (diptyx-mount.service reads
+ * the one logind says is active there. The card is mounted on /media/USER/Diptyx, beside
+ * udisks' mounts (named as a desktop shows it, as a USB stick's folder is its label), or on DIPTYX_MOUNT when that is set (diptyx-mount.service reads
  * /etc/default/diptyx), attached as that user alone (mount.diptyx's uid=): the files are
  * theirs, and other users are refused. With nobody logged in at the seat, nothing is
  * mounted. DIPTYX_OWNER=USER[:GROUP] (names or numbers) gives the card to that user instead,
  * whoever is at the seat or none, for a machine whose card serves one account, such as a
- * container's user: the folder is then DIPTYX_MOUNT, or /media/USER/diptyx for a USER the
- * system knows by name.
- * The folder used is kept in /run/diptyx/mount for "stop".
+ * container's user: the folder is then DIPTYX_MOUNT, or /media/USER/Diptyx for a USER the
+ * system knows by name. DIPTYX_UMASK (octal, as vfat's umask=) gives the files modes, so
+ * others may be let in, such as 002 for the owner's group to write the card too.
+ * DIPTYX_BIND names more folders, separated by colons, where the same mount is shown too
+ * (bound to it, and hidden from the desktop, which lists the card once): the desktop shows
+ * mounts under /media, so the card is mounted there, and a container that sees only its own
+ * folders is given one of them.
+ * The folders used are kept in /run/diptyx/mount for "stop".
  */
 
 #define _GNU_SOURCE
@@ -48,6 +53,7 @@
 #include <string.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <systemd/sd-device.h>
 #include <systemd/sd-login.h>
 #include <unistd.h>
@@ -124,13 +130,11 @@ static char *seat_of(const char *port)
     return result;
 }
 
-// Make the folder the card mounts on, clear a dead card from it, and note it for "stop"
-static void prepare(const char *folder)
+// A card still mounted on a folder is dead: the port is held while a mount lives, so a port
+// appearing means the last one is gone. Unmounting it keeps the new mount from stacking on
+// it, as happens when the old one was left by an earlier version of this program.
+static void clear_dead(const char *folder)
 {
-    make_folder(folder);
-    // A card still mounted there is dead: the port is held while a mount lives, so a port
-    // appearing means the last one is gone. Unmounting it keeps the new mount from stacking
-    // on it, as happens when the old one was left by an earlier version of this program.
     char *real = realpath(folder, NULL);
     if (!real)
         fail(folder, strerror(errno));
@@ -138,11 +142,83 @@ static void prepare(const char *folder)
         if (umount2(real, MNT_DETACH) < 0)
             fail(real, strerror(errno));
     free(real);
+}
+
+// Make the folder the card mounts on, clear a dead card from it, and note it for "stop"
+static void prepare(const char *folder)
+{
+    make_folder(folder);
+    clear_dead(folder);
 
     make_folder(STATE_DIR);
     FILE *state = fopen(STATE, "w");
     if (!state || fprintf(state, "%s\n", folder) < 0 || fclose(state) != 0)
         fail(STATE, strerror(errno));
+}
+
+// mount.diptyx's options: the owner's, and DIPTYX_UMASK's modes when it is set (octal, as
+// vfat's umask=), such as 002 to let the owner's group write the card too; and for the
+// desktop (GLib's mount monitor, which reads them from libmount's utab), that the card is
+// shown as "Diptyx" wherever it is mounted, as it otherwise shows only mounts under /media
+// and /run/media
+static char *mount_options(const char *owner)
+{
+    const char *mask = getenv("DIPTYX_UMASK");
+    char *options;
+    if ((mask && *mask ? asprintf(&options, "%s,umask=%s,x-gvfs-show,x-gvfs-name=Diptyx", owner, mask)
+                       : asprintf(&options, "%s,x-gvfs-show,x-gvfs-name=Diptyx", owner)) < 0)
+        fail(owner, strerror(ENOMEM));
+    return options;
+}
+
+// Run a command (mount or umount) and wait for it: true when it succeeded.
+static bool run(char *const argv[])
+{
+    pid_t child = fork();
+    if (child < 0)
+        fail(argv[0], strerror(errno));
+    if (child == 0) {
+        execvp(argv[0], argv);
+        fprintf(stderr, "%s: %s: %s\n", program, argv[0], strerror(errno));
+        _exit(127);
+    }
+    int status;
+    while (waitpid(child, &status, 0) < 0)
+        if (errno != EINTR)
+            fail(argv[0], strerror(errno));
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+// Mount through mount(8), which runs mount.diptyx and records the options that are not the
+// kernel's (x-gvfs-*) in libmount's utab, where the desktop reads them; then show the mount
+// in DIPTYX_BIND's folders too, recording each for "stop".
+static int mount_card(const char *port, const char *folder, const char *options)
+{
+    char *mount_argv[] = {"mount", "-t", "diptyx", "-o", (char *)options, (char *)port, (char *)folder, NULL};
+    if (!run(mount_argv))
+        return EXIT_FAILURE;
+    const char *binds = getenv("DIPTYX_BIND");
+    if (!binds || !*binds)
+        return EXIT_SUCCESS;
+    char *list = strdup(binds);
+    if (!list)
+        fail(binds, strerror(ENOMEM));
+    int result = EXIT_SUCCESS;
+    for (char *save = NULL, *bind = strtok_r(list, ":", &save); bind; bind = strtok_r(NULL, ":", &save)) {
+        make_folder(bind);
+        clear_dead(bind);
+        char *bind_argv[] = {"mount", "--bind", "-o", "x-gvfs-hide", (char *)folder, bind, NULL};
+        if (!run(bind_argv)) {
+            result = EXIT_FAILURE;
+            continue;
+        }
+        FILE *state = fopen(STATE, "a");
+        if (!state || fprintf(state, "%s\n", bind) < 0 || fclose(state) != 0)
+            fail(STATE, strerror(errno));
+        fprintf(stderr, "%s: the card is shown on %s too\n", program, bind);
+    }
+    free(list);
+    return result;
 }
 
 // Mount the card for the user DIPTYX_OWNER names: "USER" or "USER:GROUP"
@@ -169,20 +245,20 @@ static int start_for_owner(const char *port, const char *owner)
             fail("DIPTYX_OWNER", "names no user the system knows; set DIPTYX_MOUNT as well");
         char *media;
         if (asprintf(&media, "/media/%s", known->pw_name) < 0 ||
-            asprintf(&folder, "%s/diptyx", media) < 0)
+            asprintf(&folder, "%s/Diptyx", media) < 0)
             fail(user, strerror(ENOMEM));
         make_folder("/media");
         make_folder(media);
     }
     prepare(folder);
 
-    char *options;
-    if ((group ? asprintf(&options, "uid=%s,gid=%s", user, group)
-               : asprintf(&options, "uid=%s", user)) < 0)
+    char *owner_options;
+    if ((group ? asprintf(&owner_options, "uid=%s,gid=%s", user, group)
+               : asprintf(&owner_options, "uid=%s", user)) < 0)
         fail(port, strerror(ENOMEM));
+    char *options = mount_options(owner_options);
     fprintf(stderr, "%s: mounting the card on %s for %s\n", program, folder, owner);
-    execl(MOUNT_HELPER, "mount.diptyx", port, folder, "-o", options, (char *)NULL);
-    fail(MOUNT_HELPER, strerror(errno));
+    return mount_card(port, folder, options);
 }
 
 static int start(const char *port)
@@ -212,20 +288,21 @@ static int start(const char *port)
     } else {
         char *media;
         if (asprintf(&media, "/media/%s", user->pw_name) < 0 ||
-            asprintf(&folder, "%s/diptyx", media) < 0)
+            asprintf(&folder, "%s/Diptyx", media) < 0)
             fail(user->pw_name, strerror(ENOMEM));
         make_folder("/media");
         make_folder(media);
     }
     prepare(folder);
 
-    char *options;
-    // mount.diptyx attaches them alone, with their primary group
-    if (asprintf(&options, "uid=%u", (unsigned)uid) < 0)
+    // mount.diptyx attaches them alone, with their primary group, unless DIPTYX_UMASK lets
+    // others in
+    char *owner_options;
+    if (asprintf(&owner_options, "uid=%u", (unsigned)uid) < 0)
         fail(port, strerror(ENOMEM));
+    char *options = mount_options(owner_options);
     fprintf(stderr, "%s: mounting the card on %s for %s\n", program, folder, user->pw_name);
-    execl(MOUNT_HELPER, "mount.diptyx", port, folder, "-o", options, (char *)NULL);
-    fail(MOUNT_HELPER, strerror(errno));
+    return mount_card(port, folder, options);
 }
 
 static int stop(void)
@@ -233,17 +310,30 @@ static int stop(void)
     FILE *state = fopen(STATE, "r");
     if (!state)
         return EXIT_SUCCESS;  // nothing was mounted
-    char *folder = NULL;
+    // The card's folder, then each folder it is bound to; unmounted binds first.
+    char *folders[32];
+    int count = 0;
+    char *line = NULL;
     size_t size = 0;
-    ssize_t length = getline(&folder, &size, state);
+    ssize_t length;
+    while (count < 32 && (length = getline(&line, &size, state)) > 1) {
+        line[length - 1] = '\0';
+        folders[count] = strdup(line);
+        if (!folders[count])
+            fail(STATE, strerror(ENOMEM));
+        count++;
+    }
+    free(line);
     fclose(state);
     unlink(STATE);
-    if (length <= 1)
-        return EXIT_SUCCESS;
-    folder[length - 1] = '\0';
+    int result = EXIT_SUCCESS;
     // Lazily: the port is usually gone already, and a program may still have a file open.
-    execlp("umount", "umount", "-l", folder, (char *)NULL);
-    fail("umount", strerror(errno));
+    for (int i = count - 1; i >= 0; i--) {
+        char *umount_argv[] = {"umount", "-l", folders[i], NULL};
+        if (!run(umount_argv))
+            result = EXIT_FAILURE;
+    }
+    return result;
 }
 
 int main(int argc, char **argv)

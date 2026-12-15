@@ -22,6 +22,7 @@
 
 #pragma once
 #include <stdint.h>
+#include <list>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -34,6 +35,13 @@ struct FT_SizeRec_;
 // pixel size. Glyphs are hinted by the font's own instructions when it has them, and by
 // FreeType's auto-hinter when it does not. A bitmap-only OpenType font (.otb) offers only
 // its strikes' sizes. Rendered glyphs are cached until the size changes.
+class OutlineFont;
+// A rendered glyph's place in the order all fonts' glyphs were last used (OutlineFont::trim).
+struct UsedGlyph {
+    OutlineFont *font;
+    int key;
+};
+
 class OutlineFont {
 public:
     struct Glyph {
@@ -45,6 +53,8 @@ public:
         uint16_t pitch = 0;
         uint8_t *bits = nullptr;  // rows of pitch bytes, leftmost pixel in the high bit(s)
         uint8_t depth = 1;        // bits a pixel: 1, inked or not, or 2, a level of ink
+        bool failed = false;      // FreeType could not load or render it: drawn as nothing, not kept
+        std::list<UsedGlyph>::iterator used;  // its place in the order of use
         bool pixel(int row, int col) const { return level(row, col) != 0; }
         // The pixel's ink, 0 (none) to 3 (black).
         int level(int row, int col) const
@@ -109,13 +119,16 @@ public:
     // and an M are as wide, otherwise serif or sans serif by the font's own classification,
     // the shape of its capital I, or its name. kind, when asked for, is its Kind: as the font
     // declares it (OS/2's IBM family class, PANOSE's family kind), else, for an upright face,
-    // cursive when its glyphs say so (see kindOf), else text.
+    // cursive when its glyphs say so (see kindOf), else text. weight, when asked for, is its
+    // OS/2 weight class (400 regular, 700 bold), else 700 or 400 by bold.
     static bool describe(const std::string &path, std::string &family, std::string &style,
                          bool &bold, bool &italic, bool &setsText, std::vector<int> &strikes, int &fontClass,
-                         int *kind = nullptr);
+                         int *kind = nullptr, int *weight = nullptr);
 
 private:
     void clearCache();
+    void forget(int key);
+    static void trim(const OutlineFont *keeping, int key);
     int outlineAdvance(int codepoint);
     void activate();
     FT_FaceRec_ *face = nullptr;
