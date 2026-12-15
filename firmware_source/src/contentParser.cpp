@@ -143,6 +143,16 @@ static int toLower(int c)
     return c;
 }
 
+// Unicode's Default_Ignorable_Code_Point (DerivedCoreProperties.txt), but for the soft hyphen,
+// which is handled apart, and the Hangul fillers, which fonts draw as blanks of their own.
+static bool defaultIgnorable(int c)
+{
+    return c == 0x034F || c == 0x061C || (c >= 0x17B4 && c <= 0x17B5) || (c >= 0x180B && c <= 0x180F) ||
+           (c >= 0x200B && c <= 0x200F) || (c >= 0x202A && c <= 0x202E) || (c >= 0x2060 && c <= 0x206F) ||
+           (c >= 0xFE00 && c <= 0xFE0F) || c == 0xFEFF || (c >= 0xFFF0 && c <= 0xFFF8) ||
+           (c >= 0x1BCA0 && c <= 0x1BCA3) || (c >= 0x1D173 && c <= 0x1D17A) || (c >= 0xE0000 && c <= 0xE0FFF);
+}
+
 // Return a character as its style sets it: transformed, with small caps set as smaller
 // capitals.
 ContentParser::Character ContentParser::character(int index, const Style &style, bool &wordStart) const
@@ -173,8 +183,10 @@ ContentParser::Character ContentParser::character(int index, const Style &style,
     wordStart = space;
     c.index = index;
     // A soft hyphen is a place a word may break, not drawn unless a line ends there, when a
-    // hyphen is set in its place.
-    if (index == 0x00AD) c.advance = 0;
+    // hyphen is set in its place. Other default ignorable characters (Unicode's
+    // Default_Ignorable_Code_Point: joiners, zero-width spaces, directional marks, variation
+    // selectors, a stray byte order mark) are never drawn, and take no room.
+    if (index == 0x00AD || defaultIgnorable(index)) c.advance = 0;
     c.width = measure(c);
     return c;
 }
@@ -1132,6 +1144,7 @@ bool ContentParser::shapeWord(const std::vector<int> &text, int from, int to, co
     bool rightToLeft = hb_script_get_horizontal_direction(script) == HB_DIRECTION_RTL;
     if (!face.shape(text, from, to, script, rightToLeft, Hyphenator::languageTag(style.language), *glyphs)) return false;
     first.style = textStyle;
+    first.advance = -1; // a joiner beginning the word takes no room of its own, but carries the word
     first.width = renderer->shapedWidth(*glyphs, textStyle);
     first.shaped = std::move(glyphs);
     for (Character &part : rest) {
