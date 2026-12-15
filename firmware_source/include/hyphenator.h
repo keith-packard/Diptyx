@@ -35,6 +35,8 @@ class Hyphenator {
 public:
     // A number standing for a language tag ("en-US", "de"), for a Style to carry; -1 for none.
     static int languageId(const std::string &tag);
+    // The tag a language id stands for, lowercase ("en-us"), or nullptr for -1.
+    static const char *languageTag(int id);
     // The hyphenator for a language, loaded when first asked for, or nullptr if there are no
     // patterns for it.
     static const Hyphenator *forLanguage(int id);

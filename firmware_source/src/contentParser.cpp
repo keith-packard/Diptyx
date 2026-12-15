@@ -3,6 +3,7 @@
 #include "lineBreak.h"
 #include "contentParser.h"
 #include "hyphenator.h"
+#include <hb.h>
 #include "esp_log.h"
 #include <stdio.h>
 #include <math.h>
@@ -243,7 +244,8 @@ void ContentParser::finishLine(bool draw, int align, bool wrapped)
         {
             const Character &c = line[i];
             if(c.advance >= 0) x += c.advance;
-            else x += renderer->drawTextCharacter(x, baseline + c.rise, c.index, c.style);
+            else if(c.shaped) x += renderer->drawShapedGlyphs(x, baseline + c.rise, *c.shaped, c.style);
+            else if(!c.shapedPart) x += renderer->drawTextCharacter(x, baseline + c.rise, c.index, c.style);
             if(c.index == ' ' && spaces)
             {
                 x += extra / spaces + (spacesSeen < extra % spaces);
@@ -612,6 +614,8 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
                 word.push_back(character(textBlock[i], style, nextWordStart, family));
                 wordWidth += characterWidth(word.back());
             }
+            if(shapeWord(textBlock, textBlockIndex, wordFrom + (int)word.size(), style, c, word))
+                wordWidth = width = characterWidth(c);
         }
         // Punctuation closing a word that ended a line hangs into the margin rather than
         // beginning the next line alone. The word may have come in an earlier text node.
@@ -655,7 +659,7 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
         {
             // A word that does not fit may be hyphenated: its first part and a hyphen end this
             // line, and the rest begins the next as a word of its own.
-            int split = startsWord ? hyphenation(c, word, lineWidth - lineBufferWidth, style, family) : 0;
+            int split = startsWord && !c.shaped ? hyphenation(c, word, lineWidth - lineBufferWidth, style, family) : 0;
             if(split > 0)
             {
                 wordCount++;
@@ -1073,6 +1077,69 @@ int ContentParser::hyphenation(const Character &first, const std::vector<Charact
         if (can[b]) best = b;
     }
     return best;
+}
+
+// Scripts set a character at a time, as they were before shaping: their pages are unchanged.
+static bool shapedScript(hb_script_t script)
+{
+    switch (script) {
+    case HB_SCRIPT_COMMON: case HB_SCRIPT_INHERITED: case HB_SCRIPT_UNKNOWN: case HB_SCRIPT_LATIN:
+    case HB_SCRIPT_GREEK: case HB_SCRIPT_CYRILLIC: case HB_SCRIPT_HAN: case HB_SCRIPT_HIRAGANA:
+    case HB_SCRIPT_KATAKANA: case HB_SCRIPT_BOPOMOFO: case HB_SCRIPT_HANGUL:
+        return false;
+    default:
+        return true;
+    }
+}
+
+bool ContentParser::shapeWord(const std::vector<int> &text, int from, int to, const Style &style, Character &first,
+                              std::vector<Character> &rest)
+{
+    // The word's script is its first letter's: digits and punctuation (Common) and marks
+    // (Inherited) take their neighbors'.
+    hb_unicode_funcs_t *unicode = hb_unicode_funcs_get_default();
+    hb_script_t script = HB_SCRIPT_COMMON;
+    for (int i = from; i < to && (script == HB_SCRIPT_COMMON || script == HB_SCRIPT_INHERITED); i++)
+        script = hb_unicode_script(unicode, text[i]);
+    if (!shapedScript(script)) return false;
+    FontHandler &fonts = renderer->fontHandler;
+    FontHandler::TextStyle textStyle = first.style;
+    auto covers = [&](const FontHandler::TextStyle &candidate) {
+        for (int i = from; i < to; i++)
+            if (text[i] != 0x00A0 && !fonts.hasTextGlyph(text[i], candidate)) return false;
+        return true;
+    };
+    // The style's face; else the book's own font for this text, which the reader's font
+    // replaced ("Use my font for") but which may be the only one that has its script (a
+    // Hindi book's FreeSerif); else a card family that has it.
+    if (!covers(textStyle)) {
+        FontHandler::TextStyle named = textStyle;
+        named.family = style.namedFamily;
+        if (style.namedFamily >= 0 && style.namedFamily != textStyle.family && covers(named)) textStyle = named;
+        else {
+            int fontClass = style.fontClass >= OutlineFont::SERIF && style.fontClass <= OutlineFont::MONOSPACE
+                                ? style.fontClass : OutlineFont::SERIF;
+            int family = fonts.scriptFamily(text, from, to, fontClass);
+            if (family < 0) return false;
+            textStyle.family = family;
+        }
+    }
+    bool realBold, realItalic;
+    int scale;
+    OutlineFont &face = fonts.textFace(textStyle, realBold, realItalic, scale);
+    if (scale != 1 || !face.isScalable()) return false;
+    auto glyphs = std::make_shared<std::vector<OutlineFont::Shaped>>();
+    bool rightToLeft = hb_script_get_horizontal_direction(script) == HB_DIRECTION_RTL;
+    if (!face.shape(text, from, to, script, rightToLeft, Hyphenator::languageTag(style.language), *glyphs)) return false;
+    first.style = textStyle;
+    first.width = renderer->shapedWidth(*glyphs, textStyle);
+    first.shaped = std::move(glyphs);
+    for (Character &part : rest) {
+        part.style = textStyle;
+        part.width = 0;
+        part.shapedPart = true;
+    }
+    return true;
 }
 
 void ContentParser::flushToOVerflowBuffer(std::vector<int> textBlock,int textBlockIndex)

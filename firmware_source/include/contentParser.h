@@ -24,6 +24,10 @@ public:
         int advance = -1; // for a tab, the space it leaves; otherwise -1, for the glyph's
         int width = -1;   // the glyph's advance, measured when the character is made
         int lineHeight = -1; // its CSS line-height in pixels, or -1 for its font's own
+        // A shaped word's glyphs, in visual order, on its first character, whose width is the
+        // word's (shapeWord); its other characters are shapedPart, taking no room.
+        std::shared_ptr<const std::vector<OutlineFont::Shaped>> shaped;
+        bool shapedPart = false;
     };
 
     ContentParser(Renderer* renderer);
@@ -105,6 +109,14 @@ private:
     // How many of a word's characters (first, then rest) end a line when it is hyphenated to
     // fit room, with a hyphen after them; 0 when it may not be broken so.
     int hyphenation(const Character &first, const std::vector<Character> &rest, int room, const Style &style, int family);
+    // Shape the word text[from, to), whose first character is first and the rest rest, if
+    // its script needs it (Arabic, the Indic scripts, and every other script not set a
+    // character at a time): first then carries the word's glyphs and width, in the face of
+    // a card family that has its characters if the style's face lacks some, and rest take no
+    // room. False, leaving them as they were, for a word set a character at a time, or one no
+    // font can shape.
+    bool shapeWord(const std::vector<int> &text, int from, int to, const Style &style, Character &first,
+                   std::vector<Character> &rest);
     std::vector<int> letters;          // hyphenation's scratch: a run of a word's letters, lowercase
     std::vector<bool> letterBreaks;    // and where the run may break
     void addCharacter(const Character &c);

@@ -103,6 +103,15 @@ add_dependencies(diptyx-freetype firmware-headers)
 # Sources with functions taken out or kept (extract.py): the renderer without the panel and
 # the status line's battery, fileParser.cpp without createFileParser (which would bring in the
 # plain text and comic parsers), and the few functions of Book and Device the layout needs.
+# HarfBuzz, configured as the firmware's component configures it.
+if(EXISTS "${FW}/components/harfbuzz/src/harfbuzz.cc")
+    add_library(diptyx-harfbuzz STATIC "${FW}/components/harfbuzz/src/harfbuzz.cc")
+    target_include_directories(diptyx-harfbuzz PUBLIC "${FW}/components/harfbuzz/src" "${FW}/components/harfbuzz")
+    target_compile_definitions(diptyx-harfbuzz PUBLIC HB_TINY "HB_CONFIG_OVERRIDE_H=\"hb-diptyx-config.h\"")
+    target_link_libraries(diptyx-harfbuzz PUBLIC host-settings)
+    set(HARFBUZZ diptyx-harfbuzz)
+endif()
+
 set(EXTRACTED)
 function(extract output source)
     add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${output}"
@@ -164,7 +173,7 @@ add_executable(layout-check main.cpp host.cpp "${CMAKE_CURRENT_BINARY_DIR}/embed
     "${FW}/lib/miniz-2.2.0/miniz_custom.c" "${FW}/lib/JPEGDEC-master/src/JPEGDEC.cpp"
     "${FW}/lib/png/PNGdec/src/PNGdec.cpp" ${PNG_ZLIB} "${FW}/lib/tjpgd3/src/tjpgd.c"
     "${FW}/lib/stb_image/src/stb_image.c")
-target_link_libraries(layout-check PRIVATE diptyx-freetype host-settings)
+target_link_libraries(layout-check PRIVATE diptyx-freetype ${HARFBUZZ} host-settings)
 target_compile_options(layout-check PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-include;${INCLUDE_COPY}/ZipFile.h>")
 add_dependencies(layout-check firmware-headers)
 # Paths under /sdcard (and /littlefs) are mapped to the folders given on the command line.
