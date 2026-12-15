@@ -181,6 +181,15 @@ foreach(call fopen open opendir stat lstat mkdir remove unlink rename access rmd
     target_link_options(layout-check PRIVATE "-Wl,--wrap=${call}")
 endforeach()
 
+# bidi-check runs Unicode's conformance tests of the bidirectional algorithm against the
+# firmware's (bidi-check DIR, DIR holding BidiTest.txt and BidiCharacterTest.txt).
+if(EXISTS "${FW}/src/bidi.cpp")
+    add_executable(bidi-check bidi-check.cpp "${FW}/src/bidi.cpp")
+    target_include_directories(bidi-check PRIVATE "${FW}/include" "${FW}/src")
+    target_compile_options(bidi-check PRIVATE -g ${OPT})
+    target_link_options(bidi-check PRIVATE ${OPT})
+endif()
+
 # font-check measures how evenly fonts' hinted glyphs are spaced, through the same FreeType.
 add_executable(font-check font-check.c)
 target_link_libraries(font-check PRIVATE diptyx-freetype m)
