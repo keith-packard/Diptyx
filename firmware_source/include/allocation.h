@@ -39,6 +39,8 @@
 // returning their library's error instead (Memory::guarded).
 extern "C" void *memoryAllocate(size_t bytes);
 extern "C" void *memoryReallocate(void *p, size_t bytes);
+extern "C" void *memoryCallocate(size_t count, size_t bytes);
+extern "C" void memoryFree(void *p);
 
 namespace Memory {
     // Something that frees memory held only to save time, for operator new to call when an
