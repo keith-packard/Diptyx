@@ -300,10 +300,10 @@ void ContentParser::tabTo(int x, const Style &style, bool fresh)
     addCharacter(tab);
 }
 
-void ContentParser::parseMarker(const std::vector<int> &marker, const Style &style)
+void ContentParser::parseMarker(const std::vector<int> &marker, const Style &style, bool draw)
 {
     updateMetrics();
-    finishBlock(true, style.align);
+    finishBlock(draw, style.align);
     startLine(style, false);
     bool wordStart = true;
     std::vector<Character> characters;

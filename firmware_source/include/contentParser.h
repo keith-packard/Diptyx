@@ -70,7 +70,9 @@ public:
     // On a fresh line (after a cell's column was passed), the line is begun there.
     void tabTo(int x, const Style &style, bool fresh = false);
     // Set a list item's marker, hanging before its first line in the list's indent.
-    void parseMarker(const std::vector<int> &marker, const Style &style);
+    // Begin a list item's line with its marker, hanging before it; the line before, if any,
+    // is finished, drawn if draw.
+    void parseMarker(const std::vector<int> &marker, const Style &style, bool draw);
     // Set a horizontal rule as a line of its own. Returns false, drawing nothing, when this
     // page already has lines and no room for it.
     bool parseRule(const Style &style, bool draw);

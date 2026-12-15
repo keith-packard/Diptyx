@@ -881,7 +881,7 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
         int number = listCounters.empty() ? 1 : ++listCounters.back();
         if (const char *value = element.Attribute("value")) number = atoi(value);
         std::vector<int> marker = listMarker(style.listStyle, number);
-        if (!marker.empty() && !(previewElement >= 0 && !previewStarted)) contentParser->parseMarker(marker, style);
+        if (!marker.empty() && !(previewElement >= 0 && !previewStarted)) contentParser->parseMarker(marker, style, drawingPage());
       }
     }
     styleHierarchy.push_back(style);
