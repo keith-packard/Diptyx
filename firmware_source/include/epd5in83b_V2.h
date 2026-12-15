@@ -193,6 +193,9 @@ public:
     // For a press after which the screen is likely to be looked at for a while. The next
     // update refreshes fully if the interface owes a full refresh.
     void takeOwedRefresh() { if (idleRefreshPending) fullRefreshNext = true; }
+    // The next update is full, even over the interface, where forceRefresh's is put off: for
+    // a screen left up a long time, such as standby's.
+    void fullUpdateNext() { fullRefreshNext = true; }
     // In the menus, the pixels changed since every pixel was last driven (a full update), by
     // turns and drafts: their residue builds as they add up. Once they come to uiRefreshKpx
     // thousand (311, one panel's worth, by default; console "panel uiRefreshKpx=N"), a full

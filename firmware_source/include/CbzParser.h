@@ -5,7 +5,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include "fileParser.h"
-#include <tinyxml2.h>
+#include "xmlTree.h"
 #include <string.h>
 #include <renderer.h>
 #include "imageHandler.h"

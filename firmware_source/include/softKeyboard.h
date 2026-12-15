@@ -72,6 +72,8 @@ public:
     bool spread() const;
     // Highlight the bottom row's last key, as a text box does when it starts with text.
     void selectLast();
+    // Select the first key of a kind (the left arrow, say); false if there is none.
+    bool select(Kind kind);
     // Draw the ground, white under a rule, and the keys on the pages.
     void draw(unsigned char *leftPage, unsigned char *rightPage);
     void up();

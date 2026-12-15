@@ -20,7 +20,9 @@
  * DEALINGS IN THE SOFTWARE.
  */
 
+#include "allocation.h"
 #include "note.h"
+#include "device.h"
 
 #include <dirent.h>
 #include <stdio.h>
@@ -34,7 +36,7 @@
 #include "esp_random.h"
 #include "miniz_custom.h"
 #include "renderer.h"
-#include "tinyxml2.h"
+#include "xmlTree.h"
 #include "wifi.h"
 
 static const char *TAG = "NOTE";
@@ -80,7 +82,7 @@ Note Note::fresh(const NoteStyle &style)
     Note note;
     time_t now = time(nullptr);
     struct tm tm;
-    localtime_r(&now, &tm);
+    Device::getInstance().localTime(now, tm);
     char name[64];
     strftime(name, sizeof name, "/note-%Y%m%d-%H%M%S.epub", &tm);
     note.path = std::string(FOLDER) + name;
@@ -103,6 +105,7 @@ std::vector<std::string> Note::list()
 {
     std::vector<std::pair<time_t, std::string>> found;
     if (DIR *dir = opendir(FOLDER)) {
+        auto unwind_dir = Memory::onUnwind([&] { if (dir) closedir(dir); });
         while (struct dirent *entry = readdir(dir)) {
             std::string name = entry->d_name;
             if (name.size() < 5 || strcasecmp(name.c_str() + name.size() - 5, ".epub") != 0) continue;
@@ -110,7 +113,7 @@ std::vector<std::string> Note::list()
             struct stat st;
             if (stat(path.c_str(), &st) == 0) found.push_back({st.st_mtime, path});
         }
-        closedir(dir);
+        Memory::released(dir, closedir);
     }
     std::sort(found.begin(), found.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
     std::vector<std::string> paths;
@@ -128,10 +131,10 @@ bool Note::isNote(const std::string &path, std::string *title)
     free(opf);
     if (text.find(MARKER) == std::string::npos) return false;
     if (title) {
-        tinyxml2::XMLDocument doc;
-        const tinyxml2::XMLElement *metadata = doc.Parse(text.c_str(), text.size()) == tinyxml2::XML_SUCCESS && doc.RootElement()
+        xml::XMLDocument doc;
+        const xml::XMLElement *metadata = doc.Parse(text.c_str(), text.size()) == xml::XML_SUCCESS && doc.RootElement()
                                                    ? doc.RootElement()->FirstChildElement("metadata") : nullptr;
-        const tinyxml2::XMLElement *t = metadata ? metadata->FirstChildElement("dc:title") : nullptr;
+        const xml::XMLElement *t = metadata ? metadata->FirstChildElement("dc:title") : nullptr;
         *title = t && t->GetText() ? t->GetText() : "Untitled note";
     }
     return true;
@@ -405,17 +408,17 @@ bool Note::save() const
 
 // The text and formatting under a node: <b> and <strong> mark bold, <i> and <em> italic, and
 // a <span>'s style its font and size.
-static void gatherText(Note &note, const tinyxml2::XMLNode *node, uint32_t format, NoteParagraph &p)
+static void gatherText(Note &note, const xml::XMLNode *node, uint32_t format, NoteParagraph &p)
 {
-    for (const tinyxml2::XMLNode *child = node->FirstChild(); child; child = child->NextSibling()) {
-        if (const tinyxml2::XMLText *text = child->ToText()) {
+    for (const xml::XMLNode *child = node->FirstChild(); child; child = child->NextSibling()) {
+        if (const xml::XMLText *text = child->ToText()) {
             for (int c : utf8ToCodePoints(std::string(text->Value()))) {
                 if (c == '\n' || c == '\r' || c == '\t') c = ' ';
                 p.text.push_back(c);
                 p.marks.push_back(format);
             }
         }
-        else if (const tinyxml2::XMLElement *element = child->ToElement()) {
+        else if (const xml::XMLElement *element = child->ToElement()) {
             std::string name = element->Name();
             uint32_t f = format;
             if (name == "b" || name == "strong") f |= CharFormat::BOLD;
@@ -440,10 +443,10 @@ bool Note::load(const std::string &path)
     size_t size = 0;
     uint8_t *opf = zip.read_file_to_memory(PACKAGE, &size);
     if (opf) {
-        tinyxml2::XMLDocument doc;
-        if (doc.Parse((const char *)opf, size) == tinyxml2::XML_SUCCESS) {
-            const tinyxml2::XMLElement *metadata = doc.RootElement() ? doc.RootElement()->FirstChildElement("metadata") : nullptr;
-            for (const tinyxml2::XMLElement *e = metadata ? metadata->FirstChildElement() : nullptr; e; e = e->NextSiblingElement()) {
+        xml::XMLDocument doc;
+        if (doc.Parse((const char *)opf, size) == xml::XML_SUCCESS) {
+            const xml::XMLElement *metadata = doc.RootElement() ? doc.RootElement()->FirstChildElement("metadata") : nullptr;
+            for (const xml::XMLElement *e = metadata ? metadata->FirstChildElement() : nullptr; e; e = e->NextSiblingElement()) {
                 std::string name = e->Name();
                 const char *text = e->GetText();
                 if (!text) continue;
@@ -460,16 +463,16 @@ bool Note::load(const std::string &path)
         ESP_LOGE(TAG, "%s has no %s", path.c_str(), CHAPTER);
         return false;
     }
-    tinyxml2::XMLDocument doc;
-    bool parsed = doc.Parse((const char *)xhtml, size) == tinyxml2::XML_SUCCESS;
+    xml::XMLDocument doc;
+    bool parsed = doc.Parse((const char *)xhtml, size) == xml::XML_SUCCESS;
     free(xhtml);
-    const tinyxml2::XMLElement *body = parsed && doc.RootElement() ? doc.RootElement()->FirstChildElement("body") : nullptr;
+    const xml::XMLElement *body = parsed && doc.RootElement() ? doc.RootElement()->FirstChildElement("body") : nullptr;
     if (!body) {
         ESP_LOGE(TAG, "%s: cannot read its text", path.c_str());
         return false;
     }
     fonts.clear();
-    for (const tinyxml2::XMLElement *e = body->FirstChildElement(); e; e = e->NextSiblingElement()) {
+    for (const xml::XMLElement *e = body->FirstChildElement(); e; e = e->NextSiblingElement()) {
         std::string name = e->Name();
         NoteStyle::Kind kind;
         if (name == "h1") kind = NoteStyle::HEADING1;

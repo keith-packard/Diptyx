@@ -17,12 +17,11 @@ class NotificationHandler
         NotificationHandler(Renderer *renderer);
 
         
-        void drawUSBQuery();
         void drawSplash();
         // Draw the splash's progress bar while the splash is shown. It is redrawn at most
         // once a second, without waiting for the panel, so it costs the loading almost nothing.
         void drawSplashProgress(int percent);
-        // The splash waits, as the USB question does, so a start that loads quickly goes
+        // The splash waits, so a start that loads quickly goes
         // straight to its book or menu: it is drawn only once loading has run until
         // splashDueAt (0: not wanted), from the progress calls and startup's steps.
         void splashWhenSlow();
@@ -31,7 +30,7 @@ class NotificationHandler
         int splashBarY = 0;
         int64_t splashBarAt = 0;
         void drawIndexingNotification(std::string bookTitle);
-        void drawIndexingNotification(std::string bookTitle,int percent);
+        void drawIndexingNotification(std::string bookTitle,int percent,bool atOnce=false);
         // Opening a book, with room below its title for a progress bar, which bookProgress
         // draws once laying out the book's first page has taken a second. Over its engraving
         // when the book is to be paginated, which takes a while; otherwise only the band,
@@ -46,6 +45,9 @@ class NotificationHandler
         void drawStorageAccessNotication();
         void drawFileTransferNotification(bool cabled = true);
         void drawPowerOffNotification();
+        // Memory ran out and what was being done was given up, the open book closed if there
+        // was one; Close, above the Page Left button, goes on.
+        void drawMemoryNotice(bool bookClosed);
         // Without engravings (left null), the band is drawn over what the left page shows,
         // and only the left page is updated.
         int drawSplashNotice(const Engraving *left, const Engraving *right,

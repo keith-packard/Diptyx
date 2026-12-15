@@ -115,14 +115,14 @@ int EpdIf::initSPI(void) {
 
 
         // SPI Configuration (VSPI: MOSI=GPIO11, SCLK=GPIO13)
-        spi_bus_config_t buscfg = {
-            .mosi_io_num = GPIO_NUM_12,
-            .miso_io_num = -1,
-            .sclk_io_num = GPIO_NUM_11,
-            .quadwp_io_num = -1,
-            .quadhd_io_num = -1,
-            .max_transfer_sz = 38880 //4096
-        };
+        spi_bus_config_t buscfg = {};
+        buscfg.mosi_io_num = GPIO_NUM_12;
+        buscfg.miso_io_num = -1;
+        buscfg.sclk_io_num = GPIO_NUM_11;
+        buscfg.quadwp_io_num = -1;
+        buscfg.quadhd_io_num = -1;
+        buscfg.data4_io_num = buscfg.data5_io_num = buscfg.data6_io_num = buscfg.data7_io_num = -1;
+        buscfg.max_transfer_sz = 38880;
 
     spi_device_interface_config_t devcfg = {};
     // 20 MHz, with the clock and data lines driven harder (GPIO_DRIVE_CAP_1) to sharpen their

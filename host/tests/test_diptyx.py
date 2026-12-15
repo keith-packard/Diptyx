@@ -21,15 +21,18 @@
 """Tests of the parts of diptyx that need no Diptyx."""
 
 import importlib
+import os
 import pathlib
 import re
+import shutil
 import socket
 import struct
+import subprocess
 
 import pytest
 
 import diptyx
-from diptyx import cli, console, files, flash, panel, web
+from diptyx import check, cli, console, files, flash, panel, web
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
 
@@ -201,6 +204,20 @@ def test_card_mount_found_in_mountinfo(tmp_path, monkeypatch):
     assert console.card_mount() == "/media/my card"
 
 
+def test_mounted_card_refused_is_not_missing(tmp_path, monkeypatch, capsys):
+    # The 9P client refuses every user but the mount's own with EPERM; ls must say so
+    # rather than call the folder missing.
+    import errno
+    def refuse(path):
+        raise PermissionError(errno.EPERM, "Operation not permitted")
+    monkeypatch.setattr(files.os, "scandir", refuse)
+    monkeypatch.setattr(files, "device_for", lambda args, host: files.MountedCard(str(tmp_path)))
+    with pytest.raises(SystemExit) as exit:
+        files.ls_main(["/books"])
+    assert "Operation not permitted" in str(exit.value) and "another user" in str(exit.value)
+    assert "no such folder" not in str(exit.value)
+
+
 def test_mounted_card_copies_lists_and_deletes(tmp_path):
     import io
     card = files.MountedCard(str(tmp_path))
@@ -260,3 +277,24 @@ def test_screen_dump_in_gray():
             log = f"FBDUMP L 00000 {'00' * 64}\n" + log
         rows = console.pages(log.encode())["L"]
         assert rows[0][0] == expected, (low, high, rows[0][0])
+
+
+MKFS = shutil.which("mkfs.fat") or "/usr/sbin/mkfs.fat"
+
+
+@pytest.mark.skipif(not os.path.exists(MKFS), reason="needs dosfstools")
+def test_check_finds_and_repairs_lost_space(tmp_path, capsys):
+    image = str(tmp_path / "card.img")
+    subprocess.run([MKFS, "-F", "32", "-s", "1", "-C", image, str(40 * 1024)], check=True, capture_output=True)
+    assert check.fsck(image, repair=False)
+    # A chain nothing names, as a write cut short by a crash leaves.
+    with open(image, "r+b") as f:
+        boot = f.read(512)
+        reserved = struct.unpack_from("<H", boot, 14)[0]
+        fat_sectors = struct.unpack_from("<I", boot, 36)[0]
+        for copy in range(2):
+            f.seek((reserved + copy * fat_sectors) * 512 + 1000 * 4)
+            f.write(struct.pack("<II", 1001, 0x0FFFFFFF))
+    assert not check.fsck(image, repair=False)
+    assert check.fsck(image, repair=True)
+    assert check.fsck(image, repair=False)

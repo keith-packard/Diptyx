@@ -31,6 +31,15 @@ select it for [the screens alone](docs/alice.png), pixel for pixel.*
   a keyboard, type passwords and addresses on it, and turn pages with a remote.
 - **Notes:** write notes with a Bluetooth keyboard or the on-screen one, formatted as a word
   processor formats them and kept as books, which other readers and computers open.
+- **The card over MTP:** while the Diptyx runs, a computer opens its card as a phone's
+  storage (Windows and Linux desktops; macOS needs an MTP client such as OpenMTP). USB power
+  charges without asking; drive mode is in the menu.
+- **The card over 9P:** on Linux, the `diptyx` package mounts the card as a folder when the
+  Diptyx is plugged in, shared through a group if wanted.
+- **Fixed memory:** chapters, pictures, fonts, and catalogs are read as they arrive, into
+  caches of fixed size, so no book is too large to open.
+- **The card's health:** Device settings' "Check card and library" checks the card and
+  frees space a cut-short write lost; it runs by itself after a crash.
 - **Fixes:** damaged SD cards, large chapters, and many books that failed to open.
 
 The built-in manual (main menu, Device Manual) describes how to use all of it.
@@ -51,8 +60,9 @@ under "Firmware version".
 On Linux, the `diptyx` command in [host](host/) does the same from a terminal, and more:
 `diptyx flash` installs a release keeping the settings, `diptyx backup` and `restore` save
 and write back the settings, `diptyx cp` copies books and fonts to and from the card over
-Wi-Fi, `diptyx install` installs the font collections (from the computer's own font
-packages where it has them), and `diptyx capture` saves the screens as an image.
+USB or Wi-Fi, `diptyx mount` mounts the card over 9P (as the package does when the Diptyx
+is plugged in), `diptyx install` installs the font collections (from the computer's own
+font packages where it has them), and `diptyx capture` saves the screens as an image.
 
 ## Branches
 

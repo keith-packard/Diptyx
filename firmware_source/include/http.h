@@ -54,6 +54,13 @@ namespace Http {
         std::string user, password, scheme;
     };
 
+    // Reads the body: fills buffer with up to size bytes and returns how many, 0 at its end,
+    // or -1 when the connection failed (the response's error says how).
+    using Read = std::function<long(char *buffer, size_t size)>;
+    // Get url, letting pull read the body itself as it needs it, once the response's headers
+    // (and its address, after redirects) are known; pull returns false to stop.
+    Response getPulled(const std::string &url, const std::function<bool(const Read &read, const Response &response)> &pull,
+                       int timeoutMs = 30000, const Progress &progress = nullptr, const Credentials *credentials = nullptr);
     // Get url, passing the body to sink as it arrives; sink returns false to stop.
     Response get(const std::string &url, const std::function<bool(const char *, size_t)> &sink, int timeoutMs = 30000,
                  const Progress &progress = nullptr, const Credentials *credentials = nullptr);

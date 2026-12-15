@@ -1,3 +1,5 @@
+#include "cacheStats.h"
+#include "allocation.h"
 #include "profile.h"
 #include "frame.h"
 #include "esp_app_desc.h"
@@ -12,7 +14,6 @@
 #include "device.h"
 #include "esp_log.h"
 #include "usbMassStorage.h"
-#include "driver/adc.h"
 #include "tinyusb.h"
 #include "tinyusb_cdc_acm.h"
 #include "tinyusb_console.h"
@@ -26,6 +27,7 @@
 #include "cJSON.h"
 #include "note.h"
 #include "noteEditor.h"
+#include "engravings.h"
 
 PageShowcase pageShowcase;
 
@@ -192,11 +194,10 @@ MenuHandler::MenuHandler(Renderer *renderer)
     renderer,
     "Device Manual",
     "Review the Diptyx manual",
-    []() {
-        Device::getInstance().state = Device::State::simpleReader;
-        Device::getInstance().activeBookPath = "userManual.epub";
-        Device::getInstance().simpleReader->init("userManual.epub",Device::getInstance().renderer);
-        Device::getInstance().saveAppState();
+    [this]() {
+        // Read in the reader as any book is, its place kept; leaving it returns here.
+        Book *manual = Device::getInstance().bookHandler->manualBook();
+        if (manual) openBook(manual);
     }
 ));
 
@@ -243,8 +244,7 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
     "Transfer files over USB",
     "Enter USB mass storage mode",
     []() {
-        // Enter the main loop's file transfer mode, as the USB question does. It waits for a
-        // cable.
+        // Enter the main loop's file transfer mode. It waits for a cable.
         Device::getInstance().usb_state = Device::usbState::FileTransfer;
         Device::getInstance().state = Device::State::USB_FileTransfer;
     }
@@ -350,15 +350,31 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
     deviceSettingsMenu->addChild(std::make_shared<ValueElement>(renderer, std::string("Time zone"), std::string("For the clock"),
                                                                 zones, zoneNames, &(Device::getInstance().deviceSettings.timeZone)));
     deviceSettingsMenu->addChild(storeDataOnSDBox);
-    // Every book's record and details read again, at a restart: the remedy for a library
-    // that looks wrong, and the step after running upstream's firmware.
-    deviceSettingsMenu->addChild(std::make_shared<ActionElement>(renderer, std::string("Refresh library"),
-                                                                 std::string("Read every book again"), []() {
+    // The remedy for a library or card that looks wrong, and the step after running
+    // upstream's firmware: the card checked, space a crash lost freed, and then, on a card
+    // with nothing else wrong, every book's record and details read again at a restart. A
+    // damaged card is left for a computer to repair, as reading it again would not help.
+    cardCheckItem = std::make_shared<ActionElement>(renderer, std::string("Check card and library"),
+                                                    std::string("Free lost space, read every book again"), [this]() {
         Device &device = Device::getInstance();
+        device.notificationHandler->drawNotification("Checking the card");
+        CardCheck::Report report;
+        std::string why;
+        bool ok = CardFs::check(true, report, why);
+        ESP_LOGI("MenuHandler", "card check: %s", cardCheckSummary(ok, report, why).c_str());
+        if (!ok || report.damaged()) {
+            showCardCheck(ok, report, why, true);
+            return;
+        }
+        if (report.freed) {
+            device.notificationHandler->drawNotification(cardCheckSummary(ok, report, why));
+            vTaskDelay(pdMS_TO_TICKS(3000));
+        }
         device.saveAppState();
         device.bookHandler->refreshAtRestart();
         esp_restart();
-    }));
+    });
+    deviceSettingsMenu->addChild(cardCheckItem);
 
     einkSettingsMenu->addChild(displayRefreshBox);
     einkSettingsMenu->addChild(smartImageDetectBox);
@@ -366,6 +382,34 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
     einkSettingsMenu->addChild(vcomLeftBox);
     einkSettingsMenu->addChild(vcomRightBox);
     //drawMenu();
+}
+
+std::string MenuHandler::cardCheckSummary(bool ok, const CardCheck::Report &r, const std::string &why)
+{
+    if (!ok) return "Not checked: " + why;
+    if (r.damaged()) return "The card is damaged";
+    if (!r.lost) return "The card has no problems";
+    char size[32], text[80];
+    uint64_t bytes = (uint64_t)r.lost * r.clusterBytes;
+    if (bytes >= 1024 * 1024) snprintf(size, sizeof size, "%.1f MB", bytes / 1048576.0);
+    else snprintf(size, sizeof size, "%u KB", (unsigned)(bytes / 1024));
+    snprintf(text, sizeof text, r.freed ? "Freed %s lost in a crash" : "%s lost in a crash", size);
+    return text;
+}
+
+void MenuHandler::showCardCheck(bool ok, const CardCheck::Report &report, const std::string &why, bool notice)
+{
+    cardCheckItem->elementExtraDescription = cardCheckSummary(ok, report, why);
+    Device &device = Device::getInstance();
+    if (notice && (!ok || report.damaged()) && device.state == Device::State::Menu) {
+        device.notificationHandler->drawSplashNotice(ENGRAVING_ERROR_LEFT, ENGRAVING_ERROR_RIGHT,
+                                                     {{cardCheckItem->elementExtraDescription, true},
+                                                      {"Repair it from a computer, as the manual describes", false}},
+                                                     0, false, true);
+        device.notificationHandler->showSplashNotice();
+    } else if (currentElement == deviceSettingsMenu && device.state == Device::State::Menu) {
+        drawMenu();
+    }
 }
 
 // Returns the selected item's picker if it is open, else null.
@@ -925,9 +969,10 @@ void MenuHandler::openBook(Book *book)
     // has its engravings; otherwise only its band is drawn over the library.
     bool paginate = !book->matchesRenderSettings(book->getCurrentRenderSettings()) || book->chapterPageCounts.empty();
     int64_t noticeFrom = esp_timer_get_time();
+    ESP_LOGI("menu", "timing: opening %s, %s", book->path.c_str(), paginate ? "to be paginated" : "its pages counted");
     profileReport("before opening");
     Device::getInstance().notificationHandler->drawBookOpeningNotification(book->title, paginate);
-    PROFILE_LOG("menu", "timing: opening notice drawn in %lld ms", (long long)((esp_timer_get_time() - noticeFrom) / 1000));
+    ESP_LOGI("menu", "timing: opening notice drawn in %lld ms", (long long)((esp_timer_get_time() - noticeFrom) / 1000));
     profileReport("opening notice");
     if(paginate) {
         // The reader still holds the last book, its chapters and pictures cached (up to
@@ -938,7 +983,7 @@ void MenuHandler::openBook(Book *book)
     Reader *reader = Device::getInstance().reader;
     int64_t loadFrom = esp_timer_get_time();
     bool loaded = !book->badParse && reader->init(book,renderer);
-    PROFILE_LOG("menu", "timing: book loaded in %lld ms", (long long)((esp_timer_get_time() - loadFrom) / 1000));
+    ESP_LOGI("menu", "timing: book loaded in %lld ms", (long long)((esp_timer_get_time() - loadFrom) / 1000));
     profileReport("book loaded");
     if(!loaded)
     {
@@ -954,8 +999,11 @@ void MenuHandler::openBook(Book *book)
     Device::getInstance().activeBookPath = book->path;
     Device::getInstance().recentBookPath = book->path;
     Device::getInstance().saveAppState();
+    int64_t pageFrom = esp_timer_get_time();
     reader->openPage();
     Device::getInstance().notificationHandler->endIndexing();
+    ESP_LOGI("menu", "timing: first spread shown in %lld ms; opened in %lld ms", (long long)((esp_timer_get_time() - pageFrom) / 1000),
+             (long long)((esp_timer_get_time() - noticeFrom) / 1000));
 }
 
 // Open Book settings from the reader. Leaving them returns to the book, and the menu that
@@ -1185,10 +1233,20 @@ void MenuHandler::joinNetwork(const std::string &ssid, bool open, int channel)
     else
     {
         bool saved = Wifi::knownPassword(ssid, savedPassword);
-        textEntry = std::make_unique<TextEntry>(renderer, leftPageFrameBuffer, rightPageFrameBuffer, "Wi-Fi password",
-                                                saved ? "The saved password for " + ssid + " is below. Choose Done to use it, or edit it first."
-                                                      : "Type the password for " + ssid + ", then choose Done.",
-                                                saved ? savedPassword : "");
+        // A password just refused is offered again to correct, with the left arrow chosen
+        // to move back to the mistake, rather than typed again from the start.
+        auto refused = refusedPasswords.find(ssid);
+        if (refused != refusedPasswords.end()) {
+            textEntry = std::make_unique<TextEntry>(renderer, leftPageFrameBuffer, rightPageFrameBuffer, "Wi-Fi password",
+                                                    "The password typed for " + ssid + " was not accepted. Correct it below, then choose Done.",
+                                                    refused->second);
+            textEntry->startOn(SoftKeyboard::Kind::Back);
+        }
+        else
+            textEntry = std::make_unique<TextEntry>(renderer, leftPageFrameBuffer, rightPageFrameBuffer, "Wi-Fi password",
+                                                    saved ? "The saved password for " + ssid + " is below. Choose Done to use it, or edit it first."
+                                                          : "Type the password for " + ssid + ", then choose Done.",
+                                                    saved ? savedPassword : "");
         textEntryDone = [this, ssid, channel](const std::string &password) { connectTo(ssid, password, channel); };
         textEntry->show();
     }
@@ -1276,12 +1334,14 @@ static std::vector<MenuHandler::Library> readCatalogs()
 {
     std::vector<MenuHandler::Library> catalogs;
     FILE *f = fopen(CATALOGS, "r");
+    auto unwind_f = Memory::onUnwind([&] { if (f) fclose(f); });
     if (!f) return catalogs;
     std::string text;
     char buffer[512];
     for (size_t n; (n = fread(buffer, 1, sizeof buffer, f)) > 0;) text.append(buffer, n);
-    fclose(f);
+    Memory::released(f, fclose);
     cJSON *root = cJSON_Parse(text.c_str()), *entry;
+    auto unwind_root = Memory::onUnwind([&] { if (root) cJSON_Delete(root); });
     cJSON_ArrayForEach(entry, root) {
         auto field = [&](const char *key) {
             const char *value = cJSON_GetStringValue(cJSON_GetObjectItem(entry, key));
@@ -1292,7 +1352,7 @@ static std::vector<MenuHandler::Library> readCatalogs()
         catalog.saved = cJSON_IsTrue(cJSON_GetObjectItem(entry, "saved"));
         if (!catalog.url.empty()) catalogs.push_back(catalog);
     }
-    cJSON_Delete(root);
+    Memory::released(root, cJSON_Delete);
     return catalogs;
 }
 
@@ -1318,8 +1378,9 @@ static void writeCatalogs(const std::vector<MenuHandler::Library> &catalogs)
     mkdir("/sdcard/book_data", 0777);
     std::string temp = std::string(CATALOGS) + ".tmp";
     FILE *f = fopen(temp.c_str(), "w");
+    auto unwind_f = Memory::onUnwind([&] { if (f) fclose(f); });
     bool ok = f && fputs(text, f) >= 0;
-    ok = f && fclose(f) == 0 && ok;
+    ok = f && Memory::released(f, fclose) == 0 && ok;
     cJSON_free(text);
     unlink(CATALOGS);
     if (!ok || rename(temp.c_str(), CATALOGS) != 0) {
@@ -1447,10 +1508,21 @@ void MenuHandler::pollBluetooth()
         char text[96];
         snprintf(text, sizeof text, "To pair, type %06u on the keyboard, then press Enter.", (unsigned)passkey);
         Device::getInstance().notificationHandler->drawNotification(text);
+        passkeyNotice = true;
+        bluetoothSeen = Bluetooth::changes();
     }
     if (Bluetooth::changes() == bluetoothSeen) return;
     bluetoothSeen = Bluetooth::changes();
-    if (currentElement != bluetoothMenu || Device::getInstance().state != Device::State::Menu || textEntry || choiceBar) return;
+    if (Device::getInstance().state != Device::State::Menu || textEntry || choiceBar) return;
+    // The passkey's notice gives way once pairing ends, either way, whatever menu it covers:
+    // pairing from the console left it over the library.
+    if (passkeyNotice) {
+        passkeyNotice = false;
+        if (currentElement == bluetoothMenu) layoutBluetoothMenu();
+        drawMenu();
+        return;
+    }
+    if (currentElement != bluetoothMenu) return;
     layoutBluetoothMenu();
     drawMenu();
 }
@@ -1496,7 +1568,7 @@ void MenuHandler::openNotes()
         char when[32] = "";
         if (stat(path.c_str(), &st) == 0) {
             struct tm tm;
-            localtime_r(&st.st_mtime, &tm);
+            Device::getInstance().localTime(st.st_mtime, tm);
             strftime(when, sizeof when, "%Y-%m-%d %H:%M", &tm);
         }
         notePaths.push_back(path);
@@ -1671,10 +1743,14 @@ void MenuHandler::openCatalog(const std::string &url, bool forward, int selected
     showProgress(0, -1);
     if (Wifi::join() != Wifi::Result::Connected) message = "Connect to a Wi-Fi network first.";
     else {
-        std::string body;
         Http::Credentials login{library.user, library.password, library.scheme};
         bool loggingIn = !library.user.empty() || !library.password.empty();
-        Http::Response response = Http::getText(url, body, 4 << 20, [this](int64_t received, int64_t length) {
+        // The feed is made as it arrives (Opds::read), so it is never held whole.
+        Opds::Feed received;
+        Http::Response response = Http::getPulled(url, [&](const Http::Read &read, const Http::Response &answered) {
+            received = Opds::read(read, answered.url);
+            return true;
+        }, 30000, [this](int64_t received, int64_t length) {
             showProgress(received, length);
         }, loggingIn ? &login : nullptr);
         if (response.status == 401) {
@@ -1692,7 +1768,7 @@ void MenuHandler::openCatalog(const std::string &url, bool forward, int selected
                 library.scheme = response.scheme;
                 if (!library.adding) keepCatalog(library);
             }
-            feed = Opds::parse(body.data(), body.size(), response.url);
+            feed = std::move(received);
             message = feed.error;
             if (message.empty()) {
                 catalogCache.erase(std::remove_if(catalogCache.begin(), catalogCache.end(),
@@ -1742,7 +1818,8 @@ void MenuHandler::openCatalog(const std::string &url, bool forward, int selected
                     std::string description;
                     Http::Credentials login{library.user, library.password, library.scheme};
                     bool loggingIn = !library.user.empty() || !library.password.empty();
-                    Http::Response response = Http::getText(described, description, 4 << 20, nullptr, loggingIn ? &login : nullptr);
+                    // An OpenSearch description is a few hundred bytes.
+                    Http::Response response = Http::getText(described, description, 64 * 1024, nullptr, loggingIn ? &login : nullptr);
                     if (response.ok()) library.search = Opds::searchTemplate(description.data(), description.size(), response.url);
                 }
                 if (library.search.empty()) {
@@ -1878,12 +1955,13 @@ void MenuHandler::downloadBook(const Opds::Link &link, const std::string &title,
     std::string message;
     if (Wifi::join() != Wifi::Result::Connected) message = "Connect to a Wi-Fi network first.";
     else if (FILE *file = fopen(partial.c_str(), "wb")) {
+        auto unwind_file = Memory::onUnwind([&] { if (file) fclose(file); });
         Http::Credentials login{library.user, library.password, library.scheme};
         bool loggingIn = !library.user.empty() || !library.password.empty();
         Http::Response response = Http::get(link.href, [&](const char *data, size_t length) {
             return fwrite(data, 1, length, file) == length;
         }, 60000, [this](int64_t received, int64_t length) { showProgress(received, length); }, loggingIn ? &login : nullptr);
-        bool written = fclose(file) == 0;
+        bool written = Memory::released(file, fclose) == 0;
         if (response.ok() && written) {
             remove(path.c_str());
             rename(partial.c_str(), path.c_str());
@@ -2097,6 +2175,8 @@ void MenuHandler::connectTo(const std::string &ssid, const std::string &password
     Device::getInstance().notificationHandler->drawNotification("Connecting to " + ssid);
     Wifi::Result result = Wifi::connect(ssid, password, channel);
     if (result == Wifi::Result::Connected) Wifi::saveNetwork(ssid, password);
+    if (result == Wifi::Result::WrongPassword) refusedPasswords[ssid] = password;
+    else if (result == Wifi::Result::Connected) refusedPasswords.erase(ssid);
     reportConnection(result, ssid);
 }
 
@@ -2309,7 +2389,7 @@ void MenuHandler::SetBookElementActive(Book* book)
 
 
 void MenuHandler::updateSettingsValues() {
-    // Only values read settings: a menu's actions (such as Device settings' Refresh library)
+    // Only values read settings: a menu's actions (such as Device settings' Check card and library)
     // are no ValueElements, and casting one to read it fails at every start.
     for (const auto &menu : {readSettingsMenu, deviceSettingsMenu, einkSettingsMenu})
         for (const auto &child : menu->children)
@@ -2514,9 +2594,9 @@ void MenuHandler::showMenu()
         }
         if(!shown)
         {
-            const char *html = pageShowcase.getPage();
+            std::string page = showcasePage();
             HtmlParser *parser = nullptr;
-            parser = new HtmlParser(html, pageShowcase.size(), "",0,nullptr,rightPageFrameBuffer,Device::getInstance().reader->leftPageFrameBuffer); //dump the right page into the readers framebuffer
+            parser = new HtmlParser(page.data(), page.size(), "",0,nullptr,rightPageFrameBuffer,Device::getInstance().reader->leftPageFrameBuffer); //dump the right page into the readers framebuffer
             parser->parse();
             delete parser;
         }
@@ -2524,6 +2604,36 @@ void MenuHandler::showMenu()
     if(!spread() && !bookPage) this->renderer->drawBattery(rightPageFrameBuffer,Device::getInstance().getBatteryPercentage(),true);
     renderer->epd.DisplayPictureBoth(leftPageFrameBuffer,rightPageFrameBuffer);
 
+}
+
+// The example page beside Book settings, its table filled with the settings' values as the
+// menu shows them: each {Name} is the value of the setting of that name, and {Margins} the
+// horizontal and vertical margins, one value when they are equal.
+std::string MenuHandler::showcasePage()
+{
+    std::string page(pageShowcase.getPage(), pageShowcase.size());
+    auto escaped = [](const std::string &text) {
+        std::string out;
+        for (char c : text) out += c == '&' ? "&amp;" : c == '<' ? "&lt;" : std::string(1, c);
+        return out;
+    };
+    for (size_t open = page.find('{'); open != std::string::npos; open = page.find('{', open + 1)) {
+        size_t close = page.find('}', open);
+        if (close == std::string::npos) break;
+        std::string name = page.substr(open + 1, close - open - 1);
+        if (name.empty() || name.find_first_of("{};:\n") != std::string::npos) continue; // CSS, not a name
+        std::string value;
+        if (name == "Margins") {
+            std::string across = valueByName("Horizontal margin"), down = valueByName("Vertical margin");
+            value = across == down ? across : across + " and " + down;
+        } else {
+            value = valueByName(name);
+        }
+        value = escaped(value);
+        page.replace(open, close - open + 1, value);
+        open += value.size() ? value.size() - 1 : 0;
+    }
+    return page;
 }
 
 // Moving the selection changes only the menu's pages, so redraw them as a turn. A spread's

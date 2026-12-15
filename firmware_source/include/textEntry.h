@@ -41,6 +41,8 @@ public:
               std::string title, std::string prompt, std::string initial = "");
     // Draw the panel over the pages as they are, the first time.
     void show();
+    // Start on a key of this kind rather than where the keyboard would.
+    void startOn(SoftKeyboard::Kind kind) { keyboard.select(kind); }
     Outcome up();
     Outcome down();
     Outcome left();

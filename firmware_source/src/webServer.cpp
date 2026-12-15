@@ -20,6 +20,7 @@
  * DEALINGS IN THE SOFTWARE.
  */
 
+#include "allocation.h"
 #include "webServer.h"
 #include <ctype.h>
 #include <dirent.h>
@@ -540,7 +541,14 @@ static esp_err_t askForPassword(httpd_req_t *req, bool stale)
 }
 
 // Every handler is reached through this one, given the handler as its context.
-static esp_err_t guarded(httpd_req_t *req)
+static esp_err_t guardedBody(httpd_req_t *req);
+// Called from C, so nothing may be thrown back into it.
+static esp_err_t guarded(httpd_req_t *req) noexcept
+{
+    return Memory::guarded("webServer", (esp_err_t)(ESP_FAIL), [&] { return guardedBody(req); });
+}
+
+static esp_err_t guardedBody(httpd_req_t *req)
 {
     std::string password = Wifi::accessPassword();
     bool stale = false;
@@ -579,6 +587,7 @@ static esp_err_t getList(httpd_req_t *req)
     std::string path, error;
     if (!requestPath(req, path, error)) return fail(req, "400 Bad Request", error);
     DIR *dir = opendir(path.c_str());
+    auto unwind_dir = Memory::onUnwind([&] { if (dir) closedir(dir); });
     if (!dir) return fail(req, "404 Not Found", "No such folder");
     httpd_resp_set_type(req, "application/json");
     std::string out = "[";
@@ -601,7 +610,7 @@ static esp_err_t getList(httpd_req_t *req)
             out.clear();
         }
     }
-    closedir(dir);
+    Memory::released(dir, closedir);
     out += "]";
     httpd_resp_send_chunk(req, out.data(), out.size());
     return httpd_resp_send_chunk(req, nullptr, 0);
@@ -625,9 +634,10 @@ static esp_err_t getFile(httpd_req_t *req)
     std::string path, error;
     if (!requestPath(req, path, error)) return fail(req, "400 Bad Request", error);
     FILE *file = fopen(path.c_str(), "rb");
+    auto unwind_file = Memory::onUnwind([&] { if (file) fclose(file); });
     if (!file) return fail(req, "404 Not Found", "No such file");
-    char *buffer = (char *)heap_caps_malloc(CHUNK, MALLOC_CAP_SPIRAM);
-    if (!buffer) { fclose(file); return fail(req, "500 Internal Server Error", "Out of memory"); }
+    char *buffer = (char *)Memory::allocate(CHUNK, MALLOC_CAP_SPIRAM);
+    if (!buffer) { Memory::released(file, fclose); return fail(req, "500 Internal Server Error", "Out of memory"); }
     httpd_resp_set_type(req, "application/octet-stream");
     noteActivity("Sending", path);
     // The file is saved under its own name, given in UTF-8, percent-encoded (RFC 6266).
@@ -643,7 +653,7 @@ static esp_err_t getFile(httpd_req_t *req)
         touch();
         if ((result = httpd_resp_send_chunk(req, buffer, length)) != ESP_OK) break;
     }
-    fclose(file);
+    Memory::released(file, fclose);
     free(buffer);
     if (result == ESP_OK) result = httpd_resp_send_chunk(req, nullptr, 0);
     noteActivity(result == ESP_OK ? "Sent" : "Could not send", path);
@@ -662,9 +672,10 @@ static esp_err_t putFile(httpd_req_t *req)
     std::string partial = path + ".part";
     noteActivity("Receiving", path);
     FILE *file = fopen(partial.c_str(), "wb");
+    auto unwind_file = Memory::onUnwind([&] { if (file) fclose(file); });
     if (!file) return fail(req, "500 Internal Server Error", std::string("Cannot create the file: ") + strerror(errno));
-    char *buffer = (char *)heap_caps_malloc(CHUNK, MALLOC_CAP_SPIRAM);
-    if (!buffer) { fclose(file); remove(partial.c_str()); return fail(req, "500 Internal Server Error", "Out of memory"); }
+    char *buffer = (char *)Memory::allocate(CHUNK, MALLOC_CAP_SPIRAM);
+    if (!buffer) { Memory::released(file, fclose); remove(partial.c_str()); return fail(req, "500 Internal Server Error", "Out of memory"); }
     size_t remaining = req->content_len;
     bool ok = true;
     while (remaining > 0) {
@@ -675,7 +686,7 @@ static esp_err_t putFile(httpd_req_t *req)
         touch();
     }
     free(buffer);
-    if (fclose(file) != 0) ok = false;
+    if (Memory::released(file, fclose) != 0) ok = false;
     if (!ok) {
         remove(partial.c_str());
         ESP_LOGW(TAG, "Upload of %s failed", path.c_str());

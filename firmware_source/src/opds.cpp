@@ -20,16 +20,20 @@
  * DEALINGS IN THE SOFTWARE.
  */
 
+#include "allocation.h"
+#include "esp_log.h"
 #include "opds.h"
+#include <algorithm>
 #include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
 #include "cJSON.h"
-#include "tinyxml2.h"
+#include "jsonReader.h"
+#include "xmlTree.h"
 
-using tinyxml2::XMLDocument;
-using tinyxml2::XMLElement;
+using xml::XMLDocument;
+using xml::XMLElement;
 
 // Elements and attributes are matched by local name, as feeds bind the Atom, OPDS, and
 // Dublin Core namespaces to prefixes of their choosing.
@@ -66,10 +70,10 @@ static std::string text(const XMLElement *element)
 {
     if (!element) return "";
     std::string raw;
-    struct Collector : tinyxml2::XMLVisitor {
+    struct Collector : xml::XMLVisitor {
         std::string &out;
         explicit Collector(std::string &out) : out(out) {}
-        bool Visit(const tinyxml2::XMLText &node) override { out += node.Value(); out += ' '; return true; }
+        bool Visit(const xml::XMLText &node) override { out += node.Value(); out += ' '; return true; }
     } collector(raw);
     element->Accept(&collector);
     std::string out;
@@ -246,13 +250,25 @@ static void jsonPublications(Opds::Feed &feed, const cJSON *publications, const 
     }
 }
 
-static Opds::Feed parseJson(const char *json, size_t length, const std::string &url)
+// A summary cut to MAX_SUMMARY bytes, at a character's start, marked as cut.
+static void cutSummary(std::string &summary)
+{
+    if (summary.size() <= Opds::MAX_SUMMARY) return;
+    size_t at = Opds::MAX_SUMMARY;
+    while (at > 0 && ((unsigned char)summary[at] & 0xC0) == 0x80) at--;
+    summary.resize(at);
+    summary += "\u2026";
+}
+
+// The feed in an OPDS 2.0 JSON document already parsed (root, which this deletes).
+static Opds::Feed jsonFeed(cJSON *root, const std::string &url)
 {
     Opds::Feed feed;
-    cJSON *root = cJSON_ParseWithLength(json, length), *link, *group;
+    cJSON *link, *group;
+    auto unwind_root = Memory::onUnwind([&] { if (root) cJSON_Delete(root); });
     if (!cJSON_IsObject(root)) {
         feed.error = "The catalog could not be read";
-        cJSON_Delete(root);
+        Memory::released(root, cJSON_Delete);
         return feed;
     }
     feed.title = jsonText(cJSON_GetObjectItem(cJSON_GetObjectItem(root, "metadata"), "title"));
@@ -280,43 +296,103 @@ static Opds::Feed parseJson(const char *json, size_t length, const std::string &
         jsonPublications(feed, cJSON_GetObjectItem(group, "publications"), url);
     }
     jsonPublications(feed, cJSON_GetObjectItem(root, "publications"), url);
-    cJSON_Delete(root);
+    Memory::released(root, cJSON_Delete);
+    if (feed.entries.size() > Opds::MAX_ENTRIES) feed.entries.resize(Opds::MAX_ENTRIES);
+    for (Opds::Entry &entry : feed.entries) cutSummary(entry.summary);
     return feed;
 }
 
-Opds::Feed Opds::parse(const char *xml, size_t length, const std::string &url)
+namespace {
+
+// A feed's bytes: those already read to tell JSON from XML, then the rest as it arrives.
+struct FeedSource {
+    explicit FeedSource(const Opds::Read &read) : read(read) {}
+    const Opds::Read &read;
+    std::string start;
+    size_t used = 0;
+    bool failed = false;
+    long next(char *buffer, size_t size)
+    {
+        if (used < start.size()) {
+            size_t n = std::min(size, start.size() - used);
+            memcpy(buffer, start.data() + used, n);
+            used += n;
+            return (long)n;
+        }
+        long n = read(buffer, size);
+        if (n < 0) failed = true;
+        return n;
+    }
+    static long xmlSource(void *context, char *buffer, size_t size) { return static_cast<FeedSource *>(context)->next(buffer, size); }
+};
+
+struct JsonFeedSource : JsonReader::Source {
+    FeedSource &feed;
+    char buffer[512];
+    long have = 0, at = 0;
+    explicit JsonFeedSource(FeedSource &feed) : feed(feed) {}
+    int next() override
+    {
+        if (at == have) {
+            have = feed.next(buffer, sizeof buffer);
+            at = 0;
+            if (have <= 0) { have = 0; return -1; }
+        }
+        return (unsigned char)buffer[at++];
+    }
+};
+
+// Atom: the feed's title and links, and each entry, made as it is read whole and let go
+// once visited; the document is never held whole.
+bool readWhole(const XMLElement &element)
 {
-    // An OPDS 2.0 feed is JSON, an object; an OPDS 1 feed is Atom XML.
-    size_t start = 0;
-    while (start < length && isspace((unsigned char)xml[start])) start++;
-    if (start < length && xml[start] == '{') return parseJson(xml + start, length - start, url);
-    Feed feed;
-    XMLDocument document;
-    if (document.Parse(xml, length) != tinyxml2::XML_SUCCESS) {
-        feed.error = std::string("The catalog could not be read: ") + document.ErrorStr();
-        return feed;
+    const char *name = localName(element.Name());
+    bool topLevel = element.Parent() && element.Parent()->ToElement() && !element.Parent()->Parent()->ToElement();
+    return strcmp(name, "entry") == 0 || (topLevel && (strcmp(name, "title") == 0 || strcmp(name, "link") == 0));
+}
+
+struct AtomVisitor : xml::XMLVisitor {
+    Opds::Feed &feed;
+    const std::string &url;
+    bool rooted = false, dropped = false;
+    AtomVisitor(Opds::Feed &feed, const std::string &url) : feed(feed), url(url) {}
+
+    bool VisitEnter(const XMLElement &element, const xml::XMLAttribute *) override
+    {
+        if (!rooted) {
+            rooted = true;
+            if (!named(&element, "feed")) {
+                feed.error = "That is not an OPDS catalog";
+                return false;
+            }
+            return true;
+        }
+        if (named(&element, "title")) feed.title = text(&element);
+        else if (named(&element, "link")) {
+            Opds::Link l = link(&element, url);
+            if (l.rel == "next") feed.next = l.href;
+            else if (l.rel == "start") feed.start = l.href;
+            else if (l.rel == "search" && feed.search.empty()) feed.search = l.href;
+        }
+        else if (named(&element, "entry")) addEntry(&element);
+        return false;   // what is inside has been read
     }
-    const XMLElement *root = document.RootElement();
-    if (!root || !named(root, "feed")) {
-        feed.error = "That is not an OPDS catalog";
-        return feed;
-    }
-    feed.title = text(child(root, "title"));
-    for (auto element : children(root, "link")) {
-        Link l = link(element, url);
-        if (l.rel == "next") feed.next = l.href;
-        else if (l.rel == "start") feed.start = l.href;
-        else if (l.rel == "search" && feed.search.empty()) feed.search = l.href;
-    }
-    for (auto element : children(root, "entry")) {
-        Entry entry;
+
+    void addEntry(const XMLElement *element)
+    {
+        if (feed.entries.size() >= Opds::MAX_ENTRIES) {
+            dropped = true;
+            return;
+        }
+        Opds::Entry entry;
         entry.id = text(child(element, "id"));
         entry.title = text(child(element, "title"));
         if (auto author = child(element, "author")) entry.author = text(child(author, "name"));
         entry.summary = text(child(element, "summary"));
         if (entry.summary.empty()) entry.summary = text(child(element, "content"));
+        cutSummary(entry.summary);
         for (auto linkElement : children(element, "link")) {
-            Link l = link(linkElement, url);
+            Opds::Link l = link(linkElement, url);
             if (isAcquisition(l.rel)) entry.acquisitions.push_back(l);
             else if (!isFeed(l.type)) continue;
             else if (l.rel == "related") entry.related.push_back(l);
@@ -324,15 +400,69 @@ Opds::Feed Opds::parse(const char *xml, size_t length, const std::string &url)
         }
         // An entry leading to another feed, or offering a book, is shown; others, such as
         // a book offered only for sale, are not.
-        if (!entry.feed.empty() || entry.isBook()) feed.entries.push_back(entry);
+        if (!entry.feed.empty() || entry.isBook()) feed.entries.push_back(std::move(entry));
     }
+};
+
+} // namespace
+
+Opds::Feed Opds::read(const Read &read, const std::string &url)
+{
+    Feed feed;
+    FeedSource source(read);
+    // An OPDS 2.0 feed is JSON, an object; an OPDS 1 feed is Atom XML. The first bytes, past
+    // white space and a byte order mark, say which.
+    char first[256];
+    size_t skip = 0;
+    while (true) {
+        long n = read(first, sizeof first);
+        if (n <= 0) {
+            feed.error = n < 0 ? "The catalog could not be read" : "The catalog is empty";
+            return feed;
+        }
+        source.start.append(first, n);
+        if (skip == 0 && source.start.size() >= 3 && source.start.compare(0, 3, "\xEF\xBB\xBF") == 0) skip = 3;
+        while (skip < source.start.size() && isspace((unsigned char)source.start[skip])) skip++;
+        if (skip < source.start.size()) break;
+    }
+    if (source.start[skip] == '{') {
+        // Messages of up to 200,000 values: well beyond MAX_ENTRIES publications.
+        JsonFeedSource bytes(source);
+        JsonReader reader(bytes, JsonReader::Limits{16 * 1024, 200000, 32});
+        cJSON *root = reader.parse();
+        if (!root) {
+            feed.error = std::string("The catalog could not be read: ") + (source.failed ? "the connection failed" : reader.error());
+            return feed;
+        }
+        return jsonFeed(root, url);
+    }
+    XMLDocument document;
+    AtomVisitor visitor(feed, url);
+    xml::XMLError result = document.ParseVisiting(FeedSource::xmlSource, &source, &visitor, readWhole);
+    if (!feed.error.empty()) return feed;
+    if (source.failed) feed.error = "The catalog could not be read: the connection failed";
+    else if (result != xml::XML_SUCCESS && result != xml::XML_ERROR_STOPPED)
+        feed.error = std::string("The catalog could not be read: ") + document.ErrorStr();
+    else if (!visitor.rooted) feed.error = "That is not an OPDS catalog";
+    if (visitor.dropped) ESP_LOGW("OPDS", "%s: only the first %u entries kept", url.c_str(), (unsigned)MAX_ENTRIES);
     return feed;
+}
+
+Opds::Feed Opds::parse(const char *xml, size_t length, const std::string &url)
+{
+    size_t at = 0;
+    return read([&](char *buffer, size_t size) -> long {
+        size_t n = std::min(size, length - at);
+        memcpy(buffer, xml + at, n);
+        at += n;
+        return (long)n;
+    }, url);
 }
 
 std::string Opds::searchTemplate(const char *xml, size_t length, const std::string &url)
 {
     XMLDocument document;
-    if (document.Parse(xml, length) != tinyxml2::XML_SUCCESS || !document.RootElement()) return "";
+    if (document.Parse(xml, length) != xml::XML_SUCCESS || !document.RootElement()) return "";
     std::string found;
     for (auto element : children(document.RootElement(), "Url")) {
         const char *type = element->Attribute("type"), *templ = element->Attribute("template");

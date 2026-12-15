@@ -2,6 +2,8 @@
 #include <vector>
 #include <string>
 #include <functional>
+#include <memory>
+class ByteSource;
 #define MINIZ_NO_ZLIB_COMPATIBLE_NAMES
 #include "miniz_custom.h"
 
@@ -25,6 +27,8 @@ public:
   // Decompress a file in pieces, handing write each piece and its offset in the file.
   // This returns false when the file is not found or write returns false.
   bool extract_to(const char *filename, const std::function<bool(size_t, const uint8_t *, size_t)> &write);
+  // A file of the zip, inflated in pieces as it is read (ByteSource); null if it is not found.
+  std::unique_ptr<ByteSource> open_stream(const char *filename);
   // Return the uncompressed sizes of files in the zip file, with 0 for any not found.
   std::vector<size_t> file_sizes(const std::vector<std::string> &filenames);
 };

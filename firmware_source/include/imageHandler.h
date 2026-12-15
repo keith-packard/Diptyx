@@ -9,6 +9,12 @@
 
 
 #include <JPEGDEC.h>
+// JPEGDEC and PNGdec define the same byte order macros, spaced differently, which C counts as
+// a redefinition; PNGdec's are the ones left defined.
+#undef INTELSHORT
+#undef INTELLONG
+#undef MOTOSHORT
+#undef MOTOLONG
 #include "PNGdec.h"
 #undef Trace
 
@@ -26,14 +32,17 @@ public:
     ~Image();
     ImageFormat format = ImageFormat::UNKNOWN;
     void prepare();
+    // A picture that runs out of memory is left with no data, which draws nothing.
     void decodeAndScale(int newWidth, int newHeight);
+    void decodeAndScaleUnguarded(int newWidth, int newHeight);
     void decodePNGAndScale(int targetW, int targetH);
-    bool decodeWithStb(const uint8_t *data, size_t size, int targetW, int targetH);
+    bool decodeWithStb(class ByteSource &source, int shift, int targetW, int targetH);
     void decodeJPEGAndScale(int targetW, int targetH);
     void scaleImage(int newWidth, int newHeight);
     void floydSteinbergDither();
     void fillPage(int width, int height);
     void decodeToPage(int width, int height);
+    void decodeToPageUnguarded(int width, int height);
     std::vector<uint8_t> imageData;
     int imageWidth = 0;
     int imageHeight = 0;
@@ -54,7 +63,7 @@ public:
     bool takeDithered(int width, int height, bool page);
     void keepDithered(int width, int height, bool page);
     // Empties that cache, when another book opens.
-    static void forgetDithered();
+    static bool forgetDithered();
     const std::string &path() const { return imagePath; }
     const std::string &base() const { return basePath; }
 private:

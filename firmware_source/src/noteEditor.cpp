@@ -637,7 +637,6 @@ std::vector<NoteEditor::MenuItem> NoteEditor::menuItems(int menu)
     auto command = [this](EditorInput::Command c, int value = 0) {
         return [this, c, value]() { EditorInput in; in.command = c; in.value = value; input(in); };
     };
-    FontHandler &fonts = renderer().fontHandler;
     if (menu >= MENU_FONT_GROUP) {
         fontItems(items, shown, menu - MENU_FONT_GROUP);
         return items;

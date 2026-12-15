@@ -20,6 +20,8 @@
  * DEALINGS IN THE SOFTWARE.
  */
 
+#include "allocation.h"
+#include "cardFs.h"
 #include "calibre.h"
 #include <errno.h>
 #include <stdio.h>
@@ -36,6 +38,7 @@
 #include "esp_timer.h"
 #include "esp_vfs_fat.h"
 #include "freertos/FreeRTOS.h"
+#include "jsonReader.h"
 #include "freertos/task.h"
 #include "lwip/sockets.h"
 #include "mbedtls/sha1.h"
@@ -53,7 +56,11 @@ static const char *ROOT = "/sdcard";                             // calibre's pa
 static const char *FOLDER = "calibre/";                          // where calibre's books once went, as an lpath's start
 static const char *RECORDS = "/sdcard/book_data/calibre.json";   // what calibre knows of them
 static const int BROADCAST_PORTS[] = {54982, 48123, 39001, 44044, 59678};
-static const size_t MAX_MESSAGE = 2 * 1024 * 1024;  // longer messages end the session
+// A message is parsed as it arrives, only what is kept taking memory: strings longer than
+// this (covers, comments) are dropped, and a message of more values ends the session.
+static const JsonReader::Limits MESSAGE_LIMITS = {16 * 1024, 20000, 32};
+// The records file: a value for each of a few keys of each of calibre's books.
+static const JsonReader::Limits RECORDS_LIMITS = {16 * 1024, 1000000, 32};
 static const int64_t SILENCE_US = 60 * 1000000LL;   // calibre sends a keepalive every few seconds
 static const size_t PACKET = 4096;                  // book data is read and written in pieces this size
 
@@ -114,18 +121,29 @@ static bool isProtected(const std::string &path)
 struct Records {
     cJSON *deviceInfo = nullptr; // as calibre last sent it (SET_CALIBRE_DEVICE_INFO)
     cJSON *books = nullptr;      // each of calibre's books' metadata, as far as kept (keep)
-    cJSON *listing = nullptr;    // every book as last listed to calibre, by its priKey (listBooks)
+    // Every book as last listed to calibre, by its priKey (listBooks): calibre's by their
+    // lpaths, described from the records when asked for, and the rest of the library's.
+    struct Listed {
+        std::string lpath;
+        int card = -1;      // its index in listedCard, or -1 for one of calibre's
+        off_t size = 0;     // a card book's file, as it was when listed
+        time_t modified = 0;
+    };
+    std::vector<Listed> listing;
+    std::vector<Calibre::CardBook> listedCard;
 
     Records()
     {
-        FILE *f = fopen(RECORDS, "r");
-        std::string text;
-        if (f) {
-            char buffer[512];
-            for (size_t n; (n = fread(buffer, 1, sizeof buffer, f)) > 0;) text.append(buffer, n);
-            fclose(f);
+        // Read a value at a time rather than whole, as the file grows with calibre's library.
+        cJSON *root = nullptr;
+        if (FILE *f = fopen(RECORDS, "r")) {
+            auto closeFile = Memory::onUnwind([&] { if (f) fclose(f); });
+            JsonFileSource source(f);
+            JsonReader reader(source, RECORDS_LIMITS);
+            root = reader.parse();
+            if (!root) ESP_LOGE(TAG, "%s: %s", RECORDS, reader.error());
+            Memory::released(f, fclose);
         }
-        cJSON *root = cJSON_Parse(text.c_str());
         bool withinCard = false;
         if (cJSON_IsObject(root)) {
             deviceInfo = cJSON_DetachItemFromObject(root, "device_info");
@@ -152,24 +170,31 @@ struct Records {
     {
         cJSON_Delete(deviceInfo);
         cJSON_Delete(books);
-        cJSON_Delete(listing);
     }
 
-    // Written to a temporary file, then renamed, so a power cut leaves the old records or the new.
+    // Written to a temporary file, then renamed, so a power cut leaves the old records or the new;
+    // a book at a time, so that the text of all of them is never held at once.
     void save()
     {
-        cJSON *root = cJSON_CreateObject();
-        cJSON_AddItemReferenceToObject(root, "device_info", deviceInfo);
-        cJSON_AddItemReferenceToObject(root, "books", books);
-        cJSON_AddBoolToObject(root, "lpathsWithinCard", true);
-        char *text = cJSON_PrintUnformatted(root);
-        cJSON_Delete(root);
-        if (!text) return;
         std::string temp = std::string(RECORDS) + ".tmp";
         FILE *f = fopen(temp.c_str(), "w");
-        bool ok = f && fputs(text, f) >= 0;
-        ok = f && fclose(f) == 0 && ok;
-        cJSON_free(text);
+        auto closeFile = Memory::onUnwind([&] { if (f) fclose(f); });
+        auto put = [&](const cJSON *item) {
+            char *text = cJSON_PrintUnformatted(item);
+            bool written = text && fputs(text, f) >= 0;
+            cJSON_free(text);
+            return written;
+        };
+        bool ok = f && fputs("{\"device_info\":", f) >= 0 && put(deviceInfo) && fputs(",\"books\":[", f) >= 0;
+        const cJSON *book;
+        bool first = true;
+        cJSON_ArrayForEach(book, books) {
+            ok = ok && (first || fputc(',', f) != EOF) && put(book);
+            first = false;
+        }
+        ok = ok && fputs("],\"lpathsWithinCard\":true}", f) >= 0;
+        if (f) ok = Memory::released(f, fclose) == 0 && ok;
+        f = nullptr;
         unlink(RECORDS);
         if (!ok || rename(temp.c_str(), RECORDS) != 0) {
             ESP_LOGE(TAG, "Could not write %s", RECORDS);
@@ -231,53 +256,55 @@ class Session {
 public:
     explicit Session(int socket) : sock(socket) {}
 
-    // The next message, or false when the connection ended, was stopped, or fell silent.
+    // The next message, or false when the connection ended, was stopped, or fell silent, or
+    // the message was malformed. It is parsed as it arrives (JsonReader), never held whole.
     bool receive(int &opcode, cJSON *&arguments)
     {
         arguments = nullptr;
-        while (true) {
-            size_t bracket = buffer.find('[');
-            if (bracket != std::string::npos) {
-                size_t length = strtoul(buffer.c_str(), nullptr, 10);
-                if (bracket == 0 || length == 0 || length > MAX_MESSAGE) {
-                    ESP_LOGE(TAG, "Bad message length");
-                    return false;
-                }
-                if (buffer.size() >= bracket + length) {
-                    cJSON *message = cJSON_ParseWithLength(buffer.data() + bracket, length);
-                    buffer.erase(0, bracket + length);
-                    cJSON *code = cJSON_GetArrayItem(message, 0);
-                    if (!cJSON_IsArray(message) || !cJSON_IsNumber(code)) {
-                        cJSON_Delete(message);
-                        ESP_LOGE(TAG, "Bad message");
-                        return false;
-                    }
-                    opcode = code->valueint;
-                    arguments = cJSON_DetachItemFromArray(message, 1);
-                    cJSON_Delete(message);
-                    if (!cJSON_IsObject(arguments)) {
-                        cJSON_Delete(arguments);
-                        arguments = cJSON_CreateObject();
-                    }
-                    return true;
-                }
-            }
-            else if (buffer.size() > 20) {
-                ESP_LOGE(TAG, "No message in what calibre sent");
-                return false;
-            }
-            if (!fill()) return false;
+        // Its length in decimal, counting from the '[' that follows.
+        uint64_t length = 0;
+        int c, digits = 0;
+        while ((c = nextByte()) >= '0' && c <= '9' && digits < 18) {
+            length = length * 10 + (c - '0');
+            digits++;
         }
+        if (c != '[' || digits == 0 || length == 0) {
+            if (c >= 0) ESP_LOGE(TAG, "Bad message length");
+            return false;
+        }
+        Frame frame(*this, length - 1);
+        JsonReader reader(frame, MESSAGE_LIMITS);
+        cJSON *message = reader.parse();
+        auto deleteMessage = Memory::onUnwind([&] { cJSON_Delete(message); });
+        if (reader.dropped()) ESP_LOGI(TAG, "%u long strings of a message left out", (unsigned)reader.dropped());
+        // The rest of the frame, unread after the message, is passed over.
+        while (frame.next() >= 0) {}
+        cJSON *code = cJSON_GetArrayItem(message, 0);
+        if (!frame.complete() || !cJSON_IsArray(message) || !cJSON_IsNumber(code)) {
+            if (frame.complete()) ESP_LOGE(TAG, "Bad message: %s", reader.error() ? reader.error() : "not [opcode, {...}]");
+            cJSON_Delete(message);
+            message = nullptr;
+            return false;
+        }
+        opcode = code->valueint;
+        arguments = cJSON_DetachItemFromArray(message, 1);
+        cJSON_Delete(message);
+        message = nullptr;
+        if (!cJSON_IsObject(arguments)) {
+            cJSON_Delete(arguments);
+            arguments = cJSON_CreateObject();
+        }
+        return true;
     }
 
     // Exactly length bytes of book data, given to sink a piece at a time.
     template <typename Sink> bool receiveRaw(uint64_t length, Sink sink)
     {
         while (length > 0) {
-            if (buffer.empty() && !fill()) return false;
-            size_t piece = (size_t)std::min<uint64_t>(length, buffer.size());
-            if (!sink(buffer.data(), piece)) return false;
-            buffer.erase(0, piece);
+            if (start == buffer.size() && !fill()) return false;
+            size_t piece = (size_t)std::min<uint64_t>(length, buffer.size() - start);
+            if (!sink(buffer.data() + start, piece)) return false;
+            start += piece;
             length -= piece;
         }
         return true;
@@ -312,7 +339,41 @@ public:
 
 private:
     int sock;
-    std::string buffer;
+    std::string buffer;  // what has arrived and is not yet read, from start
+    size_t start = 0;
+
+    // A message's bytes after its '[', ending with its length.
+    class Frame : public JsonReader::Source {
+    public:
+        Frame(Session &session, uint64_t left) : session(session), left(left) {}
+        int next() override
+        {
+            if (first) {
+                first = false;
+                return '[';
+            }
+            if (left == 0) return -1;
+            int c = session.nextByte();
+            if (c < 0) {
+                ended = true;
+                return -1;
+            }
+            left--;
+            return c;
+        }
+        // Whether every byte of the frame arrived.
+        bool complete() const { return left == 0 && !ended; }
+    private:
+        Session &session;
+        uint64_t left;
+        bool first = true, ended = false;
+    };
+
+    int nextByte()
+    {
+        if (start == buffer.size() && !fill()) return -1;
+        return (unsigned char)buffer[start++];
+    }
 
     // Read what has arrived, waiting a second at a time so stop() is noticed.
     bool fill()
@@ -322,6 +383,9 @@ private:
         while (!stopping) {
             int got = recv(sock, piece, sizeof piece, 0);
             if (got > 0) {
+                // What was read is dropped first, so the buffer holds a packet or two.
+                buffer.erase(0, start);
+                start = 0;
                 buffer.append(piece, got);
                 return true;
             }
@@ -425,14 +489,14 @@ static bool makeFolders(const std::string &path)
 static uint64_t freeSpace()
 {
     uint64_t total = 0, free = 0;
-    esp_vfs_fat_info("/sdcard", &total, &free);
+    esp_vfs_fat_info(CardFs::UNDER, &total, &free);
     return free;
 }
 
 static uint64_t totalSpace()
 {
     uint64_t total = 0, free = 0;
-    esp_vfs_fat_info("/sdcard", &total, &free);
+    esp_vfs_fat_info(CardFs::UNDER, &total, &free);
     return total;
 }
 
@@ -476,12 +540,13 @@ static bool receiveBook(Session &session, Records &records, cJSON *arguments)
     if (!session.send(Op::OK, accepted)) return false;
     std::string temp = path + ".part";
     FILE *f = fopen(temp.c_str(), "wb");
+    auto unwind_f = Memory::onUnwind([&] { if (f) fclose(f); });
     bool written = f != nullptr;
     bool received = session.receiveRaw(length, [&](const char *data, size_t size) {
         if (written) written = fwrite(data, 1, size, f) == size;
         return true;
     });
-    if (f) written = fclose(f) == 0 && written;
+    if (f) written = Memory::released(f, fclose) == 0 && written;
     if (!received || !written) {
         unlink(temp.c_str());
         if (received) ESP_LOGE(TAG, "Could not write %s", path.c_str());
@@ -506,22 +571,20 @@ static bool receiveBook(Session &session, Records &records, cJSON *arguments)
 // A book of the device's own, described as calibre describes books: its title and author
 // as the library has them, its file's size and time, and a uuid made from its path, the
 // same each time. calibre can fetch it, to add it to its library, and delete it.
-static cJSON *cardBookMetadata(const Calibre::CardBook &card, const std::string &lpath)
+static cJSON *cardBookMetadata(const Calibre::CardBook &card, const std::string &lpath, off_t size, time_t modifiedTime)
 {
-    struct stat st;
-    if (stat(card.path.c_str(), &st) != 0) return nullptr;
     unsigned char digest[20];
     mbedtls_sha1((const unsigned char *)lpath.data(), lpath.size(), digest);
     char uuid[37], modified[32];
     snprintf(uuid, sizeof uuid, "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x", digest[0], digest[1],
              digest[2], digest[3], digest[4], digest[5], digest[6], digest[7], digest[8], digest[9], digest[10], digest[11],
              digest[12], digest[13], digest[14], digest[15]);
-    strftime(modified, sizeof modified, "%Y-%m-%dT%H:%M:%S+00:00", gmtime(&st.st_mtime));
+    strftime(modified, sizeof modified, "%Y-%m-%dT%H:%M:%S+00:00", gmtime(&modifiedTime));
     cJSON *book = cJSON_CreateObject();
     cJSON_AddStringToObject(book, "uuid", uuid);
     cJSON_AddStringToObject(book, "lpath", lpath.c_str());
     cJSON_AddStringToObject(book, "last_modified", modified);
-    cJSON_AddNumberToObject(book, "size", (double)st.st_size);
+    cJSON_AddNumberToObject(book, "size", (double)size);
     cJSON_AddStringToObject(book, "title", card.title.empty() ? lpath.c_str() : card.title.c_str());
     cJSON *authors = cJSON_AddArrayToObject(book, "authors");
     if (!card.author.empty()) cJSON_AddItemToArray(authors, cJSON_CreateString(card.author.c_str()));
@@ -536,30 +599,48 @@ static cJSON *cardBookMetadata(const Calibre::CardBook &card, const std::string 
 // The books the device has, for GET_BOOK_COUNT: calibre's, then the rest of the library,
 // each by its key, and when calibre uses its metadata cache, only what identifies it;
 // calibre then asks for the full metadata of those its cache lacks (NOOP priKey).
+// A listed book's metadata, made as it is asked for: null for one of calibre's since removed.
+static cJSON *listedMetadata(Records &records, size_t index)
+{
+    if (index >= records.listing.size()) return nullptr;
+    const Records::Listed &listed = records.listing[index];
+    if (listed.card >= 0)
+        return cardBookMetadata(records.listedCard[listed.card], listed.lpath, listed.size, listed.modified);
+    const cJSON *book = records.find(listed.lpath.c_str());
+    return book ? cJSON_Duplicate(book, true) : nullptr;
+}
+
 static bool listBooks(Session &session, Records &records, bool cached)
 {
     records.dropMissing();
-    cJSON_Delete(records.listing);
-    records.listing = cJSON_Duplicate(records.books, true);
-    std::vector<Calibre::CardBook> card;
+    records.listing.clear();
+    records.listedCard.clear();
+    const cJSON *kept;
+    cJSON_ArrayForEach(kept, records.books) {
+        const char *lpath = cJSON_GetStringValue(cJSON_GetObjectItem(kept, "lpath"));
+        if (lpath) records.listing.push_back({lpath});
+    }
     {
         std::lock_guard<std::mutex> guard(lock);
-        card = cardBooks;
+        records.listedCard = cardBooks;
     }
-    for (const Calibre::CardBook &book : card) {
+    for (size_t i = 0; i < records.listedCard.size(); i++) {
+        const Calibre::CardBook &book = records.listedCard[i];
         if (strncmp(book.path.c_str(), ROOT, strlen(ROOT)) != 0 || book.path.size() <= strlen(ROOT) + 1) continue;
         std::string lpath = book.path.substr(strlen(ROOT) + 1);
-        if (!validPath(lpath.c_str()) || records.find(lpath.c_str())) continue;
-        if (cJSON *metadata = cardBookMetadata(book, lpath)) cJSON_AddItemToArray(records.listing, metadata);
+        struct stat st;
+        if (!validPath(lpath.c_str()) || records.find(lpath.c_str()) || stat(book.path.c_str(), &st) != 0) continue;
+        records.listing.push_back({lpath, (int)i, st.st_size, st.st_mtime});
     }
-    int count = cJSON_GetArraySize(records.listing);
+    int count = (int)records.listing.size();
     cJSON *reply = cJSON_CreateObject();
     cJSON_AddNumberToObject(reply, "count", count);
     cJSON_AddBoolToObject(reply, "willStream", true);
     cJSON_AddBoolToObject(reply, "willScan", true);
     if (!session.send(Op::OK, reply)) return false;
     for (int i = 0; i < count; i++) {
-        cJSON *book = cJSON_GetArrayItem(records.listing, i), *entry;
+        cJSON *book = listedMetadata(records, i), *entry;
+        auto deleteBook = Memory::onUnwind([&] { cJSON_Delete(book); });
         if (cached) {
             entry = cJSON_CreateObject();
             cJSON_AddNumberToObject(entry, "priKey", i);
@@ -568,7 +649,12 @@ static bool listBooks(Session &session, Records &records, bool cached)
                 cJSON_AddItemToObject(entry, key, value ? cJSON_Duplicate(value, true) : cJSON_CreateNull());
             }
         }
-        else entry = cJSON_Duplicate(book, true);
+        else {
+            entry = book;
+            book = nullptr;
+        }
+        cJSON_Delete(book);
+        book = nullptr;
         if (!session.send(Op::OK, entry)) return false;
     }
     return true;
@@ -581,15 +667,17 @@ static bool deleteBooks(Session &session, Records &records, cJSON *arguments)
     cJSON *lpath;
     cJSON_ArrayForEach(lpath, cJSON_GetObjectItem(arguments, "lpaths")) {
         const char *name = cJSON_GetStringValue(lpath);
-        cJSON *book = name ? records.find(name) : nullptr;
-        cJSON *listed;
-        if (!book && name) cJSON_ArrayForEach(listed, records.listing) {
-            const char *each = cJSON_GetStringValue(cJSON_GetObjectItem(listed, "lpath"));
-            if (each && strcasecmp(each, name) == 0) book = listed;
-        }
+        cJSON *book = name ? records.find(name) : nullptr, *made = nullptr;
+        auto deleteMade = Memory::onUnwind([&] { cJSON_Delete(made); });
+        if (!book && name)
+            for (size_t i = 0; i < records.listing.size() && !made; i++)
+                if (records.listing[i].card >= 0 && strcasecmp(records.listing[i].lpath.c_str(), name) == 0)
+                    book = made = listedMetadata(records, i);
         const char *uuid = book ? cJSON_GetStringValue(cJSON_GetObjectItem(book, "uuid")) : nullptr;
         cJSON *reply = cJSON_CreateObject();
         cJSON_AddStringToObject(reply, "uuid", uuid ? uuid : "none");
+        cJSON_Delete(made);
+        made = nullptr;
         if (name && validPath(name)) {
             std::string path = std::string(ROOT) + "/" + name;
             if (!isProtected(path) && unlink(path.c_str()) == 0) recordChange(path, true);
@@ -731,8 +819,8 @@ static void converse(Session &session, const std::string &host)
             // "priKey" asks for a book's metadata, which is the answer.
             if (cJSON_GetObjectItem(arguments, "count")) break;
             if (cJSON_GetObjectItem(arguments, "priKey")) {
-                cJSON *book = cJSON_GetArrayItem(records.listing, (int)number(arguments, "priKey"));
-                ok = session.send(Op::OK, book ? cJSON_Duplicate(book, true) : nullptr);
+                double key = number(arguments, "priKey");
+                ok = session.send(Op::OK, key >= 0 ? listedMetadata(records, (size_t)key) : nullptr);
                 break;
             }
             ok = session.send(Op::OK, nullptr);
@@ -766,16 +854,34 @@ static void converse(Session &session, const std::string &host)
     if (!stopping && asked) setStatus("Calibre disconnected");
 }
 
-static void sessionTask(void *)
+static void sessionTaskBody(void * a0);
+// A task, so nothing may be thrown back into FreeRTOS, nor may it return.
+static void sessionTask(void * a0) noexcept
+{
+    Memory::guarded("calibre", [&] { sessionTaskBody(a0); });
+    vTaskDelete(nullptr);   // a task may not return, even when its work threw
+}
+
+static void sessionTaskBody(void * a0)
 {
     sockaddr_in calibre;
     std::string host;
+    // Should the session throw, it ends as it would have: the socket closed, the menu told.
+    int sock = -1;
+    auto ended = Memory::onUnwind([&] {
+        sessionSocket = -1;
+        if (sock >= 0) close(sock);
+        linked = false;
+        active = false;
+        std::lock_guard<std::mutex> guard(lock);
+        statusNew = true;
+    });
     setStatus("Looking for Calibre");
     if (!discover(calibre, host)) {
         if (!stopping) setStatus("Calibre was not found: start its wireless device connection");
     }
     else {
-        int sock = socket(AF_INET, SOCK_STREAM, IPPROTO_IP);
+        sock = socket(AF_INET, SOCK_STREAM, IPPROTO_IP);
         timeval wait = {1, 0};
         setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof wait);
         int on = 1;
@@ -793,6 +899,7 @@ static void sessionTask(void *)
         else if (!stopping) setStatus("Calibre on " + host + " did not answer");
         sessionSocket = -1;
         if (sock >= 0) close(sock);
+        sock = -1;
     }
     linked = false;
     active = false;

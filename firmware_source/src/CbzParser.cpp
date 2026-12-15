@@ -3,7 +3,7 @@
 #include <unistd.h>
 #include <esp_log.h>
 #include <map>
-#include "tinyxml2.h"
+#include "xmlTree.h"
 #include "ZipFile.h"
 #include "CbzParser.h"
 #include "device.h"
@@ -60,7 +60,7 @@ bool CbzParser::load(Book *activeBook)
     activeBook->metadataVersion = Book::METADATA_VERSION;
 
     activeBook->chapterPageCounts.clear();
-    activeBook->cachedImages.clear();
+    activeBook->imageSizes.clear();
     activeBook->totalPageCount = 0;
     activeBook->chapterCount = 0;
     
@@ -89,11 +89,11 @@ bool CbzParser::load(Book *activeBook)
     }
     
 
-    tinyxml2::XMLDocument comicInfoDoc;
+    xml::XMLDocument comicInfoDoc;
     auto result = comicInfoDoc.Parse(meta_info);
     // finished with the data as it's been parsed
     free(meta_info);
-    if (result != tinyxml2::XML_SUCCESS)
+    if (result != xml::XML_SUCCESS)
     {
         ESP_LOGE(TAG, "Could not parse META-INF/container.xml");
         return true;
@@ -189,7 +189,7 @@ ESP_LOGI(TAG, "timestamp 2 %d %d",1,esp_timer_get_time());
 bool CbzParser::indexChapters() {
     //cbz files don't really need indexing; each image is a single page
     activeBook->chapterPageCounts.clear();
-    activeBook->cachedImages.clear();
+    activeBook->imageSizes.clear();
     activeBook->totalPageCount = 0;
     activeBook->chapterCount = 0;
     

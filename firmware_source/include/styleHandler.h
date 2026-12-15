@@ -61,6 +61,10 @@ public:
     int maxWidth = 0;    // max-width and max-height, in pixels, or 0
     int maxHeight = 0;
     int floatSide = FLOAT_NONE; // float
+    // initial-letter (CSS Inline 3): the letter's size in lines, times 100, and the line whose
+    // baseline it sits on; 0 for normal. It floats left, as a drop cap does.
+    int initialLetter = 0;
+    int initialSink = 0;
     int clear = CLEAR_NONE;
     int ownLeft = 0;     // the block's own left and right margins and padding, which left and
     int ownRight = 0;    // right add to its parent's

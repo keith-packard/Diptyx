@@ -40,9 +40,14 @@ namespace BookFontCache {
     // the font does not fit, cannot be written, or is not a font FreeType reads.
     std::string add(const std::string &key, size_t size, const std::function<bool(FILE *)> &write,
                     int &fontClass);
+    // Empty the cache when the firmware next starts, before any face reads from it: for
+    // measuring a book's first opening (the console's "cache forget").
+    void forgetAtStart();
+    // Empty it now if forgetAtStart asked, as the firmware starts.
+    void emptyIfAsked();
     // This says whether a path names a cached font.
     bool holds(const std::string &path);
     // Close the files that faces read from the cache hold open, as before the card is
-    // handed to a computer.
+    // handed to a computer or another book opened, and write the uses counted since.
     void closeFiles();
 }

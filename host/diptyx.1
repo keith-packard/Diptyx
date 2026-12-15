@@ -17,7 +17,7 @@
 .\" FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
 .\" OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 .\" DEALINGS IN THE SOFTWARE.
-.TH DIPTYX 1 2026-12-12 "diptyx 1.2.0+keithp4" "User Commands"
+.TH DIPTYX 1 2026-12-14 "diptyx 1.2.0+keithp5" "User Commands"
 .SH NAME
 diptyx \- work with a Diptyx e-reader
 .SH SYNOPSIS
@@ -136,6 +136,23 @@ ends drive mode; the Diptyx then restarts and finds new books and fonts.
 Eject the card this way, or with the desktop, rather than unplugging, so that every write
 reaches it.
 .TP
+.BR check " [" \-\-repair "] [" \-\-keep ]
+Check the card with this computer's own checker.
+The Diptyx checks its card itself after a crash, and from Device settings'
+\(lqCheck card and library\(rq, freeing space a crash left in use; anything else wrong, such
+as files sharing space or a broken folder, it leaves for a computer, as it cannot tell which
+file is whole.
+This opens the card as a drive, unmounts it if the desktop mounted it, runs
+.BR fsck.fat (8)
+on it (through UDisks when the disk cannot be opened), reports, and ejects it, so the
+Diptyx restarts.
+.B \-\-repair
+repairs what the check finds;
+.B \-\-keep
+leaves the card open as a drive.
+It exits 1 when the card has problems.
+On macOS and Windows it opens the drive and names the system's checker.
+.TP
 .BR cp " [" \-r "] \fIsource\fR... \fItarget\fR"
 Copy files to the card (when
 .I target
@@ -180,10 +197,19 @@ List a folder of the card, its top by default, over USB or Wi-Fi.
 Delete files, or empty folders, from the card over USB or Wi-Fi.
 The firmware's own records, and the book open on the Diptyx, cannot be deleted.
 .TP
-.BR mount " [" \-u "] [\fIdir\fR]"
+.BR mount " [" \-u "] [" \-\-umask " \fIbits\fR] [" \-\-dmask " \fIbits\fR] [" \-\-fmask " \fIbits\fR] [\fIdir\fR]"
 Mount the card over USB while the Diptyx is in use, or with
 .B \-u
 unmount it.
+The card is the user's alone, with their group; with
+.BR \-\-umask ,
+.BR \-\-dmask ,
+or
+.B \-\-fmask
+(octal, as vfat's options) it is shown with the modes they leave, and each user's access
+is checked by them, so a
+.B \-\-umask
+of 002 shares it with the user's group.
 Without
 .IR dir ,
 or with the folder
@@ -526,18 +552,29 @@ Mounts the card while the Diptyx is plugged in, for the user logged in at its se
 (through
 .IR /usr/libexec/diptyx/diptyx\-automount ),
 at
-.I /media/USER/diptyx
+.I /media/USER/Diptyx
 or the folder named by
 .B DIPTYX_MOUNT
 in
 .IR /etc/default/diptyx ,
 or for the user named there by
 .BI DIPTYX_OWNER= USER\fR[\fP: GROUP\fR]\fP
-whoever is at the seat;
+whoever is at the seat, with the modes
+.BI DIPTYX_UMASK= bits
+gives (such as
+.B 002
+for the owner's group to write the card too; see
+.BR mount.diptyx (8)).
+.BI DIPTYX_BIND= folder\fR[\fP: folder\fR]...\fP
+shows the same mount at more folders, bound to it and hidden from the desktop, which lists
+the card once (a desktop shows mounts under
+.I /media
+only, so a container's folder is better given here than as
+.BR DIPTYX_MOUNT ).
 .B systemctl mask diptyx\-mount.service
 turns it off.
 .TP
-.I /usr/share/polkit\-1/rules.d/io.github.keith_packard.diptyx.rules
+.I /usr/share/polkit\-1/rules.d/diptyx.rules
 Lets the user at the seat start, stop, and restart
 .B diptyx\-mount.service
 without a password.

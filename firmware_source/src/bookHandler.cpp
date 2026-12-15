@@ -1,3 +1,5 @@
+#include <cstring>
+#include "allocation.h"
 #include "bookHandler.h"
 #include "notificationHandler.h"
 #include "htmlParser.h"
@@ -15,6 +17,10 @@
 #include "esp_log.h"
 
 static const char *TAG = "Bookhandler";
+// No book's record comes near this (they are a few KB); a length past it is damage, in the
+// index or a record file, which is read as unreadable rather than allocated, as the index is
+// read at boot, before the main loop could catch a failed allocation.
+static const long MAX_RECORD_BYTES = 1024 * 1024;
 
 RTC_NOINIT_ATTR char rtc_currently_parsing_book[MAX_BOOK_NAME] = {0};
 
@@ -155,12 +161,11 @@ Folder::Folder(std::string name)
 
 void BookHandler::initFilesystem() {
     //mount the bookstorage filesystem. book metadata is stored here
-    esp_vfs_littlefs_conf_t conf = {  
-        .base_path = "/littlefs",
-        .partition_label = "bookStorage",
-        .format_if_mount_failed = true,
-        .read_only = false,
-    };
+    esp_vfs_littlefs_conf_t conf = {};
+    conf.base_path = "/littlefs";
+    conf.partition_label = "bookStorage";
+    conf.format_if_mount_failed = true;
+    conf.read_only = false;
     esp_err_t ret = esp_vfs_littlefs_register(&conf);
     if (ret != ESP_OK) {
         if (ret == ESP_FAIL) {
@@ -178,12 +183,11 @@ void BookHandler::initFilesystem() {
     ensureBooksDir();
 
     //mount the assets filesystem. System epubs are stored here
-    esp_vfs_littlefs_conf_t conf_2 = {
-        .base_path = "/assets",
-        .partition_label = "assets",
-        .format_if_mount_failed = true,
-        .read_only = false,
-    };
+    esp_vfs_littlefs_conf_t conf_2 = {};
+    conf_2.base_path = "/assets";
+    conf_2.partition_label = "assets";
+    conf_2.format_if_mount_failed = true;
+    conf_2.read_only = false;
     
     esp_err_t ret_2 = esp_vfs_littlefs_register(&conf_2);
 
@@ -294,6 +298,7 @@ std::string Book::toJSON(bool summary) const {
 
 Book *Book::fromJSON(const std::string &json) {
     cJSON *root = cJSON_Parse(json.c_str());
+    auto unwind_root = Memory::onUnwind([&] { if (root) cJSON_Delete(root); });
     if (!root) return nullptr;
 
     cJSON *jpath = cJSON_GetObjectItem(root, "path");
@@ -304,7 +309,7 @@ Book *Book::fromJSON(const std::string &json) {
     
 
     if (!cJSON_IsString(jpath) || !cJSON_IsString(jtitle) || !cJSON_IsString(jauthor) || !cJSON_IsNumber(jpages)) {
-        cJSON_Delete(root);
+        Memory::released(root, cJSON_Delete);
         return nullptr;
     }
 
@@ -455,7 +460,7 @@ Book *Book::fromJSON(const std::string &json) {
         if (cJSON_IsString(fn)) book->renderSettings.fontFamily = fn->valuestring;
     }
 
-    cJSON_Delete(root);
+    Memory::released(root, cJSON_Delete);
     return book;
 }
 
@@ -552,6 +557,7 @@ bool BookHandler::loadIndex()
 {
     std::string path = std::string(bookDataPath()) + "/" INDEX_NAME;
     FILE *f = fopen(path.c_str(), "r");
+    auto unwind_f = Memory::onUnwind([&] { if (f) fclose(f); });
     if (!f) return false;
     // picolibc gives a file a 128-byte buffer (BUFSIZ), and reads through it: 1.3 s for the
     // index's 1.5 MB, against 0.9 s through one of 32 KB.
@@ -561,7 +567,7 @@ bool BookHandler::loadIndex()
     std::string header = "DIPTYX-LIBRARY " + std::to_string(INDEX_VERSION) + "\n";
     char line[64];
     if (!fgets(line, sizeof line, f) || header != line) {
-        fclose(f);
+        Memory::released(f, fclose);
         ESP_LOGI(TAG, "Library index missing, damaged, or of another version: reading each book");
         return false;
     }
@@ -577,7 +583,7 @@ bool BookHandler::loadIndex()
         int64_t t0 = esp_timer_get_time();
         if (!fgets(line, sizeof line, f)) break;
         unsigned long length = strtoul(line, nullptr, 10);
-        if (!length || !strchr(line, '\n')) { ok = false; break; }
+        if (!length || length > (unsigned long)MAX_RECORD_BYTES || !strchr(line, '\n')) { ok = false; break; }
         record.resize(length);
         if (fread(&record[0], 1, length, f) != length || fgetc(f) != '\n') { ok = false; break; }
         int64_t t1 = esp_timer_get_time();
@@ -591,7 +597,7 @@ bool BookHandler::loadIndex()
     snprintf(indexTimings, sizeof indexTimings, "index %lld ms reading, %lld ms parsing, %lld ms in all",
              (long long)(reading / 1000), (long long)(parsing / 1000), (long long)((esp_timer_get_time() - started) / 1000));
     ESP_LOGI(TAG, "Library %s", indexTimings);
-    fclose(f);
+    Memory::released(f, fclose);
     if (!ok) {
         ESP_LOGW(TAG, "Library index damaged: reading each book");
         for (auto &kv : books) delete kv.second;
@@ -603,6 +609,7 @@ bool BookHandler::loadIndex()
     int journaled = 0;
     std::string journalPath = std::string(bookDataPath()) + "/" JOURNAL_NAME;
     if (FILE *j = fopen(journalPath.c_str(), "r")) {
+        auto unwind_j = Memory::onUnwind([&] { if (j) fclose(j); });
         std::set<std::string> names;
         char line[512];
         while (fgets(line, sizeof line, j)) {
@@ -610,20 +617,23 @@ bool BookHandler::loadIndex()
             while (!name.empty() && (name.back() == '\n' || name.back() == '\r')) name.pop_back();
             if (!name.empty()) names.insert(name);
         }
-        fclose(j);
+        Memory::released(j, fclose);
         for (const auto &name : names) {
             for (auto it = books.begin(); it != books.end();)
                 if (it->second->fileName == name) { delete it->second; it = books.erase(it); }
                 else ++it;
             std::string file = std::string(bookDataPath()) + "/" + name + ".json";
             if (FILE *f = fopen(file.c_str(), "r")) {
+                auto unwind_f = Memory::onUnwind([&] { if (f) fclose(f); });
                 fseek(f, 0, SEEK_END);
                 long length = ftell(f);
                 fseek(f, 0, SEEK_SET);
+                if (length > MAX_RECORD_BYTES) length = 0;
                 std::string json(length > 0 ? length : 0, '\0');
                 bool got = length > 0 && fread(&json[0], 1, length, f) == (size_t)length;
-                fclose(f);
+                Memory::released(f, fclose);
                 Book *book = got ? Book::fromJSON(json) : nullptr;
+                summarize(book);
                 if (book) books[book->path] = book;
             }
             journaled++;
@@ -644,13 +654,14 @@ void BookHandler::journal(const std::string &fileName)
     if (!indexMayExist) return;
     std::string path = std::string(bookDataPath()) + "/" JOURNAL_NAME;
     FILE *j = fopen(path.c_str(), "a");
+    auto unwind_j = Memory::onUnwind([&] { if (j) fclose(j); });
     if (!j || fprintf(j, "%s\n", fileName.c_str()) < 0) {
         // Without the note, the index might be believed over the book file, so drop it.
-        if (j) fclose(j);
+        if (j) Memory::released(j, fclose);
         invalidateIndex();
         return;
     }
-    fclose(j);
+    Memory::released(j, fclose);
 }
 
 static std::string recordPath(const std::string &fileName)
@@ -661,13 +672,15 @@ static std::string recordPath(const std::string &fileName)
 static Book *readRecord(const std::string &file)
 {
     FILE *f = fopen(file.c_str(), "r");
+    auto unwind_f = Memory::onUnwind([&] { if (f) fclose(f); });
     if (!f) return nullptr;
     fseek(f, 0, SEEK_END);
     long length = ftell(f);
     fseek(f, 0, SEEK_SET);
+    if (length > MAX_RECORD_BYTES) length = 0;
     std::string json(length > 0 ? length : 0, '\0');
     bool got = length > 0 && fread(&json[0], 1, length, f) == (size_t)length;
-    fclose(f);
+    Memory::released(f, fclose);
     return got ? Book::fromJSON(json) : nullptr;
 }
 
@@ -675,10 +688,11 @@ bool BookHandler::indexReady()
 {
     if (refreshMagic == REFRESH_MAGIC) return false; // to be read afresh
     FILE *f = fopen((std::string(bookDataPath()) + "/" INDEX_NAME).c_str(), "r");
+    auto unwind_f = Memory::onUnwind([&] { if (f) fclose(f); });
     if (!f) return false;
     char line[64];
     bool ready = fgets(line, sizeof line, f) && std::string(line) == "DIPTYX-LIBRARY " + std::to_string(INDEX_VERSION) + "\n";
-    fclose(f);
+    Memory::released(f, fclose);
     return ready;
 }
 
@@ -706,19 +720,28 @@ void BookHandler::release(Book *book)
 {
     if (!book || book->partial) return;
     saveBook(book);
+    summarize(book);
+}
+
+void BookHandler::summarize(Book *book)
+{
+    if (!book || book->partial) return;
     // Swapped with empty vectors rather than cleared, so their storage is freed.
     decltype(book->chapterPageCounts)().swap(book->chapterPageCounts);
     decltype(book->chapterEstimated)().swap(book->chapterEstimated);
     decltype(book->bookMarks)().swap(book->bookMarks);
     decltype(book->pageStarts)().swap(book->pageStarts);
     decltype(book->tocPages)().swap(book->tocPages);
-    decltype(book->cachedImages)().swap(book->cachedImages);
+    book->imageSizes.clear();
     book->locatedPage = -1;
     book->partial = true;
 }
 
 Book *BookHandler::openBeforeListing(const std::string &path)
 {
+    // The manual is opened after the listing, as findBookByPath finds it: the caller deletes
+    // a book it cannot show, and the manual is never the library's.
+    if (path == MANUAL_PATH) return nullptr;
     std::string name = path.substr(path.find_last_of('/') + 1);
     Book *book = readRecord(recordPath(name));
     struct stat st;
@@ -728,11 +751,12 @@ Book *BookHandler::openBeforeListing(const std::string &path)
     }
     // The position file may be ahead of the record.
     FILE *f = fopen((std::string(bookDataPath()) + "/" POSITION_NAME).c_str(), "r");
+    auto unwind_f = Memory::onUnwind([&] { if (f) fclose(f); });
     if (f) {
         int page, chapter, element;
         char bookPath[512];
         bool read = fscanf(f, "%d %d %d\n", &page, &chapter, &element) == 3 && fgets(bookPath, sizeof bookPath, f);
-        fclose(f);
+        Memory::released(f, fclose);
         if (read) {
             bookPath[strcspn(bookPath, "\n")] = 0;
             for (size_t end = strlen(bookPath); end > 0 && bookPath[end - 1] == ' '; end--) bookPath[end - 1] = 0;
@@ -756,6 +780,7 @@ void BookHandler::writeIndex()
     std::string base = bookDataPath();
     std::string path = base + "/" INDEX_NAME, temp = base + "/library.tmp";
     FILE *f = fopen(temp.c_str(), "w");
+    auto unwind_f = Memory::onUnwind([&] { if (f) fclose(f); });
     if (!f) {
         ESP_LOGE(TAG, "Failed to write the library index");
         return;
@@ -770,7 +795,7 @@ void BookHandler::writeIndex()
         ok = ok && fprintf(f, "%u\n", (unsigned)json.size()) > 0 &&
              fwrite(json.data(), 1, json.size(), f) == json.size() && fputc('\n', f) != EOF;
     }
-    ok = fclose(f) == 0 && ok;
+    ok = Memory::released(f, fclose) == 0 && ok;
     unlink(path.c_str());
     if (!ok || rename(temp.c_str(), path.c_str()) != 0) {
         ESP_LOGE(TAG, "Failed to write the library index");
@@ -830,6 +855,7 @@ void BookHandler::loadBooks()
     const char *basePath = loadFromSD ? "/sdcard/book_data" : "/littlefs/books";
 
     DIR *dir = opendir(basePath);
+    auto unwind_dir = Memory::onUnwind([&] { if (dir) closedir(dir); });
     if (!dir) {
         ESP_LOGW(TAG, "No book storage directory found: %s", basePath);
         return;
@@ -856,6 +882,7 @@ void BookHandler::loadBooks()
 
         int64_t o0 = esp_timer_get_time();
         FILE *f = fopen(fullPath.c_str(), "r");
+        auto unwind_f = Memory::onUnwind([&] { if (f) fclose(f); });
         tOpen += esp_timer_get_time() - o0;
         if (!f) {
             ESP_LOGW(TAG, "Failed to open %s", fullPath.c_str());
@@ -866,20 +893,21 @@ void BookHandler::loadBooks()
         long size = ftell(f);
         fseek(f, 0, SEEK_SET);
 
-        if (size <= 0) {
-            fclose(f);
+        if (size <= 0 || size > MAX_RECORD_BYTES) {
+            Memory::released(f, fclose);
             continue;
         }
 
         int64_t r0 = esp_timer_get_time();
         std::vector<char> buffer(size + 1);
         fread(buffer.data(), 1, size, f);
-        fclose(f);
+        Memory::released(f, fclose);
         buffer[size] = '\0';
         int64_t r1 = esp_timer_get_time();
         tRead += r1 - r0;
 
         Book *book = Book::fromJSON(buffer.data());
+        summarize(book);
         tParse += esp_timer_get_time() - r1;
         if (book) {
             indexedBooks[book->path] = book;
@@ -888,7 +916,7 @@ void BookHandler::loadBooks()
         }
     }
 
-    closedir(dir);
+    Memory::released(dir, closedir);
     ESP_LOGI(TAG, "Book records: %lld ms opening, %lld ms reading, %lld ms parsing, %lld ms on progress, %lld ms in all",
              (long long)(tOpen / 1000), (long long)(tRead / 1000), (long long)(tParse / 1000), (long long)(tProgress / 1000),
              (long long)((esp_timer_get_time() - tStart) / 1000));
@@ -920,13 +948,14 @@ void BookHandler::savePosition(const Book *book)
     if (length < 0 || length >= (int)sizeof record) return;
     memset(record + length, ' ', sizeof record - length);
     FILE *f = fopen(path.c_str(), "r+");
+    auto unwind_f = Memory::onUnwind([&] { if (f) fclose(f); });
     if (!f) f = fopen(path.c_str(), "w"); // made once
     if (!f) {
         ESP_LOGE(TAG, "Failed to open %s for writing", path.c_str());
         return;
     }
     fwrite(record, 1, sizeof record, f);
-    fclose(f);
+    Memory::released(f, fclose);
     positionPath = book->path;
 }
 
@@ -934,11 +963,12 @@ void BookHandler::restorePosition()
 {
     std::string path = std::string(bookDataPath()) + "/" POSITION_NAME;
     FILE *f = fopen(path.c_str(), "r");
+    auto unwind_f = Memory::onUnwind([&] { if (f) fclose(f); });
     if (!f) return;
     int page, chapter, element;
     char bookPath[512];
     bool read = fscanf(f, "%d %d %d\n", &page, &chapter, &element) == 3 && fgets(bookPath, sizeof bookPath, f);
-    fclose(f);
+    Memory::released(f, fclose);
     if (!read) return;
     bookPath[strcspn(bookPath, "\n")] = 0;
     for (size_t end = strlen(bookPath); end > 0 && bookPath[end - 1] == ' '; end--) bookPath[end - 1] = 0;
@@ -974,13 +1004,14 @@ void BookHandler::saveBook(Book *book)
     journal(book->fileName);
 
     FILE *f = fopen(filename.c_str(), "w");
+    auto unwind_f = Memory::onUnwind([&] { if (f) fclose(f); });
     if (!f) {
         ESP_LOGE(TAG, "Failed to open %s for writing", filename.c_str());
         return;
     }
 
     size_t written = fwrite(jsonStr.c_str(), 1, jsonStr.size(), f);
-    fclose(f);
+    Memory::released(f, fclose);
 
     if (written != jsonStr.size()) {
         ESP_LOGE(TAG, "Short write when saving book metadata: %s", filename.c_str());
@@ -1033,6 +1064,7 @@ void BookHandler::transferDataToSD()
     }
 
     DIR *dir = opendir(flashPath);
+    auto unwind_dir = Memory::onUnwind([&] { if (dir) closedir(dir); });
     if (!dir) {
         ESP_LOGE(TAG, "Failed to open flash books directory");
         return;
@@ -1049,15 +1081,17 @@ void BookHandler::transferDataToSD()
         std::string destPath = std::string(sdPath)    + "/" + filename;
 
         FILE *src = fopen(srcPath.c_str(), "r");
+        auto unwind_src = Memory::onUnwind([&] { if (src) fclose(src); });
         if (!src) {
             ESP_LOGW(TAG, "Failed to open source file: %s", srcPath.c_str());
             continue;
         }
 
         FILE *dst = fopen(destPath.c_str(), "w");
+        auto unwind_dst = Memory::onUnwind([&] { if (dst) fclose(dst); });
         if (!dst) {
             ESP_LOGW(TAG, "Failed to open destination file: %s", destPath.c_str());
-            fclose(src);
+            Memory::released(src, fclose);
             continue;
         }
 
@@ -1067,13 +1101,13 @@ void BookHandler::transferDataToSD()
             fwrite(buffer, 1, bytes, dst);
         }
 
-        fclose(src);
-        fclose(dst);
+        Memory::released(src, fclose);
+        Memory::released(dst, fclose);
 
         ESP_LOGI(TAG, "Transferred book metadata: %s", filename.c_str());
     }
 
-    closedir(dir);
+    Memory::released(dir, closedir);
 
     ESP_LOGI(TAG, "Book data transfer from flash to SD completed");
 }
@@ -1094,6 +1128,7 @@ void BookHandler::transferDataToFlash()
     }
 
     DIR *dir = opendir(sdPath);
+    auto unwind_dir = Memory::onUnwind([&] { if (dir) closedir(dir); });
     if (!dir) {
         ESP_LOGE(TAG, "Failed to open SD book_data directory");
         return;
@@ -1110,15 +1145,17 @@ void BookHandler::transferDataToFlash()
         std::string destPath = std::string(flashPath) + "/" + filename;
 
         FILE *src = fopen(srcPath.c_str(), "r");
+        auto unwind_src = Memory::onUnwind([&] { if (src) fclose(src); });
         if (!src) {
             ESP_LOGW(TAG, "Failed to open source file: %s", srcPath.c_str());
             continue;
         }
 
         FILE *dst = fopen(destPath.c_str(), "w");
+        auto unwind_dst = Memory::onUnwind([&] { if (dst) fclose(dst); });
         if (!dst) {
             ESP_LOGW(TAG, "Failed to open destination file: %s", destPath.c_str());
-            fclose(src);
+            Memory::released(src, fclose);
             continue;
         }
 
@@ -1128,13 +1165,13 @@ void BookHandler::transferDataToFlash()
             fwrite(buffer, 1, bytes, dst);
         }
 
-        fclose(src);
-        fclose(dst);
+        Memory::released(src, fclose);
+        Memory::released(dst, fclose);
 
         ESP_LOGI(TAG, "Transferred book metadata: %s", filename.c_str());
     }
 
-    closedir(dir);
+    Memory::released(dir, closedir);
 
     ESP_LOGI(TAG, "Book data transfer from SD to flash completed");
 }
@@ -1213,11 +1250,12 @@ void BookHandler::listBooks(bool loaded, bool writeIndexNow)
     const char *sdPath = "/sdcard";
 
     DIR *dir = opendir(sdPath);
+    auto unwind_dir = Memory::onUnwind([&] { if (dir) closedir(dir); });
     if (!dir) {
         ESP_LOGE(TAG, "Failed to open directory: %s", sdPath);
         return;
     }
-    closedir(dir);
+    Memory::released(dir, closedir);
 
     Device &dev = Device::getInstance();
     // if (dev.activeBookPath.empty()) dev.activeBookIndex = 0;
@@ -1529,19 +1567,6 @@ void BookHandler::listBooks(bool loaded, bool writeIndexNow)
              (long long)((esp_timer_get_time() - tWritten) / 1000));
     ESP_LOGI(TAG, "Library listed: %s", listTimings);
 
-    // Step 5: Restore the active folder and book
-
-    Book* activeBook = findBookByPath(dev.activeBookPath);
-
-    // dev.activeFolder = nullptr;
-
-    // if (activeBook != nullptr)
-    // {
-    //     dev.activeFolder = getParentFolder(activeBook);
-    // }
-
-    // If the active book or its group cannot be found,
-    // leave activeFolder as nullptr.
 }
 
 // Group the books by author, by folder, and by the first letter of the title.
@@ -1735,8 +1760,41 @@ Folder* BookHandler::getParentFolder(Book* book)
     return nullptr;
 }
 
+Book *BookHandler::manualBook()
+{
+    if (manual) return manual;
+    std::string fingerprint = fileFingerprint(MANUAL_PATH);
+    Book *book = readRecord(recordPath(MANUAL_RECORD));
+    if (book && (book->path != MANUAL_PATH || book->fileFingerprint != fingerprint || book->badParse)) {
+        ESP_LOGI(TAG, "The manual has changed: its record is set aside");
+        delete book;
+        book = nullptr;
+    }
+    if (!book) {
+        Device &dev = Device::getInstance();
+        Book::RenderSettings rs {
+            dev.renderSettings.fontSize,
+            dev.renderSettings.fontBold,
+            dev.renderSettings.marginsHorizontal,
+            dev.renderSettings.marginsVertical
+        };
+        book = new Book(MANUAL_PATH, MANUAL_RECORD, "", "", 0, 0, std::vector<int>{}, rs);
+        std::unique_ptr<FileParser> parser = createFileParser(MANUAL_PATH);
+        if (!parser || !parser->load(book)) {
+            ESP_LOGE(TAG, "The manual cannot be read");
+            delete book;
+            return nullptr;
+        }
+        book->renderSettings.fontSize = -1; // paginated when it opens
+        book->fileFingerprint = fingerprint;
+    }
+    manual = book;
+    return manual;
+}
+
 Book* BookHandler::findBookByPath(std::string bookPath)
 {
+    if (bookPath == MANUAL_PATH) return manualBook();
     auto it = indexedBooks.find(bookPath);
 
     if (it != indexedBooks.end())

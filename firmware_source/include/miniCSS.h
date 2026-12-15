@@ -5,7 +5,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace tinyxml2 { class XMLElement; }
+namespace xml { class XMLElement; }
 
 // A StyleMap holds a declaration block's properties, with shorthands expanded into the
 // properties they set.
@@ -36,9 +36,9 @@ public:
     // reader's defaults, then the book's rules by specificity and order, then the element's
     // style attribute, with !important declarations last.
     // The result lasts until the next call.
-    const StyleMap &computed(const tinyxml2::XMLElement &element) const;
+    const StyleMap &computed(const xml::XMLElement &element) const;
     // The declarations of the ::first-letter rules matching an element, or nothing.
-    const StyleMap &firstLetter(const tinyxml2::XMLElement &element) const;
+    const StyleMap &firstLetter(const xml::XMLElement &element) const;
 
 private:
     // The reader's defaults, parsed once; every other sheet starts as a copy of them.
@@ -62,7 +62,7 @@ private:
     void parse(const std::string &css, int origin, const std::string &base);
     void addFontFace(const StyleMap &declarations, const std::string &base);
     void addRule(const std::string &selectors, const StyleMap &declarations, int origin);
-    static bool matches(const std::vector<Compound> &selector, int last, const tinyxml2::XMLElement *element);
+    static bool matches(const std::vector<Compound> &selector, int last, const xml::XMLElement *element);
     // A sheet's rules are shared by its copies (each chapter starts from the reader's defaults
     // or a sheet kept from an earlier chapter) until one of them parses more.
     struct Data {

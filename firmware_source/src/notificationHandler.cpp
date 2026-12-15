@@ -44,32 +44,6 @@ static int drawNotice(Renderer *renderer, const std::vector<NoticeLine> &lines)
     return top - height - 1;
 }
 
-// Draw choices in a row under the notice's rule, centered, with bars between them. The
-// selected one, if any, is inverted.
-static void drawNoticeChoices(Renderer *renderer, int noticeBottom, const std::vector<std::string> &labels, int selected)
-{
-    int pixels = renderer->uiPixels(), ascender, descender, lineHeight;
-    renderer->fontHandler.uiLineMetrics(pixels, ascender, descender, lineHeight);
-    int pad = std::max(4, pixels / 2);
-    int height = lineHeight + 2 * pad;
-    std::vector<int> widths;
-    int total = 0;
-    for (const auto &label : labels) {
-        widths.push_back(renderer->uiTextWidth(label, true, pixels) + 4 * pad);
-        total += widths.back();
-    }
-    total += labels.size() - 1;
-    int x = (EPD_HEIGHT - total) / 2;
-    int y = noticeBottom - height;
-    for (size_t i = 0; i < labels.size(); i++) {
-        if (i > 0) { renderer->drawRectangle(x, y, 1, height, true); x++; }
-        bool inverted = (int)i == selected;
-        if (inverted) renderer->drawRectangle(x, y, widths[i], height, true);
-        renderer->drawUiText(x + 2 * pad, y + pad - descender, labels[i], pixels, true, !inverted);
-        x += widths[i];
-    }
-}
-
 // Show a notice drawn on the left page, with the given right page. A notice over the
 // interface, such as "Connecting to Wi-Fi", is part of using it, so it never flashes
 // (Epd::chooseFullRefresh).
@@ -89,10 +63,12 @@ void NotificationHandler::drawIndexingNotification(std::string bookTitle)
 // The notice is drawn at 0 percent, with the bar below the title. Later calls for the
 // same book redraw only the bar, at most once a second (and when it is full), refreshing it
 // partially and without waiting for the panel.
-// The manual's reader paginates every chapter at once, with this progress.
-void NotificationHandler::drawIndexingNotification(std::string bookTitle, int percent)
+// The manual's reader paginates every chapter at once, with this progress. atOnce draws the
+// bar without the first second's wait, for the console's "show indexing".
+void NotificationHandler::drawIndexingNotification(std::string bookTitle, int percent, bool atOnce)
 {
     if(bookTitle != indexingTitle || indexingBarY < 0) drawBookOpeningNotification(bookTitle);
+    if(atOnce) indexingBarAt = esp_timer_get_time() - 1000000;
     bookProgress(bookTitle, percent);
 }
 
@@ -342,40 +318,6 @@ void NotificationHandler::showSplashNotice(bool full)
     shownUpdates = epd.updates;
 }
 
-// The question asked when USB power arrives, drawn over the engraving with the choice
-// below it. The first drawing refreshes both pages fully, and a change of choice updates
-// the band.
-void NotificationHandler::drawUSBQuery()
-{
-    Device::usbState selectionState = Device::getInstance().usb_state;
-    bool chargingSelected = selectionState==Device::usbState::Charging;
-    bool transferSelected = selectionState==Device::usbState::FileTransfer;
-    int pixels = renderer->uiPixels(), ascender, descender, lineHeight;
-    renderer->fontHandler.uiLineMetrics(pixels, ascender, descender, lineHeight);
-    int choices = lineHeight + 2 * std::max(4, pixels / 2);
-    int top = drawSplashNotice(ENGRAVING_QUESTION_LEFT, ENGRAVING_QUESTION_RIGHT, {{"USB connected", true}, {"Charge only, or connect to your computer as the drive DIPTYX to add or remove books?", false}}, choices);
-    // Each choice sits at the edge above the page button that picks it, left for Charge and
-    // right for Connect. It is outlined, and inverted once picked.
-    int pad = std::max(4, pixels / 2);
-    auto choice = [&](const std::string &label, bool atLeft, bool picked) {
-        int width = renderer->uiTextWidth(label, true, pixels) + 4 * pad;
-        int x = atLeft ? NOTICE_SIDE : EPD_HEIGHT - NOTICE_SIDE - width;
-        int y = top - choices;
-        if (picked) renderer->drawRectangle(x, y, width, choices, true);
-        else renderer->drawPaddedBox(x, y, width, choices, 1, true);
-        renderer->drawUiText(x + 2 * pad, y + pad - descender, label, pixels, true, !picked);
-    };
-    choice("Charge", true, chargingSelected);
-    choice("Connect", false, transferSelected);
-
-    Epd &epd = renderer->epd;
-    if (!transferSelected && !chargingSelected) showSplashNotice(true);
-    else {
-        epd.DisplayPicturePartial(true, noticeLeft, 0, 0, EPD_HEIGHT, top + lineHeight);
-        epd.forceRefresh();
-    }
-}
-
 // File transfer gives the card to the computer, as the drive DIPTYX, until it is ejected
 // or the cable is unplugged; the device then restarts. The text is on the right page,
 // above the USB connector. Entered from the menu before a cable is connected, it asks for
@@ -402,6 +344,26 @@ void NotificationHandler::drawFileTransferNotification(bool cabled)
     showSplashNotice(true);
 }
 
+
+// Memory ran out (Memory::recover in main.cpp). The notice waits for a press, so, as other
+// notices that wait do, it is in the band at the bottom of the left page, with its key above
+// the button that answers it: Close, above Page Left, which closes things.
+void NotificationHandler::drawMemoryNotice(bool bookClosed)
+{
+    int pixels = renderer->uiPixels(), ascender, descender, lineHeight;
+    renderer->fontHandler.uiLineMetrics(pixels, ascender, descender, lineHeight);
+    int pad = std::max(4, pixels / 2);
+    int width = renderer->uiTextWidth("Close", true, pixels) + 4 * pad, height = lineHeight + 2 * pad;
+    int top = drawSplashNotice(ENGRAVING_ERROR_LEFT, ENGRAVING_ERROR_RIGHT,
+                               {{"Not enough memory", true},
+                                {bookClosed ? "There was not enough memory, so the book was closed. Close returns to the library."
+                                            : "There was not enough memory to finish that. Close returns to the menu.", false}},
+                               height);
+    int x = NOTICE_SIDE, y = top - height;
+    renderer->drawPaddedBox(x, y, width, height, 1, true);
+    renderer->drawUiText(x + 2 * pad, y + pad - descender, "Close", pixels, true);
+    showSplashNotice(true);
+}
 
 void NotificationHandler::splashWhenSlow()
 {

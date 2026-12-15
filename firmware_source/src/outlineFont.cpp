@@ -1,3 +1,5 @@
+#include "cacheStats.h"
+#include "allocation.h"
 #include "profile.h"
 /*
  * SPDX-License-Identifier: MIT
@@ -41,11 +43,14 @@
 static const char *TAG = "outlineFont";
 
 // FreeType's allocations go to PSRAM, keeping faces and the bytecode interpreter out of
-// the scarce internal RAM.
+// the scarce internal RAM. Through Memory, so that when PSRAM is short the open book's
+// cached chapters and pictures give way, as they do for operator new: a large font's
+// tables (Noto Sans CJK JP's regular and bold take about 1 MB) otherwise failed to load
+// while the caches held the room.
 static void *psramAlloc(FT_Memory, long size)
 {
-    void *block = heap_caps_malloc(size, MALLOC_CAP_SPIRAM);
-    return block ? block : malloc(size);
+    void *block = Memory::allocate(size, MALLOC_CAP_SPIRAM);
+    return block ? block : Memory::allocate(size);
 }
 static void psramFree(FT_Memory, void *block)
 {
@@ -54,7 +59,7 @@ static void psramFree(FT_Memory, void *block)
 static void *psramRealloc(FT_Memory, long, long newSize, void *block)
 {
     void *moved = heap_caps_realloc(block, newSize, MALLOC_CAP_SPIRAM);
-    return moved ? moved : realloc(block, newSize);
+    return moved ? moved : Memory::reallocate(block, newSize);
 }
 
 static FT_Library library()
@@ -162,7 +167,14 @@ static FILE *streamFile(const std::string &path)
 
 // FreeType's stream read: a count of 0 is a seek, which returns 0 on success; otherwise it
 // returns the number of bytes read.
-static unsigned long streamRead(FT_Stream stream, unsigned long offset, unsigned char *buffer, unsigned long count)
+static unsigned long streamReadBody(FT_Stream stream, unsigned long offset, unsigned char *buffer, unsigned long count);
+// Called from C, so nothing may be thrown back into it.
+static unsigned long streamRead(FT_Stream stream, unsigned long offset, unsigned char *buffer, unsigned long count) noexcept
+{
+    return Memory::guarded("streamRead", (unsigned long)(0), [&] { return streamReadBody(stream, offset, buffer, count); });
+}
+
+static unsigned long streamReadBody(FT_Stream stream, unsigned long offset, unsigned char *buffer, unsigned long count)
 {
     ProfileSpan span(PROFILE_FONT_READ);
     FILE *file = streamFile(static_cast<StreamSource *>(stream->descriptor.pointer)->path);
@@ -170,7 +182,14 @@ static unsigned long streamRead(FT_Stream stream, unsigned long offset, unsigned
     return count ? fread(buffer, 1, count, file) : 0;
 }
 
-static void streamClose(FT_Stream stream)
+static void streamCloseBody(FT_Stream stream);
+// Called from C, so nothing may be thrown back into it.
+static void streamClose(FT_Stream stream) noexcept
+{
+    Memory::guarded("streamClose", [&] { streamCloseBody(stream); });
+}
+
+static void streamCloseBody(FT_Stream stream)
 {
 }
 
@@ -273,9 +292,49 @@ void OutlineFont::close()
     pixels = 0;
 }
 
+// Every face's glyphs, rendered (with the bytes of their bitmaps), their advances measured
+// without rendering, and their glyph indexes, looked up in the character map.
+// Rendered glyphs are kept for every font, the interface's and the fallbacks' (which stay
+// open from book to book) as well as the book's, within one budget: the least recently used
+// glyphs of any font give way to a new one. Counted are the bitmaps and, for each glyph, about
+// what its entry in the font's map and in the order of use take. 1 MB holds the 4,100
+// characters of 紅樓夢 (Gutenberg 24264) in Unifont, about 525 KB, or in a CJK outline font
+// at book size, about twice the bitmaps; a Latin book uses a few hundred glyphs. Without a budget, every CJK book opened added its
+// characters to the fallback's cache for as long as the device ran.
+static CacheStats::Counter glyphStats("glyphs", 1024 * 1024), advanceStats("advances"), indexStats("glyph indexes");
+static size_t glyphBytes, glyphCount;
+static const size_t GLYPH_ENTRY_BYTES = 96;
+static std::list<UsedGlyph> glyphsUsed;   // most recently used first
+
+static size_t glyphsHeld() { return glyphBytes + glyphCount * GLYPH_ENTRY_BYTES; }
+
+// FreeType's cache of CFF subroutines read from streamed fonts (cffload.c), which counts in C.
+extern "C" unsigned long diptyx_cff_subr_counts[6];
+static struct CffSubrStats : CacheStats::Counter {
+    CffSubrStats() : Counter("cff subroutines", 128 * 1024)   // its CFF_SUBR_CACHE_SIZE
+    {
+        sync = [](Counter &c, bool reset) {
+            unsigned long *n = diptyx_cff_subr_counts;
+            if (reset) n[0] = n[1] = n[2] = n[3] = 0;
+            c.hits = n[0];
+            c.misses = n[1];
+            c.evictions = n[2];
+            c.missBytes = n[3];
+            c.holds(n[4], n[5]);
+        };
+    }
+} cffSubrStats;
+
 void OutlineFont::clearCache()
 {
-    for (auto &entry : cache) free(entry.second.bits);
+    if (!cache.empty()) glyphStats.dropped();
+    for (auto &entry : cache) {
+        if (entry.second.bits) glyphBytes -= (size_t)entry.second.pitch * entry.second.rows;
+        free(entry.second.bits);
+        glyphsUsed.erase(entry.second.used);
+    }
+    glyphCount -= cache.size();
+    glyphStats.holds(glyphBytes, glyphCount);
     cache.clear();
     advances.clear();
 }
@@ -311,7 +370,11 @@ bool OutlineFont::setPixelSize(int size)
 uint32_t OutlineFont::glyphIndex(int codepoint)
 {
     auto found = indexes.find(codepoint);
-    if (found != indexes.end()) return found->second;
+    if (found != indexes.end()) {
+        indexStats.hit();
+        return found->second;
+    }
+    indexStats.miss();
     uint32_t index = face ? FT_Get_Char_Index(face, codepoint) : 0;
     indexes[codepoint] = index;
     return index;
@@ -363,10 +426,41 @@ int OutlineFont::advance(int codepoint)
     // A bitmap strike's advance comes with its glyph.
     if (!FT_IS_SCALABLE(face)) return glyph(codepoint).advance;
     auto known = advances.find(codepoint);
-    if (known != advances.end()) return known->second;
+    if (known != advances.end()) {
+        advanceStats.hit();
+        return known->second;
+    }
+    advanceStats.miss();
     int pixels = outlineAdvance(codepoint);
     advances[codepoint] = pixels;
     return pixels;
+}
+
+// A glyph let go: its bitmap, its place in the order of use, and its entry.
+void OutlineFont::forget(int key)
+{
+    auto found = cache.find(key);
+    if (found == cache.end()) return;
+    Glyph &glyph = found->second;
+    if (glyph.bits) glyphBytes -= (size_t)glyph.pitch * glyph.rows;
+    free(glyph.bits);
+    glyphsUsed.erase(glyph.used);
+    cache.erase(found);
+    glyphStats.holds(glyphBytes, --glyphCount);
+}
+
+// The least recently used glyphs, of whatever font, give way until those kept fit the
+// budget, all but the one just made (keeping, key). Callers use each glyph before asking for
+// the next, so the least recently used are none that a caller still holds.
+void OutlineFont::trim(const OutlineFont *keeping, int key)
+{
+    size_t budget = glyphStats.budget;
+    while (glyphsHeld() > budget && glyphsUsed.size() > 1) {
+        UsedGlyph oldest = glyphsUsed.back();
+        if (oldest.font == keeping && oldest.key == key) break;
+        oldest.font->forget(oldest.key);
+        glyphStats.evicted();
+    }
 }
 
 const OutlineFont::Glyph &OutlineFont::glyph(int codepoint, bool gray)
@@ -374,19 +468,41 @@ const OutlineFont::Glyph &OutlineFont::glyph(int codepoint, bool gray)
     gray = gray && face && FT_IS_SCALABLE(face);
     int key = gray ? codepoint | (1 << 30) : codepoint;   // code points are below 2^21
     auto found = cache.find(key);
-    if (found != cache.end()) return found->second;
+    if (found != cache.end()) {
+        glyphStats.hit();
+        glyphsUsed.splice(glyphsUsed.begin(), glyphsUsed, found->second.used);
+        return found->second;
+    }
+    glyphStats.miss();
     int scaled = face && FT_IS_SCALABLE(face) ? advance(codepoint) : 0;
+    trim(this, key);
     Glyph &glyph = cache[key];
+    glyphsUsed.push_front({this, key});
+    glyph.used = glyphsUsed.begin();
+    glyphStats.holds(glyphBytes, ++glyphCount);
     if (!face) return glyph;
     ProfileSpan span(PROFILE_GLYPH);
     // The target mode lets FreeType choose the font's hints, or the auto-hinter for a
     // TrueType font without hinting instructions. Gray glyphs keep the same hints: the
     // outline hinted for black and white, rendered as coverage.
     activate();
-    if (FT_Load_Glyph(face, glyphIndex(codepoint), gray ? FT_LOAD_TARGET_MONO : FT_LOAD_RENDER | FT_LOAD_TARGET_MONO) != 0)
-        return glyph;
+    // A glyph that cannot be loaded (its font's file unreadable for the moment, say) is not
+    // kept, so it is tried again when next drawn: kept, it was blank, and of no width, until
+    // the face was closed, and the font picker saved names drawn without it.
+    auto failure = [&](FT_Error error) -> const Glyph & {
+        ESP_LOGW(TAG, "Glyph U+%04X of %s not loaded: FreeType error %d", codepoint,
+                 face->family_name ? face->family_name : "?", error);
+        forget(key);
+        static Glyph failed;
+        failed = Glyph();
+        failed.advance = scaled;
+        failed.failed = true;
+        return failed;
+    };
+    if (FT_Error error = FT_Load_Glyph(face, glyphIndex(codepoint), gray ? FT_LOAD_TARGET_MONO : FT_LOAD_RENDER | FT_LOAD_TARGET_MONO))
+        return failure(error);
     FT_GlyphSlot slot = face->glyph;
-    if (gray && FT_Render_Glyph(slot, FT_RENDER_MODE_NORMAL) != 0) return glyph;
+    if (gray) if (FT_Error error = FT_Render_Glyph(slot, FT_RENDER_MODE_NORMAL)) return failure(error);
     if (gray && slot->bitmap.pixel_mode == FT_PIXEL_MODE_GRAY)
     {
         // Each pixel's coverage, 0 to 255, to the nearest of four levels of ink.
@@ -400,6 +516,8 @@ const OutlineFont::Glyph &OutlineFont::glyph(int codepoint, bool gray)
         size_t bytes = (size_t)glyph.pitch * glyph.rows;
         if (bytes) glyph.bits = (uint8_t *)heap_caps_calloc(1, bytes, MALLOC_CAP_SPIRAM);
         if (!glyph.bits) { glyph.width = glyph.rows = 0; return glyph; }
+        glyphBytes += bytes;
+        glyphStats.holds(glyphBytes, glyphCount);
         int stride = slot->bitmap.pitch > 0 ? slot->bitmap.pitch : -slot->bitmap.pitch;
         for (int r = 0; r < glyph.rows; r++)
             for (int c = 0; c < glyph.width; c++) {
@@ -419,7 +537,11 @@ const OutlineFont::Glyph &OutlineFont::glyph(int codepoint, bool gray)
     if (bytes && slot->bitmap.pixel_mode == FT_PIXEL_MODE_MONO)
     {
         glyph.bits = (uint8_t *)heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM);
-        if (glyph.bits) memcpy(glyph.bits, slot->bitmap.buffer, bytes);
+        if (glyph.bits) {
+            memcpy(glyph.bits, slot->bitmap.buffer, bytes);
+            glyphBytes += bytes;
+            glyphStats.holds(glyphBytes, glyphCount);
+        }
     }
     if (!glyph.bits) glyph.width = glyph.rows = 0;
     return glyph;
@@ -526,7 +648,7 @@ static int kindOf(FT_Face face, bool italic)
 
 bool OutlineFont::describe(const std::string &path, std::string &family, std::string &style,
                            bool &bold, bool &italic, bool &setsText, std::vector<int> &strikes, int &fontClass,
-                           int *kind)
+                           int *kind, int *weight)
 {
     FT_Face probe;
     if (!library() || FT_New_Face(library(), path.c_str(), 0, &probe) != 0) return false;
@@ -539,10 +661,16 @@ bool OutlineFont::describe(const std::string &path, std::string &family, std::st
     italic = probe->style_flags & FT_STYLE_FLAG_ITALIC;
     std::string lower = style;
     for (char &c : lower) c = tolower((unsigned char)c);
+    int weightClass = 0;
     if (const TT_OS2 *os2 = (const TT_OS2 *)FT_Get_Sfnt_Table(probe, FT_SFNT_OS2))
-        bold |= os2->usWeightClass >= 600;
+    {
+        // Some old fonts give the weight in ninths (1 to 9) rather than hundreds.
+        weightClass = os2->usWeightClass < 10 ? os2->usWeightClass * 100 : os2->usWeightClass;
+        bold |= weightClass >= 600;
+    }
     for (const char *word : {"bold", "demi", "heavy", "black"})
         bold |= lower.find(word) != std::string::npos;
+    if (weight) *weight = weightClass > 0 ? weightClass : bold ? 700 : 400;
     italic |= lower.find("italic") != std::string::npos || lower.find("oblique") != std::string::npos;
     int textCharacters = 0;
     if (FT_Select_Charmap(probe, FT_ENCODING_UNICODE) == 0)

@@ -31,6 +31,8 @@ public:
     int getCurrentPageAbsolute(int chapter, int page);
     virtual bool blockPageOverlay();
 
+    // Free what is kept only to save time, as memory runs short.
+    virtual bool releaseCaches() { return false; }
     virtual int getTOCLength() = 0;
     virtual int getChapterIndexFromTOCindex(int TOCitemIndex) = 0;
     virtual int getTocIndexFromChapterindex(int chapterIndex) = 0;

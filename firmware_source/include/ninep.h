@@ -27,8 +27,9 @@
 #include <string>
 #include <vector>
 
-// The card served over the second USB serial port as 9P2000.L, so a computer can mount it
-// (Linux: mount -t 9p -o trans=fd) and copy books and fonts while the Diptyx is in use,
+// The card served as 9P2000.L over the MTP interface (mtp.cpp), through the host package's
+// relay, so a computer can mount it (Linux: mount -t 9p -o trans=fd) and copy books and
+// fonts while the Diptyx is in use,
 // rather than handing the whole card over in drive mode. The firmware stays the card's only
 // writer. book_data (which holds Wi-Fi passwords and catalog logins), hidden files, and
 // Windows' System Volume Information are out of reach, and the book open on the device may
@@ -40,14 +41,24 @@ namespace Ninep {
         bool removed;
     };
 
-    // Serve the second CDC function (interfaces 2 and 3) in a task of its own, through a
-    // TinyUSB class driver of its own; call once USB is up.
+    // Start the card worker; call once USB is up. The MTP interface (mtp.cpp) carries 9P
+    // too, and hands each session here.
     void start();
+    // Serve 9P on the MTP interface, beginning with the n bytes the MTP task received,
+    // until the connection resets (gen is no longer Mtp::generation()) or an MTP command
+    // comes, whose bytes are copied into rest (at most restSize) and their count returned.
+    uint32_t serveSession(const uint8_t *first, uint32_t n, uint32_t gen, uint8_t *rest, uint32_t restSize);
+    // The USB connection was reset, pulled, or configured again, or the host closed the
+    // port: the session is over (connectionReset, from the USB task), and endSession, from
+    // the MTP task, closes its files.
+    void connectionReset();
+    void endSession();
     // Whether a computer has attached during this USB connection.
     bool attached();
     // What the mounting computer told the device in the attach's aname, a list of key=value
     // pairs separated by ";", values percent-encoded, unknown keys ignored (mount.diptyx
-    // sends time, seconds since 1970, and tz, its POSIX time zone rule). takeClock gives the
+    // sends time, seconds since 1970, and tz, its POSIX time zone rule, and with a umask,
+    // uid, gid, dmode, and fmode, the owner and modes every file is shown with). takeClock gives the
     // time and zone once, for the main loop to set the clock with; false when none came.
     bool takeClock(time_t &seconds, std::string &zone);
     // Whether a computer is using the card: its session holds files open, as a mount does
@@ -72,5 +83,13 @@ namespace Ninep {
     // replacedDone, which deletes the copy. Empty when none is.
     std::string replaced();
     void replacedDone();
+    // Shared with the MTP server (mtp.cpp), which serves the card by the same rules:
+    // whether a name in a folder may be seen; record a changed file, or every file under a
+    // changed folder, for the main loop (takeChanges, takeFontsChanged, lastWrite); whether
+    // a path is the open book; and move the open book aside before it is written over.
+    bool visible(const std::string &dir, const char *name);
+    void noteChange(const std::string &path, bool removed, bool isDir);
+    bool isProtected(const std::string &path);
+    bool moveAside(const std::string &path);
     extern const char *const REPLACED_COPY;
 }
