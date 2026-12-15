@@ -3,6 +3,7 @@
 #include "lineBreak.h"
 #include "contentParser.h"
 #include "hyphenator.h"
+#include "bidi.h"
 #include <hb.h>
 #include "esp_log.h"
 #include <stdio.h>
@@ -76,6 +77,7 @@ void ContentParser::startLine(const Style &style, bool firstLine)
 {
     if (lineStarted) return;
     lineStarted = true;
+    lineDirection = style.direction;
     applySpace();
     blockLeft = style.left;
     blockRight = style.right;
@@ -88,12 +90,12 @@ void ContentParser::startLine(const Style &style, bool firstLine)
     if (!firstLine) return;
     if (paragraphIndent >= 0 && style.paragraph)
     {
-        // The reader's indent replaces the book's on the first line of a left-aligned or
-        // justified paragraph.
+        // The reader's indent replaces the book's on the first line of a paragraph aligned at
+        // its start (the left, or in right-to-left text the right), or justified.
         FontHandler::TextStyle em;
         em.pixels = style.pixels;
         // Nor beside a float at its start, such as a drop cap, which begins the line.
-        if ((style.align == LEFT_ALIGN || style.align == JUSTIFIED) && !firstAfterHeading && lineLeft == blockLeft)
+        if ((style.align == style.startAlign() || style.align == JUSTIFIED) && !firstAfterHeading && lineLeft == blockLeft)
             lineIndent = spacingOf(paragraphIndent, renderer->fontHandler.textWidth('M', em));
     }
     else lineIndent = style.indent;
@@ -225,6 +227,13 @@ void ContentParser::addCharacter(const Character &c)
     lineOnlyMarker = false;
 }
 
+// Whether a character's class asks for the bidirectional algorithm: right-to-left letters,
+// Arabic numbers, and the explicit formatting characters.
+static bool needsBidi(Bidi::Class c)
+{
+    return c == Bidi::R || c == Bidi::AL || c == Bidi::AN || (c >= Bidi::LRE && c <= Bidi::PDI);
+}
+
 void ContentParser::finishLine(bool draw, int align, bool wrapped)
 {
     ProfileSpan span(PROFILE_LINE);
@@ -234,37 +243,53 @@ void ContentParser::finishLine(bool draw, int align, bool wrapped)
     while (end > 0 && line[end - 1].index == ' ') width -= characterWidth(line[--end]);
     // A line taller or shorter than one of the book font moves the lines after it.
     if (!line.empty()) pageSpacing += lineHeight - fontHeight;
+    // A paragraph of direction auto takes it from its first strong letter (rules P2 and P3),
+    // whichever line that is on, and keeps it; one with none on its first lines sets them
+    // left to right, as P3 would were there none at all. (Resolved whole, the paragraph
+    // takes it from its first strong letter wherever it is.)
+    if (lineDirection == DIRECTION_AUTO && bidiParagraph < 0 && end > 0) {
+        bidiClasses.resize(end);
+        for (size_t i = 0; i < end; i++) bidiClasses[i] = Bidi::classOf(line[i].index);
+        bidiParagraph = Bidi::firstStrongLevel(reinterpret_cast<const Bidi::Class *>(bidiClasses.data()), 0, end, -1);
+    }
+    // The line's last strong letter outside embeddings and isolates begins the next line's
+    // resolution, for a paragraph resolved a line at a time.
+    int lastStrong = bidiBefore, depth = 0;
+    for (size_t i = 0; i < end; i++) {
+        Bidi::Class c = Bidi::classOf(line[i].index);
+        if ((c >= Bidi::LRE && c <= Bidi::RLO) || (c >= Bidi::LRI && c <= Bidi::FSI)) depth++;
+        else if ((c == Bidi::PDF || c == Bidi::PDI) && depth > 0) depth--;
+        else if (depth == 0 && (c == Bidi::L || c == Bidi::R || c == Bidi::AL)) lastStrong = c;
+    }
     if(draw && end > 0)
     {
-        int left = horizontalMargin() + lineLeft;
-        int room = EPD_HEIGHT - left - horizontalMargin() - lineRight;
-        int yPos = EPD_WIDTH-(this->currentLine+1)*fontHeight-pageSpacing;
-        int baseline = yPos + lineDescent;
-        int x = std::max(horizontalMargin(), left + lineIndent);
-        if(align==RIGHT_ALIGN) x = left + room - width;
-        if(align==CENTERED) x = left + (room - width) / 2;
-        // A justified line's spaces share the room left, the first ones a pixel more.
-        int spaces = 0, extra = 0;
-        if(align==JUSTIFIED && wrapped)
+        HeldLine held;
+        held.end = end;
+        held.left = horizontalMargin() + lineLeft;
+        held.room = EPD_HEIGHT - held.left - horizontalMargin() - lineRight;
+        held.baseline = EPD_WIDTH-(this->currentLine+1)*fontHeight-pageSpacing + lineDescent;
+        held.width = width;
+        held.align = align;
+        held.indent = lineIndent;
+        held.wrapped = wrapped;
+        held.direction = lineDirection;
+        held.paragraph = lineDirection == DIRECTION_RTL ? 1 : lineDirection == DIRECTION_AUTO ? std::max(bidiParagraph, 0) : 0;
+        held.before = bidiBefore;
+        held.after = bidiAfter;
+        held.framebuffer = renderer->framebuffer;
+        // A line of a paragraph that needs the algorithm waits for its paragraph's end. The
+        // lines of a left-to-right paragraph before its first right-to-left letter, Arabic
+        // number, or formatting character need not: resolved whole, none of them can be
+        // anything but left to right, as nothing before them is.
+        if (paragraphLength > 0 && paragraphFits() && (lineDirection != DIRECTION_LTR || paragraphBidi))
         {
-            for(size_t i = 0; i < end; i++) spaces += line[i].index == ' ';
-            extra = std::max(0, room - width);
-            if(extra > room / 3) spaces = 0; // too loose: leave it ragged
+            held.chars = std::move(line);
+            heldLines.push_back(std::move(held));
         }
-        int spacesSeen = 0;
-        for(size_t i = 0; i < end; i++)
-        {
-            const Character &c = line[i];
-            if(c.advance >= 0) x += c.advance;
-            else if(c.shaped) x += renderer->drawShapedGlyphs(x, baseline + c.rise, *c.shaped, c.style);
-            else if(!c.shapedPart) x += renderer->drawTextCharacter(x, baseline + c.rise, c.index, c.style);
-            if(c.index == ' ' && spaces)
-            {
-                x += extra / spaces + (spacesSeen < extra % spaces);
-                spacesSeen++;
-            }
-        }
+        else drawLine(held, line, bidiLine(held, line));
     }
+    bidiBefore = lastStrong;
+    bidiAfter = -1;
     this->currentLine++;
     line.clear();
     line.reserve(100);
@@ -278,11 +303,253 @@ void ContentParser::finishLine(bool draw, int align, bool wrapped)
     lineStarted = false;
 }
 
+// Draw a line, in visual order when paragraph is 0 or more (bidiOrder, with bidiLevels for
+// mirroring): from the right in a right-to-left paragraph, its first line's indent there,
+// and its last line, justified, against it.
+void ContentParser::drawLine(const HeldLine &held, const std::vector<Character> &chars, int paragraph)
+{
+    unsigned char *framebuffer = renderer->framebuffer;
+    renderer->framebuffer = held.framebuffer;
+    int align = held.align;
+    size_t end = held.end;
+    int left = held.left, room = held.room, width = held.width, baseline = held.baseline;
+    bool rtl = paragraph == 1;
+    if(rtl && align == LEFT_ALIGN && held.direction == DIRECTION_AUTO) align = RIGHT_ALIGN;
+    int x = std::max(horizontalMargin(), left + (rtl ? 0 : held.indent));
+    if(align==RIGHT_ALIGN || (rtl && align==JUSTIFIED && !held.wrapped)) x = left + room - width;
+    if(align==CENTERED) x = left + (room - width) / 2;
+    // A justified line's spaces share the room left, the first ones a pixel more.
+    int spaces = 0, extra = 0;
+    if(align==JUSTIFIED && held.wrapped)
+    {
+        for(size_t i = 0; i < end; i++) spaces += chars[i].index == ' ';
+        extra = std::max(0, room - width);
+        if(extra > room / 3) spaces = 0; // too loose: leave it ragged
+    }
+    int spacesSeen = 0;
+    hb_unicode_funcs_t *unicode = hb_unicode_funcs_get_default();
+    for(size_t k = 0; k < end; k++)
+    {
+        size_t i = paragraph >= 0 ? bidiOrder[k] : k;
+        const Character &c = chars[i];
+        if(c.advance >= 0) x += c.advance;
+        else if(c.shaped) x += renderer->drawShapedGlyphs(x, baseline + c.rise, *c.shaped, c.style);
+        else if(!c.shapedPart)
+        {
+            // A character at an odd level is drawn mirrored (rule L4): "(" as ")".
+            int index = paragraph >= 0 && (bidiLevels[i] & 1) ? (int)hb_unicode_mirroring(unicode, c.index) : c.index;
+            x += renderer->drawTextCharacter(x, baseline + c.rise, index, c.style);
+        }
+        if(c.index == ' ' && spaces)
+        {
+            x += extra / spaces + (spacesSeen < extra % spaces);
+            spacesSeen++;
+        }
+    }
+    renderer->framebuffer = framebuffer;
+}
+
+int ContentParser::collectText(int node, const std::vector<int> &text, bool skipped)
+{
+    if (paragraphLength == 0) paragraphNode = node;
+    collectedNode = node;
+    // Past the limit, only the node's own text is kept, for a preformatted line break in it
+    // that begins another paragraph.
+    if (!paragraphFits()) {
+        paragraphDropped += paragraphText.size();
+        paragraphText.clear();
+    }
+    int base = paragraphLength;
+    paragraphText.insert(paragraphText.end(), text.begin(), text.end());
+    paragraphLength += text.size();
+    noteParagraphText(paragraphText.data() + paragraphText.size() - text.size(), text.size());
+    // Lines held for a paragraph that turns out too long are drawn each on its own.
+    if (!paragraphFits()) releaseHeldLines(false);
+    if (skipped)
+        for (size_t i = text.size(); i-- > 0;)
+            if (text[i] == '\n') {
+                base -= endBidiParagraph(false, base + i + 1);
+                break;
+            }
+    return base;
+}
+
+int ContentParser::endBidiParagraph(bool block, int keepFrom)
+{
+    releaseHeldLines(paragraphFits());
+    bidiBefore = -1;
+    if (block) bidiParagraph = -1;
+    int moved = 0;
+    if (keepFrom >= paragraphDropped && keepFrom <= paragraphLength) {
+        paragraphText.erase(paragraphText.begin(), paragraphText.begin() + (keepFrom - paragraphDropped));
+        paragraphLength -= keepFrom;
+        moved = keepFrom;
+        paragraphNode = collectedNode;
+    } else {
+        paragraphText.clear();
+        paragraphLength = 0;
+    }
+    paragraphDropped = 0;
+    paragraphBidi = paragraphLeft = paragraphExplicit = false;
+    noteParagraphText(paragraphText.data(), paragraphText.size());
+    return moved;
+}
+
+void ContentParser::noteParagraphText(const uint32_t *text, size_t n)
+{
+    for (size_t i = 0; i < n; i++) {
+        Bidi::Class c = Bidi::classOf(text[i]);
+        paragraphBidi |= needsBidi(c);
+        paragraphLeft |= c == Bidi::L;
+        paragraphExplicit |= c >= Bidi::LRE && c <= Bidi::PDI;
+    }
+}
+
+void ContentParser::releaseHeldLines(bool whole)
+{
+    if (heldLines.empty()) return;
+    ProfileSpan span(PROFILE_BIDI);
+    // A right-to-left paragraph whose strong letters are all right to left, without explicit
+    // formatting, resolves a line at a time as it does whole: its neutrals lie between right-
+    // to-left letters, numbers (which rule N1 counts as such), or the paragraph's own
+    // direction, and its numbers are at level 2 either way. It is spared resolving whole.
+    if (whole && heldLines.front().direction != DIRECTION_LTR && !paragraphLeft && !paragraphExplicit) whole = false;
+    if (whole) {
+        // The paragraph resolved whole, at its direction's level, or for auto its first
+        // strong letter's (rules P2 and P3).
+        size_t n = paragraphText.size();
+        bidiClasses.resize(n);
+        for (size_t i = 0; i < n; i++) bidiClasses[i] = Bidi::classOf(paragraphText[i]);
+        std::vector<uint8_t> levels(n);
+        int direction = heldLines.front().direction;
+        int base = direction == DIRECTION_RTL ? 1 : direction == DIRECTION_AUTO ? -1 : 0;
+        int paragraph = Bidi::resolve(reinterpret_cast<const Bidi::Class *>(bidiClasses.data()), paragraphText.data(), n,
+                                      base, levels.data());
+        for (const HeldLine &held : heldLines) {
+            bidiLineFromParagraph(held.chars, held.end, paragraph, levels);
+            drawLine(held, held.chars, paragraph);
+        }
+    } else
+        for (const HeldLine &held : heldLines) drawLine(held, held.chars, bidiLine(held, held.chars));
+    heldLines.clear();
+}
+
+void ContentParser::bidiLineFromParagraph(const std::vector<Character> &chars, size_t end, int paragraph,
+                                          const std::vector<uint8_t> &levels)
+{
+    // Each character takes its level in the paragraph. A run of characters the layout added
+    // (a list marker, a tab) is resolved alone, at the paragraph's level, as a marker is
+    // outside the paragraph's text.
+    bidiClasses.resize(end);
+    bidiLevels.resize(end);
+    for (size_t i = 0; i < end; i++) bidiClasses[i] = Bidi::classOf(chars[i].index);
+    for (size_t i = 0; i < end;) {
+        int at = chars[i].bidiIndex - paragraphDropped;
+        if (chars[i].bidiIndex >= 0 && at >= 0 && at < (int)levels.size()) {
+            bidiLevels[i] = levels[at];
+#ifdef __LINUX__
+            // On the host (tools/layout-check), each character must be the one its place
+            // names, or of its class (a letter in another case), or a hyphen that a line
+            // break added after it.
+            bool hyphen = i > 0 && chars[i].bidiIndex == chars[i - 1].bidiIndex;
+            if (!hyphen && Bidi::classOf(paragraphText[at]) != bidiClasses[i]) {
+                fprintf(stderr, "bidi: character U+%04X at %d is U+%04X in its paragraph's text\n", chars[i].index,
+                        chars[i].bidiIndex, paragraphText[at]);
+                abort();
+            }
+#endif
+            i++;
+            continue;
+        }
+#ifdef __LINUX__
+        if (chars[i].bidiIndex >= 0) {
+            fprintf(stderr, "bidi: character U+%04X at %d is outside its paragraph's text\n", chars[i].index, chars[i].bidiIndex);
+            abort();
+        }
+#endif
+        size_t from = i;
+        while (i < end && chars[i].bidiIndex < 0) i++;
+        bidiText.resize(i - from);
+        for (size_t k = from; k < i; k++) bidiText[k - from] = chars[k].index;
+        Bidi::resolve(reinterpret_cast<const Bidi::Class *>(bidiClasses.data()) + from, bidiText.data(), i - from, paragraph,
+                      bidiLevels.data() + from);
+    }
+    const Bidi::Class *classes = reinterpret_cast<const Bidi::Class *>(bidiClasses.data());
+    Bidi::lineLevels(classes, 0, end, paragraph, bidiLevels.data());
+    Bidi::visualOrder(bidiLevels.data(), 0, end, bidiOrder);
+}
+
+// A line resolved on its own, at its paragraph's level, between the strong letters around
+// it, each set off by a space as a line break is: before it, the last of the paragraph's
+// earlier lines (bidiBefore); after it, the first of the next word (bidiAfter). Without
+// one, the paragraph's direction stands in, as sos and eos do. Brackets, embeddings, and
+// isolates spanning lines resolve as though each line closed them.
+int ContentParser::bidiLine(const HeldLine &held, const std::vector<Character> &chars)
+{
+    size_t end = held.end;
+    int paragraph = held.paragraph;
+    bool needed = paragraph == 1 || held.before == Bidi::R || held.before == Bidi::AL;
+    for (size_t i = 0; i < end && !needed; i++) needed = needsBidi(Bidi::classOf(chars[i].index));
+    if (!needed) return -1;
+    size_t before = held.before >= 0 ? 2 : 0, after = held.after >= 0 ? 2 : 0;
+    size_t n = before + end + after;
+    bidiText.resize(n);
+    bidiClasses.resize(n);
+    bidiLevels.resize(n);
+    if (before) {
+        bidiText[0] = 0;
+        bidiClasses[0] = held.before;
+        bidiText[1] = ' ';
+        bidiClasses[1] = Bidi::WS;
+    }
+    for (size_t i = 0; i < end; i++) {
+        bidiText[before + i] = chars[i].index;
+        bidiClasses[before + i] = Bidi::classOf(chars[i].index);
+    }
+    if (after) {
+        bidiText[before + end] = ' ';
+        bidiClasses[before + end] = Bidi::WS;
+        bidiText[before + end + 1] = 0;
+        bidiClasses[before + end + 1] = held.after;
+    }
+    const Bidi::Class *classes = reinterpret_cast<const Bidi::Class *>(bidiClasses.data());
+    Bidi::resolve(classes, bidiText.data(), n, paragraph, bidiLevels.data());
+    Bidi::lineLevels(classes, before, before + end, paragraph, bidiLevels.data());
+    Bidi::visualOrder(bidiLevels.data(), before, before + end, bidiOrder);
+    if (before) {
+        bidiLevels.erase(bidiLevels.begin(), bidiLevels.begin() + before);
+        for (uint32_t &i : bidiOrder) i -= before;
+    }
+    return paragraph;
+}
+
+int ContentParser::bidiState() const
+{
+    return (bidiParagraph + 1) | (bidiBefore < 0 ? 0 : bidiBefore == Bidi::L ? 1 : bidiBefore == Bidi::R ? 2 : 3) << 2;
+}
+
+void ContentParser::setBidiState(int state)
+{
+    bidiParagraph = (state & 3) - 1;
+    static const int before[4] = {-1, Bidi::L, Bidi::R, Bidi::AL};
+    bidiBefore = before[(state >> 2) & 3];
+}
+
+void ContentParser::followedBy(const Character *chars, size_t n)
+{
+    for (size_t i = 0; i < n && bidiAfter < 0; i++) {
+        Bidi::Class c = Bidi::classOf(chars[i].index);
+        if (c == Bidi::L) bidiAfter = Bidi::L;
+        else if (c == Bidi::R || c == Bidi::AL || c == Bidi::EN || c == Bidi::AN) bidiAfter = Bidi::R;
+    }
+}
+
 void ContentParser::finishBlock(bool draw, int align)
 {
     if(lineOnlyMarker) return; // a list item's marker begins the line of the block in it
     if(!line.empty()) finishLine(draw, align);
     lineStarted = false;
+    endBidiParagraph(true);
 }
 
 int ContentParser::lineRoom(const Style &style) const
@@ -541,7 +808,7 @@ void ContentParser::parseOverflowedImage(Style style,bool draw)
 // Set a text node's characters in lines, breaking them at spaces (or within a word too
 // long for a line), and at line breaks in preformatted text. When the page fills, the
 // rest goes to textOverflowBuffer for the next page.
-void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLine, const Style &style, bool draw)
+void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLine, const Style &style, bool draw, int base)
 {
     updateMetrics();
     if(this->currentLine<0) this->currentLine=0;
@@ -554,6 +821,7 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
         {
             this->finishPage();
             flushToOVerflowBuffer(textBlock,0);
+            overflowBase = base;
         }
         else textOverflowBuffer.clear();
         return;
@@ -575,6 +843,9 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
         if(index == '\n') // a preformatted line break
         {
             finishLine(draw, style.align);
+            // The text after it begins the next paragraph.
+            int moved = endBidiParagraph(false, base < 0 ? -1 : base + textBlockIndex + 1);
+            if(base >= 0) base -= moved;
             textBlockIndex++;
             // A full page ends here only with text left to carry to the next one, since
             // only that tells the HTML parser the page ended. Otherwise what follows
@@ -583,6 +854,7 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
             {
                 this->finishPage();
                 flushToOVerflowBuffer(textBlock,textBlockIndex);
+                overflowBase = base < 0 ? -1 : base + textBlockIndex;
                 return;
             }
             startLine(style, false);
@@ -627,7 +899,10 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
                 wordWidth += characterWidth(word.back());
             }
             if(shapeWord(textBlock, textBlockIndex, wordFrom + (int)word.size(), style, c, word))
+            {
                 wordWidth = width = characterWidth(c);
+                for(const Character &w : word) wordWidth += characterWidth(w);
+            }
         }
         // Punctuation closing a word that ended a line hangs into the margin rather than
         // beginning the next line alone. The word may have come in an earlier text node.
@@ -662,6 +937,7 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
                     lineStarted = false;
                     this->finishPage();
                     flushToOVerflowBuffer(textBlock, textBlockIndex);
+                    overflowBase = base < 0 ? -1 : base + textBlockIndex;
                     return;
                 }
                 continue;
@@ -675,10 +951,19 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
             if(split > 0)
             {
                 wordCount++;
+                c.bidiIndex = base < 0 ? -1 : base + textBlockIndex;
                 addCharacter(c);
-                for(int k = 0; k < split - 1; k++) addCharacter(word[k]);
+                for(int k = 0; k < split - 1; k++)
+                {
+                    word[k].bidiIndex = base < 0 ? -1 : base + wordFrom + k;
+                    addCharacter(word[k]);
+                }
                 bool hyphenStart = false;
-                addCharacter(character('-', style, hyphenStart, family));
+                Character hyphen = character('-', style, hyphenStart, family);
+                // It goes with the letter before it.
+                hyphen.bidiIndex = base < 0 ? -1 : base + wordFrom + split - 2;
+                addCharacter(hyphen);
+                followedBy(word.data() + split - 1, word.size() - (split - 1));
                 finishLine(draw, style.align, true);
                 textBlockIndex += split;
                 wordStart = false;
@@ -686,6 +971,7 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
                 {
                     this->finishPage();
                     flushToOVerflowBuffer(textBlock,textBlockIndex);
+                overflowBase = base < 0 ? -1 : base + textBlockIndex;
                     return;
                 }
                 startLine(style, false);
@@ -707,6 +993,9 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
                     line.resize(start);
                 }
             }
+            followedBy(carried.data(), carried.size());
+            followedBy(&c, 1);
+            if(startsWord) followedBy(word.data(), word.size());
             finishLine(draw, style.align, true);
             if(linesUsed()>=maxLines)
             {
@@ -714,6 +1003,7 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
                 this->finishPage();
                 for(const Character &c : carried) addCharacter(c);
                 flushToOVerflowBuffer(textBlock,textBlockIndex);
+                overflowBase = base < 0 ? -1 : base + textBlockIndex;
                 return;
             }
             startLine(style, false);
@@ -724,6 +1014,7 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
             for(const Character &c : carried) addCharacter(c);
         }
         if(startsWord) wordCount++;
+        c.bidiIndex = base < 0 ? -1 : base + textBlockIndex;
         addCharacter(c);
         wordStart = capitalize;
         textBlockIndex++;
@@ -1107,52 +1398,98 @@ static bool shapedScript(hb_script_t script)
 bool ContentParser::shapeWord(const std::vector<int> &text, int from, int to, const Style &style, Character &first,
                               std::vector<Character> &rest)
 {
-    // The word's script is its first letter's: digits and punctuation (Common) and marks
-    // (Inherited) take their neighbors'.
+    // Only a word with a character in a script that needs shaping is shaped, and only those
+    // parts of it.
     hb_unicode_funcs_t *unicode = hb_unicode_funcs_get_default();
-    hb_script_t script = HB_SCRIPT_COMMON;
-    for (int i = from; i < to && (script == HB_SCRIPT_COMMON || script == HB_SCRIPT_INHERITED); i++)
-        script = hb_unicode_script(unicode, text[i]);
-    if (!shapedScript(script)) return false;
+    int n = to - from;
+    std::vector<hb_script_t> scripts(n);
+    bool any = false;
+    for (int k = 0; k < n; k++) {
+        scripts[k] = hb_unicode_script(unicode, text[from + k]);
+        any |= shapedScript(scripts[k]);
+    }
+    if (!any) return false;
+    // Digits and punctuation (Common) and marks (Inherited) take the script before them, or
+    // at the word's start the first after them.
+    hb_script_t carried = HB_SCRIPT_COMMON;
+    for (int k = 0; k < n && carried == HB_SCRIPT_COMMON; k++)
+        if (scripts[k] != HB_SCRIPT_COMMON && scripts[k] != HB_SCRIPT_INHERITED) carried = scripts[k];
+    for (int k = 0; k < n; k++) {
+        if (scripts[k] == HB_SCRIPT_COMMON || scripts[k] == HB_SCRIPT_INHERITED) scripts[k] = carried;
+        else carried = scripts[k];
+    }
+
+    // The word's bidirectional levels, in the line's paragraph direction, so each run is
+    // shaped in its own direction: an Arabic word's digits run left to right, and a word of
+    // Devanagari in a right-to-left paragraph is shaped left to right.
+    std::vector<uint8_t> levels(n, 0), classes(n);
+    bool bidi = lineDirection != DIRECTION_LTR;
+    for (int k = 0; k < n; k++) {
+        classes[k] = Bidi::classOf(text[from + k]);
+        bidi |= needsBidi((Bidi::Class)classes[k]);
+    }
+    if (bidi) {
+        std::vector<uint32_t> codes(text.begin() + from, text.begin() + to);
+        int base = lineDirection == DIRECTION_RTL ? 1 : lineDirection == DIRECTION_AUTO ? bidiParagraph : 0;
+        Bidi::resolve(reinterpret_cast<const Bidi::Class *>(classes.data()), codes.data(), n, base, levels.data());
+    }
+
+    // Each run of one level and script that needs shaping is shaped in a face that has its
+    // characters: the style's, else a card family's (FontHandler::scriptFamily).
     FontHandler &fonts = renderer->fontHandler;
-    FontHandler::TextStyle textStyle = first.style;
-    auto covers = [&](const FontHandler::TextStyle &candidate) {
-        for (int i = from; i < to; i++)
-            if (text[i] != 0x00A0 && !fonts.hasTextGlyph(text[i], candidate)) return false;
-        return true;
-    };
-    // The style's face; else the book's own font for this text, which the reader's font
-    // replaced ("Use my font for") but which may be the only one that has its script (a
-    // Hindi book's FreeSerif); else a card family that has it.
-    if (!covers(textStyle)) {
-        FontHandler::TextStyle named = textStyle;
-        named.family = style.namedFamily;
-        if (style.namedFamily >= 0 && style.namedFamily != textStyle.family && covers(named)) textStyle = named;
-        else {
-            int fontClass = style.fontClass >= OutlineFont::SERIF && style.fontClass <= OutlineFont::MONOSPACE
-                                ? style.fontClass : OutlineFont::SERIF;
-            int family = fonts.scriptFamily(text, from, to, fontClass);
-            if (family < 0) return false;
-            textStyle.family = family;
+    const char *language = Hyphenator::languageTag(style.language);
+    int fontClass = style.fontClass >= OutlineFont::SERIF && style.fontClass <= OutlineFont::MONOSPACE
+                        ? style.fontClass : OutlineFont::SERIF;
+    auto character = [&](int k) -> Character & { return k == 0 ? first : rest[k - 1]; };
+    bool shaped = false;
+    for (int a = 0; a < n;) {
+        int b = a + 1;
+        while (b < n && levels[b] == levels[a] && scripts[b] == scripts[a]) b++;
+        int runStart = a;
+        a = b;
+        if (!shapedScript(scripts[runStart])) continue;
+        FontHandler::TextStyle textStyle = character(runStart).style;
+        auto covers = [&](const FontHandler::TextStyle &candidate) {
+            for (int k = runStart; k < b; k++)
+                if (text[from + k] != 0x00A0 && !fonts.hasTextGlyph(text[from + k], candidate)) return false;
+            return true;
+        };
+        // The style's face; else the book's own font for this text, which the reader's font
+        // replaced ("Use my font for") but which may be the only one that has its script (a
+        // Hindi book's FreeSerif); else a card family that has it.
+        if (!covers(textStyle)) {
+            FontHandler::TextStyle named = textStyle;
+            named.family = style.namedFamily;
+            if (style.namedFamily >= 0 && style.namedFamily != textStyle.family && covers(named)) textStyle = named;
+            else {
+                int family = fonts.scriptFamily(text, from + runStart, from + b, fontClass);
+                if (family < 0) continue;
+                textStyle.family = family;
+            }
         }
+        bool realBold, realItalic;
+        int scale;
+        OutlineFont &face = fonts.textFace(textStyle, realBold, realItalic, scale);
+        if (scale != 1 || !face.isScalable()) continue;
+        auto glyphs = std::make_shared<std::vector<OutlineFont::Shaped>>();
+        if (!face.shape(text, from + runStart, from + b, scripts[runStart], levels[runStart] & 1, language, *glyphs))
+            continue;
+        // The run's first character carries its glyphs and width; the others take no room. A
+        // joiner beginning it (no room of its own, as an ignorable) still carries it.
+        for (int k = runStart; k < b; k++) {
+            Character &c = character(k);
+            c.style = textStyle;
+            c.width = 0;
+            c.shapedPart = true;
+        }
+        Character &head = character(runStart);
+        head.shapedPart = false;
+        head.advance = -1;
+        head.width = renderer->shapedWidth(*glyphs, textStyle);
+        head.shaped = std::move(glyphs);
+        shaped = true;
     }
-    bool realBold, realItalic;
-    int scale;
-    OutlineFont &face = fonts.textFace(textStyle, realBold, realItalic, scale);
-    if (scale != 1 || !face.isScalable()) return false;
-    auto glyphs = std::make_shared<std::vector<OutlineFont::Shaped>>();
-    bool rightToLeft = hb_script_get_horizontal_direction(script) == HB_DIRECTION_RTL;
-    if (!face.shape(text, from, to, script, rightToLeft, Hyphenator::languageTag(style.language), *glyphs)) return false;
-    first.style = textStyle;
-    first.advance = -1; // a joiner beginning the word takes no room of its own, but carries the word
-    first.width = renderer->shapedWidth(*glyphs, textStyle);
-    first.shaped = std::move(glyphs);
-    for (Character &part : rest) {
-        part.style = textStyle;
-        part.width = 0;
-        part.shapedPart = true;
-    }
-    return true;
+    return shaped;
 }
 
 void ContentParser::flushToOVerflowBuffer(std::vector<int> textBlock,int textBlockIndex)

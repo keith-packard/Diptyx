@@ -82,7 +82,7 @@ uint32_t profileCalls[PROFILE_COUNT];
 int64_t *profileInner;
 const char *const profileNames[PROFILE_COUNT] = {"card", "zip", "font reads", "glyphs", "text", "styles",
                                                  "pictures", "picture sizes", "visits", "measuring", "hyphens",
-                                                 "lines", "chapter reads", "parse", "engravings", "shaping"};
+                                                 "lines", "chapter reads", "parse", "engravings", "shaping", "bidi"};
 
 // Each component's own time (less the spans within it) and calls since the last report, in
 // microseconds, with the time since then: "PHASE: wall US; NAME US/CALLS ...".

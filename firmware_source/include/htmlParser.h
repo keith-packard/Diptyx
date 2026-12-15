@@ -69,7 +69,9 @@ private:
     Style firstLetterStyle;
     // Set the first letter of text, with the punctuation before it, in firstLetterStyle,
     // removing them from text.
-    void layoutFirstLetter(std::vector<int> &text, bool newLine, bool draw);
+    // base is the text's place in its paragraph's text (ContentParser::collectText), moved
+    // past the letter.
+    void layoutFirstLetter(std::vector<int> &text, bool newLine, bool draw, int &base);
     void layoutFloat();
     // Lay out an image of the chapter, at the size and place its style gives it.
     void layoutImage(const std::string &imagePath, Style style);
@@ -99,7 +101,7 @@ private:
       int currentPage, pageReturn, currentElementIndex, textNodeIndex, textNodeLength;
       bool nodeLeadingSpace, isNewLine, afterBreak, preStart, precedingWhiteSpace, imagePresentOnPage;
       bool doneParsing, reachedStop, breakPending, rightPageForced, previewStarted, previewFirstLetter;
-      int preColumn, rightPageElement, rightPageOffset;
+      int preColumn, rightPageElement, rightPageOffset, rightPageBidi, rightPageParagraph;
       const xml::XMLElement *firstLetterBlock;
       Style firstLetterStyle;
       FloatCapture floatCapture;
@@ -171,11 +173,22 @@ public:
     int rightPageElement = -1;
     int rightPageOffset = 0;
     bool rightPageForced = false; // and whether it began at a forced break, keeping the space above it
+    int rightPageBidi = 0;        // and the bidirectional state there (ContentParser::bidiState)
+    int rightPageParagraph = -1;  // and the text node its paragraph began in (ContentParser::paragraphStart)
     // A preview lays out one page as the target page, beginning at a text node and a
     // character in it and skipping the chapter before them. Set these before parse().
     int previewElement = -1;
     int previewOffset = 0;
     bool previewForcedBreak = false;
+    int previewBidi = 0; // the bidirectional state where the preview begins (ContentParser::bidiState)
+    // The text node its paragraph began in, whose text from there is decoded and gathered
+    // rather than skipped, or -1 (ContentParser::paragraphStart).
+    int previewParagraph = -1;
+    // The pages wanted are laid out, but lines of a paragraph that goes on past them wait
+    // for its end (ContentParser::holdingLines): the parser reads on to there, gathering
+    // the text without laying it out.
+    bool finishingParagraph = false;
+    void endLayout();
     bool previewStarted = false;
     int currentChapterIndex = 0; //the current chapter
     int currentChapterStartPageIndex = 0; //at what page does the chapter start

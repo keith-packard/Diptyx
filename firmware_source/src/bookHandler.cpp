@@ -244,18 +244,20 @@ std::string Book::toJSON(bool summary) const {
 
         // Where each page of each chapter laid out begins (pageStarts), so the book reopens
         // at its position, and the spread before, without laying the chapter out from its
-        // start to find them: three numbers a page, the text node, the characters before the
-        // page in it, and the flags (PAGE_START_FLAGS). They belong to the page counts, and
+        // start to find them: four numbers a page, the text node, the characters before the
+        // page in it, the flags (PAGE_START_FLAGS), and how many text nodes before it its
+        // bidirectional paragraph began (-1 for none). They belong to the page counts, and
         // go with them when the render settings or the layout change.
         if (!pageStarts.empty()) {
             cJSON *chaptersStarts = cJSON_CreateArray();
             for (const auto &starts : pageStarts) {
                 cJSON *flat = cJSON_CreateArray();
                 for (const PageStart &s : starts) {
-                    int flags = (s.forced ? 1 : 0) | (s.usable ? 2 : 0) | (s.firstLetter ? 4 : 0) | (s.leadingSpace ? 8 : 0);
+                    int flags = (s.forced ? 1 : 0) | (s.usable ? 2 : 0) | (s.firstLetter ? 4 : 0) | (s.leadingSpace ? 8 : 0) | s.bidi << 4;
                     cJSON_AddItemToArray(flat, cJSON_CreateNumber(s.element));
                     cJSON_AddItemToArray(flat, cJSON_CreateNumber(s.offset));
                     cJSON_AddItemToArray(flat, cJSON_CreateNumber(flags));
+                    cJSON_AddItemToArray(flat, cJSON_CreateNumber(s.paragraph < 0 ? -1 : s.element - s.paragraph));
                 }
                 cJSON_AddItemToArray(chaptersStarts, flat);
             }
@@ -382,15 +384,15 @@ Book *Book::fromJSON(const std::string &json) {
         if (!anyEstimated) book->chapterEstimated.clear();
     }
 
-    // pageStarts, a chapter's starts in threes; kept only for a book whose chapters they fit
+    // pageStarts, a chapter's starts in fours; kept only for a book whose chapters they fit
     if (cJSON_IsArray(jstarts) && cJSON_GetArraySize(jstarts) <= (int)book->chapterPageCounts.size()) {
         cJSON *chapter;
         cJSON_ArrayForEach(chapter, jstarts) {
             std::vector<PageStart> starts;
-            int n = cJSON_IsArray(chapter) ? cJSON_GetArraySize(chapter) / 3 : 0;
+            int n = cJSON_IsArray(chapter) ? cJSON_GetArraySize(chapter) / 4 : 0;
             starts.reserve(n);
             cJSON *item = cJSON_IsArray(chapter) ? chapter->child : nullptr;
-            for (int i = 0; i < n && item && item->next && item->next->next; i++) {
+            for (int i = 0; i < n && item && item->next && item->next->next && item->next->next->next; i++) {
                 PageStart s;
                 s.element = item->valueint;
                 s.offset = item->next->valueint;
@@ -399,8 +401,11 @@ Book *Book::fromJSON(const std::string &json) {
                 s.usable = flags & 2;
                 s.firstLetter = flags & 4;
                 s.leadingSpace = flags & 8;
+                s.bidi = (flags >> 4) & 15;
+                int before = item->next->next->next->valueint;
+                s.paragraph = before < 0 ? -1 : s.element - before;
                 starts.push_back(s);
-                item = item->next->next->next;
+                item = item->next->next->next->next;
             }
             book->pageStarts.push_back(std::move(starts));
         }

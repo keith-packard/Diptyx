@@ -144,6 +144,8 @@ public:
         bool usable = false;
         bool firstLetter = false;   // a block's ::first-letter is still to be set
         bool leadingSpace = false;  // the text node began with a space joining it to the text before
+        int bidi = 0;               // the bidirectional paragraph's state (ContentParser::bidiState)
+        int paragraph = -1;         // the text node its paragraph began in (ContentParser::paragraphStart)
     };
     std::vector<std::vector<PageStart>> pageStarts;
     // The page within its chapter of each entry of the table of contents, found while the
