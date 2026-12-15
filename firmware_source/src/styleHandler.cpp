@@ -49,6 +49,13 @@ bool cssLength(const std::string &value, int emPixels, int base, int &pixels)
 
 int Style::bookLanguage = -1;
 
+void Style::resolveAlign()
+{
+    if (textAlign == START_ALIGN) align = startAlign();
+    else if (textAlign == END_ALIGN) align = direction == DIRECTION_RTL ? LEFT_ALIGN : RIGHT_ALIGN;
+    else align = textAlign;
+}
+
 Style::Style()
 {
     pixels = Device::getInstance().renderer->fontHandler.currentFont.pixels;
@@ -71,6 +78,8 @@ Style::Style(const Style *parent)
     smallCaps = parent->smallCaps;
     transform = parent->transform;
     whiteSpace = parent->whiteSpace;
+    textAlign = parent->textAlign;
+    direction = parent->direction;
     align = parent->align;
     indent = parent->indent;
     listStyle = parent->listStyle;
@@ -241,6 +250,9 @@ void Style::apply(const StyleMap &declarations, bool block)
     if (containerWidth > 0) lineWidth = std::min(lineWidth, containerWidth);
 
     std::string margin[4], padding[4];
+    // The logical sides (margin-inline-start, and so on), set on the physical sides by the
+    // direction once it is known; the reader's style sheet gives lists' indents this way.
+    std::string marginStart, marginEnd, paddingStart, paddingEnd;
     for (const auto &[property, rawValue] : declarations)
     {
         std::string value = lower(trim(rawValue));
@@ -259,10 +271,15 @@ void Style::apply(const StyleMap &declarations, bool block)
             transform = value == "uppercase" ? TRANSFORM_UPPERCASE : value == "lowercase" ? TRANSFORM_LOWERCASE :
                         value == "capitalize" ? TRANSFORM_CAPITALIZE : TRANSFORM_NONE;
         } else if (property == "text-align") {
-            if (value == "left" || value == "start") align = LEFT_ALIGN;
-            else if (value == "center") align = CENTERED;
-            else if (value == "right" || value == "end") align = RIGHT_ALIGN;
-            else if (value == "justify") align = JUSTIFIED;
+            if (value == "left") textAlign = LEFT_ALIGN;
+            else if (value == "start") textAlign = START_ALIGN;
+            else if (value == "center") textAlign = CENTERED;
+            else if (value == "right") textAlign = RIGHT_ALIGN;
+            else if (value == "end") textAlign = END_ALIGN;
+            else if (value == "justify") textAlign = JUSTIFIED;
+        } else if (property == "direction") {
+            if (value == "rtl") direction = DIRECTION_RTL;
+            else if (value == "ltr") direction = DIRECTION_LTR;
         } else if (property == "text-indent") {
             if (cssLength(value, pixels, lineWidth, length)) indent = length;
         } else if (property == "line-height") {
@@ -361,6 +378,14 @@ void Style::apply(const StyleMap &declarations, bool block)
             padding[2] = value;
         } else if (property == "padding-left") {
             padding[3] = value;
+        } else if (property == "margin-inline-start") {
+            marginStart = value;
+        } else if (property == "margin-inline-end") {
+            marginEnd = value;
+        } else if (property == "padding-inline-start") {
+            paddingStart = value;
+        } else if (property == "padding-inline-end") {
+            paddingEnd = value;
         } else if (property == "width" || property == "max-width") {
             int length;
             if (cssLength(value, pixels, lineWidth, length) && length > 0) {
@@ -379,6 +404,15 @@ void Style::apply(const StyleMap &declarations, bool block)
 
     // An initial letter is set at the start of its lines, which run beside it.
     if (initialLetter && floatSide == FLOAT_NONE) floatSide = FLOAT_LEFT;
+    resolveAlign();
+    // The logical sides on the physical ones: start is the right in right-to-left text. The
+    // cascade does not record which origin each value came from, so a physical value given
+    // for the same side wins (a book's padding-left: 0 over the reader's list indent).
+    int startSide = direction == DIRECTION_RTL ? 1 : 3, endSide = 4 - startSide;
+    if (!marginStart.empty() && margin[startSide].empty()) margin[startSide] = marginStart;
+    if (!marginEnd.empty() && margin[endSide].empty()) margin[endSide] = marginEnd;
+    if (!paddingStart.empty() && padding[startSide].empty()) padding[startSide] = paddingStart;
+    if (!paddingEnd.empty() && padding[endSide].empty()) padding[endSide] = paddingEnd;
     if (!block) return;
     if (widthSet) contentWidth = width;
     autoLeft = margin[3] == "auto";

@@ -3,7 +3,9 @@
 #include <unordered_map>
 #include "miniCSS.h"
 
-enum TextAlign { LEFT_ALIGN, CENTERED, RIGHT_ALIGN, JUSTIFIED };
+enum TextAlign { LEFT_ALIGN, CENTERED, RIGHT_ALIGN, JUSTIFIED, START_ALIGN, END_ALIGN };
+// CSS's direction, and HTML's dir="auto": a paragraph's direction by its first strong character.
+enum Direction { DIRECTION_LTR, DIRECTION_RTL, DIRECTION_AUTO };
 enum WhiteSpace { WHITE_SPACE_NORMAL, WHITE_SPACE_PRE, WHITE_SPACE_PRE_LINE };
 enum TextTransform { TRANSFORM_NONE, TRANSFORM_UPPERCASE, TRANSFORM_LOWERCASE, TRANSFORM_CAPITALIZE };
 // CSS's hyphens: none, manual (only soft hyphens break words; CSS's initial value), or auto.
@@ -28,7 +30,12 @@ public:
     bool smallCaps = false;
     int transform = TRANSFORM_NONE;
     int whiteSpace = WHITE_SPACE_NORMAL;
+    // text-align as given, start and end included, and the side it comes to in the element's
+    // direction (LEFT_ALIGN, CENTERED, RIGHT_ALIGN, or JUSTIFIED), as align: start is inherited
+    // as start, and set by each element's own direction.
+    int textAlign = START_ALIGN;
     int align = LEFT_ALIGN;
+    int direction = DIRECTION_LTR; // CSS direction, or HTML's dir
     int indent = 0;      // the first line's indent (text-indent), which may be negative
     int listStyle = LIST_DISC;
     int left = 0;        // the block's distance from the page's text margins
@@ -84,6 +91,10 @@ public:
     // Apply declarations in cascade order. block says whether the element lays out as a
     // block, where margins apply.
     void apply(const StyleMap &declarations, bool block);
+    // Set align from textAlign and direction.
+    void resolveAlign();
+    // The side a line starts at: the right in right-to-left text.
+    int startAlign() const { return direction == DIRECTION_RTL ? RIGHT_ALIGN : LEFT_ALIGN; }
 
     // This returns the space at each side of the page's text, which the reader sets in points.
     static int pageMargin();

@@ -170,6 +170,15 @@ bool HtmlParser::givingWay()
 // element's visit (hits), or worked out for the visit (misses).
 static CacheStats::Counter startStyleStats("start tag styles");
 
+// The direction HTML's dir attribute sets, or inherited when it is none of ltr, rtl, auto.
+static int htmlDirection(const char *dir, int inherited)
+{
+  if (strcasecmp(dir, "rtl") == 0) return DIRECTION_RTL;
+  if (strcasecmp(dir, "ltr") == 0) return DIRECTION_LTR;
+  if (strcasecmp(dir, "auto") == 0) return DIRECTION_AUTO;
+  return inherited;
+}
+
 Style HtmlParser::elementStyle(const xml::XMLElement &element, bool &block, bool floating)
 {
   if (startStyle.element == &element && !floating && startStyle.depth == styleHierarchy.size())
@@ -197,6 +206,9 @@ Style HtmlParser::elementStyle(const xml::XMLElement &element, bool &block, bool
     else if (value == "block" || value == "list-item" || value.compare(0, 5, "table") == 0) block = true;
   }
   if (block) style.paragraph = tag == "p";
+  // HTML's dir, as the user agent's style sheet sets direction from it, so the book's CSS
+  // may say otherwise.
+  if (const char *dir = element.Attribute("dir")) style.direction = htmlDirection(dir, style.direction);
   // A float is a block, with its margins, whatever its element.
   style.apply(declarations, block || floating);
   // The element's language, for hyphenation, which its descendants inherit.
@@ -654,8 +666,15 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
   }
   else if (matches(tag_name, BODY_TAGS))
   {
-    // The reader sets the page's margins, so the body's are not used.
+    // The reader sets the page's margins, so the body's are not used. Its direction is
+    // its dir, else the html element's.
     this->styleHierarchy.emplace_back();
+    for (const xml::XMLNode *node = &element; node && node->ToElement(); node = node->Parent())
+      if (const char *dir = node->ToElement()->Attribute("dir"))
+      {
+        this->styleHierarchy.back().direction = htmlDirection(dir, DIRECTION_LTR);
+        break;
+      }
     this->styleHierarchy.back().apply(styleSheet.computed(element), false);
     this->styleHierarchy.back().bodyClass = this->styleHierarchy.back().fontClass;
     // The chapter's language, for hyphenation: the body's, else the html element's, else the

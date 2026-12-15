@@ -43,10 +43,10 @@ sup { vertical-align: super; font-size: smaller }
 blockquote, figure { margin-top: 1em; margin-bottom: 1em; margin-left: 1.5em; margin-right: 1.5em }
 figure, h1, h2, h3, h4, h5, h6 { break-inside: avoid }
 ul, ol, dl { margin-top: 1em; margin-bottom: 1em }
-ul, ol { padding-left: 1.5em }
+ul, ol { padding-inline-start: 1.5em }
 ol { list-style-type: decimal }
 li ul, li ol, li dl, ul ul, ol ol, ul ol, ol ul { margin-top: 0; margin-bottom: 0 }
-dd { margin-left: 1.5em }
+dd { margin-inline-start: 1.5em }
 )";
 
 enum { ORIGIN_READER, ORIGIN_BOOK, ORIGIN_ATTRIBUTE };
