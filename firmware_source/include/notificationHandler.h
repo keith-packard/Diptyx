@@ -56,6 +56,10 @@ class NotificationHandler
         void showSplashNotice(bool full = false);
         // Note that indexing is over, so its progress bar is gone from the screen.
         void endIndexing();
+        // Whether the panels still show a notice: no display update has come since one was
+        // shown. The menus' clock and the status line's marks are not redrawn over it, as
+        // drawing the menu's right page would replace half of it.
+        bool onPanels() const;
         Renderer *renderer;
         
     private:
@@ -70,6 +74,10 @@ class NotificationHandler
         // redrawTop the top of the area to redraw.
         const Engraving *shownArt = nullptr;
         unsigned shownUpdates = 0;
+        // The display update count after the last notice of any kind was shown.
+        unsigned noticeUpdates = 0;
+        bool noticeEver = false;
+        void noticeShown();
         int shownBandTop = 0, redrawTop = 0;
         bool bandOnly = false;
         // The left page's engraving without its band, kept as the engraving is drawn, for a

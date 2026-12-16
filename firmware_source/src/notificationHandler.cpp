@@ -58,6 +58,17 @@ static void showNotice(Renderer *renderer, unsigned char *right)
     renderer->epd.DisplayPictureBoth(renderer->framebuffer, right);
 }
 
+void NotificationHandler::noticeShown()
+{
+    noticeEver = true;
+    noticeUpdates = renderer->epd.updates;
+}
+
+bool NotificationHandler::onPanels() const
+{
+    return noticeEver && renderer->epd.updates == noticeUpdates;
+}
+
 // Books are loaded, indexed, and opened over the engraver's workshop.
 void NotificationHandler::drawIndexingNotification(std::string bookTitle)
 {
@@ -93,6 +104,7 @@ void NotificationHandler::bookProgress(const std::string &bookTitle, int percent
     renderer->epd.DisplayPicturePartial(true, renderer->framebuffer, barX, indexingBarY, barX + barWidth, indexingBarY + barHeight);
     renderer->epd.deferFullRefresh = false;
     shownUpdates = renderer->epd.updates; // the engraving is still shown
+    noticeShown();
 }
 
 void NotificationHandler::endIndexing()
@@ -147,6 +159,7 @@ void NotificationHandler::drawNotification(std::string notificationText)
     // Its text may be marked only (N_), and translated here.
     drawNotice(renderer, {{Translation::text(notificationText), true}});
     showNotice(renderer, right);
+    noticeShown();
 }
 
 void NotificationHandler::drawSDcardErrorNotification()
@@ -311,6 +324,7 @@ void NotificationHandler::showSplashNotice(bool full)
         epd.DisplayPicturePartial(true, noticeLeft, 0, 0, EPD_HEIGHT, redrawTop);
         epd.deferFullRefresh = false;
         shownUpdates = epd.updates;
+        noticeShown();
         return;
     }
     bool owed = epd.idleRefreshPending;
@@ -322,6 +336,7 @@ void NotificationHandler::showSplashNotice(bool full)
     epd.idleFullRefresh = false;
     if (owed) epd.idleRefreshPending = false;
     shownUpdates = epd.updates;
+    noticeShown();
 }
 
 // File transfer gives the card to the computer, as the drive DIPTYX, until it is ejected

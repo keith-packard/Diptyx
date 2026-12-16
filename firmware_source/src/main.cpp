@@ -932,8 +932,10 @@ void main_task(void *param) {
             menuHandler->updateWebTransferItem();
             menuHandler->drawMenu();
         }
-        // The menus' clock is redrawn as the minute changes, waking for it.
-        if(device.state==Device::State::Menu && menuHandler->tickClock())
+        // The menus' clock is redrawn as the minute changes, waking for it, but not over a
+        // notice still shown, whose right page the menu's would replace; the press that
+        // ends the notice draws the menu, clock and all.
+        if(device.state==Device::State::Menu && !noticeShown && !notificationHandler->onPanels() && menuHandler->tickClock())
             dueBy(esp_timer_get_time() + (60 - time(nullptr) % 60) * 1000000LL + 100000);
         // Once the panels show the last update (and no button is held), "ready". The loop does
         // not wait for an update in flight: updates are recorded as they are asked for, so
@@ -1484,7 +1486,7 @@ void main_task(void *param) {
         // The status line's marks are redrawn as they change, except over a notice, which the
         // reader's or menu's right page would replace: the next drawing of the screen shows them.
         auto refreshStatusLine = [&]() {
-            if(noticeShown) return;
+            if(noticeShown || notificationHandler->onPanels()) return;
             if(device.state==Device::State::Reading) reader->refreshStatus();
             else if(device.state==Device::State::Menu) menuHandler->refreshStatus();
             else if(device.state==Device::State::Notes) NoteEditor::instance().redraw();
