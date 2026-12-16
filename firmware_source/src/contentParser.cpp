@@ -146,16 +146,6 @@ static int toLower(int c)
     return c;
 }
 
-// Unicode's Default_Ignorable_Code_Point (DerivedCoreProperties.txt), but for the soft hyphen,
-// which is handled apart, and the Hangul fillers, which fonts draw as blanks of their own.
-static bool defaultIgnorable(int c)
-{
-    return c == 0x034F || c == 0x061C || (c >= 0x17B4 && c <= 0x17B5) || (c >= 0x180B && c <= 0x180F) ||
-           (c >= 0x200B && c <= 0x200F) || (c >= 0x202A && c <= 0x202E) || (c >= 0x2060 && c <= 0x206F) ||
-           (c >= 0xFE00 && c <= 0xFE0F) || c == 0xFEFF || (c >= 0xFFF0 && c <= 0xFFF8) ||
-           (c >= 0x1BCA0 && c <= 0x1BCA3) || (c >= 0x1D173 && c <= 0x1D17A) || (c >= 0xE0000 && c <= 0xE0FFF);
-}
-
 // Return a character as its style sets it: transformed, with small caps set as smaller
 // capitals.
 ContentParser::Character ContentParser::character(int index, const Style &style, bool &wordStart) const
@@ -185,27 +175,26 @@ ContentParser::Character ContentParser::character(int index, const Style &style,
     }
     wordStart = space;
     c.index = index;
-    // A soft hyphen is a place a word may break, not drawn unless a line ends there, when a
-    // hyphen is set in its place. Other default ignorable characters (Unicode's
-    // Default_Ignorable_Code_Point: joiners, zero-width spaces, directional marks, variation
-    // selectors, a stray byte order mark) are never drawn, and take no room.
-    if (index == 0x00AD || defaultIgnorable(index)) c.advance = 0;
-    c.width = measure(c);
+    renderer->text.finish(c);
     return c;
 }
 
 int ContentParser::characterWidth(const Character &c) const
 {
-    if (c.advance >= 0) return c.advance;
-    return c.width >= 0 ? c.width : measure(c);
+    return renderer->text.width(c);
 }
 
-int ContentParser::measure(const Character &c) const
+TextContext ContentParser::textContext(const Style &style) const
 {
-    ProfileSpan span(PROFILE_MEASURE);
-    if (c.index == 0x00AD) return 0; // a soft hyphen
-    if (c.index == 0x2003) return c.style.pixels; // an em space
-    return renderer->fontHandler.textWidth(c.index == 0x00A0 ? ' ' : c.index, c.style);
+    TextContext context;
+    context.namedFamily = style.namedFamily;
+    context.language = Hyphenator::languageTag(style.language);
+    context.orthography = Orthography::find(context.language);
+    context.fontClass = style.fontClass >= OutlineFont::SERIF && style.fontClass <= OutlineFont::MONOSPACE
+                            ? style.fontClass : OutlineFont::SERIF;
+    context.alwaysResolve = lineDirection != DIRECTION_LTR;
+    context.base = lineDirection == DIRECTION_RTL ? 1 : lineDirection == DIRECTION_AUTO ? bidiParagraph : 0;
+    return context;
 }
 
 void ContentParser::addCharacter(const Character &c)
@@ -228,12 +217,6 @@ void ContentParser::addCharacter(const Character &c)
     lineOnlyMarker = false;
 }
 
-// Whether a character's class asks for the bidirectional algorithm: right-to-left letters,
-// Arabic numbers, and the explicit formatting characters.
-static bool needsBidi(Bidi::Class c)
-{
-    return c == Bidi::R || c == Bidi::AL || c == Bidi::AN || (c >= Bidi::LRE && c <= Bidi::PDI);
-}
 
 void ContentParser::finishLine(bool draw, int align, bool wrapped)
 {
@@ -328,19 +311,12 @@ void ContentParser::drawLine(const HeldLine &held, const std::vector<Character> 
         if(extra > room / 3) spaces = 0; // too loose: leave it ragged
     }
     int spacesSeen = 0;
-    hb_unicode_funcs_t *unicode = hb_unicode_funcs_get_default();
     for(size_t k = 0; k < end; k++)
     {
         size_t i = paragraph >= 0 ? bidiOrder[k] : k;
         const Character &c = chars[i];
-        if(c.advance >= 0) x += c.advance;
-        else if(c.shaped) x += renderer->drawShapedGlyphs(x, baseline + c.rise, *c.shaped, c.style);
-        else if(!c.shapedPart)
-        {
-            // A character at an odd level is drawn mirrored (rule L4): "(" as ")".
-            int index = paragraph >= 0 && (bidiLevels[i] & 1) ? (int)hb_unicode_mirroring(unicode, c.index) : c.index;
-            x += renderer->drawTextCharacter(x, baseline + c.rise, index, c.style);
-        }
+        // A character at an odd level is drawn mirrored (rule L4): "(" as ")".
+        x += renderer->text.draw(x, baseline, c, paragraph >= 0 && (bidiLevels[i] & 1));
         if(c.index == ' ' && spaces)
         {
             x += extra / spaces + (spacesSeen < extra % spaces);
@@ -400,7 +376,7 @@ void ContentParser::noteParagraphText(const uint32_t *text, size_t n)
 {
     for (size_t i = 0; i < n; i++) {
         Bidi::Class c = Bidi::classOf(text[i]);
-        paragraphBidi |= needsBidi(c);
+        paragraphBidi |= Bidi::needsResolving(c);
         paragraphLeft |= c == Bidi::L;
         paragraphExplicit |= c >= Bidi::LRE && c <= Bidi::PDI;
     }
@@ -490,7 +466,7 @@ int ContentParser::bidiLine(const HeldLine &held, const std::vector<Character> &
     size_t end = held.end;
     int paragraph = held.paragraph;
     bool needed = paragraph == 1 || held.before == Bidi::R || held.before == Bidi::AL;
-    for (size_t i = 0; i < end && !needed; i++) needed = needsBidi(Bidi::classOf(chars[i].index));
+    for (size_t i = 0; i < end && !needed; i++) needed = Bidi::needsResolving(Bidi::classOf(chars[i].index));
     if (!needed) return -1;
     size_t before = held.before >= 0 ? 2 : 0, after = held.after >= 0 ? 2 : 0;
     size_t n = before + end + after;
@@ -902,7 +878,7 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
             for(int i = textBlockIndex + 1; i < textBlockSize && textBlock[i] != ' ' && textBlock[i] != '\n' &&
                     !breakBetween(textBlock[i - 1], textBlock[i]); i++)
             {
-                if(clusterBoundary(textBlock[i - 1], textBlock[i])) { lastCluster = i; widthAtCluster = wordWidth; }
+                if(TextSetter::clusterBoundary(textBlock[i - 1], textBlock[i])) { lastCluster = i; widthAtCluster = wordWidth; }
                 Character next = character(textBlock[i], style, nextWordStart, family);
                 // Thai, Lao, Khmer, and Burmese phrases (UAX #14's SA) are broken by a
                 // dictionary, which this has not: one wider than a line ends at the last
@@ -917,7 +893,7 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
                 word.push_back(next);
                 wordWidth += characterWidth(word.back());
             }
-            if(shapeWord(textBlock, textBlockIndex, wordFrom + (int)word.size(), style, c, word))
+            if(renderer->text.shapeWord(textBlock, textBlockIndex, wordFrom + (int)word.size(), textContext(style), c, word))
             {
                 wordWidth = width = characterWidth(c);
                 for(const Character &w : word) wordWidth += characterWidth(w);
@@ -1245,7 +1221,7 @@ ContentParser::FloatResult ContentParser::parseFloatText(const std::vector<int> 
         int below = 0;
         for (Character &c : characters) {
             c.style.pixels = pixels;
-            c.width = measure(c);
+            c.width = renderer->text.measure(c);
             width += characterWidth(c);
             bool realBold, realItalic;
             int scale;
@@ -1399,147 +1375,6 @@ int ContentParser::hyphenation(const Character &first, const std::vector<Charact
         if (can[b]) best = b;
     }
     return best;
-}
-
-bool ContentParser::clusterBoundary(int a, int b)
-{
-    if(!complexContext(a) || !complexContext(b) || a == 0x200D || b == 0x200D) return false;
-    // Not before a mark, nor after a sign that stacks the next consonant under its own
-    // (Khmer's coeng, Myanmar's virama, Tai Tham's sakot), nor after a vowel written before
-    // its consonant (Thai's and Lao's sara e to ai maimalai).
-    switch(hb_unicode_general_category(hb_unicode_funcs_get_default(), b))
-    {
-    case HB_UNICODE_GENERAL_CATEGORY_NON_SPACING_MARK: case HB_UNICODE_GENERAL_CATEGORY_SPACING_MARK:
-    case HB_UNICODE_GENERAL_CATEGORY_ENCLOSING_MARK:
-        return false;
-    default:
-        break;
-    }
-    if(a == 0x17D2 || a == 0x1039 || a == 0x1A60) return false;
-    if((a >= 0x0E40 && a <= 0x0E44) || (a >= 0x0EC0 && a <= 0x0EC4)) return false;
-    return true;
-}
-
-bool ContentParser::shapeWord(const std::vector<int> &text, int from, int to, const Style &style, Character &first,
-                              std::vector<Character> &rest)
-{
-    // Only a word with a character in a script that needs shaping is shaped, and only those
-    // parts of it.
-    hb_unicode_funcs_t *unicode = hb_unicode_funcs_get_default();
-    int n = to - from;
-    std::vector<hb_script_t> scripts(n);
-    bool any = false;
-    for (int k = 0; k < n; k++) {
-        scripts[k] = hb_unicode_script(unicode, text[from + k]);
-        any |= FontHandler::shapedScript(scripts[k]);
-    }
-    if (!any) return false;
-    // Digits and punctuation (Common) and marks (Inherited) take the script before them, or
-    // at the word's start the first after them.
-    hb_script_t carried = HB_SCRIPT_COMMON;
-    for (int k = 0; k < n && carried == HB_SCRIPT_COMMON; k++)
-        if (scripts[k] != HB_SCRIPT_COMMON && scripts[k] != HB_SCRIPT_INHERITED) carried = scripts[k];
-    for (int k = 0; k < n; k++) {
-        if (scripts[k] == HB_SCRIPT_COMMON || scripts[k] == HB_SCRIPT_INHERITED) scripts[k] = carried;
-        else carried = scripts[k];
-    }
-
-    // The word's bidirectional levels, in the line's paragraph direction, so each run is
-    // shaped in its own direction: an Arabic word's digits run left to right, and a word of
-    // Devanagari in a right-to-left paragraph is shaped left to right.
-    std::vector<uint8_t> levels(n, 0), classes(n);
-    bool bidi = lineDirection != DIRECTION_LTR;
-    for (int k = 0; k < n; k++) {
-        classes[k] = Bidi::classOf(text[from + k]);
-        bidi |= needsBidi((Bidi::Class)classes[k]);
-    }
-    if (bidi) {
-        std::vector<uint32_t> codes(text.begin() + from, text.begin() + to);
-        int base = lineDirection == DIRECTION_RTL ? 1 : lineDirection == DIRECTION_AUTO ? bidiParagraph : 0;
-        Bidi::resolve(reinterpret_cast<const Bidi::Class *>(classes.data()), codes.data(), n, base, levels.data());
-    }
-
-    // Each run of one level and script that needs shaping is shaped in a face that has its
-    // characters: the style's, else a card family's (FontHandler::scriptFamily).
-    FontHandler &fonts = renderer->fontHandler;
-    const char *language = Hyphenator::languageTag(style.language);
-    int orthography = Orthography::find(language);
-    int fontClass = style.fontClass >= OutlineFont::SERIF && style.fontClass <= OutlineFont::MONOSPACE
-                        ? style.fontClass : OutlineFont::SERIF;
-    auto character = [&](int k) -> Character & { return k == 0 ? first : rest[k - 1]; };
-    bool shaped = false;
-    for (int a = 0; a < n;) {
-        int b = a + 1;
-        while (b < n && levels[b] == levels[a] && scripts[b] == scripts[a]) b++;
-        int runStart = a;
-        a = b;
-        if (!FontHandler::shapedScript(scripts[runStart])) continue;
-        FontHandler::TextStyle textStyle = character(runStart).style;
-        auto has = [&](int k, const FontHandler::TextStyle &candidate) {
-            return text[from + k] == 0x00A0 || fonts.hasTextGlyph(text[from + k], candidate);
-        };
-        auto covers = [&](const FontHandler::TextStyle &candidate) {
-            for (int k = runStart; k < b; k++)
-                if (!has(k, candidate)) return false;
-            return true;
-        };
-        // The style's face; else the book's own font for this text, which the reader's font
-        // replaced ("Use my font for") but which may be the only one that has its script (a
-        // Hindi book's FreeSerif); else, for text in its language's script, the family chosen
-        // for the language (Noto Nastaliq Urdu for Urdu, Naskh for Arabic and Persian); else
-        // a card family that has the script; else the card family of the script that has the
-        // most of it, shaping what it has, the rest left to the fallback font.
-        bool partial = false;
-        if (!covers(textStyle)) {
-            FontHandler::TextStyle named = textStyle;
-            named.family = style.namedFamily;
-            if (style.namedFamily >= 0 && style.namedFamily != textStyle.family && covers(named)) textStyle = named;
-            else {
-                int family = -1;
-                if (Orthography::writtenIn(orthography, hb_script_to_iso15924_tag(scripts[runStart])))
-                    family = fonts.langFamily(orthography, text, from + runStart, from + b, fontClass);
-                if (family < 0) family = fonts.scriptFamily(text, from + runStart, from + b, fontClass);
-                if (family < 0) {
-                    family = fonts.partialFamily(text, from + runStart, from + b, fontClass);
-                    partial = true;
-                }
-                if (family < 0) continue;
-                textStyle.family = family;
-            }
-        }
-        bool realBold, realItalic;
-        int scale;
-        OutlineFont &face = fonts.textFace(textStyle, realBold, realItalic, scale);
-        if (scale != 1 || !face.isScalable()) continue;
-        for (int s = runStart; s < b;) {
-            int e = s + 1;
-            if (partial) {
-                if (!has(s, textStyle)) { s = e; continue; }
-                while (e < b && has(e, textStyle)) e++;
-            } else e = b;
-            auto glyphs = std::make_shared<std::vector<OutlineFont::Shaped>>();
-            if (!face.shape(text, from, to, from + s, from + e, scripts[s], levels[s] & 1, language, *glyphs)) {
-                s = e;
-                continue;
-            }
-            // The run's first character carries its glyphs and width; the others take no
-            // room. A joiner beginning it (no room of its own, as an ignorable) still carries it.
-            for (int k = s; k < e; k++) {
-                Character &c = character(k);
-                c.style = textStyle;
-                c.width = 0;
-                c.shapedPart = true;
-            }
-            Character &head = character(s);
-            head.shapedPart = false;
-            head.advance = -1;
-            head.width = renderer->shapedWidth(*glyphs, textStyle);
-            head.shaped = std::move(glyphs);
-            shaped = true;
-            s = e;
-        }
-    }
-    return shaped;
 }
 
 void ContentParser::flushToOVerflowBuffer(std::vector<int> textBlock,int textBlockIndex)

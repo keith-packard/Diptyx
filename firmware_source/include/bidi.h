@@ -67,4 +67,11 @@ void lineLevels(const Class *classes, size_t from, size_t to, int paragraph, uin
 // Rule L2: the line [from, to)'s characters (their indexes) in visual order, left to right.
 void visualOrder(const uint8_t *levels, size_t from, size_t to, std::vector<uint32_t> &order);
 
+// Whether a character's class asks for the algorithm: right-to-left letters, Arabic
+// numbers, and the explicit formatting characters. Text with none is left to right.
+inline bool needsResolving(Class c)
+{
+    return c == R || c == AL || c == AN || (c >= LRE && c <= PDI);
+}
+
 } // namespace Bidi

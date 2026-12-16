@@ -1,0 +1,91 @@
+/*
+ * SPDX-License-Identifier: MIT
+ *
+ * Copyright © 2026 Keith Packard
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of this
+ * software and associated documentation files (the "Software"), to deal in the Software
+ * without restriction, including without limitation the rights to use, copy, modify, merge,
+ * publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+ * to whom the Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all copies or
+ * substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+ * PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+ * FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+ * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+ * DEALINGS IN THE SOFTWARE.
+ */
+#pragma once
+
+#include <memory>
+#include <vector>
+#include "fontHandler.h"
+
+class Renderer;
+
+// Setting text, shared by books and the interface: each character in a face that has it,
+// words in scripts that need it shaped (HarfBuzz), measured, and drawn in a line's visual
+// order. What differs between them is only the style a text starts from (a book's font and
+// size, or the menus'); ContentParser lays books' characters out in lines and pages, and
+// Renderer's interface text in a line or a few.
+struct TextCharacter {
+    int index;
+    FontHandler::TextStyle style;
+    int rise = 0;         // its baseline's height above the line's
+    int advance = -1;     // for a tab, the space it leaves; otherwise -1, for the glyph's
+    int width = -1;       // the glyph's advance, measured when the character is made
+    int lineHeight = -1;  // its CSS line-height in pixels, or -1 for its font's own
+    // A shaped word's glyphs, in visual order, on its first character, whose width is the
+    // word's (TextSetter::shapeWord); its other characters are shapedPart, taking no room.
+    std::shared_ptr<const std::vector<OutlineFont::Shaped>> shaped;
+    bool shapedPart = false;
+    // Its place in its bidirectional paragraph's text (ContentParser::paragraphText), or -1
+    // for one the layout adds (a hyphen, a list marker, a tab).
+    int bidiIndex = -1;
+};
+
+// What a text's faces are chosen by, besides its style.
+struct TextContext {
+    int namedFamily = -1;              // a book's own family for the text, tried after the style's
+    const char *language = nullptr;    // its BCP 47 tag, for HarfBuzz
+    int orthography = -1;              // its language among Orthography's
+    int fontClass = OutlineFont::SERIF;
+    // The paragraph's direction for shaping a word's runs: base is 0 (left to right), 1 (right
+    // to left), or -1 (from the word's first strong letter); always resolves even a word with
+    // no right-to-left characters, as an auto or right-to-left paragraph must.
+    int base = 0;
+    bool alwaysResolve = false;
+};
+
+class TextSetter {
+public:
+    explicit TextSetter(Renderer *renderer) : renderer(renderer) {}
+    // Finish a character made in a style (its code point and TextStyle set): default
+    // ignorable characters take no room, and the rest are measured.
+    void finish(TextCharacter &c) const;
+    int measure(const TextCharacter &c) const;
+    int width(const TextCharacter &c) const { return c.advance >= 0 ? c.advance : c.width >= 0 ? c.width : measure(c); }
+    // Shape the parts of the word text[from, to), whose first character is first and the rest
+    // rest, in scripts that need it (Arabic, the Indic scripts, and every other script not set
+    // a character at a time): each run of one script and bidirectional level is shaped in its
+    // direction, in the style's face or a card family's that has its characters; its first
+    // character carries its glyphs and width, and the others take no room. False, leaving
+    // them as they were, when nothing in the word was shaped.
+    bool shapeWord(const std::vector<int> &text, int from, int to, const TextContext &context, TextCharacter &first,
+                   std::vector<TextCharacter> &rest) const;
+    // Draw a character with its baseline at baseline, mirrored (rule L4) when it is at an odd
+    // bidirectional level; returns how far the pen moves.
+    int draw(int x, int baseline, const TextCharacter &c, bool mirrored, bool color = true) const;
+    // Unicode's Default_Ignorable_Code_Point, but for the soft hyphen and the Hangul fillers.
+    static bool defaultIgnorable(int c);
+    // Whether a line may break between a and b, a last resort in a phrase of a script written
+    // without spaces (complexContext): between two of its clusters.
+    static bool clusterBoundary(int a, int b);
+
+private:
+    Renderer *renderer;
+};

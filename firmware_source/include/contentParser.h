@@ -17,21 +17,7 @@ extern "C" {
 class ContentParser {
 public:
     // A character of a line and how it is set.
-    struct Character {
-        int index;
-        FontHandler::TextStyle style;
-        int rise; // its baseline's height above the line's
-        int advance = -1; // for a tab, the space it leaves; otherwise -1, for the glyph's
-        int width = -1;   // the glyph's advance, measured when the character is made
-        int lineHeight = -1; // its CSS line-height in pixels, or -1 for its font's own
-        // A shaped word's glyphs, in visual order, on its first character, whose width is the
-        // word's (shapeWord); its other characters are shapedPart, taking no room.
-        std::shared_ptr<const std::vector<OutlineFont::Shaped>> shaped;
-        bool shapedPart = false;
-        // Its place in its bidirectional paragraph's text (paragraphText), or -1 for one the
-        // layout adds (a hyphen, a list marker, a tab).
-        int bidiIndex = -1;
-    };
+    using Character = TextCharacter;
 
     ContentParser(Renderer* renderer);
     ~ContentParser();
@@ -189,24 +175,15 @@ private:
     void startLine(const Style &style, bool firstLine);
     void applySpace();
     Character character(int index, const Style &style, bool &wordStart) const;
-    // Whether a line may break between a and b, a last resort in a phrase of a script written
-    // without spaces (complexContext): between two of its clusters.
-    static bool clusterBoundary(int a, int b);
     // The same, with the family runFamily gives the style, which a text block works out once.
     Character character(int index, const Style &style, bool &wordStart, int family) const;
-    int measure(const Character &c) const;
     std::vector<Character> word; // parseTextBlock's characters of the word being laid out, after its first
     // How many of a word's characters (first, then rest) end a line when it is hyphenated to
     // fit room, with a hyphen after them; 0 when it may not be broken so.
     int hyphenation(const Character &first, const std::vector<Character> &rest, int room, const Style &style, int family);
-    // Shape the parts of the word text[from, to), whose first character is first and the rest
-    // rest, in scripts that need it (Arabic, the Indic scripts, and every other script not set
-    // a character at a time): each run of one script and bidirectional level is shaped in its
-    // direction, in the style's face or a card family's that has its characters; its first
-    // character carries its glyphs and width, and the others take no room. False, leaving
-    // them as they were, when nothing in the word was shaped.
-    bool shapeWord(const std::vector<int> &text, int from, int to, const Style &style, Character &first,
-                   std::vector<Character> &rest);
+    // The context TextSetter chooses a style's faces by: the book's own family, the
+    // language, the font class, and the line's direction.
+    TextContext textContext(const Style &style) const;
     std::vector<int> letters;          // hyphenation's scratch: a run of a word's letters, lowercase
     std::vector<bool> letterBreaks;    // and where the run may break
     void addCharacter(const Character &c);

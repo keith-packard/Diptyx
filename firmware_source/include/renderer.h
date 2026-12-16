@@ -5,6 +5,7 @@
 #include "string"
 #include <set>
 #include "fontHandler.h"
+#include "textSetter.h"
 
 
 
@@ -164,6 +165,8 @@ public:
     unsigned char* framebuffer;
     Epd epd;
     FontHandler fontHandler;
+    // Characters set, measured, and drawn as books and the interface both set them.
+    TextSetter text{this};
 private:
     gpio_num_t ankerpin;
 };
