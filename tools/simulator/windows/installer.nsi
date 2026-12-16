@@ -24,8 +24,8 @@
 ; Files or for one user into %LOCALAPPDATA%\Programs, as NSIS's MultiUser page offers (an
 ; administrator is asked to elevate first; anyone else installs for themselves). The
 ; collections go in card beside the program, which the simulator reads as if on each
-; user's card (%APPDATA%\Diptyx\card), whose own files, the books and their places, come
-; first. stage.py lays out STAGE and writes its sections, and makensis
+; user's card (%LOCALAPPDATA%\Diptyx), whose own files, the books and their places, come
+; first. The settings are in %APPDATA%\Diptyx. stage.py lays out STAGE and writes its sections, and makensis
 ; builds from them; the Windows build's installer target runs both (configure it with
 ; -DCOLLECTIONS=FONT-COLLECTIONS/fonts, then ninja installer):
 ;
@@ -82,6 +82,8 @@ Section "Diptyx simulator (required)" sec_program
   WriteUninstaller "$INSTDIR\uninstall.exe"
   WriteRegStr SHCTX "Software\Diptyx" "InstallDir" "$INSTDIR"
   CreateShortcut "$SMPROGRAMS\Diptyx simulator.lnk" "$INSTDIR\diptyx-simulator.exe"
+  ; The card's folder, to put books in: each user's own, so named for Explorer to find.
+  CreateShortcut "$SMPROGRAMS\Diptyx card.lnk" "$WINDIR\explorer.exe" "shell:Local AppData\Diptyx"
   WriteRegStr SHCTX "${UNINSTALL}" "DisplayName" "Diptyx simulator"
   WriteRegStr SHCTX "${UNINSTALL}" "DisplayVersion" "${VERSION}"
   WriteRegStr SHCTX "${UNINSTALL}" "Publisher" "The Diptyx project"
@@ -105,6 +107,7 @@ SectionGroupEnd
 Section "un.Diptyx simulator" sec_unprogram
   SectionIn RO
   Delete "$SMPROGRAMS\Diptyx simulator.lnk"
+  Delete "$SMPROGRAMS\Diptyx card.lnk"
   RMDir /r "$INSTDIR"
   DeleteRegKey SHCTX "${UNINSTALL}"
   DeleteRegKey SHCTX "Software\Diptyx"
@@ -115,11 +118,12 @@ SectionEnd
 Section /o "un.My card and settings" sec_uncard
   SetShellVarContext current
   RMDir /r "$APPDATA\Diptyx"
+  RMDir /r "$LOCALAPPDATA\Diptyx"
 SectionEnd
 
 !insertmacro MUI_UNFUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${sec_unprogram} "The simulator."
-  !insertmacro MUI_DESCRIPTION_TEXT ${sec_uncard} "Also your card in $APPDATA\Diptyx (its books and reading places) and your settings."
+  !insertmacro MUI_DESCRIPTION_TEXT ${sec_uncard} "Also your card in $LOCALAPPDATA\Diptyx (its books and reading places) and your settings in $APPDATA\Diptyx."
 !insertmacro MUI_UNFUNCTION_DESCRIPTION_END
 
 ; Started through Explorer, the simulator runs as the user, not elevated as an installation

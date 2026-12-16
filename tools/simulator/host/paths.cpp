@@ -30,6 +30,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <dirent.h>
+#include <vector>
 #include <fcntl.h>
 #include <string>
 #include <sys/stat.h>
@@ -42,6 +43,8 @@
 #include <direct.h>
 #include <windows.h>
 #endif
+
+extern "C" DIR *__real_opendir(const char *);
 
 namespace Paths {
 std::string card, state, assets, collections;
@@ -82,14 +85,46 @@ static std::string programFolder()
 //                             settings in $XDG_CONFIG_HOME/diptyx (~/.config)
 //   Windows:                  %APPDATA%\Diptyx\card and %APPDATA%\Diptyx\settings
 //   macOS:                    ~/Library/Application Support/Diptyx/card and .../settings
+// Each entry of a folder moved into another, then the folder removed: the card and settings
+// as the simulator kept them first, a level deeper than now.
+static void moveEntries(const std::string &from, const std::string &to)
+{
+    DIR *dir = __real_opendir(from.c_str());
+    if (!dir) return;
+    std::vector<std::string> names;
+    while (struct dirent *entry = readdir(dir))
+        if (strcmp(entry->d_name, ".") && strcmp(entry->d_name, "..")) names.push_back(entry->d_name);
+    closedir(dir);
+    makeFolders(to);
+    for (const std::string &name : names) {
+#ifdef _WIN32
+        MoveFileExA((from + "\\" + name).c_str(), (to + "\\" + name).c_str(), 0);
+#else
+        ::rename((from + "/" + name).c_str(), (to + "/" + name).c_str());
+#endif
+    }
+#ifdef _WIN32
+    _rmdir(from.c_str());
+#else
+    ::rmdir(from.c_str());
+#endif
+}
+
 void useDefaults()
 {
     auto env = [](const char *name) { const char *v = getenv(name); return std::string(v && *v ? v : ""); };
     std::string data, config;
 #if defined(_WIN32)
-    data = config = env("APPDATA") + "\\Diptyx";
-    if (card.empty()) card = data + "\\card";
-    if (state.empty()) state = config + "\\settings";
+    // The card in the local application data, which a roaming profile does not copy, and the
+    // settings, small, in the roaming one.
+    data = env("LOCALAPPDATA") + "\\Diptyx";
+    config = env("APPDATA") + "\\Diptyx";
+    if (card.empty() && state.empty()) {
+        moveEntries(config + "\\card", data);
+        moveEntries(config + "\\settings", config);
+    }
+    if (card.empty()) card = data;
+    if (state.empty()) state = config;
 #elif defined(__APPLE__)
     data = config = env("HOME") + "/Library/Application Support/Diptyx";
     if (card.empty()) card = data + "/card";
@@ -99,7 +134,10 @@ void useDefaults()
     if (data.empty()) data = env("HOME") + "/.local/share";
     config = env("XDG_CONFIG_HOME");
     if (config.empty()) config = env("HOME") + "/.config";
-    if (card.empty()) card = data + "/diptyx/card";
+    if (card.empty()) {
+        moveEntries(data + "/diptyx/card", data + "/diptyx");
+        card = data + "/diptyx";
+    }
     if (state.empty()) state = config + "/diptyx";
 #endif
     // The manual and the firmware's other assets: installed beside the program (assets on

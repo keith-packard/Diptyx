@@ -25,10 +25,10 @@
 // own dispatch (Device::dispatchPresses).
 //
 // Usage: diptyx-simulator [--card DIR] [--state DIR] [--assets DIR] [--headless] [-v]
-//   --card    the folder standing in for the card (default: ~/.local/share/diptyx/card on
-//             Linux, %APPDATA%\Diptyx\card on Windows; Paths::useDefaults)
+//   --card    the folder standing in for the card (default: ~/.local/share/diptyx on Linux,
+//             %LOCALAPPDATA%\Diptyx on Windows; Paths::useDefaults)
 //   --state   where settings and /littlefs are kept (default: ~/.config/diptyx on Linux,
-//             %APPDATA%\Diptyx\settings on Windows)
+//             %APPDATA%\Diptyx on Windows)
 //   --assets  the folder /assets is, with the manual (default: the firmware's data/ folder)
 //   --headless no window: commands on standard input, one a line: press NAME (pageleft,
 //              pageright, up, down, left, right, middle; each after the one before's
