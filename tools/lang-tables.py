@@ -25,10 +25,12 @@ and the letters it is written with, from the Unicode Common Locale Data Reposito
 exemplar characters (common/main/LOCALE.xml), as fontconfig's orthographies are used: a
 font that has them all supports the language.
 
-Usage: lang-tables.py CLDR-COMMON.zip [OUTPUT]
+Usage: lang-tables.py [--unchecked] CLDR-COMMON.zip|CLDR-DIR [OUTPUT]
 
 Han, kana, and Hangul are tested by a sample of SAMPLE letters (below). The zip is cldr-common-49.zip from https://unicode.org/Public/cldr/49/, checked against the
-SHA-256 below, so the tables always come from the same data. A precomposed letter (ū) is kept
+SHA-256 below, so the tables always come from the same data. --unchecked takes a
+distribution's copy of another version as it is: the zip, or a folder holding common/main
+(Debian's unicode-cldr-core, /usr/share/unicode/cldr). A precomposed letter (ū) is kept
 with its canonical decomposition (u and a combining macron), which HarfBuzz composes or
 decomposes as the font has them, so either covers it."""
 
@@ -114,6 +116,18 @@ def unicode_set(text):
     return sorted(set(chars))
 
 
+class Folder:
+    """A CLDR folder, read as the release's zip is."""
+    def __init__(self, path):
+        self.path = path
+
+    def read(self, name):
+        try:
+            return open(os.path.join(self.path, name), 'rb').read()
+        except FileNotFoundError:
+            raise KeyError(name)
+
+
 def exemplars(archive, locale):
     """The locale's main exemplar characters, from the locale or the language it falls back to."""
     for name in (locale, locale.split('_')[0]):
@@ -130,14 +144,26 @@ def exemplars(archive, locale):
 
 
 def main():
-    if len(sys.argv) not in (2, 3):
+    global VERSION
+    args = sys.argv[1:]
+    checked = args[:1] != ['--unchecked']
+    if not checked:
+        args = args[1:]
+    if len(args) not in (1, 2):
         sys.exit(__doc__)
-    data = open(sys.argv[1], 'rb').read()
-    digest = hashlib.sha256(data).hexdigest()
-    if digest != SHA256:
-        sys.exit(f'{sys.argv[1]}: SHA-256 {digest}, not CLDR {VERSION}\'s {SHA256}')
-    archive = zipfile.ZipFile(sys.argv[1])
-    output = sys.argv[2] if len(sys.argv) == 3 else os.path.join(
+    if checked:
+        data = open(args[0], 'rb').read()
+        digest = hashlib.sha256(data).hexdigest()
+        if digest != SHA256:
+            sys.exit(f'{args[0]}: SHA-256 {digest}, not CLDR {VERSION}\'s {SHA256}')
+    if os.path.isdir(args[0]):
+        archive = Folder(args[0])
+        VERSION = f'(as found in {args[0]})'
+    else:
+        archive = zipfile.ZipFile(args[0])
+        if not checked:
+            VERSION = f'(as found in {args[0]})'
+    output = args[1] if len(args) == 2 else os.path.join(
         os.path.dirname(os.path.abspath(__file__)), '..', 'firmware_source', 'src', 'langTables.h')
     assert len(LANGUAGES) <= LIMIT
 
