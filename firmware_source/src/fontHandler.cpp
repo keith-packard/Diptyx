@@ -8,6 +8,7 @@
 #include "renderer.h"
 #include "fontHandler.h"
 #include "orthography.h"
+#include "translation.h"
 #include <hb.h>
 #include "bookFontCache.h"
 #include "device.h"
@@ -485,6 +486,26 @@ const OutlineFont::Glyph *FontHandler::uiGlyph(int index, bool bold, int pixels,
     OutlineFont *icons = uiFont(uiFonts[2], pixels);
     realBold = false;
     if (icons->hasGlyph(index)) return &icons->glyph(index, gray);
+    // Then a card family that has it, in gray and at the size asked for (Unifont's bitmaps
+    // are 16 pixels, and scaled blocky): the one chosen for the interface's language where
+    // it has the character (Japanese menus in Noto Sans CJK JP), else the script's.
+    std::vector<int> one{index};
+    int family = -1, language = Orthography::find(Translation::current().c_str());
+    if (language >= 0) family = langFamily(language, one, 0, 1, OutlineFont::SANS_SERIF);
+    if (family < 0) family = scriptFamily(one, 0, 1, OutlineFont::SANS_SERIF);
+    if (family >= 0) {
+        TextStyle style;
+        style.family = family;
+        style.pixels = pixels;
+        style.bold = bold;
+        bool faceBold, faceItalic;
+        int scale;
+        OutlineFont &face = textFace(style, faceBold, faceItalic, scale);
+        if (scale == 1 && face.hasGlyph(index)) {
+            realBold = bold && faceBold;
+            return &face.glyph(index, gray);
+        }
+    }
     return nullptr;
 }
 
