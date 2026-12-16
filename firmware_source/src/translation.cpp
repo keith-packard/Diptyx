@@ -340,8 +340,10 @@ const std::vector<Language> &languages()
     return found;
 }
 
-bool use(const std::string &tag)
+bool use(const std::string &wanted)
 {
+    // A copy, as the tag may be current()'s, which is cleared below.
+    const std::string tag = wanted;
     catalog.clear();
     pluralRule = "n != 1";
     pluralForms = 2;
