@@ -36,6 +36,7 @@
 #ifndef _WIN32
 #include <sys/statvfs.h>
 #endif
+#include <errno.h>
 #include <unistd.h>
 #ifdef _WIN32
 #include <direct.h>
@@ -247,7 +248,19 @@ int __wrap_mkdir(const char *path, mode_t mode) { return __real_mkdir(mapWrite(p
 #endif
 int __wrap_remove(const char *path) { return __real_remove(mapWrite(path).c_str()); }
 int __wrap_unlink(const char *path) { return __real_unlink(mapWrite(path).c_str()); }
-int __wrap_rename(const char *from, const char *to) { return __real_rename(mapWrite(from).c_str(), mapWrite(to).c_str()); }
+// A rename replaces the file it is given, as POSIX's does and the firmware's saves rely on
+// (writing NAME.part, then renaming it to NAME); Windows' C library refuses one whose target
+// exists, which left every save after a file's first as its .part.
+int __wrap_rename(const char *from, const char *to)
+{
+#ifdef _WIN32
+    if (MoveFileExA(mapWrite(from).c_str(), mapWrite(to).c_str(), MOVEFILE_REPLACE_EXISTING)) return 0;
+    errno = GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND ? ENOENT : EACCES;
+    return -1;
+#else
+    return __real_rename(mapWrite(from).c_str(), mapWrite(to).c_str());
+#endif
+}
 int __wrap_access(const char *path, int mode) { return __real_access(map(path).c_str(), mode); }
 int __wrap_rmdir(const char *path) { return __real_rmdir(mapWrite(path).c_str()); }
 #ifndef _WIN32
