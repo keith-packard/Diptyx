@@ -136,8 +136,9 @@ public:
     // family has the range.
     int partialFamily(const std::vector<int> &text, int from, int to, int fontClass);
     // A family for a character set a character at a time (Latin, Greek, Cyrillic, symbols,
-    // CJK, Hangul) that its style's face lacks: the first of its block's families, in a
-    // fixed order (text faces of the class first), that has it. -1 if none.
+    // CJK, Hangul) that its style's face lacks: the first of the families whose Unicode
+    // ranges (OS/2) name its block, in a fixed order (text faces of the class first), that
+    // has it. -1 if none.
     int characterFamily(int c, int fontClass);
     // A family for text in a language (Orthography) that the style's face cannot set: one
     // with all the language's letters and the run's, chosen once for the language and class
