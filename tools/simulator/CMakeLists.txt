@@ -119,8 +119,17 @@ if(WIN32)
     string(REPLACE ".section .rodata" ".section .rdata,\"dr\"" EMBEDDED_ASM "${EMBEDDED_ASM}")
 else()
     string(APPEND EMBEDDED_ASM "\t.section .note.GNU-stack,\"\",@progbits\n")
+    # Built with -fcf-protection, the program is marked for control-flow protection only if
+    # every object is, this one too: cet.h adds its note.
+    string(PREPEND EMBEDDED_ASM "#if defined(__CET__)\n#include <cet.h>\n#endif\n")
 endif()
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/embedded.S" CONTENT "${EMBEDDED_ASM}")
+if(NOT WIN32)
+    # Assembled with the C sources' flags (a distribution's -fcf-protection among them), which
+    # CMake gives only C.
+    separate_arguments(EMBEDDED_FLAGS UNIX_COMMAND "${CMAKE_C_FLAGS}")
+    set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/embedded.S" PROPERTIES COMPILE_OPTIONS "${EMBEDDED_FLAGS}")
+endif()
 
 # The firmware's interface, books, notes, and settings; the hardware, radio, USB, and the
 # card layer are the host's (host/).
@@ -152,6 +161,9 @@ else()
     target_link_libraries(diptyx-simulator PRIVATE PkgConfig::CURL pthread)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         target_link_libraries(diptyx-simulator PRIVATE PkgConfig::FONTCONFIG)
+        # fontconfig brings the system's FreeType, which it calls; the firmware's own FreeType
+        # and HarfBuzz, linked in, are not exported to take its place.
+        target_link_options(diptyx-simulator PRIVATE "-Wl,--exclude-libs,ALL")
     endif()
 endif()
 # The version shown on the splash and in the menu: given (a package's, built without git), or
