@@ -1092,7 +1092,11 @@ def check():
     except ImportError:
         print("make_ui_fonts.py: fontTools is not installed; not checking interface glyphs")
         return 0
-    missing = {u: where for u, where in used_codepoints().items() if u not in covered}
+    # Format characters (the bidirectional isolates around a title put into a label) are
+    # read, not drawn.
+    import unicodedata
+    missing = {u: where for u, where in used_codepoints().items()
+               if u not in covered and unicodedata.category(chr(u)) != "Cf"}
     for u, where in sorted(missing.items()):
         print(f"{where}: U+{u:04X} ({chr(u)}) is in no interface text or icon font; add it to ICONS and run make_ui_fonts.py")
     return 1 if missing else 0

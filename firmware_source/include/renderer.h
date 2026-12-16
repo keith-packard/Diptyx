@@ -60,6 +60,22 @@ public:
     void drawInset(const Engraving *engraving);
     // Returns the width in pixels of interface text drawn with drawString.
     int textWidth(const std::string &utf8String, bool bold = false, int size = 1);
+    // Interface text holding right-to-left letters or a script that is shaped (a title in
+    // Arabic, an author in Devanagari), laid out as one paragraph, its direction from its
+    // first strong letter, in visual order: each piece a run shaped in a family that has its
+    // script (glyphs and style), or a code point, mirrored at an odd level. Text needing
+    // neither is drawn a code point at a time, as before.
+    struct TextPiece {
+        int codepoint = -1;
+        std::shared_ptr<const std::vector<OutlineFont::Shaped>> glyphs;
+        FontHandler::TextStyle style;
+    };
+    // False, with nothing laid out, for text needing neither.
+    bool layoutComplexText(const std::vector<int> &text, int pixels, bool bold, std::vector<TextPiece> &pieces);
+    // Text put into a label of the interface (a title, a name), set apart as an isolate (FSI
+    // and PDI), so it keeps its own direction and the label its order: "Arabic title –
+    // Tamil title" reads left to right, each title in its own direction.
+    static std::string isolated(const std::string &text) { return "\u2068" + text + "\u2069"; }
     // Measure and draw interface text at a pixel size, placed by its baseline (y grows up
     // the page).
     int uiTextWidth(const std::string &utf8String, bool bold, int pixels);
@@ -85,6 +101,8 @@ public:
     void bookTextMetrics(int &ascender, int &descender, int &lineHeight);
     int bookTextWidth(const std::string &utf8String, bool bold);
     void drawBookText(int x, int baseline, const std::string &utf8String, bool bold, bool color = true);
+    // Book text's characters in the order given, from x, which they move on.
+    void drawBookCharacters(int &x, int baseline, const std::vector<int> &text, bool bold, bool color);
     std::string fitBookText(std::string text, bool bold, int width);
     // Fit text to a width, either shortened with an ellipsis or broken into lines at spaces.
     std::string fitUiText(std::string text, bool bold, int pixels, int width);

@@ -930,7 +930,7 @@ void MenuHandler::rightButtonAction()
         std::string path = notePaths[menu->selectedChildIndex - 1];
         std::string title = menu->children[menu->selectedChildIndex]->elementName;
         int selected = menu->selectedChildIndex;
-        choiceBar = std::make_unique<ChoiceBar>(renderer, leftPageFrameBuffer, "Delete " + title + "?",
+        choiceBar = std::make_unique<ChoiceBar>(renderer, leftPageFrameBuffer, "Delete " + Renderer::isolated(title) + "?",
                                                 std::vector<std::string>{"Keep it", "Delete it"}, 0);
         choiceDone = [this, path, selected](int chosen) {
             if (chosen == 1) {
@@ -1846,7 +1846,7 @@ void MenuHandler::openCatalog(const std::string &url, bool forward, int selected
             std::string title = entry.title, detail = link.title.empty() ? link.type : link.title;
             if (link.length > 0) detail += ", " + std::to_string((link.length + 51200) / 102400 / 10) + "." +
                                            std::to_string((link.length + 51200) / 102400 % 10) + " MB";
-            auto item = std::make_shared<ActionElement>(renderer, "Download " + title, detail, nullptr);
+            auto item = std::make_shared<ActionElement>(renderer, "Download " + Renderer::isolated(title), detail, nullptr);
             std::weak_ptr<ActionElement> weak = item;
             item->setAction([this, link, title, weak]() { downloadBook(link, title, weak.lock()); });
             catalogMenu->addChild(item);
@@ -1986,7 +1986,7 @@ void MenuHandler::downloadBook(const Opds::Link &link, const std::string &title,
     drawMenu();
     // Once downloaded, the book can be opened at once, or the catalog browsed further.
     if (!downloaded.empty()) {
-        choiceBar = std::make_unique<ChoiceBar>(renderer, leftPageFrameBuffer, "Downloaded " + title + ".",
+        choiceBar = std::make_unique<ChoiceBar>(renderer, leftPageFrameBuffer, "Downloaded " + Renderer::isolated(title) + ".",
                                                 std::vector<std::string>{"Back to the catalog", "Open book"}, 1);
         choiceDone = [this, downloaded](int chosen) {
             Book *book = chosen == 1 ? Device::getInstance().bookHandler->findBookByPath(downloaded) : nullptr;

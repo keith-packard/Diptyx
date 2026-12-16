@@ -167,7 +167,8 @@ void MenuElement::renderElement(unsigned char *rightPage)
             std::string firstName, lastName;
             for (int i = start; i < end && firstName.empty(); i++) firstName = entry(i);
             for (int i = end - 1; i >= start && lastName.empty(); i--) lastName = entry(i);
-            std::string guide = firstName == lastName ? firstName : firstName + " – " + lastName;
+            std::string guide = firstName == lastName ? Renderer::isolated(firstName)
+                                                      : Renderer::isolated(firstName) + " – " + Renderer::isolated(lastName);
             int width = EPD_HEIGHT - 2 * MENU_SIDE - 3 * m.pad - countWidth;
             renderer->drawUiText(MENU_SIDE + m.pad, baseline, fitText(renderer, guide, true, m.pixels, width), m.pixels, true);
         }
