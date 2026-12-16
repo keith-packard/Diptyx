@@ -14,7 +14,7 @@ enum Display { DISPLAY_DEFAULT, DISPLAY_INLINE, DISPLAY_BLOCK, DISPLAY_NONE };
 // CSS float, and clear as the sides it clears.
 // float: left and right (inline-start, inline-end), and CSS Page Floats' top and bottom of
 // the page (block-start, block-end) and snap-block, the nearer of the two.
-enum Float { FLOAT_NONE, FLOAT_LEFT, FLOAT_RIGHT, FLOAT_TOP, FLOAT_BOTTOM, FLOAT_SNAP };
+enum Float { FLOAT_NONE, FLOAT_LEFT, FLOAT_RIGHT, FLOAT_TOP, FLOAT_BOTTOM, FLOAT_SNAP, FLOAT_SNAP_INLINE };
 inline bool sideFloat(int side) { return side == FLOAT_LEFT || side == FLOAT_RIGHT; }
 enum Clear { CLEAR_NONE = 0, CLEAR_LEFT = 1, CLEAR_RIGHT = 2, CLEAR_BOTH = 3 };
 enum ListStyle { LIST_DISC, LIST_CIRCLE, LIST_SQUARE, LIST_DECIMAL, LIST_LOWER_ALPHA, LIST_UPPER_ALPHA,
@@ -44,6 +44,10 @@ public:
     int left = 0;        // the block's distance from the page's text margins
     int right = 0;
     int rise = 0;        // the baseline's height above the line's (vertical-align)
+    // vertical-align's keywords for an inline picture: baseline, middle, text-top,
+    // text-bottom, and top and bottom (of the line box).
+    enum { ALIGN_BASELINE, ALIGN_MIDDLE, ALIGN_TEXT_TOP, ALIGN_TEXT_BOTTOM, ALIGN_TOP, ALIGN_BOTTOM };
+    int pictureAlign = ALIGN_BASELINE;
     // CSS line-height: a number, inherited as a factor on each element's font size (8 fraction
     // bits, when lineHeightPixels is 0), or a length or percentage, inherited as computed, in
     // pixels; lineHeightPixels is -1 for normal, the font's own line height.
@@ -76,6 +80,10 @@ public:
     int initialLetter = 0;
     int initialSink = 0;
     int clear = CLEAR_NONE;
+    int ownPadding[4] = {0, 0, 0, 0}; // its own padding, top, right, bottom, left (shape boxes)
+    // The left and right of the formatting context it is in, from the page's margins: 0 on the
+    // page, a float's box within it (HtmlParser::layoutBoxFloat).
+    int contextLeft = 0, contextRight = 0;
     int ownLeft = 0;     // the block's own left and right margins and padding, which left and
     int ownRight = 0;    // right add to its parent's
     bool autoLeft = false;  // margin-left and margin-right are auto: a block image between
@@ -86,9 +94,14 @@ public:
     // inside it as its own margins place it (centered by auto margins), however narrow.
     int floatBoxWidth = 0;
     bool floatPage = false; // float-reference: page (CSS Page Floats): it floats at the page's top
-    int floatDefer = 0;     // float-defer: a page float is set this many pages later
-    // snap-block(): the distance from the page's top or foot within which it floats there,
-    // and the edges it may: 0 near (either), 1 start (the top), 2 end (the foot).
+    // float-defer: a page float is set this many pages later, or, negative, on the chapter's
+    // last page (-1, as "last" sets it) or so many before it.
+    int floatDefer = 0;
+    std::string floatOffset; // float-offset: how far a float is pushed from the edge it floats to
+    int shapeThreshold = 0;  // shape-image-threshold, as an alpha from 0 to 255
+    // snap-block() and snap-inline(): the distance from the page's top or foot, or the
+    // column's left or right, within which it floats there, and the edges it may: 0 near
+    // (either), 1 start (the top) or left, 2 end (the foot) or right.
     std::string snapLength;
     int snapEdge = 0;
     std::string shapeOutside; // a float's shape-outside, as given, and its shape-margin

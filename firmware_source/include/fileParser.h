@@ -62,6 +62,7 @@ public:
     std::vector <bool> pageRightForced {false,false,false}; // the right page began at a forced break
     std::vector <int> pageRightBidi {0,0,0}; // and its bidirectional state (ContentParser::bidiState)
     std::vector <int> pageRightParagraph {-1,-1,-1}; // and the text node its paragraph began in
+    std::vector <int> pageRightChapter {-1,-1,-1};   // and its chapter, when not the left page's
 
     // Lay out one page of a chapter into buffer with the current settings, beginning at a
     // text node and a character in it, in the bidirectional state there, its paragraph begun

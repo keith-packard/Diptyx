@@ -153,6 +153,8 @@ public:
     int textWidth(int index, const TextStyle &style);
     // This returns the line metrics of text in a style, in pixels. The descender is negative.
     void textMetrics(const TextStyle &style, int &ascender, int &descender, int &lineHeight);
+    // The x-height of the face style's text is set in (vertical-align: middle).
+    int xHeight(const TextStyle &style);
     // The family the open chapter's body text is set in, which the status line (the page
     // number and battery) is set in too, as a printed book's folios are set in its text face.
     int statusFamily = BOOK_FAMILY;

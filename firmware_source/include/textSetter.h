@@ -22,6 +22,7 @@
 #pragma once
 
 #include <memory>
+#include <string>
 #include <vector>
 #include "fontHandler.h"
 
@@ -32,6 +33,18 @@ class Renderer;
 // order. What differs between them is only the style a text starts from (a book's font and
 // size, or the menus'); ContentParser lays books' characters out in lines and pages, and
 // Renderer's interface text in a line or a few.
+class ZipFile;
+
+// A picture set in a line (an inline <img>): its file and the size it is drawn at.
+struct InlinePicture {
+    std::string path, base;
+    ZipFile *zip = nullptr;
+    int width = 0, height = 0;
+    // vertical-align against the line box, placed once the line is complete: 0 none (the
+    // character's rise places it), 1 top, 2 bottom.
+    int lineAlign = 0;
+};
+
 struct TextCharacter {
     int index;
     FontHandler::TextStyle style;
@@ -46,6 +59,9 @@ struct TextCharacter {
     // Its place in its bidirectional paragraph's text (ContentParser::paragraphText), or -1
     // for one the layout adds (a hyphen, a list marker, a tab).
     int bidiIndex = -1;
+    // An inline picture, set as U+FFFC (the object replacement character), its advance the
+    // picture's width and its rise how far its foot is above the baseline.
+    std::shared_ptr<const InlinePicture> picture;
 };
 
 // What a text's faces are chosen by, besides its style.

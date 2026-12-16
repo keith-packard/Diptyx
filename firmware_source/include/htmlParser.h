@@ -75,6 +75,8 @@ private:
     void layoutFloat();
     // Lay out an image of the chapter, at the size and place its style gives it.
     void layoutImage(const std::string &imagePath, Style style);
+    // Make a shape-outside url() a path within the book, for the content parser to read.
+    void resolveShapeUrl(Style &style);
     // Hand the font handler the book's fonts that the style sheet has gained (@font-face).
     void registerFontFaces();
     size_t fontFacesRegistered = 0;
@@ -191,6 +193,26 @@ public:
     // A float's gathered text is being set in the lines (layoutFloat), where no page start is
     // usable.
     bool settingCapturedFloat = false;
+    bool settingInlinePicture = false; // a page that begins at one has no start in a text node
+    // A floated block of more than a picture is laid out into a box of its own: measured in a
+    // column of its width, placed beside the lines, then laid out in its box. While it is,
+    // it is boxFloatElement, which is set as a block between boxLeft and boxRight.
+    const xml::XMLElement *boxFloatElement = nullptr;
+    bool drawingAhead = false; // a box drawn ahead, for a page float on a page drawn later
+    // The side the chapter's first page is on (0 left, 1 right: chapters begin on the next
+    // page), whether its layout depended on its pages' sides, and whether only targetPage is
+    // drawn (a spread whose pages are two chapters').
+    int startSide = 0;
+    bool usedSide = false;
+    bool singlePage = false;
+    bool leftSide() const { return (currentPage + startSide) % 2 == 0; }
+    int pageReached() const { return currentPage; } // the last page laid out, within the chapter
+    bool pageDrawn(int page) const;
+    int boxLeft = 0, boxRight = 0;
+    bool layoutBoxFloat(const xml::XMLElement &element, const Style &style);
+    void drawBox(const xml::XMLElement &element, int x, int y, int width);
+    bool measureBox(const xml::XMLElement &element, const Style &style, int left, int contentWidth,
+                    int &height, int &widest, int &words);
     void endLayout();
     bool previewStarted = false;
     int currentChapterIndex = 0; //the current chapter

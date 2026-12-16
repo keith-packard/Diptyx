@@ -63,6 +63,9 @@ public:
     // counts them) down by rows, clearing the rows they leave: room for a float at the top of
     // a page already set (ContentParser::parseBlockFloat).
     void moveRowsDown(int from, int to, int rows);
+    // Copy what is drawn in a rectangle of another framebuffer (page coordinates: x, and rows
+    // down from the top) to one at (x, y) of this one.
+    void copyRect(const unsigned char *source, int sourceX, int sourceY, int width, int height, int x, int y);
     // A glyph's pixel at a level of ink over what is there: ink (color) darkens it to the
     // level, white text on black lightens it to the level's inverse.
     void inkLevel(int x, int y, int level, bool color);

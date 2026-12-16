@@ -118,6 +118,7 @@ public:
         std::vector<Character> chars;
         size_t end;                 // its characters before its trailing spaces
         int left, room, baseline, width, align, indent;
+        int ascent = 0, descent = 0; // the line box's above and below its baseline
         bool wrapped;
         int direction;              // its paragraph's (Style::direction)
         int paragraph;              // its paragraph's level, as resolving it alone takes it
@@ -200,6 +201,37 @@ public:
     bool forcedBreak = true;
     // A <wbr> came since the last text: a line may break before the next character.
     bool breakOpportunity = false;
+    // The inline picture parseTextBlock sets as U+FFFC, and whether the line has words on it
+    // (a picture after them is set in the line, CSS's inline <img>).
+    std::shared_ptr<const InlinePicture> pendingPicture;
+    // The book's archive and file, for a shape-outside url()'s picture.
+    ZipFile *shapeZip = nullptr;
+    std::string shapeBase;
+    int pendingPictureRise = 0;
+    int pendingStrutAscent = 0, pendingStrutDescent = 0; // its text's face
+    bool lineHasWords() const { return lineHasText; }
+    // Make the image the inline picture to set next, at its CSS size in the column and its
+    // vertical-align; returns false for one with no size.
+    bool setInlinePicture(Image &image, Style &style);
+    // A floated block laid out into a box of its own (HtmlParser::layoutBoxFloat): the
+    // widest line set since widestLine was cleared, from the page's margin; begin laying out
+    // a new block formatting context at top, clear of the page's floats; how far down it
+    // reaches; and place its box beside the lines, returning false when this page has no
+    // room left for it below what is set on it.
+    int widestLine = 0;
+    void beginBox(int top);
+    int boxBottom() const;
+    bool placeBox(bool right, int width, int height, int containerLeft, int containerRight, int &x, int &y);
+    int pageMargin() const;
+    int pageTop() const;
+    void refitLine() { if (lineStarted && line.empty()) fitLine(); }
+    // Where a snap-inline float goes: FLOAT_LEFT or FLOAT_RIGHT, or FLOAT_NONE to stay where
+    // it is, in the line (inline) or the block's alignment.
+    int snapInlineSide(Image &image, const Style &style, bool inLine);
+    void drawInlinePicture(const InlinePicture &picture, int x, int baseline);
+    // The pending picture's line, with it, would reach past the page's foot, below something
+    // set on the page: the line goes on at the next page's top.
+    bool pictureNeedsNextPage() const;
 private:
     int pendingSpace = 0;   // space to leave before the next line
     bool lineStarted = false;
@@ -209,6 +241,9 @@ private:
     int lineHeight = 0;     // the line's height: the most any text needs above the baseline and below
     int lineAscent = 0;     // the most any text needs above the baseline, with half its leading
     int lineDescent = 0;    // the most any text needs below the baseline, with half its leading
+    // The tallest pictures aligned to the line box's top and bottom (vertical-align: top,
+    // bottom), which the line grows to hold once the rest of it is set.
+    int lineTopTall = 0, lineBottomTall = 0;
 
     // Floats on this page, as boxes in panel pixels from its top left, margins included.
     struct FloatBox {
@@ -221,6 +256,10 @@ private:
     };
     // Give the float just placed the shape its style gives it (shape-outside: polygon()).
     void shapeFloat(const Style &style, FloatBox &box);
+    // The edge a float's text runs up to, from where a picture is opaque past the threshold:
+    // for each band of rows, the farthest an opaque pixel reaches toward the text.
+    bool pictureShape(const std::string &path, int x0, int y0, int w, int h, int threshold, bool right,
+                      std::vector<std::pair<int, int>> &points);
     // The farthest a float's shape reaches into the lines between top and bottom: its
     // rightmost point there for a left float, its leftmost for a right one. Returns false
     // when the shape does not reach those lines.
@@ -254,12 +293,32 @@ private:
 public:
     // Page floats (float-reference: page) that begin after something is set on their page
     // wait for the top of the next, while the text goes on filling this one.
-    struct PageFloat { std::string imagePath, basePath; ZipFile *zip; Style style; int defer = 0; };
+    struct PageFloat {
+        std::string imagePath, basePath;
+        ZipFile *zip;
+        Style style;
+        int defer = 0;
+        // A floated block's box (HtmlParser::layoutBoxFloat): its size, side, and column, and
+        // where it was drawn ahead in pixels, a page's framebuffer, when it lands on a page
+        // that is drawn.
+        bool box = false, boxRight = false;
+        int boxWidth = 0, boxHeight = 0, containerLeft = 0, containerRight = 0;
+        std::shared_ptr<std::vector<unsigned char>> pixels{};
+        int pixelsX = 0, pixelsY = 0;
+    };
     // The page being laid out is a left one (the left screen). Chapters begin on left pages,
     // so it alternates from there. A page float with break-before: left (or verso) waits for
     // a left page, and with right (or recto) for a right one.
     bool leftPage = true;
-    bool pageFloatSideFits(const Style &style) const { return !style.breakSide || (style.breakSide == 1) == leftPage; }
+    mutable bool usedSide = false; // a page float for one side was placed (HtmlParser::usedSide)
+    // The page being laid out, within its chapter, and the chapter's last page, -1 until it is
+    // counted; and whether a page float was deferred from the last (float-defer: last).
+    int pageIndex = 0, lastPage = -1;
+    bool usedLast = false;
+    bool pageFloatSideFits(const Style &style) const {
+        if (style.breakSide) usedSide = true;
+        return !style.breakSide || (style.breakSide == 1) == leftPage;
+    }
     std::vector<PageFloat> pageFloats;
     // Set the page floats waiting, at the top of the page just begun.
     void placePageFloats(bool draw);

@@ -115,6 +115,7 @@ static const char USAGE[] =
     "                  that outlives a book\n"
     "  --hyphenation DIR  the card's hyphenation folder (default: none, so English built in)\n"
     "  --hyphens WHICH    the Hyphenation setting: always (default), book, or off\n"
+    "  --chapters WHERE   where chapters begin: next (the next page, default) or spread\n"
     "  --hyphenate        print each word given in place of EPUBs with its breaks marked,\n"
     "                  in --lang's patterns (default en-us), rather than lay out books\n"
     "  -v              print the firmware's log to stderr\n";
@@ -123,6 +124,7 @@ struct Options {
     std::string fontsDir, family, work, logs, png, hyphenationDir, lang = "en-us";
     std::vector<std::string> hyphenate; // words to print with their breaks, rather than lay out books
     int hyphens = HYPHENATE_ALWAYS;
+    int chapterStart = CHAPTERS_NEXT_PAGE;
     std::vector<std::string> fonts;
     double points = 0;
     int pixels = 16; // the firmware's default size
@@ -283,6 +285,7 @@ static void startFirmware()
     device.renderSettings.fontUsage = opt.usage;
     if (opt.lineHeight > 0) device.renderSettings.lineHeight = (int)lround(opt.lineHeight * SPACING_ONE);
     device.renderSettings.hyphenation = opt.hyphens;
+    device.renderSettings.chapterStart = opt.chapterStart;
     if (opt.marginH >= 0) device.renderSettings.marginsHorizontal = (int)lround(opt.marginH * SPACING_ONE);
     if (opt.marginV >= 0) device.renderSettings.marginsVertical = (int)lround(opt.marginV * SPACING_ONE);
     if (opt.paragraphSpacing > -2) device.renderSettings.paragraphSpacing = opt.paragraphSpacing < 0 ? -1 : (int)lround(opt.paragraphSpacing * SPACING_ONE);
@@ -650,7 +653,7 @@ int main(int argc, char **argv)
         {"work", required_argument, nullptr, 'w'}, {"logs", required_argument, nullptr, 'l'},
         {"draw", no_argument, nullptr, 'd'}, {"read", required_argument, nullptr, 'R'}, {"margins", required_argument, nullptr, 'G'},
         {"paragraph-spacing", required_argument, nullptr, 'Q'}, {"paragraph-indent", required_argument, nullptr, 'N'}, {"bold", no_argument, nullptr, 'D'}, {"back", required_argument, nullptr, 'b'}, {"read-open", required_argument, nullptr, 'P'}, {"cache-stats", no_argument, nullptr, 'K'}, {"budget", required_argument, nullptr, 'B'}, {"check-starts", no_argument, nullptr, 'C'}, {"serial", no_argument, nullptr, 'S'}, {"metadata", no_argument, nullptr, 'M'},
-        {"hyphenation", required_argument, nullptr, 'H'}, {"hyphens", required_argument, nullptr, 'Y'},
+        {"hyphenation", required_argument, nullptr, 'H'}, {"hyphens", required_argument, nullptr, 'Y'}, {"chapters", required_argument, nullptr, 'X'},
         {"hyphenate", no_argument, nullptr, 'W'}, {"lang", required_argument, nullptr, 'L'}, {"render", required_argument, nullptr, 'r'}, {"open", required_argument, nullptr, 'O'}, {"png", required_argument, nullptr, 'o'},
         {"inject", required_argument, nullptr, 'I'},
         {"help", no_argument, nullptr, 'h'}, {nullptr, 0, nullptr, 0}};
@@ -697,6 +700,11 @@ int main(int argc, char **argv)
             if (!strcmp(optarg, "always")) opt.hyphens = HYPHENATE_ALWAYS;
             else if (!strcmp(optarg, "book")) opt.hyphens = HYPHENATE_BOOK;
             else if (!strcmp(optarg, "off")) opt.hyphens = HYPHENATE_OFF;
+            else { fputs(USAGE, stderr); return 2; }
+            break;
+        case 'X':
+            if (!strcmp(optarg, "next")) opt.chapterStart = CHAPTERS_NEXT_PAGE;
+            else if (!strcmp(optarg, "spread")) opt.chapterStart = CHAPTERS_NEW_SPREAD;
             else { fputs(USAGE, stderr); return 2; }
             break;
         case 'W': opt.hyphenate.push_back(""); break;

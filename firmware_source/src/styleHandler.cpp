@@ -85,6 +85,8 @@ Style::Style(const Style *parent)
     listStyle = parent->listStyle;
     left = parent->left;
     right = parent->right;
+    contextLeft = parent->contextLeft;
+    contextRight = parent->contextRight;
     rise = parent->rise;
     lineHeightFactor = parent->lineHeightFactor;
     lineHeightPixels = parent->lineHeightPixels;
@@ -304,6 +306,9 @@ void Style::apply(const StyleMap &declarations, bool block)
             whiteSpace = value == "pre" || value == "pre-wrap" ? WHITE_SPACE_PRE : value == "pre-line" ? WHITE_SPACE_PRE_LINE : WHITE_SPACE_NORMAL;
         } else if (property == "vertical-align") {
             int parent = parentPixels ? parentPixels : pixels;
+            pictureAlign = value == "middle" ? ALIGN_MIDDLE : value == "text-top" ? ALIGN_TEXT_TOP :
+                           value == "text-bottom" ? ALIGN_TEXT_BOTTOM : value == "top" ? ALIGN_TOP :
+                           value == "bottom" ? ALIGN_BOTTOM : ALIGN_BASELINE;
             if (value == "super") rise += parent * 2 / 5;
             else if (value == "sub") rise -= parent / 5;
             else if (cssLength(value, pixels, pixels, length)) rise += length;
@@ -327,12 +332,13 @@ void Style::apply(const StyleMap &declarations, bool block)
                         value == "right" || value == "inline-end" ? FLOAT_RIGHT :
                         value == "top" || value == "block-start" ? FLOAT_TOP :
                         value == "bottom" || value == "block-end" ? FLOAT_BOTTOM :
-                        value == "snap-block" || value.rfind("snap-block(", 0) == 0 ? FLOAT_SNAP : FLOAT_NONE;
-            // snap-block is snap-block(2em, near).
+                        value == "snap-block" || value.rfind("snap-block(", 0) == 0 ? FLOAT_SNAP :
+                        value == "snap-inline" || value.rfind("snap-inline(", 0) == 0 ? FLOAT_SNAP_INLINE : FLOAT_NONE;
+            // snap-block is snap-block(2em, near), and snap-inline snap-inline(2em, near).
             snapLength = "2em";
             snapEdge = 0;
             size_t open = value.find('(');
-            if (floatSide == FLOAT_SNAP && open != std::string::npos) {
+            if ((floatSide == FLOAT_SNAP || floatSide == FLOAT_SNAP_INLINE) && open != std::string::npos) {
                 std::string args = value.substr(open + 1, value.rfind(')') - open - 1);
                 size_t comma = args.find(',');
                 auto trim = [](std::string s) {
@@ -342,11 +348,18 @@ void Style::apply(const StyleMap &declarations, bool block)
                 };
                 snapLength = trim(args.substr(0, comma));
                 std::string edge = comma == std::string::npos ? "" : trim(args.substr(comma + 1));
-                snapEdge = edge == "start" ? 1 : edge == "end" ? 2 : 0;
+                snapEdge = edge == "start" || edge == "left" ? 1 : edge == "end" || edge == "right" ? 2 : 0;
             }
+        } else if (property == "shape-image-threshold") {
+            char *end = nullptr;
+            double v = strtod(value.c_str(), &end);
+            if (end && *end == '%') v /= 100;
+            if (end != value.c_str()) shapeThreshold = (int)lround(std::clamp(v, 0.0, 1.0) * 255);
+        } else if (property == "float-offset") {
+            floatOffset = value;
         } else if (property == "float-defer") {
             // A page float set later: so many pages on, or on the page it is reached on.
-            floatDefer = value == "none" ? 0 : std::max(0, atoi(value.c_str()));
+            floatDefer = value == "none" ? 0 : value == "last" ? -1 : atoi(value.c_str());
         } else if (property == "initial-letter" || property == "-webkit-initial-letter") {
             // normal | <number> [<integer> | drop | raise]
             initialLetter = initialSink = 0;
@@ -446,7 +459,10 @@ void Style::apply(const StyleMap &declarations, bool block)
     {
         int length;
         if (!margin[side].empty() && cssLength(margin[side], pixels, lineWidth, length)) sides[side] += length;
-        if (!padding[side].empty() && cssLength(padding[side], pixels, lineWidth, length)) sides[side] += length;
+        if (!padding[side].empty() && cssLength(padding[side], pixels, lineWidth, length)) {
+            sides[side] += length;
+            ownPadding[side] = std::max(0, length);
+        }
     }
     marginTop = std::max(0, sides[0]);
     marginBottom = std::max(0, sides[2]);
@@ -454,8 +470,10 @@ void Style::apply(const StyleMap &declarations, bool block)
     floatBottom = sides[2];
     // Keep at least half the page for text.
     int parentLeft = left, parentRight = right;
-    left = std::max(0, std::min(left + sides[3], EPD_HEIGHT / 4));
-    right = std::max(0, std::min(right + sides[1], EPD_HEIGHT / 4));
+    // Within its formatting context: the page, or a float's box.
+    int context = EPD_HEIGHT - contextLeft - contextRight;
+    left = std::max(contextLeft, std::min(left + sides[3], contextLeft + context / 4));
+    right = std::max(contextRight, std::min(right + sides[1], contextRight + context / 4));
     ownLeft = left - parentLeft;
     ownRight = right - parentRight;
 }

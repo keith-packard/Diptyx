@@ -58,6 +58,9 @@ public:
     bool zipOwned = false;
 
     bool cover = false;  // a book's cover, drawn to fill the page (decodeToPage)
+    // Decode a PNG's alpha rather than its pixels over white: shape-outside's url(), whose
+    // shape is where the picture is opaque. Other pictures are opaque throughout.
+    bool alphaOnly = false;
     // Pictures dithered lately, kept in PSRAM by book, picture, size, and the panel's picture
     // settings: a spread laid out again (the one before, or one a press stopped) found its
     // pictures decoded, resized, and dithered again, 0.3 to 0.6 s each on the device.

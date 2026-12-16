@@ -83,12 +83,13 @@ inline bool noLineEnd(int c)
 // Whether a line may break between a and b, two characters with no space between them:
 // after a zero width space (UAX #14's ZW), which Thai, Lao, Khmer, and Burmese text may
 // carry between its words, and beside an East Asian wide character, unless kinsoku forbids
-// it.
+// it. An inline picture, set as U+FFFC, breaks as an ideograph does (CSS Text: an atomic
+// inline).
 inline bool breakBetween(int a, int b)
 {
     if (a == ' ' || b == ' ' || a == '\n' || b == '\n' || a == 0x00A0 || b == 0x00A0) return false;
     if (a == 0x200B) return true;
-    return (eastAsianWide(a) || eastAsianWide(b)) && !noLineStart(b) && !noLineEnd(a);
+    return (eastAsianWide(a) || eastAsianWide(b) || a == 0xFFFC || b == 0xFFFC) && !noLineStart(b) && !noLineEnd(a);
 }
 // Scripts written without spaces between words, whose words only a dictionary finds (UAX
 // #14's class SA): Thai, Lao, Burmese, Khmer, Tai Tham, New Tai Lue, and Tai Viet. Without

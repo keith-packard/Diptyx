@@ -206,7 +206,12 @@ bool Reader::needsPictureRefresh() const
     return imagePreviouslyPresent != now || now;
 }
 
-void Reader::openPage() { owe(Owed::Open); }
+void Reader::openPage()
+{
+    // Spreads begin on even pages, whichever page a chapter or an entry begins on.
+    if (book) book->currentPage &= ~1;
+    owe(Owed::Open);
+}
 
 // Record what the screen owes, keeping the most asked for: turns, as they add up, are drawn
 // from the spreads laid out beside the one shown when they come to one spread; a spread laid
@@ -383,6 +388,7 @@ void Reader::showNext()
     std::rotate(fileParser->pageRightForced.begin(), fileParser->pageRightForced.begin() + 1, fileParser->pageRightForced.end());
     std::rotate(fileParser->pageRightBidi.begin(), fileParser->pageRightBidi.begin() + 1, fileParser->pageRightBidi.end());
     std::rotate(fileParser->pageRightParagraph.begin(), fileParser->pageRightParagraph.begin() + 1, fileParser->pageRightParagraph.end());
+    std::rotate(fileParser->pageRightChapter.begin(), fileParser->pageRightChapter.begin() + 1, fileParser->pageRightChapter.end());
     if(needsPictureRefresh()) 
     {
         if(Device::getInstance().deviceSettings.smartImageDetect)
@@ -448,6 +454,7 @@ void Reader::showPrevious()
         std::rotate(fileParser->pageRightForced.begin(), fileParser->pageRightForced.begin() + 2, fileParser->pageRightForced.end());
         std::rotate(fileParser->pageRightBidi.begin(), fileParser->pageRightBidi.begin() + 2, fileParser->pageRightBidi.end());
         std::rotate(fileParser->pageRightParagraph.begin(), fileParser->pageRightParagraph.begin() + 2, fileParser->pageRightParagraph.end());
+    std::rotate(fileParser->pageRightChapter.begin(), fileParser->pageRightChapter.begin() + 2, fileParser->pageRightChapter.end());
         
         if(needsPictureRefresh()) 
         {
@@ -610,7 +617,8 @@ int Reader::findCurrentBookMarkIndex()
 
 bool Reader::previewRightPage(unsigned char *buffer)
 {
-    return fileParser->renderPreview(fileParser->pageChapterIndex[1], fileParser->pageRightElement[1],
+    int chapter = fileParser->pageRightChapter[1] >= 0 ? fileParser->pageRightChapter[1] : fileParser->pageChapterIndex[1];
+    return fileParser->renderPreview(chapter, fileParser->pageRightElement[1],
                                      fileParser->pageRightOffset[1], fileParser->pageRightForced[1],
                                      fileParser->pageRightBidi[1], fileParser->pageRightParagraph[1], buffer);
 }

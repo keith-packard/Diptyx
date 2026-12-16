@@ -1346,6 +1346,19 @@ void Renderer::moveRowsDown(int from, int to, int rows)
         for (int x = 0; x < EPD_HEIGHT; x++) drawLevel(x, EPD_WIDTH - p, 0);
 }
 
+void Renderer::copyRect(const unsigned char *source, int sourceX, int sourceY, int width, int height, int x, int y)
+{
+    unsigned char *target = framebuffer;
+    for (int r = 0; r < height; r++)
+        for (int c = 0; c < width; c++) {
+            framebuffer = const_cast<unsigned char *>(source);
+            int level = levelAt(sourceX + c, EPD_WIDTH - (sourceY + r));
+            framebuffer = target;
+            if (level) drawLevel(x + c, EPD_WIDTH - (y + r), level);
+        }
+    framebuffer = target;
+}
+
 int Renderer::levelAt(int x, int y) const
 {
     if (x < 0 || x >= EPD_HEIGHT || y < 0 || y >= EPD_WIDTH) return 0;
