@@ -1,3 +1,21 @@
+diptyx (1.2.0+keithp5+dfsg2-1) unstable; urgency=medium
+
+  * Repack without the firmware's built-in fonts, hyphenation patterns, and
+    web page icon, built from sources not in the tree or of unknown license.
+  * debian/copyright: correct the licenses of FreeType's component license,
+    its gzip and PCF files, chktrcmp.py, and FindHarfBuzz.cmake; Expat's
+    siphash.h; PNGdec's crc32.h; miniz's examples; Espressif's mDNS examples
+    and tests; and TinyUSB's lwIP files and pre-commit configuration. Name
+    every copyright holder of the vendored code, and ninep.cpp's.
+  * Depend on eject, which diptyx transfer --eject runs; suggest sudo, which
+    diptyx mount runs for a user other than root.
+  * postinst: apply the udev rules to a Diptyx already plugged in, by
+    triggering its USB device and everything below it; the rules' attributes
+    are the device's, which its ports do not have themselves.
+  * debian/watch: accept a repack's numbered dfsg suffix.
+
+ -- Keith Packard <keithp@keithp.com>  Tue, 15 Dec 2026 16:25:39 -0800
+
 diptyx (1.2.0+keithp5+dfsg-1) unstable; urgency=medium
 
   * Initial release: the host tool for the Diptyx e-reader at firmware

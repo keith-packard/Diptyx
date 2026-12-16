@@ -2,10 +2,16 @@
 set -e
 
 # Apply the udev rules to a Diptyx already plugged in, so the user at the seat can open
-# its ports without unplugging it.
+# its ports, and its card is mounted, without unplugging it. The rules match its USB
+# device, and its ports by that device's attributes, which the ports do not have
+# themselves, so the device is triggered with everything below it; an add also runs the
+# rule that gives the card's port to cdc_acm.
 if [ "$1" = configure ] && [ -d /run/udev ] && command -v udevadm >/dev/null; then
 	udevadm control --reload-rules || true
-	udevadm trigger --action=change --subsystem-match=tty --attr-match=idVendor=303a || true
+	for device in /sys/bus/usb/devices/*; do
+		[ "$(cat "$device/idVendor" 2>/dev/null)" = 303a ] || continue
+		udevadm trigger --action=add --parent-match="$device" || true
+	done
 fi
 
 #DEBHELPER#

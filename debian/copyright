@@ -7,8 +7,9 @@ Comment: The dfsg branch removes the parts below, which are not free or come
  esptool-js), the enclosure models (Open Community License), prebuilt firmware
  images, Apple-derived bitmap fonts and a sample book, sample photos and
  prebuilt programs in JPEGDEC and PNGdec, and TinyUSB's board support for other
- vendors' chips (some licensed only for use with their hardware). Only the host
- tool is built; the firmware source is carried for reference.
+ vendors' chips (some licensed only for use with their hardware); and fonts,
+ hyphenation patterns, and an icon built from sources not in the tree (dfsg2).
+ Only the host tool is built; the firmware source is carried for reference.
 Files-Excluded:
  docs
  3d-models
@@ -24,13 +25,26 @@ Files-Excluded:
  firmware_source/lib/png/PNGdec/examples
  firmware_source/managed_components/espressif__tinyusb/hw
  firmware_source/managed_components/espressif__tinyusb/src/portable/microchip/pic32mz
+ firmware_source/src/fonts/DejaVuSeIt.ttf
+ firmware_source/src/fonts/DejaVuSeBI.ttf
+ firmware_source/src/fonts/ui-icons.ttf
+ firmware_source/src/fonts/unifont-ui.otb
+ firmware_source/src/hyphenation
+ firmware_source/src/images/favicon.png
 
 Files: *
 Copyright: 2024-2026 Martijn den Hoed
  2026 Keith Packard <keithp@keithp.com>
+ 2026 Diptyx
 License: Expat
 Comment: The Diptyx firmware's own source (firmware_source/README.md: "All original source code in
  this repository are released under the MIT License"), its manual, and the host tool.
+
+Files: firmware_source/src/ninep.cpp
+Copyright: 2026 Keith Packard <keithp@keithp.com>
+ 2019 Ha Thach (tinyusb.org)
+License: Expat
+Comment: driverOpen is adapted from TinyUSB's cdcd_open.
 
 Files: firmware_source/art/*
  firmware_source/src/images/*
@@ -42,33 +56,10 @@ Comment: Engravings of the 16th to 18th centuries (Stradanus's Nova Reperta, the
  make_splash.py lists; src/images holds them converted by make_splash.py.
 
 Files: firmware_source/src/fonts/Vera*.ttf
- firmware_source/src/fonts/DejaVu*.ttf
  firmware_source/src/fonts/LICENSE-Vera-DejaVu.txt
 Copyright: 2003 Bitstream, Inc.
 License: Bitstream-Vera
 Comment: DejaVu's changes are in the public domain.
-
-Files: firmware_source/src/fonts/ui-icons.ttf
-Copyright: 2003 Bitstream, Inc.
- 2014-2025 Google LLC
-License: Bitstream-Vera and Apache-2.0
-Comment: Built by make_ui_fonts.py from glyphs of DejaVu Sans (Bitstream Vera license, DejaVu's
- changes public domain) and Material Icons (Apache-2.0).
-
-Files: firmware_source/src/fonts/unifont-ui.otb
-Copyright: 1998-2025 Roman Czyborra, Paul Hardy, and the GNU Unifont contributors
-License: OFL-1.1 or GPL-2+ with font exception
-Comment: Built by make_ui_fonts.py from GNU Unifont's .hex sources.
-
-Files: firmware_source/src/hyphenation/en-gb.hyph
-Copyright: 1992, 1996, 2005, 2016 Dominik Wujastyk, Graham Toal
-License: Expat
-Comment: TeX's hyph-utf8 patterns, converted; see src/hyphenation/licenses.
-
-Files: firmware_source/src/hyphenation/en-us.hyph
-Copyright: 1990, 2004, 2005 Gerard D.C. Kuiken
-License: FSFAP
-Comment: TeX's hyph-utf8 patterns, converted; see src/hyphenation/licenses.
 
 Files: firmware_source/components/esp-dsp/*
 Copyright: 2018-2025 Espressif Systems (Shanghai) CO LTD
@@ -97,6 +88,7 @@ License: Apache-2.0
 
 Files: firmware_source/lib/png/PNGdec/src/adler32.c
  firmware_source/lib/png/PNGdec/src/crc32.c
+ firmware_source/lib/png/PNGdec/src/crc32.h
  firmware_source/lib/png/PNGdec/src/infback.c
  firmware_source/lib/png/PNGdec/src/inffast.c
  firmware_source/lib/png/PNGdec/src/inffast.h
@@ -117,6 +109,13 @@ Copyright: 2013-2014 RAD Game Tools and Valve Software
  2010-2014 Rich Geldreich and Tenacious Software LLC
  2016 Martin Raiber
 License: Expat
+Comment: miniz 2.2.0 (LICENSE: MIT). miniz_custom.h's opening comment still calls it public
+ domain, as miniz's single-file builds kept from its 1.x releases; its LICENSE governs.
+
+Files: firmware_source/lib/miniz-2.2.0/examples/*
+Copyright: 2011 Rich Geldreich
+License: Unlicense
+Comment: "Public domain, May 15 2011, Rich Geldreich ... See "unlicense" statement".
 
 Files: firmware_source/lib/stb_image/*
 Copyright: 2017 Sean Barrett
@@ -129,11 +128,39 @@ License: TJpgDec
 Files: firmware_source/components/freetype/*
 Copyright: 2021-2025 Espressif Systems (Shanghai) CO LTD
 License: Apache-2.0
-Comment: ESP-IDF's packaging of FreeType, its build files, kept here without its examples.
+Comment: ESP-IDF's packaging of FreeType (espressif/idf-extra-components, Apache-2.0): its build
+ files, kept here without its examples.
+
+Files: firmware_source/components/freetype/LICENSE
+Copyright: 1996-2026 David Turner, Robert Wilhelm, and Werner Lemberg
+License: FTL or GPL-2+
+Comment: FreeType's license, which ESP-IDF's packaging carries beside its build files.
 
 Files: firmware_source/components/freetype/freetype/*
 Copyright: 1996-2026 David Turner, Robert Wilhelm, and Werner Lemberg
  2026 Keith Packard <keithp@keithp.com>
+ 1989, 1991 Free Software Foundation, Inc
+ 1996-2026 David Turner, Robert Wilhelm, Werner Lemberg, and Detlef Wuerkner
+ 2002-2026 Roberto Alameda
+ 2002-2026 Yaroslav Kolomiiets
+ 2003, 2007 Dmitry Timoshkov for Codeweavers
+ 2003-2026 Masatake YAMATO, Redhat K.K
+ 2004-2026 Albert Chin-A-Young
+ 2004-2026 David Turner, Robert Wilhelm, Werner Lemberg, and George Williams
+ 2006-2014 Adobe Systems Incorporated
+ 2006-2026 suzuki toshiya, David Turner, Robert Wilhelm, and Werner Lemberg
+ 2007-2026 Dereg Clegg and Michael Toftdal
+ 2007-2026 Rahul Bhalerao <rahul.bhalerao@redhat.com>
+ 2009-2026 Oran Agra and Mickey Gabel
+ 2010-2026 Joel Klinghed
+ 2013-2026 Google, Inc
+ 2018-2026 Armin Hasitzka, David Turner, Robert Wilhelm, and Werner Lemberg
+ 2018-2026 Nikhil Ramakrishnan, David Turner, Robert Wilhelm, and Werner Lemberg
+ 2024-2026 David Saltzman
+ 2025-2026 Apple Inc
+ 2025-2026 Behdad Esfahbod
+ 2018-2026 Dominik Röttsches
+ 2003 Huw D M Davies for Codeweavers
 License: FTL or GPL-2+
 Comment: FreeType 2.15.0, with this fork's changes to its CFF loader.
 
@@ -180,6 +207,23 @@ Files: firmware_source/components/freetype/freetype/src/gzip/*
 Copyright: 1995-2024 Jean-loup Gailly and Mark Adler
 License: Zlib
 
+Files: firmware_source/components/freetype/freetype/src/gzip/ftgzip.c
+ firmware_source/components/freetype/freetype/src/gzip/rules.mk
+ firmware_source/components/freetype/freetype/src/pcf/pcferror.h
+Copyright: 2002-2026 David Turner, Robert Wilhelm, and Werner Lemberg
+License: FTL or GPL-2+
+Comment: FreeType's own, among files of zlib and of the PCF driver's authors.
+
+Files: firmware_source/components/freetype/freetype/src/tools/chktrcmp.py
+Copyright: 2009, 2013, 2020 suzuki toshiya
+License: public-domain
+Comment: "This code is explicitly into the public domain."
+
+Files: firmware_source/components/freetype/freetype/builds/cmake/FindHarfBuzz.cmake
+Copyright: 2012 Intel Corporation
+ 2019 Sony Interactive Entertainment Inc.
+License: BSD-3-clause
+
 Files: firmware_source/components/freetype/freetype/builds/unix/ax_compare_version.m4
  firmware_source/components/freetype/freetype/builds/unix/ax_prog_python_version.m4
 Copyright: 2008 Tim Toolan
@@ -200,8 +244,60 @@ Files: firmware_source/components/expat/*
 Copyright: 1997-2000 Thai Open Source Software Center Ltd
  1998-2000 Clark Cooper
  2001-2025 Expat maintainers
+ 2000-2006 Fred L. Drake, Jr
+ 2001-2003 Greg Stein
+ 2002-2016 Karl Waclawek
+ 2005-2009 Steven Solie
+ 2016 Don Lewis
+ 2016 Ed Schouten
+ 2016 Eric Rahm
+ 2016 Gaurav
+ 2016 Gustavo Grieco
+ 2016 Pascal Cuoq
+ 2016 Thomas Beutlich
+ 2016-2025 Sebastian Pipping
+ 2017 Alexander Bluhm
+ 2017 Benbuck Nason
+ 2017 Chanho Park
+ 2017 Hans Wennborg
+ 2017 Rolf Eike Beer
+ 2017 Viktor Szakats
+ 2017-2022 Rhodri James
+ 2018 Anton Maklakov
+ 2018 Benjamin Peterson
+ 2018 Marco Maggi
+ 2018 Mariusz Zaborski
+ 2018 Yury Gribov
+ 2019 David Loffredo
+ 2019 Vadim Zeitlin
+ 2019-2020 Ben Wagner
+ 2020 Boris Kolpackov
+ 2021 Donghee Na
+ 2022 Jann Horn
+ 2022 Jeffrey Walton
+ 2022 Martin Ettl
+ 2022 Samanta Navarro
+ 2022 Sean McBride
+ 2022 Thijs Schreijer
+ 2023 Owain Davies
+ 2023-2024 Sony Corporation
+ 2024 Taichi Haradaguchi
+ Snild Dolkow
+ 2016 Cristian Rodríguez
+ 2023-2024 Hanno Böck
+ 2024-2025 Berkay Eren Ürün
+ 2017 Václav Slavík
+ 2017 José Gutiérrez de la Concha
 License: Expat
 Comment: libexpat 2.7.1's lib/, unchanged.
+
+Files: firmware_source/components/expat/lib/siphash.h
+Copyright: Jean-Philippe Aumasson and Daniel J. Bernstein
+ William Ahern
+ 2017-2020 Sebastian Pipping, Victor Stinner, Vadim Zeitlin, and Anton Maklakov
+License: CC0-1.0
+Comment: "Licensed under the CC0 Public Domain Dedication license."; derived by William Ahern
+ from the SipHash reference implementation.
 
 Files: firmware_source/components/expat/CMakeLists.txt
  firmware_source/components/expat/lib/expat_config.h
@@ -229,7 +325,7 @@ License: Apache-2.0
 Files: firmware_source/managed_components/espressif__mdns/examples/*
  firmware_source/managed_components/espressif__mdns/tests/*
 Copyright: 2015-2025 Espressif Systems (Shanghai) CO LTD
-License: Unlicense
+License: Unlicense or CC0-1.0
 Comment: Espressif releases its examples and tests into the public domain, except
  those below.
 
@@ -244,6 +340,42 @@ License: Apache-2.0
 
 Files: firmware_source/managed_components/espressif__tinyusb/*
 Copyright: 2018-2025 Ha Thach (tinyusb.org) and the TinyUSB contributors
+ 2010 Mike Karlesky, Mark VanderVoord, & Greg Williams
+ 2015 Sergey Fetisov
+ 2015, 2019 Microchip Technology Inc
+ 2018, 2023 Ha Thach for Adafruit Industries
+ 2019 Nathan Conrad
+ 2019 Sony Semiconductor Solutions Corporation
+ 2019 Sylvain Munaut
+ 2019-2020 Peter Lawrence
+ 2019-2020 William D. Jones
+ 2020 Espressif Systems (Shanghai) Co. Ltd
+ 2020 Jacob Berg Potter
+ 2020 Jan Duempelmann
+ 2020 Raspberry Pi (Trading) Ltd
+ 2020 Reinhard Panhuber, Jerzy Kasenberg
+ 2020 SE TEAM
+ 2020 tfx2001 (2479727366@qq.com)
+ 2020 yekai (2857693944@qq.com)
+ 2020-2021 Koji KITAYAMA
+ 2021 Bridgetek Pte Ltd
+ 2021 Roland Winistoerfer
+ 2021 Tian Yunhao (t123yh)
+ 2021 XMOS LIMITED
+ 2021-2022 Rafael Silva (@perigoso)
+ 2021-2024 HiFiPhile
+ 2022 Angel Molina (angelmolinu@gmail.com)
+ 2022 Greg Davill
+ 2022 Nathaniel Brough
+ 2022-2024 SudoMaker, Ltd
+ 2023 Denis Krasutski
+ 2023 Dhiru Kholia
+ 2023 Heiko Kuester
+ 2024 Brent Kowal (Analog Devices, Inc)
+ 2024 Hardy Griech
+ 2024 Matthew Tran
+ 2018 Scott Shawcroft
+ 2022 Simon Küppers
 License: Expat
 
 Files: firmware_source/managed_components/espressif__tinyusb/src/portable/synopsys/dwc2/dwc2_critical.h
@@ -268,11 +400,17 @@ Copyright: 2018 Texas Instruments Incorporated
  2019 Ha Thach (tinyusb.org)
 License: BSD-3-clause and Expat
 
-Files: firmware_source/managed_components/espressif__tinyusb/examples/device/net_lwip_webserver/src/*
- firmware_source/managed_components/espressif__tinyusb/test/fuzz/device/net/src/*
+Files: firmware_source/managed_components/espressif__tinyusb/examples/device/net_lwip_webserver/src/arch/*
+ firmware_source/managed_components/espressif__tinyusb/examples/device/net_lwip_webserver/src/lwipopts.h
+ firmware_source/managed_components/espressif__tinyusb/test/fuzz/device/net/src/arch/*
+ firmware_source/managed_components/espressif__tinyusb/test/fuzz/device/net/src/lwipopts.h
 Copyright: 2001-2004 Swedish Institute of Computer Science
- 2019 Ha Thach (tinyusb.org)
 License: BSD-3-clause
+Comment: lwIP's port files.
+
+Files: firmware_source/managed_components/espressif__tinyusb/.pre-commit-config.yaml
+Copyright: 2020 Diego Elio Pettenò
+License: Unlicense
 
 Files: debian/*
 Copyright: 2026 Keith Packard <keithp@keithp.com>
@@ -366,33 +504,11 @@ License: CC0-1.0
  On Debian systems, the complete text of the CC0 1.0 Universal license can be
  found in /usr/share/common-licenses/CC0-1.0.
 
-License: OFL-1.1
- On Debian systems, the complete text of the SIL Open Font License, Version
- 1.1, can be found in /usr/share/common-licenses/OFL-1.1.
-
 License: GPL-2+
  This program is free software; you can redistribute it and/or modify it
  under the terms of the GNU General Public License as published by the Free
  Software Foundation; either version 2 of the License, or (at your option)
  any later version.
- .
- On Debian systems, the complete text of the GNU General Public License,
- version 2, can be found in /usr/share/common-licenses/GPL-2.
-
-License: GPL-2+ with font exception
- This program is free software; you can redistribute it and/or modify it
- under the terms of the GNU General Public License as published by the Free
- Software Foundation; either version 2 of the License, or (at your option)
- any later version.
- .
- As a special exception, if you create a document which uses this font, and
- embed this font or unaltered portions of this font into the document, this
- font does not by itself cause the resulting document to be covered by the
- GNU General Public License. This exception does not however invalidate any
- other reasons why the document might be covered by the GNU General Public
- License. If you modify this font, you may extend this exception to your
- version of the font, but you are not obligated to do so. If you do not
- wish to do so, delete this exception statement from your version.
  .
  On Debian systems, the complete text of the GNU General Public License,
  version 2, can be found in /usr/share/common-licenses/GPL-2.
@@ -484,7 +600,7 @@ License: FTL
    encourage you to use the following text:
  .
     """
-     Portions of this software are copyright Â© <year> The FreeType
+     Portions of this software are copyright © <year> The FreeType
      Project (https://freetype.org).  All rights reserved.
     """
  .
