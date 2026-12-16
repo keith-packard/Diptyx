@@ -44,6 +44,15 @@ public:
     void drawScreen(bool screenID);
     void drawClearScreen(bool screenID);
     void drawRectangle(int startx, int starty, int lengthx, int lengthy, bool ink);
+    // The menus in a right-to-left interface language are mirrored: each item's place on its
+    // page (text at the right, marks and values at the left), and which page a spread begins
+    // on (MenuElement::renderElement). The text itself is drawn as it reads. Only the menus'
+    // drawing mirrors (the interface functions below, and drawUiRectangle), never a book's.
+    bool mirroring() const;
+    int unmirrored = 0; // drawing that is not mirrored (the status line), while above 0
+    // Where a box x to x + width goes on the page, mirrored or not.
+    int mirrorX(int x, int width) const { return mirroring() ? EPD_HEIGHT - x - width : x; }
+    void drawUiRectangle(int startx, int starty, int lengthx, int lengthy, bool ink) { drawRectangle(mirrorX(startx, lengthx), starty, lengthx, lengthy, ink); }
     void drawPaddedBox(int startx, int starty, int lengthx, int lengthy, int padding, bool value);
     void drawPixel(int x, int y, bool ink);
     // A pixel at a level of ink: 0 white, 1 light gray, 2 dark gray, 3 black (frame.h).
@@ -70,7 +79,9 @@ public:
     TextContext interfaceContext(const FontHandler::TextStyle &style);
     void setText(const std::vector<int> &codes, const FontHandler::TextStyle &style, std::vector<TextCharacter> &chars);
     int textLineWidth(const std::vector<TextCharacter> &chars);
-    int drawTextLine(int x, int baseline, const std::vector<int> &codes, const std::vector<TextCharacter> &chars, bool color = true);
+    // The paragraph's direction is found from the text (rules P2 and P3), else is direction
+    // (0 left to right, 1 right to left).
+    int drawTextLine(int x, int baseline, const std::vector<int> &codes, const std::vector<TextCharacter> &chars, bool color = true, int direction = 0);
     int textWidthIn(const std::string &utf8, const FontHandler::TextStyle &style);
     int drawTextIn(int x, int baseline, const std::string &utf8, const FontHandler::TextStyle &style, bool color = true);
     // Fit text to a width: shortened with an ellipsis, cut where a letter keeps its marks; or

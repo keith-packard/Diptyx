@@ -22,6 +22,7 @@
 #include "device.h"
 #include "menuHandler.h"
 #include "reader.h"
+#include "renderer.h"
 #include "noteEditor.h"
 #include "esp_log.h"
 
@@ -31,6 +32,12 @@ static const char *TAG = "EPD_MAIN";
 // reader, or a note being written. The main loop calls it, and the host's simulator
 // (tools/simulator) too, so a press there takes the firmware's own path. Returns whether a
 // note being written took input, which counts as using the device.
+gpio_num_t Device::backButton()
+{
+    if(state==Device::State::Reading) return MIDDLE_BUTTON;
+    return state==Device::State::Menu && renderer && renderer->mirroring() ? PAGE_RIGHT_BUTTON : PAGE_LEFT_BUTTON;
+}
+
 bool Device::dispatchPresses()
 {
     bool interacted = false;
@@ -60,11 +67,15 @@ bool Device::dispatchPresses()
         }
         return interacted;
     }
+    // In a right-to-left interface the menus are mirrored, and so are their page buttons, as
+    // phones mirror back and forward: the right one goes back, the left one forward.
+    bool mirrored = state==Device::State::Menu && renderer && renderer->mirroring();
     if(buttonFires(PAGE_LEFT_BUTTON))
     {
         if(state==Device::State::Menu)
         {
-            menuHandler->leftPageAction();
+            if(mirrored) menuHandler->rightPageAction();
+            else menuHandler->leftPageAction();
         }
         else if(state==Device::State::Reading)
         {
@@ -113,7 +124,8 @@ bool Device::dispatchPresses()
     {
         if(state==Device::State::Menu)
         {
-            menuHandler->rightPageAction();
+            if(mirrored) menuHandler->leftPageAction();
+            else menuHandler->rightPageAction();
         }
         else if(state==Device::State::Reading)
         {

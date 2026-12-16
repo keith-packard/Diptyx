@@ -402,8 +402,9 @@ static bool dispatchKey(const Device::ButtonEvent &event)
     case Bluetooth::Key::Up: pin = ARROW_UP_BUTTON; break;
     case Bluetooth::Key::Down: pin = ARROW_DOWN_BUTTON; break;
     case Bluetooth::Key::Back:
-        // Escape goes back: in the menus as the left page button does, and from a book to the menus.
-        pin = device.state == Device::State::Reading ? MIDDLE_BUTTON : PAGE_LEFT_BUTTON;
+        // Escape goes back: in the menus as the page button that goes back does, and from a
+        // book to the menus.
+        pin = device.backButton();
         break;
     default: pin = MIDDLE_BUTTON; break;
     }

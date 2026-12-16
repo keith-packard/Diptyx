@@ -200,7 +200,7 @@ static void run(const std::string &command)
         }
     } else if (command == "back") {
         // Escape, as a keyboard's: from a book to its menu, otherwise up a level.
-        device.queueButton(device.state == Device::State::Reading ? MIDDLE_BUTTON : PAGE_LEFT_BUTTON, true);
+        device.queueButton(device.backButton(), true);
     } else if (command.rfind("sleep ", 0) == 0) {
         usleep(atoi(command.c_str() + 6) * 1000);
     } else if (command == "quit") {

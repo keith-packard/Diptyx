@@ -869,17 +869,27 @@ int Renderer::textLineWidth(const std::vector<TextCharacter> &chars)
     return width;
 }
 
-int Renderer::drawTextLine(int x, int baseline, const std::vector<int> &codes, const std::vector<TextCharacter> &chars, bool color)
+bool Renderer::mirroring() const
+{
+    return !unmirrored && Device::getInstance().state == Device::State::Menu && Translation::rightToLeft();
+}
+
+int Renderer::drawTextLine(int x, int baseline, const std::vector<int> &codes, const std::vector<TextCharacter> &chars, bool color, int direction)
 {
     size_t n = chars.size();
     std::vector<Bidi::Class> classes;
-    if (!textClasses(codes, 0, n, classes)) {
+    // Text of one direction is drawn as it is, unless the paragraph may be right to left,
+    // where its marks are mirrored (rule L4).
+    if (!textClasses(codes, 0, n, classes) && direction == 0) {
         for (const TextCharacter &c : chars) x += text.draw(x, baseline, c, false, color);
         return x;
     }
     std::vector<uint32_t> points(codes.begin(), codes.end());
     std::vector<uint8_t> levels(n);
-    int paragraph = Bidi::resolve(classes.data(), points.data(), n, -1, levels.data());
+    // Rules P2 and P3 find the direction from the first strong letter; with none, as in a
+    // mark alone, it is the one given.
+    bool strong = std::any_of(classes.begin(), classes.end(), [](Bidi::Class c) { return c == Bidi::L || c == Bidi::R || c == Bidi::AL; });
+    int paragraph = Bidi::resolve(classes.data(), points.data(), n, strong ? -1 : direction, levels.data());
     Bidi::lineLevels(classes.data(), 0, n, paragraph, levels.data());
     std::vector<uint32_t> order;
     Bidi::visualOrder(levels.data(), 0, n, order);
@@ -900,7 +910,12 @@ int Renderer::drawTextIn(int x, int baseline, const std::string &utf8, const Fon
     std::vector<int> codes = utf8ToCodePoints(utf8);
     std::vector<TextCharacter> chars;
     setText(codes, style, chars);
-    return drawTextLine(x, baseline, codes, chars, color);
+    if (!mirroring()) return drawTextLine(x, baseline, codes, chars, color);
+    // Mirrored, the text's box is placed from the page's other side, and it reads right to
+    // left unless its own letters say otherwise.
+    int width = textLineWidth(chars);
+    drawTextLine(mirrorX(x, width), baseline, codes, chars, color, 1);
+    return x + width;
 }
 
 // Whether text may be cut before codes[i]: not before a mark or a variation selector, nor on
@@ -1070,6 +1085,7 @@ int Renderer::drawFaceText(OutlineFont &face, int x, int baseline, const std::st
     std::vector<int> text = utf8ToCodePoints(utf8String);
     for (int c : text)
         if (c != ' ' && !face.hasGlyph(c)) return -1;
+    if (mirroring()) x = mirrorX(x, faceTextWidth(face, utf8String));
     int start = x;
     for (int c : text) {
         const OutlineFont::Glyph &glyph = face.glyph(c, true);
@@ -1086,6 +1102,7 @@ int Renderer::drawFaceText(OutlineFont &face, int x, int baseline, const std::st
 void Renderer::drawNamePicture(const FontHandler::NamePicture &picture, int x, int baseline, bool color)
 {
     // Rows run down from the top, as a glyph's do: row r is at baseline + top - 1 - r.
+    x = mirrorX(x + picture.left, picture.width) - picture.left;
     for (int r = 0; r < picture.rows; r++)
         for (int col = 0; col < picture.width; col++) {
             int level = picture.level(r, col);
@@ -1221,17 +1238,17 @@ void Renderer::drawPaddedBox(int startx, int starty, int lengthx, int lengthy, i
 {
     if (!value) {
         // Just fill the whole box
-        drawRectangle(startx, starty, lengthx, lengthy, true);
+        drawUiRectangle(startx, starty, lengthx, lengthy, true);
     } else {
         // Draw the border as four strips
         // Top
-        drawRectangle(startx, starty, lengthx, padding, true);
+        drawUiRectangle(startx, starty, lengthx, padding, true);
         // Bottom
-        drawRectangle(startx, starty + lengthy - padding, lengthx, padding, true);
+        drawUiRectangle(startx, starty + lengthy - padding, lengthx, padding, true);
         // Left
-        drawRectangle(startx, starty + padding, padding, lengthy - 2 * padding, true);
+        drawUiRectangle(startx, starty + padding, padding, lengthy - 2 * padding, true);
         // Right
-        drawRectangle(startx + lengthx - padding, starty + padding, padding, lengthy - 2 * padding, true);
+        drawUiRectangle(startx + lengthx - padding, starty + padding, padding, lengthy - 2 * padding, true);
     }
 }
 
@@ -1400,6 +1417,12 @@ void Renderer::drawBattery(unsigned char* framebuffer,int level,bool overBook)
 {
     this->framebuffer = framebuffer;
     if (fullBleed.count(framebuffer)) return;
+    // The status line is not mirrored yet: its items keep their places at the right.
+    struct Unmirrored {
+        Renderer *r;
+        Unmirrored(Renderer *r) : r(r) { r->unmirrored++; }
+        ~Unmirrored() { r->unmirrored--; }
+    } unmirror(this);
     StatusText text(this, overBook);
     int pixels = text.pixels;
     int band = text.height(), baseline = 1 - text.descender;

@@ -1119,7 +1119,7 @@ bool MenuHandler::tickClock()
     return true;
 }
 
-// Draw the right page again for a change in its status line, the time or the USB mark. A
+// Draw the status line's page again for a change in it, the time or the USB mark. A
 // change of a few pixels leaves no full refresh owed; otherwise the pages would be cleared
 // and redrawn when the panels power down after each one.
 void MenuHandler::refreshStatus()
@@ -1128,8 +1128,10 @@ void MenuHandler::refreshStatus()
     if (owed != Owed::None) return;
     bool owed = renderer->epd.idleRefreshPending;
     renderMenu();
+    // The status line is on the spread's second page: the left, when the menus are mirrored.
+    bool left = renderer->mirroring();
     renderer->epd.deferFullRefresh = true;
-    renderer->epd.DisplayPicturePartial(false, rightPageFrameBuffer, 0, 0, EPD_HEIGHT, EPD_WIDTH);
+    renderer->epd.DisplayPicturePartial(left, left ? leftPageFrameBuffer : rightPageFrameBuffer, 0, 0, EPD_HEIGHT, EPD_WIDTH);
     renderer->epd.deferFullRefresh = false;
     renderer->epd.idleRefreshPending = owed;
 }
@@ -1969,12 +1971,12 @@ void MenuHandler::showProgress(int64_t received, int64_t length)
     const int side = 8, height = 4;
     int width = EPD_HEIGHT - 2 * side, y = EPD_WIDTH - m.titleHeight - m.line / 2 - height / 2;
     renderer->framebuffer = leftPageFrameBuffer;
-    renderer->drawRectangle(side, y, width, height, false);
-    if (length > 0) renderer->drawRectangle(side, y, (int)(width * std::min<int64_t>(received, length) / length), height, true);
+    renderer->drawUiRectangle(side, y, width, height, false);
+    if (length > 0) renderer->drawUiRectangle(side, y, (int)(width * std::min<int64_t>(received, length) / length), height, true);
     else {
         int segment = width / 4, travel = width - segment;
         int at = (int)((received / 16384) * (travel / 8) % (2 * travel));
-        renderer->drawRectangle(side + (at < travel ? at : 2 * travel - at), y, segment, height, true);
+        renderer->drawUiRectangle(side + (at < travel ? at : 2 * travel - at), y, segment, height, true);
     }
     renderer->epd.deferFullRefresh = true;
     renderer->epd.DisplayPicturePartial(true, leftPageFrameBuffer, 0, 0, EPD_HEIGHT, EPD_WIDTH);
@@ -2548,7 +2550,10 @@ void MenuHandler::renderMenu()
 {
     renderer->framebuffer = this->leftPageFrameBuffer;
     std::static_pointer_cast<MenuElement>(currentElement)->renderElement(spread() ? rightPageFrameBuffer : nullptr);
-    if (spread()) renderer->drawBattery(rightPageFrameBuffer, Device::getInstance().getBatteryPercentage(), false);
+    // The battery is on the spread's second page, which ↩ leaves free: the left one, when
+    // the menus are mirrored.
+    if (spread()) renderer->drawBattery(renderer->mirroring() ? leftPageFrameBuffer : rightPageFrameBuffer,
+                                        Device::getInstance().getBatteryPercentage(), false);
     renderer->framebuffer = this->leftPageFrameBuffer;
     // Names the font picker drew for the first time are kept for its next showing.
     renderer->fontHandler.saveNamePictures();

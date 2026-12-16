@@ -353,6 +353,9 @@ public:
     static std::string savedLanguage();
     // Act on the latched presses by the state (src/buttons.cpp); whether a note took input.
     bool dispatchPresses();
+    // The button that goes back, for a keyboard's Escape: from a book to its menu, the
+    // middle; in the menus, the left page button, or the right where they are mirrored.
+    gpio_num_t backButton();
     bool memoryNoticeShown = false;   // the notice that memory ran out, until Close (Page Left)
     static void saveLanguage(const std::string &tag);
     // Index the card's fonts again, after fonts arrived or went while the device ran, keeping
