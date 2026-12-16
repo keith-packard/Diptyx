@@ -359,7 +359,7 @@ void Style::apply(const StyleMap &declarations, bool block)
             floatOffset = value;
         } else if (property == "float-defer") {
             // A page float set later: so many pages on, or on the page it is reached on.
-            floatDefer = value == "none" ? 0 : std::max(0, atoi(value.c_str()));
+            floatDefer = value == "none" ? 0 : value == "last" ? -1 : atoi(value.c_str());
         } else if (property == "initial-letter" || property == "-webkit-initial-letter") {
             // normal | <number> [<integer> | drop | raise]
             initialLetter = initialSink = 0;

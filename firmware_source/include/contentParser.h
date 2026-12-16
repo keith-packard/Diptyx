@@ -311,6 +311,10 @@ public:
     // a left page, and with right (or recto) for a right one.
     bool leftPage = true;
     mutable bool usedSide = false; // a page float for one side was placed (HtmlParser::usedSide)
+    // The page being laid out, within its chapter, and the chapter's last page, -1 until it is
+    // counted; and whether a page float was deferred from the last (float-defer: last).
+    int pageIndex = 0, lastPage = -1;
+    bool usedLast = false;
     bool pageFloatSideFits(const Style &style) const {
         if (style.breakSide) usedSide = true;
         return !style.breakSide || (style.breakSide == 1) == leftPage;

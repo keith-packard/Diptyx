@@ -157,6 +157,7 @@ Book::Book(const Book& other)
     this->chapterPageCounts = other.chapterPageCounts;
     this->chapterEstimated = other.chapterEstimated;
     this->chapterSides = other.chapterSides;
+    this->chapterLastPages = other.chapterLastPages;
     this->currentPage = other.currentPage;
     this->renderSettings = other.renderSettings;
     this->wordCount = other.wordCount;
@@ -250,6 +251,11 @@ std::string Book::toJSON(bool summary) const {
             cJSON *sides = cJSON_CreateArray();
             for (int side : chapterSides) cJSON_AddItemToArray(sides, cJSON_CreateNumber(side));
             cJSON_AddItemToObject(root, "chapterSides", sides);
+        }
+        if (!chapterLastPages.empty()) {
+            cJSON *lasts = cJSON_CreateArray();
+            for (int last : chapterLastPages) cJSON_AddItemToArray(lasts, cJSON_CreateNumber(last));
+            cJSON_AddItemToObject(root, "chapterLastPages", lasts);
         }
 
         // bookmarks (as arrays [page, chapter, element])
@@ -409,6 +415,11 @@ Book *Book::fromJSON(const std::string &json) {
     if (jsides && cJSON_IsArray(jsides)) {
         cJSON *item;
         cJSON_ArrayForEach(item, jsides) book->chapterSides.push_back(cJSON_IsNumber(item) ? item->valueint : -1);
+    }
+    cJSON *jlasts = cJSON_GetObjectItem(root, "chapterLastPages");
+    if (jlasts && cJSON_IsArray(jlasts)) {
+        cJSON *item;
+        cJSON_ArrayForEach(item, jlasts) book->chapterLastPages.push_back(cJSON_IsNumber(item) ? item->valueint : -1);
     }
 
     // pageStarts, a chapter's starts in fours; kept only for a book whose chapters they fit
@@ -747,6 +758,7 @@ void BookHandler::complete(Book *book)
     book->chapterPageCounts.swap(record->chapterPageCounts);
     book->chapterEstimated.swap(record->chapterEstimated);
     book->chapterSides.swap(record->chapterSides);
+    book->chapterLastPages.swap(record->chapterLastPages);
     book->bookMarks.swap(record->bookMarks);
     book->pageStarts.swap(record->pageStarts);
     book->tocPages.swap(record->tocPages);
@@ -767,6 +779,7 @@ void BookHandler::summarize(Book *book)
     decltype(book->chapterPageCounts)().swap(book->chapterPageCounts);
     decltype(book->chapterEstimated)().swap(book->chapterEstimated);
     decltype(book->chapterSides)().swap(book->chapterSides);
+    decltype(book->chapterLastPages)().swap(book->chapterLastPages);
     decltype(book->bookMarks)().swap(book->bookMarks);
     decltype(book->pageStarts)().swap(book->pageStarts);
     decltype(book->tocPages)().swap(book->tocPages);

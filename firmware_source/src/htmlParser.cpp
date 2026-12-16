@@ -1610,6 +1610,7 @@ void HtmlParser::parse()
 void HtmlParser::nextPage(int remaining)
 {
   this->currentPage++;
+  contentParser->pageIndex = currentPage;
   // Measuring only counts pages: what a figure would do is undone after.
   if (measuring)
   {

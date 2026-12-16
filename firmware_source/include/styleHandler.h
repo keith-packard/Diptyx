@@ -94,7 +94,9 @@ public:
     // inside it as its own margins place it (centered by auto margins), however narrow.
     int floatBoxWidth = 0;
     bool floatPage = false; // float-reference: page (CSS Page Floats): it floats at the page's top
-    int floatDefer = 0;     // float-defer: a page float is set this many pages later
+    // float-defer: a page float is set this many pages later, or, negative, on the chapter's
+    // last page (-1, as "last" sets it) or so many before it.
+    int floatDefer = 0;
     std::string floatOffset; // float-offset: how far a float is pushed from the edge it floats to
     int shapeThreshold = 0;  // shape-image-threshold, as an alpha from 0 to 255
     // snap-block() and snap-inline(): the distance from the page's top or foot, or the

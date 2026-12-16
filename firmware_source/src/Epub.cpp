@@ -885,6 +885,11 @@ int EpubParser::chapterStartSide(int chapter)
     return getCurrentPageAbsolute(chapter, 0) & 1;
 }
 
+int EpubParser::chapterLastPage(int chapter)
+{
+    return chapter >= 0 && chapter < (int)activeBook->chapterLastPages.size() ? activeBook->chapterLastPages[chapter] : -1;
+}
+
 bool EpubParser::drawFromPageStarts = true;
 
 // Spreads drawn: a hit is one laid out from its left page's recorded start; a miss, from an
@@ -985,6 +990,7 @@ bool EpubParser::renderChapterPages(int pageNumber, unsigned char *leftScreenBuf
         auto unwindParser = Memory::onUnwind([&] { delete parser; });
         parser->parseInPlace = true;
         parser->startSide = chapterStartSide(currentChapter);
+        parser->contentParser->lastPage = chapterLastPage(currentChapter);
         parser->singlePage = single;
         if(start)
         {
@@ -1038,6 +1044,7 @@ bool EpubParser::renderPreview(int chapter, int element, int offset, bool forced
   Style::bookLanguage = m_language;
   HtmlParser parser(ChapterReader::read, &text, text.size(), chapterPath, 0, this, buffer, nullptr);
   parser.startSide = 1; // the reader's right page
+  parser.contentParser->lastPage = chapterLastPage(chapter);
   parser.previewElement = element;
   parser.previewOffset = offset;
   parser.previewForcedBreak = forced;
@@ -1143,6 +1150,7 @@ bool EpubParser::countChapter(int chapter, bool abandonOnInput)
     int start = getCurrentPageAbsolute(chapter, 0);
     int64_t began = esp_timer_get_time();
     int pages = 0, words = 0;
+    bool recountLast = false;
     int position = book->currentPage;   // the reading position's page, found by its element
     std::string path = get_spine_item(chapter);
     ChapterReader text(this, path);
@@ -1159,6 +1167,7 @@ bool EpubParser::countChapter(int chapter, bool abandonOnInput)
         parser->currentChapterIndex = chapter;
         parser->currentChapterStartPageIndex = start;
         parser->startSide = chapterStartSide(chapter);
+        parser->contentParser->lastPage = chapterLastPage(chapter);
         parser->bookMarks = book->bookMarks;
         parser->imageSizes = &book->imageSizes;
         // The reading position, found by its element when this is its chapter.
@@ -1182,6 +1191,18 @@ bool EpubParser::countChapter(int chapter, bool abandonOnInput)
         words = parser->contentParser->wordCount;
         // The side it began on, where its layout depended on its pages' sides.
         bool usedSide = parser->usedSide || parser->contentParser->usedSide;
+        // A page float deferred from the last page needs the chapter's last page before it
+        // ends: the count before this one's, or, when that was not known or has moved, this
+        // one's, the chapter counted again with it (once: a float that moves the last page
+        // again stays where the second count put it).
+        if(parser->contentParser->usedLast)
+        {
+            int known = chapterLastPage(chapter);
+            book->chapterLastPages.resize(book->chapterPageCounts.size(), -1);
+            book->chapterLastPages[chapter] = parser->pageReturn;
+            if(known != parser->pageReturn && known < 0) recountLast = true;
+        }
+        else if(chapter < (int)book->chapterLastPages.size()) book->chapterLastPages[chapter] = -1;
         if(usedSide || !book->chapterSides.empty())
         {
             book->chapterSides.resize(book->chapterPageCounts.size(), -1);
@@ -1216,6 +1237,13 @@ bool EpubParser::countChapter(int chapter, bool abandonOnInput)
     book->wordCount += words;
     ESP_LOGI(TAG, "chapter %d: %d pages (estimated %d), %d ms", chapter, pages, estimate,
              (int)((esp_timer_get_time() - began) / 1000));
+    if(recountLast)
+    {
+        // Laid out again with its last page known; its words are counted by that.
+        book->wordCount -= words;
+        book->pageStarts[chapter].clear();
+        return countChapter(chapter, abandonOnInput);
+    }
     // The chapters still estimated are estimated again, at the pages per byte of those
     // counted, which follows the book and the font and size it is set in.
     const std::vector<size_t> &sizes = chapterSizes();
@@ -1261,6 +1289,7 @@ void EpubParser::locatePosition(int chapter)
         parser.currentChapterIndex = chapter;
         parser.currentChapterStartPageIndex = start;
         parser.startSide = chapterStartSide(chapter);
+        parser.contentParser->lastPage = chapterLastPage(chapter);
         parser.imageSizes = &book->imageSizes;
         parser.bookMarks.push_back(Book::BookMark(0, chapter, book->currentPageElementIndex));
         parser.stopAtElement = book->currentPageElementIndex;

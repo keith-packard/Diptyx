@@ -43,7 +43,7 @@ public:
     };
     // The page layout's version. It is raised when the firmware lays books out differently,
     // so books are paginated again.
-    static const int LAYOUT_VERSION = 43;
+    static const int LAYOUT_VERSION = 44;
 
     struct BookMark {
         int pageIndex = 0;
@@ -137,6 +137,10 @@ public:
     // left, 1 right; -1 when it did not, or is not counted. A chapter whose side changes as
     // the counts before it change is counted again. Empty when none did.
     std::vector<int> chapterSides;
+    // The last page of each counted chapter whose layout deferred a page float from its last
+    // page (float-defer: last), which laying it out needs before it ends; -1 otherwise. Empty
+    // when none did.
+    std::vector<int> chapterLastPages;
     // Where each page of each counted chapter begins: its first text node, the characters of
     // it on the page before, and whether a forced break began it. A page is drawn from its
     // start, rather than by laying out its chapter from the beginning. Saved with the book's

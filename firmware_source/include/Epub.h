@@ -84,6 +84,8 @@ public:
   // The side a chapter's first page is on: 0 left, 1 right. Chapters begin on the next page,
   // either side, unless the reader asks for each to begin a spread.
   int chapterStartSide(int chapter);
+  // A chapter's last page, for page floats deferred from it, or -1 when it is not known.
+  int chapterLastPage(int chapter);
   bool load(Book *activeBook) override;
   bool renderPageToBuffers(int pageNumber, unsigned char *leftScreenBuffer, unsigned char *rightScreenBuffer, int pageCacheIndex=1) override;
   // Draw pageNumber and the page after it of its chapter, or pageNumber alone into

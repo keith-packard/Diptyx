@@ -1272,9 +1272,16 @@ void ContentParser::moveDown(int from, int rows, bool draw)
 void ContentParser::parseBlockFloat(Image &image, Style &style, bool draw, const Style &given)
 {
     updateMetrics();
-    if (style.floatDefer > 0) {
+    int defer = style.floatDefer;
+    if (defer < 0) {
+        // Counted from the chapter's last page, as its count last found it: set here when that
+        // page is this one or past (or not yet known), else waiting for it.
+        usedLast = true;
+        defer = lastPage >= 0 ? std::max(0, lastPage + 1 + defer - pageIndex) : 0;
+    }
+    if (defer > 0) {
         // Waiting with the page floats takes it to the next page; it waits the rest out there.
-        PageFloat later{image.path(), image.base(), image.zip, given, style.floatDefer - 1};
+        PageFloat later{image.path(), image.base(), image.zip, given, defer - 1};
         later.style.floatDefer = 0;
         pageFloats.push_back(later);
         image.imageWidth = image.imageHeight = 0;
