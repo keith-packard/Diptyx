@@ -39,10 +39,11 @@
 #include <unistd.h>
 #ifdef _WIN32
 #include <direct.h>
+#include <windows.h>
 #endif
 
 namespace Paths {
-std::string card, state, assets = SIM_ASSETS;
+std::string card, state, assets;
 
 // A folder and those above it, as mkdir -p makes them.
 static void makeFolders(const std::string &path)
@@ -56,6 +57,22 @@ static void makeFolders(const std::string &path)
             ::mkdir(part.c_str(), 0775);
 #endif
         }
+}
+
+// The folder the program is in.
+static std::string programFolder()
+{
+#ifdef _WIN32
+    char path[MAX_PATH] = "";
+    GetModuleFileNameA(nullptr, path, sizeof path);
+#else
+    char path[4096] = "";
+    ssize_t n = readlink("/proc/self/exe", path, sizeof path - 1);
+    path[n > 0 ? n : 0] = 0;
+#endif
+    std::string program = path;
+    size_t slash = program.find_last_of("/\\");
+    return slash == std::string::npos ? "." : program.substr(0, slash);
 }
 
 // Where the simulator keeps its card and its settings unless told: the system's places for
@@ -84,6 +101,15 @@ void useDefaults()
     if (card.empty()) card = data + "/diptyx/card";
     if (state.empty()) state = config + "/diptyx";
 #endif
+    // The manual and the firmware's other assets: installed beside the program (assets on
+    // Windows, ../share/diptyx-simulator/assets in a Linux package), else the build's.
+    if (assets.empty()) {
+        std::string here = programFolder();
+        struct stat st;
+        for (const std::string &candidate : {here + "/assets", here + "/../share/diptyx-simulator/assets"})
+            if (assets.empty() && hostStat((candidate + "/userManual.epub").c_str(), &st) == 0) assets = candidate;
+        if (assets.empty()) assets = SIM_ASSETS;
+    }
     makeFolders(card);
     makeFolders(state);
     makeFolders(state + "/books");

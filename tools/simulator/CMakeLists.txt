@@ -161,7 +161,8 @@ target_compile_definitions(diptyx-simulator PRIVATE "SIM_ASSETS=\"${SIM_ASSETS}\
 set_source_files_properties(${PNG_ZLIB} PROPERTIES COMPILE_OPTIONS "-Wno-old-style-definition")
 if(WIN32)
     # JPEGDEC's source reads its header by its own folder, past windows/JPEGDEC.h.
-    set_source_files_properties("${FW}/lib/JPEGDEC-master/src/JPEGDEC.cpp" PROPERTIES COMPILE_OPTIONS "-U_M_X64")
+    set_source_files_properties("${FW}/lib/JPEGDEC-master/src/JPEGDEC.cpp" PROPERTIES COMPILE_OPTIONS
+        "-include;${CMAKE_CURRENT_SOURCE_DIR}/windows/jpegdec-source.h")
     # miniz opens files with fopen_s on MinGW-w64, which is imported from the C runtime by
     # its import table, past the linker's --wrap; its MinGW branch otherwise uses fopen.
     set_source_files_properties("${FW}/lib/miniz-2.2.0/miniz_custom.c" PROPERTIES COMPILE_OPTIONS "-U__MINGW64__")
@@ -190,3 +191,29 @@ endif()
 foreach(call ${WRAPPED})
     target_link_options(diptyx-simulator PRIVATE "-Wl,--wrap=${call}")
 endforeach()
+
+# The Windows installer (windows/installer.nsi): the program and the collections of the
+# font-collections branch, its fonts folder named by COLLECTIONS. ninja installer.
+if(WIN32 AND SDL3_MINGW)
+    set(COLLECTIONS "" CACHE PATH "The font-collections branch's fonts folder, for the installer")
+    find_program(MAKENSIS makensis)
+    find_package(Python3 COMPONENTS Interpreter)
+    if(COLLECTIONS AND MAKENSIS AND Python3_FOUND)
+        execute_process(COMMAND git describe --tags --dirty WORKING_DIRECTORY "${FW}"
+            OUTPUT_VARIABLE SIM_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+        string(REGEX REPLACE "^v" "" SIM_VERSION "${SIM_VERSION}")
+        string(REGEX REPLACE "-([0-9]+)-g" "+\\1.g" SIM_VERSION "${SIM_VERSION}")
+        string(REPLACE "-dirty" ".dirty" SIM_VERSION "${SIM_VERSION}")
+        set(INSTALLER "${CMAKE_BINARY_DIR}/diptyx-simulator-${SIM_VERSION}-setup.exe")
+        add_custom_command(OUTPUT "${INSTALLER}"
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/windows/stage.py"
+                --program "$<TARGET_FILE:diptyx-simulator>" --sdl "${SDL3_MINGW}" --firmware "${FW}"
+                --cjson "${IDF_JSON}" --collections "${COLLECTIONS}" --out "${CMAKE_BINARY_DIR}/stage"
+            COMMAND "${MAKENSIS}" -V2 "-DSTAGE=${CMAKE_BINARY_DIR}/stage" "-DVERSION=${SIM_VERSION}"
+                "-DOUTFILE=${INSTALLER}" "${CMAKE_CURRENT_SOURCE_DIR}/windows/installer.nsi"
+            DEPENDS diptyx-simulator "${CMAKE_CURRENT_SOURCE_DIR}/windows/stage.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}/windows/installer.nsi" "${COLLECTIONS}/index.json"
+            COMMENT "Building ${INSTALLER}" VERBATIM)
+        add_custom_target(installer DEPENDS "${INSTALLER}")
+    endif()
+endif()
