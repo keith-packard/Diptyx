@@ -43,5 +43,10 @@ the history of the firmware's branches.
   out, as are the drafts awaiting review and the pseudo-locale. It installs into the card's
   `locale` folder.
 
+- `fonts/samples.zip` holds the sample books, for the card's `Samples` folder: our Alice's
+  Adventures in Wonderland, made by `tools/samples/alice.py` from our edition kept beside it
+  (Standard Ebooks' edition with Tenniel's illustrations, set as Macmillan's 1866 first
+  edition sets it), published under our name, with their credit and the CC0 dedication kept.
+
 A change to the collections is committed here and pushed; the page sees it once
 raw.githubusercontent.com's cache expires, within about five minutes.

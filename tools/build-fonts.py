@@ -73,6 +73,7 @@ GITHUB = {
     "carlito": GOOGLE_FONTS,
     "caladea": GOOGLE_FONTS,
     "atkinson": GOOGLE_FONTS,
+    "oldstandard": GOOGLE_FONTS,
     "gelasio": "SorkinType/Gelasio/7ab20e7e5c42791e603b9ee3201a0b49849cfdb2",
     "librebaskerville": "impallari/Libre-Baskerville/9852edf75ece3af500a5ec61245f94788c3d4633",
     "jost": "indestructible-type/Jost/35f141c970538f1ed0f235789c19156b3ce2a762",
@@ -218,10 +219,11 @@ COLLECTIONS = [
     {
         "id": "reading",
         "title": "Reading fonts",
-        "classes": {"Literata": "serif", "Atkinson Hyperlegible": "sans-serif"},
+        "classes": {"Literata": "serif", "Atkinson Hyperlegible": "sans-serif", "Old Standard TT": "serif"},
         "description": "Literata, designed for reading on screens, Atkinson Hyperlegible, "
-                       "designed for readers with low vision, and Bitstream Vera Serif, which "
-                       "the firmware also builds in, for older firmware.",
+                       "designed for readers with low vision, Old Standard TT, after the "
+                       "Modern faces of nineteenth-century books (the sample Alice asks for it), "
+                       "and Bitstream Vera Serif, which the firmware also builds in, for older firmware.",
         "families": [
             ("Literata",
              github("literata", "fonts/ttf",
@@ -229,6 +231,9 @@ COLLECTIONS = [
             ("Atkinson Hyperlegible",
              github("atkinson", "ofl/atkinsonhyperlegible", [f"AtkinsonHyperlegible-{s}.ttf" for s in STYLES],
                     "ofl/atkinsonhyperlegible/OFL.txt")),
+            ("Old Standard TT",
+             github("oldstandard", "ofl/oldstandardtt", [f"OldStandard-{s}.ttf" for s in ("Regular", "Bold", "Italic")],
+                    "ofl/oldstandardtt/OFL.txt")),
             ("Bitstream Vera Serif",
              deb("vera", "/usr/share/fonts/truetype/ttf-bitstream-vera",
                  ["VeraSe.ttf", "VeraSeBd.ttf"], "bitstream-vera")),
@@ -644,6 +649,33 @@ def main():
         "unit": "languages", "families": [{"title": tag, "files": [f"{tag}.po"]} for tag in shipped],
     })
     print(f"translations: {len(shipped)} languages, {len(data) / 1048576:.2f} MB", file=sys.stderr)
+
+    # Sample books, for the card's Samples folder: our Alice (tools/samples/alice.py makes it
+    # from our edition, kept beside it). Stored, as an EPUB is compressed already.
+    samples = os.path.join(os.path.dirname(os.path.abspath(__file__)), "samples")
+    path = os.path.join(args.out, "samples.zip")
+    pack = Pack(path)
+    with tempfile.TemporaryDirectory() as work:
+        alice = os.path.join(work, "alice.epub")
+        subprocess.run([sys.executable, os.path.join(samples, "alice.py"),
+                        os.path.join(samples, "alice-first-edition-layout.epub"), alice], check=True)
+        name = "Alice's Adventures in Wonderland - Lewis Carroll.epub"
+        info = zipfile.ZipInfo(f"Samples/{name}", FIXED_DATE)
+        info.compress_type = zipfile.ZIP_STORED
+        info.external_attr = 0o644 << 16
+        pack.zip.writestr(info, open(alice, "rb").read())
+    pack.close()
+    data = open(path, "rb").read()
+    index["collections"].append({
+        "id": "samples", "title": "Sample books",
+        "description": ("Alice's Adventures in Wonderland, with Tenniel's illustrations, its pictures "
+                        "placed and pages set as Macmillan's first edition of 1866 sets them; adapted "
+                        "from Standard Ebooks' edition, and like it dedicated to the public domain. "
+                        "It goes in the card's Samples folder, and asks for Old Standard TT (reading)."),
+        "file": os.path.basename(path), "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+        "unit": "books", "families": [{"title": "Alice's Adventures in Wonderland", "files": [name]}],
+    })
+    print(f"samples: 1 book, {len(data) / 1048576:.1f} MB", file=sys.stderr)
 
     folder = os.path.join(args.out, "microsoft")
     os.makedirs(folder, exist_ok=True)

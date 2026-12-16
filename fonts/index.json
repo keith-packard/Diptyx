@@ -148,13 +148,13 @@
   {
    "id": "reading",
    "title": "Reading fonts",
-   "description": "Literata, designed for reading on screens, Atkinson Hyperlegible, designed for readers with low vision, and Bitstream Vera Serif, which the firmware also builds in, for older firmware.",
+   "description": "Literata, designed for reading on screens, Atkinson Hyperlegible, designed for readers with low vision, Old Standard TT, after the Modern faces of nineteenth-century books (the sample Alice asks for it), and Bitstream Vera Serif, which the firmware also builds in, for older firmware.",
    "file": "reading.zip",
-   "size": 774469,
-   "sha256": "1a994f9613e500c20a1ae354818a8530a4f43eb6b9ab41d96396c8c8ff32c3fa",
+   "size": 1073054,
+   "sha256": "b61fb241a6d522d87eb13da82c159764b06034ece1a3e91a0d28be63672402ef",
    "classes": {
     "file": "reading.classes",
-    "text": "# The families' kinds, for those whose fonts do not say: a family name, a tab, and\n# serif, sans-serif, monospace, cursive, fantasy, or symbol.\nAtkinson Hyperlegible\tsans-serif\nLiterata\tserif\n"
+    "text": "# The families' kinds, for those whose fonts do not say: a family name, a tab, and\n# serif, sans-serif, monospace, cursive, fantasy, or symbol.\nAtkinson Hyperlegible\tsans-serif\nLiterata\tserif\nOld Standard TT\tserif\n"
    },
    "families": [
     {
@@ -173,6 +173,14 @@
       "AtkinsonHyperlegible-Bold.ttf",
       "AtkinsonHyperlegible-Italic.ttf",
       "AtkinsonHyperlegible-BoldItalic.ttf"
+     ]
+    },
+    {
+     "title": "Old Standard TT",
+     "files": [
+      "OldStandard-Regular.ttf",
+      "OldStandard-Bold.ttf",
+      "OldStandard-Italic.ttf"
      ]
     },
     {
@@ -1981,6 +1989,23 @@
    "sha256": "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85",
    "unit": "languages",
    "families": []
+  },
+  {
+   "id": "samples",
+   "title": "Sample books",
+   "description": "Alice's Adventures in Wonderland, with Tenniel's illustrations, its pictures placed and pages set as Macmillan's first edition of 1866 sets them; adapted from Standard Ebooks' edition, and like it dedicated to the public domain. It goes in the card's Samples folder, and asks for Old Standard TT (reading).",
+   "file": "samples.zip",
+   "size": 18601138,
+   "sha256": "16eaab3053b98ed3b05c6c17d9077ca5cec8f2827a578e03025576390c845db8",
+   "unit": "books",
+   "families": [
+    {
+     "title": "Alice's Adventures in Wonderland",
+     "files": [
+      "Alice's Adventures in Wonderland - Lewis Carroll.epub"
+     ]
+    }
+   ]
   }
  ],
  "microsoft": {
