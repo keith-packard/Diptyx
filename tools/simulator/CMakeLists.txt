@@ -154,12 +154,16 @@ else()
         target_link_libraries(diptyx-simulator PRIVATE PkgConfig::FONTCONFIG)
     endif()
 endif()
-# The version shown on the splash and in the menu, from git as the firmware takes it.
-execute_process(COMMAND git -C "${FW}" describe --tags --dirty OUTPUT_VARIABLE SIM_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
-# As the firmware forms it (its CMakeLists.txt): v1.2.0+keithp5-21-gabc is 1.2.0+keithp5+21.gabc.
-string(REGEX REPLACE "^v" "" SIM_VERSION "${SIM_VERSION}")
-string(REGEX REPLACE "-([0-9]+)-g" "+\\1.g" SIM_VERSION "${SIM_VERSION}")
-string(REPLACE "-dirty" ".dirty" SIM_VERSION "${SIM_VERSION}")
+# The version shown on the splash and in the menu: given (a package's, built without git), or
+# from git as the firmware takes it.
+set(SIM_VERSION "" CACHE STRING "The version shown, if not git's")
+if(NOT SIM_VERSION)
+    execute_process(COMMAND git -C "${FW}" describe --tags --dirty OUTPUT_VARIABLE SIM_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    # As the firmware forms it (its CMakeLists.txt): v1.2.0+keithp5-21-gabc is 1.2.0+keithp5+21.gabc.
+    string(REGEX REPLACE "^v" "" SIM_VERSION "${SIM_VERSION}")
+    string(REGEX REPLACE "-([0-9]+)-g" "+\\1.g" SIM_VERSION "${SIM_VERSION}")
+    string(REPLACE "-dirty" ".dirty" SIM_VERSION "${SIM_VERSION}")
+endif()
 if(NOT SIM_VERSION)
     set(SIM_VERSION "unknown")
 endif()
