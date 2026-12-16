@@ -23,6 +23,7 @@
 // /littlefs and NVS are kept in the simulator's state folder, and /assets is the firmware's
 // data/ folder. Every call that takes a path goes through here (the linker's --wrap).
 #include "paths.h"
+#include "systemFonts.h"
 
 #include <cstdarg>
 #include <cstdio>
@@ -91,6 +92,14 @@ void useDefaults()
 std::string map(const char *path)
 {
     if (!path) return "";
+    // A font in the card's fonts folder that the card lacks is the computer's, if it has one
+    // (host/systemFonts.cpp).
+    static const char FONTS[] = "/sdcard/fonts/";
+    if (strncmp(path, FONTS, sizeof FONTS - 1) == 0 && !strchr(path + sizeof FONTS - 1, '/')) {
+        std::string own = card + "/fonts/" + (path + sizeof FONTS - 1), system;
+        struct stat st;
+        if (hostStat(own.c_str(), &st) != 0 && SystemFonts::find(path + sizeof FONTS - 1, system)) return system;
+    }
     struct { const char *prefix; const std::string *to; } roots[] = {
         {"/sdcard", &card}, {"/littlefs", &state}, {"/assets", &assets}, {"/fat", &card},
     };

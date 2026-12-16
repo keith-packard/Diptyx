@@ -24,8 +24,10 @@
 // can be made of links to books and fonts kept elsewhere.
 #include "SDCard.h"
 #include "paths.h"
+#include "systemFonts.h"
 
 #include <dirent.h>
+#include <set>
 #include <sys/stat.h>
 
 extern "C" DIR *__real_opendir(const char *);
@@ -33,18 +35,30 @@ extern "C" DIR *__real_opendir(const char *);
 bool SDCard::readDirectory(const std::string &path, uint32_t &cluster, std::vector<DirectoryEntry> &entries)
 {
     std::string folder = Paths::map(path.c_str());
+    bool fonts = path == "/sdcard/fonts";
     struct stat st;
-    if (hostStat(folder.c_str(), &st) != 0) return false;
-    cluster = (uint32_t)st.st_ino;
-    DIR *dir = __real_opendir(folder.c_str());
-    if (!dir) return false;
     entries.clear();
-    while (struct dirent *entry = readdir(dir)) {
-        std::string name = entry->d_name;
-        if (name == "." || name == "..") continue;
-        if (hostStat((folder + "/" + name).c_str(), &st) != 0) continue;
-        entries.push_back({name, S_ISDIR(st.st_mode), (uint64_t)st.st_size, st.st_mtime});
+    cluster = 0;
+    DIR *dir = hostStat(folder.c_str(), &st) == 0 ? __real_opendir(folder.c_str()) : nullptr;
+    // The fonts folder is there whether the card has one or not, with the computer's fonts.
+    if (!dir && !fonts) return false;
+    if (dir) {
+        cluster = (uint32_t)st.st_ino;
+        while (struct dirent *entry = readdir(dir)) {
+            std::string name = entry->d_name;
+            if (name == "." || name == "..") continue;
+            if (hostStat((folder + "/" + name).c_str(), &st) != 0) continue;
+            entries.push_back({name, S_ISDIR(st.st_mode), (uint64_t)st.st_size, st.st_mtime});
+        }
+        closedir(dir);
     }
-    closedir(dir);
+    // The card's fonts folder has the computer's fonts too, those of names it lacks.
+    if (fonts) {
+        std::set<std::string> own;
+        for (const auto &entry : entries) own.insert(entry.name);
+        for (const auto &[name, file] : SystemFonts::all())
+            if (!own.count(name) && hostStat(file.c_str(), &st) == 0)
+                entries.push_back({name, false, (uint64_t)st.st_size, st.st_mtime});
+    }
     return true;
 }

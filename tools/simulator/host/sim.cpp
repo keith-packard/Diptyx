@@ -36,6 +36,7 @@
 //              page of a list), back, open PATH (a book on the card), sleep MS,
 //              shot FILE.png, quit
 #include "paths.h"
+#include "systemFonts.h"
 #include "sim.h"
 
 #include "bookFontCache.h"
@@ -323,6 +324,7 @@ int main(int argc, char **argv)
         }
     }
     Paths::useDefaults();
+    SystemFonts::scan();
     if (Sim::verbose) fprintf(stderr, "card: %s\nsettings: %s\n", Paths::card.c_str(), Paths::state.c_str());
 #ifndef HAVE_SDL3
     headless = true;
