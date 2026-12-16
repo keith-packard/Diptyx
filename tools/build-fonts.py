@@ -59,8 +59,6 @@ DEBS = {
                "32dfad16433ca969f37b8ed0cda053b8493c50bab3310d973d2d89724902f45e"),
     "vera": ("https://deb.debian.org/debian/pool/main/t/ttf-bitstream-vera/ttf-bitstream-vera_1.10-11_all.deb",
              "83b93d840399322bb190bb2207f529648aaba4e90dc5c6629217584805c48473"),
-    "noto": (f"{DEBIAN}/fonts-noto/fonts-noto-core_20201225-6_all.deb",
-             "377bbf625c0db815703ada0a4efc79e20af87104488c0368f529e2d05919b9ff"),
 }
 
 # GitHub sources at fixed commits: (repository/commit, folder, license file).
@@ -81,6 +79,19 @@ GITHUB = {
 }
 
 
+# Noto, as its project publishes the current release of each family's fonts, all in one
+# repository (notofonts/notofonts.github.io), whose state.json names each family's release.
+NOTO_SITE = "notofonts/notofonts.github.io/0e03236297f1d4827976821753e93efc2bce365a"
+# Noto CJK's releases: their collections (.ttc, which the firmware reads face by face), and
+# the license at the same tag.
+NOTO_CJK = {
+    "sans": ("https://github.com/notofonts/noto-cjk/releases/download/Sans2.004/03_NotoSansCJK-OTC.zip",
+             "528f4e1b25ff3badb0321b38d015d954c4c0de926c7830ef50e4a1948f6a3eed", "notofonts/noto-cjk/Sans2.004/LICENSE"),
+    "serif": ("https://github.com/notofonts/noto-cjk/releases/download/Serif2.003/04_NotoSerifCJKOTC.zip",
+              "c76ed8fd491ce98182ec6430238b90a1eabea8857c7db64e9037efa38e198a31", "notofonts/noto-cjk/Serif2.003/Serif/LICENSE"),
+}
+
+
 def deb(name, folder, files, license_name):
     return {"deb": name, "folder": folder, "files": files, "license": license_name}
 
@@ -95,13 +106,55 @@ def tuned(folder, files):
 
 
 STYLES = ("Regular", "Bold", "Italic", "BoldItalic")
-NOTO = "/usr/share/fonts/truetype/noto"
 
 
-def noto(*families):
-    """Noto families from Debian's fonts-noto-core, Regular and Bold (these scripts have no
-    italics)."""
-    return deb("noto", NOTO, [f"{family}-{style}.ttf" for family in families for style in ("Regular", "Bold")], "noto")
+def noto(*families, styles=("Regular", "Bold")):
+    """Noto families from the Noto project's current releases (NOTO_SITE), hinted, in the
+    styles each has of those named; most of these scripts have no italics."""
+    return {"noto": families, "styles": styles}
+
+
+def noto_cjk(collection, *files):
+    """Noto CJK collections from a release archive, by their names in it."""
+    return {"noto_cjk": collection, "files": files}
+
+
+# The living scripts' Noto families, besides those the world collection lists by name.
+LIVING = [
+    "NotoSansAdlam", "NotoSansBalinese", "NotoSerifBalinese", "NotoSansBamum", "NotoSansBassaVah",
+    "NotoSansBatak", "NotoSansBuginese", "NotoSansBuhid", "NotoSansCanadianAboriginal", "NotoSansChakma",
+    "NotoSansCham", "NotoSansCherokee", "NotoSansGunjalaGondi", "NotoSansHanifiRohingya", "NotoSansHanunoo",
+    "NotoSansJavanese", "NotoSansKayahLi", "NotoSansLepcha", "NotoSansLimbu", "NotoSansLisu",
+    "NotoSansMasaramGondi", "NotoSansMedefaidrin", "NotoSansMeeteiMayek", "NotoSansMendeKikakui", "NotoSansMiao",
+    "NotoSansMongolian", "NotoSansNagMundari", "NotoSansNewa", "NotoSansNewTaiLue", "NotoSansNKo",
+    "NotoSansOlChiki", "NotoSansOsage", "NotoSansOsmanya", "NotoSansPahawhHmong", "NotoSansPauCinHau",
+    "NotoSansSaurashtra", "NotoSansSoraSompeng", "NotoSansSundanese", "NotoSansSunuwar", "NotoSansSylotiNagri",
+    "NotoSansSyriac", "NotoSansTagalog", "NotoSansTagbanwa", "NotoSansTaiLe", "NotoSansTaiTham",
+    "NotoSansTaiViet", "NotoSansTangsa", "NotoSansThaana", "NotoSansTifinagh", "NotoSansVai",
+    "NotoSansWancho", "NotoSansWarangCiti", "NotoSansYi", "NotoSerifNPHmong", "NotoSerifToto",
+]
+# Scripts no longer written but read: inscriptions, manuscripts, scholarship.
+HISTORIC = [
+    "NotoSansAnatolianHieroglyphs", "NotoSansAvestan", "NotoSansBhaiksuki", "NotoSansBrahmi", "NotoSansCarian",
+    "NotoSansCaucasianAlbanian", "NotoSansChorasmian", "NotoSansCoptic", "NotoSansCuneiform", "NotoSansCypriot",
+    "NotoSansCyproMinoan", "NotoSansDeseret", "NotoSansDuployan", "NotoSansEgyptianHieroglyphs", "NotoSansElbasan",
+    "NotoSansElymaic", "NotoSansGlagolitic", "NotoSansGothic", "NotoSansGrantha", "NotoSerifGrantha",
+    "NotoSansHatran", "NotoSansImperialAramaic", "NotoSansIndicSiyaqNumbers", "NotoSansInscriptionalPahlavi",
+    "NotoSansInscriptionalParthian", "NotoSansKaithi", "NotoSansKawi", "NotoSansKharoshthi", "NotoSansKhojki",
+    "NotoSerifKhojki", "NotoSansKhudawadi", "NotoSansLinearA", "NotoSansLinearB", "NotoSansLycian",
+    "NotoSansLydian", "NotoSansMahajani", "NotoSansMandaic", "NotoSansManichaean", "NotoSansMarchen",
+    "NotoSansMayanNumerals", "NotoSansMeroitic", "NotoSansModi", "NotoSansMro", "NotoSansMultani",
+    "NotoSansNabataean", "NotoSansNandinagari", "NotoSansNushu", "NotoSansOgham", "NotoSansOldHungarian",
+    "NotoSansOldItalic", "NotoSansOldNorthArabian", "NotoSansOldPermic", "NotoSansOldPersian",
+    "NotoSansOldSogdian", "NotoSansOldSouthArabian", "NotoSansOldTurkic", "NotoSansPhagsPa",
+    "NotoSansPhoenician", "NotoSansPsalterPahlavi", "NotoSansRejang", "NotoSansRunic", "NotoSansSamaritan",
+    "NotoSansSharada", "NotoSansShavian", "NotoSansSiddham", "NotoSansSignWriting", "NotoSansSogdian",
+    "NotoSansSoyombo", "NotoSansTakri", "NotoSansTamilSupplement", "NotoSansTirhuta", "NotoSansUgaritic",
+    "NotoSansVithkuqi", "NotoSerifVithkuqi", "NotoSansZanabazarSquare", "NotoSerifAhom", "NotoSerifDivesAkuru",
+    "NotoSerifDogra", "NotoSerifKhitanSmallScript", "NotoSerifMakasar", "NotoSerifOldUyghur",
+    "NotoSerifOttomanSiyaq", "NotoSerifTangut", "NotoSerifTodhri", "NotoSerifYezidi", "NotoTraditionalNushu",
+    "NotoZnamennyMusicalNotation",
+]
 
 
 
@@ -186,12 +239,15 @@ COLLECTIONS = [
         # Noto's families set only their own scripts, so the firmware uses them for text its
         # fonts lack rather than listing them in its font picker.
         "classes": {"Noto Serif*": "serif", "Noto Naskh Arabic": "serif", "Noto Nastaliq Urdu": "serif",
-                    "Noto Sans*": "sans-serif"},
-        "description": "Noto fonts for books in Arabic, Persian, Urdu (in Nastaliq, as it is "
-                       "printed), Hebrew, the scripts of India and Sri Lanka, Thai, Lao, Khmer, "
-                       "Burmese, Tibetan, Ethiopic, Georgian, and Armenian, serif and sans serif, "
-                       "used for text the book's font lacks.",
+                    "Noto Sans*": "sans-serif", "Noto Music": "symbol"},
+        "description": "Noto fonts for the world's living writing systems, from the Noto project's "
+                       "current releases: Arabic, Persian, Urdu (in Nastaliq, as it is printed), Hebrew, "
+                       "the scripts of India and Sri Lanka, Southeast Asia, Tibet and Mongolia, Africa, "
+                       "and the Americas, with symbols, mathematics, and music; used for text the book's "
+                       "font lacks. Chinese, Japanese, and Korean are their own collection.",
         "families": [
+            ("Noto Serif and Noto Sans (Latin, Greek, Cyrillic, in full)",
+             noto("NotoSerif", "NotoSans", styles=("Regular", "Bold", "Italic", "BoldItalic"))),
             ("Noto Naskh Arabic and Noto Sans Arabic (Arabic, Persian)", noto("NotoNaskhArabic", "NotoSansArabic")),
             # CSS Fonts 4: "It is important not to fall back to a naskh style for languages
             # such as Urdu and Kashmiri." The firmware uses it for text in those languages.
@@ -201,7 +257,7 @@ COLLECTIONS = [
             ("Noto Serif and Sans Bengali (Bengali, Assamese)", noto("NotoSerifBengali", "NotoSansBengali")),
             ("Noto Serif and Sans Gurmukhi (Punjabi)", noto("NotoSerifGurmukhi", "NotoSansGurmukhi")),
             ("Noto Serif and Sans Gujarati", noto("NotoSerifGujarati", "NotoSansGujarati")),
-            ("Noto Sans Oriya (Odia)", noto("NotoSansOriya")),
+            ("Noto Serif and Sans Oriya (Odia)", noto("NotoSerifOriya", "NotoSansOriya")),
             ("Noto Serif and Sans Tamil", noto("NotoSerifTamil", "NotoSansTamil")),
             ("Noto Serif and Sans Telugu", noto("NotoSerifTelugu", "NotoSansTelugu")),
             ("Noto Serif and Sans Kannada", noto("NotoSerifKannada", "NotoSansKannada")),
@@ -215,7 +271,34 @@ COLLECTIONS = [
             ("Noto Serif and Sans Ethiopic (Amharic, Tigrinya)", noto("NotoSerifEthiopic", "NotoSansEthiopic")),
             ("Noto Serif and Sans Georgian", noto("NotoSerifGeorgian", "NotoSansGeorgian")),
             ("Noto Serif and Sans Armenian", noto("NotoSerifArmenian", "NotoSansArmenian")),
+            ("Noto for the other living scripts (Syriac, Thaana, N'Ko, Tifinagh, Cherokee, "
+             "Canadian syllabics, Mongolian, Javanese, Yi, and more)", noto(*LIVING)),
+            ("Noto Sans Symbols, Symbols 2, and Math; Noto Music",
+             noto("NotoSansSymbols", "NotoSansSymbols2", "NotoSansMath", "NotoMusic")),
         ],
+    },
+    {
+        "id": "eastasian",
+        "title": "Chinese, Japanese, and Korean",
+        "description": "Noto Serif CJK and Noto Sans CJK, regular and bold: Japanese, Korean, and "
+                       "Simplified, Traditional, and Hong Kong Chinese in each, as font collections, "
+                       "with Noto Serif Hentaigana for Japanese's historic kana.",
+        "classes": {"Noto Serif CJK*": "serif", "Noto Sans CJK*": "sans-serif", "Noto Sans Mono CJK*": "monospace",
+                    "Noto Serif Hentaigana": "serif"},
+        "families": [
+            ("Noto Serif CJK", noto_cjk("serif", "OTC/NotoSerifCJK-Regular.ttc", "OTC/NotoSerifCJK-Bold.ttc")),
+            ("Noto Sans CJK", noto_cjk("sans", "NotoSansCJK-Regular.ttc", "NotoSansCJK-Bold.ttc")),
+            ("Noto Serif Hentaigana", noto("NotoSerifHentaigana")),
+        ],
+    },
+    {
+        "id": "historic",
+        "title": "Historic scripts",
+        "description": "Noto fonts for scripts no longer written but read: hieroglyphs, cuneiform, "
+                       "the alphabets of antiquity, and the historic scripts of India and Central Asia.",
+        "classes": {"Noto Serif*": "serif", "Noto Sans*": "sans-serif", "Noto Traditional Nushu": "sans-serif",
+                    "Noto Znamenny Musical Notation": "symbol"},
+        "families": [("Noto for historic scripts", noto(*HISTORIC))],
     },
     {
         "id": "unifont",
@@ -409,6 +492,16 @@ def main():
     fetcher = Fetcher(args.cache)
     os.makedirs(args.out, exist_ok=True)
     debs = {}
+    # Each Noto family's files and release, from the site's state.json: by its folder name.
+    noto_state = json.loads(fetcher.get(f"{RAW}/{NOTO_SITE}/state.json")[0])
+    noto_families = {}
+    for repo in noto_state.values():
+        for name, family in repo.get("families", {}).items():
+            folders = {f.split("/")[1] for f in family.get("files", [])}
+            for folder in folders:
+                noto_families[folder] = {"name": name, "files": set(family["files"]),
+                                         "release": family.get("latest_release", {})}
+    noto_zips = {}
     index = {"collections": [], "microsoft": None}
 
     for collection in COLLECTIONS:
@@ -441,11 +534,44 @@ def main():
                     control = os.path.join(HINTS, name + ".ctl")
                     pack.add(name + ".ttf", hint_p052(files[f"{source['folder']}/{name}.otf"], control))
                 pack.add("p052-hinted.txt", HINTED_NOTE.encode(), font=False)
+            elif "noto" in source:
+                versions = {}
+                for folder in source["noto"]:
+                    if folder not in noto_families:
+                        raise SystemExit(f"{folder}: not in {NOTO_SITE}")
+                    known = noto_families[folder]
+                    added = 0
+                    for style in source["styles"]:
+                        font = f"fonts/{folder}/hinted/ttf/{folder}-{style}.ttf"
+                        if font in known["files"]:
+                            pack.add(f"{folder}-{style}.ttf", fetcher.get(f"{RAW}/{NOTO_SITE}/{font}")[0])
+                            added += 1
+                    if not added:
+                        raise SystemExit(f"{folder}: none of {', '.join(source['styles'])} hinted in {NOTO_SITE}")
+                    release = known["release"]
+                    versions[known["name"]] = {"version": release.get("version", ""), "release": release.get("url", "")}
+                if "noto" not in licenses:
+                    pack.add("noto.txt", fetcher.get(f"{RAW}/{NOTO_SITE}/fonts/LICENSE")[0], font=False)
+                    licenses.add("noto")
+            elif "noto_cjk" in source:
+                url, sha, license_path = NOTO_CJK[source["noto_cjk"]]
+                if source["noto_cjk"] not in noto_zips:
+                    noto_zips[source["noto_cjk"]] = zipfile.ZipFile(io.BytesIO(fetcher.get(url, sha)[0]))
+                for name in source["files"]:
+                    pack.add(name.rsplit("/", 1)[-1], noto_zips[source["noto_cjk"]].read(name))
+                license_name = "noto-cjk-" + source["noto_cjk"]
+                if license_name not in licenses:
+                    pack.add(license_name + ".txt", fetcher.get(f"{RAW}/{license_path}")[0], font=False)
+                    licenses.add(license_name)
+                versions = {"Noto " + source["noto_cjk"].title() + " CJK": {"version": url.split("/")[-2], "release": url}}
             elif "unifont" in source:
                 for name, data in build_unifont(fetcher, args.firmware).items():
                     pack.add(name, data)
                 pack.add("unifont.txt", fetcher.get(*UNIFONT_LICENSE)[0], font=False)
-            families.append({"title": title, "files": pack.fonts[start:]})
+            entry = {"title": title, "files": pack.fonts[start:]}
+            if ("noto" in source or "noto_cjk" in source) and versions:
+                entry["releases"] = versions
+            families.append(entry)
         classes = None
         if "classes" in collection:
             lines = ["# The families' kinds, for those whose fonts do not say: a family name, a tab, and",

@@ -14,6 +14,15 @@ the history of the firmware's branches.
   upstream TrueType are hinted by ttfautohint, and P052, for Palatino, is converted from
   URW's CFF to TrueType and hinted by ttfautohint with the tuned control files in
   `tools/hints/`, so building needs ttfautohint 1.8.4.
+- Noto comes from the Noto project's current releases, hinted, as its site's repository
+  (`notofonts/notofonts.github.io`, at the commit `NOTO_SITE` names) publishes them; its
+  `state.json` names the release each family's files come from, which `index.json` records.
+  Noto CJK comes from its release archives (Sans 2.004, Serif 2.003, pinned by SHA-256) as
+  font collections (`.ttc`), which the firmware reads face by face. `world.zip` holds the
+  living scripts, symbols, mathematics, and music; `eastasian.zip` Chinese, Japanese, and
+  Korean; `historic.zip` the scripts no longer written. Debian's package of the host tool
+  takes the fonts Debian packages from the computer instead (`diptyx install`), and
+  downloads only the rest.
 - `fonts/microsoft/` holds Microsoft's core fonts for the web as their original installers,
   checked against Debian's msttcorefonts checksums, with Microsoft's EULA (`EULA.txt`, the
   `Licen.TXT` of the Webdings installer, kept as `tools/microsoft-eula.txt`). Their EULA
