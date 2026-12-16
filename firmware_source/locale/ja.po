@@ -1,0 +1,1790 @@
+# 日本語 translation of the Diptyx interface: A DRAFT, NOT YET REVIEWED.
+# Every entry was drafted by Claude (an AI model from Anthropic) and is marked fuzzy, so
+# the device shows English until a fluent speaker confirms or corrects it (clearing
+# the fuzzy flag, as Poedit, Lokalize, or Weblate do on accepting an entry).
+# Copyright © 2026 Keith Packard
+# SPDX-License-Identifier: MIT
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: Diptyx v1.2.0+keithp5-13-gc5974f77\n"
+"Report-Msgid-Bugs-To: https://github.com/keith-packard/Diptyx/issues\n"
+"POT-Creation-Date: 2026-12-15 19:47-0800\n"
+"PO-Revision-Date: 2026-12-15 19:44-0800\n"
+"Last-Translator: Draft by Claude (AI), not yet reviewed\n"
+"Language-Team: 日本語\n"
+"Language: ja\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+"X-Language-Name: 日本語\n"
+
+#: include/UIElements.h:244 src/UIElements.cpp:573
+#, fuzzy, c-format
+msgid "Books: %s"
+msgstr "本：%s 冊"
+
+#: src/Epub.cpp:813
+#, fuzzy
+msgid "It is protected by DRM, which the reader cannot remove."
+msgstr "DRM で保護されており、このリーダーでは解除できません。"
+
+#: src/UIElements.cpp:161
+#, fuzzy, c-format
+msgid "%s item"
+msgid_plural "%s items"
+msgstr[0] "%s 項目"
+
+#: src/UIElements.cpp:305
+#, fuzzy
+msgid "Recently opened"
+msgstr "最近開いた本"
+
+#: src/UIElements.cpp:311
+#, fuzzy
+msgid "No recently opened books"
+msgstr "最近開いた本はありません"
+
+#: src/UIElements.cpp:574
+#, fuzzy
+msgid "Favorite Books"
+msgstr "お気に入りの本"
+
+#: src/bookHandler.cpp:1586
+#, fuzzy
+msgid "Error during parsing"
+msgstr "読み込みエラー"
+
+#: src/bookMarkMenuHandler.cpp:11
+#, fuzzy
+msgctxt "in-book menu"
+msgid "Add"
+msgstr "追加"
+
+#: src/bookMarkMenuHandler.cpp:11
+#, fuzzy
+msgctxt "in-book menu"
+msgid "Contents"
+msgstr "目次"
+
+#: src/bookMarkMenuHandler.cpp:11
+#, fuzzy
+msgctxt "in-book menu"
+msgid "Go to"
+msgstr "移動"
+
+#: src/bookMarkMenuHandler.cpp:12
+#, fuzzy
+msgctxt "in-book menu"
+msgid "Remove"
+msgstr "削除"
+
+#: src/bookMarkMenuHandler.cpp:12
+#, fuzzy
+msgctxt "in-book menu"
+msgid "Settings"
+msgstr "設定"
+
+#. TRANSLATORS: a book Calibre sends: its number, of how many, and its title.
+#: src/calibre.cpp:539
+#, fuzzy, c-format
+msgid "Receiving %1$s of %2$s, %3$s"
+msgstr "受信中 %1$s/%2$s：%3$s"
+
+#: src/calibre.cpp:540 src/webServer.cpp:676
+#, fuzzy, c-format
+msgid "Receiving %s"
+msgstr "受信中：%s"
+
+#: src/calibre.cpp:692
+#, fuzzy
+msgid "Calibre deleted books"
+msgstr "Calibre が本を削除しました"
+
+#: src/calibre.cpp:765 src/calibre.cpp:812
+#, fuzzy, c-format
+msgid "Connected to Calibre on %s"
+msgstr "%s の Calibre に接続中"
+
+#: src/calibre.cpp:831 src/calibre.cpp:858
+#, fuzzy
+msgid "Calibre disconnected"
+msgstr "Calibre が切断しました"
+
+#: src/calibre.cpp:838
+#, fuzzy
+msgid "Calibre asks for a password: set it in Settings, Wi-Fi, Password"
+msgstr "Calibre がパスワードを求めています：「設定」「Wi-Fi」「パスワード」で設定してください"
+
+#: src/calibre.cpp:839
+#, fuzzy
+msgid "Calibre refused the password"
+msgstr "Calibre がパスワードを拒否しました"
+
+#: src/calibre.cpp:845
+#, fuzzy, c-format
+msgid "Calibre is connected to %s"
+msgstr "Calibre は %s に接続中です"
+
+#: src/calibre.cpp:846
+#, fuzzy
+msgid "Calibre is connected to another device"
+msgstr "Calibre は別の機器に接続中です"
+
+#: src/calibre.cpp:883
+#, fuzzy
+msgid "Looking for Calibre"
+msgstr "Calibre を探しています"
+
+#: src/calibre.cpp:885
+#, fuzzy
+msgid "Calibre was not found: start its wireless device connection"
+msgstr "Calibre が見つかりません：ワイヤレス機器接続を開始してください"
+
+#: src/calibre.cpp:896
+#, fuzzy, c-format
+msgid "Connecting to Calibre on %s"
+msgstr "%s の Calibre に接続しています"
+
+#: src/calibre.cpp:903
+#, fuzzy, c-format
+msgid "Calibre on %s did not answer"
+msgstr "%s の Calibre から応答がありません"
+
+#: src/calibre.cpp:928
+#, fuzzy
+msgid "The Calibre connection could not be started"
+msgstr "Calibre との接続を開始できませんでした"
+
+#: src/calibre.cpp:941
+#, fuzzy
+msgid "Disconnected from Calibre"
+msgstr "Calibre から切断しました"
+
+#: src/main.cpp:201
+#, fuzzy
+msgid "Installing firmware from a computer. Keep the Diptyx connected; it restarts when done."
+msgstr "コンピューターからファームウェアをインストールしています。Diptyx を接続したままにしてください。完了すると再起動します。"
+
+#: src/main.cpp:202
+#, fuzzy
+msgid "Saving the settings to a computer. The Diptyx restarts when done."
+msgstr "設定をコンピューターに保存しています。完了すると Diptyx は再起動します。"
+
+#: src/main.cpp:203
+#, fuzzy
+msgid "Restoring settings from a computer. The Diptyx restarts when done."
+msgstr "コンピューターから設定を復元しています。完了すると Diptyx は再起動します。"
+
+#: src/main.cpp:1454 src/main.cpp:1640
+#, fuzzy
+msgid "Standby"
+msgstr "スタンバイ"
+
+#: src/menuHandler.cpp:88
+#, fuzzy
+msgid "Diptyx E-reader"
+msgstr "Diptyx 電子書籍リーダー"
+
+#: src/menuHandler.cpp:89
+#, fuzzy
+msgid "Library"
+msgstr "ライブラリ"
+
+#: src/menuHandler.cpp:89
+#, fuzzy
+msgid "Open & read books"
+msgstr "本を開いて読む"
+
+#: src/menuHandler.cpp:90
+#, fuzzy
+msgid "Edit main settings, render settings, etc."
+msgstr "全般、表示などの設定"
+
+#: src/menuHandler.cpp:90
+#, fuzzy
+msgid "Settings"
+msgstr "設定"
+
+#: src/menuHandler.cpp:91
+#, fuzzy
+msgid "Device settings"
+msgstr "本体の設定"
+
+#: src/menuHandler.cpp:91
+#, fuzzy
+msgid "Edit device behaviour"
+msgstr "本体の動作"
+
+#: src/menuHandler.cpp:92
+#, fuzzy
+msgid "Book settings"
+msgstr "読書の設定"
+
+#: src/menuHandler.cpp:92
+#, fuzzy
+msgid "Edit the reading experience"
+msgstr "読書体験の調整"
+
+#: src/menuHandler.cpp:93
+#, fuzzy
+msgid "E-ink settings"
+msgstr "画面の設定"
+
+#: src/menuHandler.cpp:93
+#, fuzzy
+msgid "Edit E-ink display behaviour"
+msgstr "電子ペーパー画面の動作"
+
+#: src/menuHandler.cpp:100 src/menuHandler.cpp:103
+#, fuzzy
+msgid "Distance between text & display edge"
+msgstr "本文と画面の端の間隔"
+
+#: src/menuHandler.cpp:100
+#, fuzzy
+msgid "Horizontal margin"
+msgstr "左右の余白"
+
+#: src/menuHandler.cpp:101 src/menuHandler.cpp:104
+#, fuzzy
+msgid "12 pt"
+msgstr "12 pt"
+
+#: src/menuHandler.cpp:101 src/menuHandler.cpp:104
+#, fuzzy
+msgid "16 pt"
+msgstr "16 pt"
+
+#: src/menuHandler.cpp:101 src/menuHandler.cpp:104
+#, fuzzy
+msgid "4 pt"
+msgstr "4 pt"
+
+#: src/menuHandler.cpp:101 src/menuHandler.cpp:104 src/menuHandler.cpp:331
+#, fuzzy
+msgid "8 pt"
+msgstr "8 pt"
+
+#: src/menuHandler.cpp:101 src/menuHandler.cpp:104 src/menuHandler.cpp:113
+#: src/menuHandler.cpp:116 src/menuHandler.cpp:122 src/menuHandler.cpp:150
+#, fuzzy
+msgid "None"
+msgstr "なし"
+
+#: src/menuHandler.cpp:103
+#, fuzzy
+msgid "Vertical margin"
+msgstr "上下の余白"
+
+#: src/menuHandler.cpp:106
+#, fuzzy
+msgid "Battery indicator"
+msgstr "電池残量表示"
+
+#: src/menuHandler.cpp:106
+#, fuzzy
+msgid "Show or hide battery indicator"
+msgstr "電池残量を表示するかどうか"
+
+#: src/menuHandler.cpp:107 src/menuHandler.cpp:126 src/menuHandler.cpp:135
+#: src/menuHandler.cpp:141 src/menuHandler.cpp:144 src/menuHandler.cpp:156
+#: src/menuHandler.cpp:159 src/menuHandler.cpp:162 src/menuHandler.cpp:164
+#: src/menuHandler.cpp:335 src/menuHandler.cpp:348 src/menuHandler.cpp:350
+#: src/menuHandler.cpp:1487
+#, fuzzy
+msgid "Off"
+msgstr "オフ"
+
+#: src/menuHandler.cpp:107 src/menuHandler.cpp:135 src/menuHandler.cpp:141
+#: src/menuHandler.cpp:144 src/menuHandler.cpp:156 src/menuHandler.cpp:159
+#: src/menuHandler.cpp:348 src/menuHandler.cpp:350 src/menuHandler.cpp:1487
+#, fuzzy
+msgid "On"
+msgstr "オン"
+
+#: src/menuHandler.cpp:109
+#, fuzzy
+msgid "As the book sets it, or scaled"
+msgstr "本の指定どおり、または拡大縮小"
+
+#: src/menuHandler.cpp:109
+#, fuzzy
+msgid "Line height"
+msgstr "行の高さ"
+
+#: src/menuHandler.cpp:110 src/menuHandler.cpp:113 src/menuHandler.cpp:116
+#, fuzzy
+msgid "As book"
+msgstr "本のとおり"
+
+#: src/menuHandler.cpp:112
+#, fuzzy
+msgid "Paragraph spacing"
+msgstr "段落の間隔"
+
+#: src/menuHandler.cpp:112
+#, fuzzy
+msgid "Space between paragraphs"
+msgstr "段落間のスペース"
+
+#: src/menuHandler.cpp:113
+#, fuzzy
+msgid "1 line"
+msgstr "1 行"
+
+#: src/menuHandler.cpp:113
+#, fuzzy
+msgid "1/2 line"
+msgstr "1/2 行"
+
+#: src/menuHandler.cpp:113
+#, fuzzy
+msgid "1/4 line"
+msgstr "1/4 行"
+
+#: src/menuHandler.cpp:113
+#, fuzzy
+msgid "3/4 line"
+msgstr "3/4 行"
+
+#: src/menuHandler.cpp:115
+#, fuzzy
+msgid "First line's indent"
+msgstr "1 行目の字下げ"
+
+#: src/menuHandler.cpp:115
+#, fuzzy
+msgid "Paragraph indent"
+msgstr "段落の字下げ"
+
+#: src/menuHandler.cpp:116
+#, fuzzy
+msgid "1em"
+msgstr "1 字"
+
+#: src/menuHandler.cpp:116
+#, fuzzy
+msgid "2em"
+msgstr "2 字"
+
+#: src/menuHandler.cpp:116
+#, fuzzy
+msgid "3em"
+msgstr "3 字"
+
+#: src/menuHandler.cpp:118
+#, fuzzy
+msgid "Default boldness of text in books"
+msgstr "本文の標準の太さ"
+
+#: src/menuHandler.cpp:118
+#, fuzzy
+msgid "Default font weight"
+msgstr "文字の太さ"
+
+#: src/menuHandler.cpp:119
+#, fuzzy
+msgid "Auto"
+msgstr "自動"
+
+#: src/menuHandler.cpp:119
+#, fuzzy
+msgid "Bold"
+msgstr "太字"
+
+#: src/menuHandler.cpp:121
+#, fuzzy
+msgid "Text in your font rather than the book's"
+msgstr "本のフォントの代わりに自分のフォントを使う範囲"
+
+#: src/menuHandler.cpp:121
+#, fuzzy
+msgid "Use my font for"
+msgstr "自分のフォントを使う"
+
+#: src/menuHandler.cpp:122
+#, fuzzy
+msgid "All"
+msgstr "すべて"
+
+#: src/menuHandler.cpp:122
+#, fuzzy
+msgid "Body"
+msgstr "本文"
+
+#: src/menuHandler.cpp:125
+#, fuzzy
+msgid "Hyphenation"
+msgstr "ハイフネーション"
+
+#: src/menuHandler.cpp:125
+#, fuzzy
+msgid "Words broken at the ends of lines"
+msgstr "行末で単語を分割"
+
+#: src/menuHandler.cpp:126
+#, fuzzy
+msgid "Always"
+msgstr "常に"
+
+#: src/menuHandler.cpp:126
+#, fuzzy
+msgid "Book's choice"
+msgstr "本の指定"
+
+#: src/menuHandler.cpp:128
+#, fuzzy
+msgid "Page display"
+msgstr "ページ表示"
+
+#: src/menuHandler.cpp:128
+#, fuzzy
+msgid "Page number or percentage"
+msgstr "ページ番号または割合"
+
+#: src/menuHandler.cpp:129
+#, fuzzy
+msgid "Number"
+msgstr "番号"
+
+#: src/menuHandler.cpp:129
+#, fuzzy
+msgid "Percentage"
+msgstr "割合"
+
+#: src/menuHandler.cpp:131
+#, fuzzy
+msgid "Full refresh interval"
+msgstr "全画面リフレッシュの間隔"
+
+#: src/menuHandler.cpp:131
+#, fuzzy
+msgid "Fully refresh displays after x pages"
+msgstr "x ページごとに画面全体をリフレッシュ"
+
+#: src/menuHandler.cpp:134
+#, fuzzy
+msgid "Buzz on presses and notices"
+msgstr "ボタン操作や通知で振動"
+
+#: src/menuHandler.cpp:134
+#, fuzzy
+msgid "Haptic buzzer"
+msgstr "振動"
+
+#: src/menuHandler.cpp:137
+#, fuzzy
+msgid "Buzzer intensity"
+msgstr "振動の強さ"
+
+#: src/menuHandler.cpp:137
+#, fuzzy
+msgid "Strength of buzzes"
+msgstr "振動の強さ"
+
+#: src/menuHandler.cpp:140 src/menuHandler.cpp:347
+#, fuzzy
+msgid "Dark mode"
+msgstr "ダークモード"
+
+#: src/menuHandler.cpp:140 src/menuHandler.cpp:347
+#, fuzzy
+msgid "Invert all colors"
+msgstr "すべての色を反転"
+
+#: src/menuHandler.cpp:143 src/menuHandler.cpp:349
+#, fuzzy
+msgid "Less ghosting in sunlight, but slower"
+msgstr "日光下で残像が減るが、遅くなる"
+
+#: src/menuHandler.cpp:143 src/menuHandler.cpp:349
+#, fuzzy
+msgid "Sunlight mode"
+msgstr "日光モード"
+
+#: src/menuHandler.cpp:146
+#, fuzzy
+msgid "Minutes idle before standby"
+msgstr "スタンバイまでの無操作時間（分）"
+
+#: src/menuHandler.cpp:146
+#, fuzzy
+msgid "Standby timeout"
+msgstr "スタンバイまでの時間"
+
+#: src/menuHandler.cpp:147 src/menuHandler.cpp:1493
+#, fuzzy
+msgid "Never"
+msgstr "しない"
+
+#: src/menuHandler.cpp:149
+#, fuzzy
+msgid "Standby screen"
+msgstr "スタンバイ画面"
+
+#: src/menuHandler.cpp:149
+#, fuzzy
+msgid "What standby shows"
+msgstr "スタンバイ中の表示"
+
+#: src/menuHandler.cpp:150
+#, fuzzy
+msgid "Current book"
+msgstr "読書中の本"
+
+#: src/menuHandler.cpp:150
+#, fuzzy
+msgid "Custom"
+msgstr "カスタム"
+
+#: src/menuHandler.cpp:152
+#, fuzzy
+msgid "Data storage location"
+msgstr "データの保存場所"
+
+#: src/menuHandler.cpp:152
+#, fuzzy
+msgid "Location to store book data files"
+msgstr "本のデータを保存する場所"
+
+#: src/menuHandler.cpp:153
+#, fuzzy
+msgid "Internal"
+msgstr "内部"
+
+#: src/menuHandler.cpp:153
+#, fuzzy
+msgid "SD"
+msgstr "SD"
+
+#: src/menuHandler.cpp:155
+#, fuzzy
+msgid "Limit full screen updates to large images"
+msgstr "全画面の更新を大きな画像だけにする"
+
+#: src/menuHandler.cpp:155
+#, fuzzy
+msgid "Smart image updates"
+msgstr "画像のスマート更新"
+
+#: src/menuHandler.cpp:158
+#, fuzzy
+msgid "Force full refresh in sunlight mode"
+msgstr "日光モードで常に全画面リフレッシュ"
+
+#: src/menuHandler.cpp:158
+#, fuzzy
+msgid "Sunlight mode full refresh"
+msgstr "日光モードの全画面リフレッシュ"
+
+#: src/menuHandler.cpp:161
+#, fuzzy
+msgid "Page button double press"
+msgstr "ページボタンのダブルプレス"
+
+#: src/menuHandler.cpp:161
+#, fuzzy
+msgid "Twice quickly changes chapter"
+msgstr "すばやく 2 回押すと章を移動"
+
+#: src/menuHandler.cpp:162
+#, fuzzy
+msgid "1/2 s"
+msgstr "1/2 秒"
+
+#: src/menuHandler.cpp:162 src/menuHandler.cpp:164
+#, fuzzy
+msgid "1/3 s"
+msgstr "1/3 秒"
+
+#: src/menuHandler.cpp:162
+#, fuzzy
+msgid "2/3 s"
+msgstr "2/3 秒"
+
+#: src/menuHandler.cpp:163
+#, fuzzy
+msgid "Joystick double press"
+msgstr "ジョイスティックのダブルプレス"
+
+#: src/menuHandler.cpp:163
+#, fuzzy
+msgid "Twice quickly jumps a page of a list"
+msgstr "すばやく 2 回押すとリストを 1 ページ移動"
+
+#: src/menuHandler.cpp:164
+#, fuzzy
+msgid "1/4 s"
+msgstr "1/4 秒"
+
+#: src/menuHandler.cpp:164
+#, fuzzy
+msgid "1/5 s"
+msgstr "1/5 秒"
+
+#: src/menuHandler.cpp:166
+#, fuzzy
+msgid "Shutdown after long standby"
+msgstr "長いスタンバイの後に電源を切る"
+
+#: src/menuHandler.cpp:166
+#, fuzzy
+msgid "Shutdown timer"
+msgstr "電源オフタイマー"
+
+#: src/menuHandler.cpp:167
+#, fuzzy
+msgid "1 day"
+msgstr "1 日"
+
+#: src/menuHandler.cpp:167
+#, fuzzy
+msgid "1 week"
+msgstr "1 週間"
+
+#: src/menuHandler.cpp:167
+#, fuzzy
+msgid "2 days"
+msgstr "2 日"
+
+#: src/menuHandler.cpp:167
+#, fuzzy
+msgid "2 weeks"
+msgstr "2 週間"
+
+#: src/menuHandler.cpp:167
+#, fuzzy
+msgid "3 days"
+msgstr "3 日"
+
+#: src/menuHandler.cpp:167
+#, fuzzy
+msgid "3 weeks"
+msgstr "3 週間"
+
+#: src/menuHandler.cpp:167
+#, fuzzy
+msgid "4 weeks"
+msgstr "4 週間"
+
+#: src/menuHandler.cpp:167
+#, fuzzy
+msgid "disabled"
+msgstr "無効"
+
+#: src/menuHandler.cpp:184 src/menuHandler.cpp:187
+#, fuzzy
+msgid "Don't edit, refer to the web-docs"
+msgstr "変更しないでください。ウェブの説明書を参照"
+
+#: src/menuHandler.cpp:184
+#, fuzzy
+msgid "Vcom voltage left"
+msgstr "Vcom 電圧（左）"
+
+#: src/menuHandler.cpp:187
+#, fuzzy
+msgid "Vcom voltage right"
+msgstr "Vcom 電圧（右）"
+
+#: src/menuHandler.cpp:190
+#, fuzzy
+msgid "Font size"
+msgstr "文字サイズ"
+
+#: src/menuHandler.cpp:190
+#, fuzzy
+msgid "Size of the text in books"
+msgstr "本文の文字の大きさ"
+
+#: src/menuHandler.cpp:196
+#, fuzzy
+msgid "Device Manual"
+msgstr "取扱説明書"
+
+#: src/menuHandler.cpp:197
+#, fuzzy
+msgid "Review the Diptyx manual"
+msgstr "Diptyx の説明書を読む"
+
+#: src/menuHandler.cpp:209
+#, fuzzy
+msgid "Firmware version"
+msgstr "ファームウェアのバージョン"
+
+#: src/menuHandler.cpp:217
+#, fuzzy
+msgid "Restore book settings"
+msgstr "読書の設定を元に戻す"
+
+#: src/menuHandler.cpp:218
+#, fuzzy
+msgid "Restore the default book settings"
+msgstr "読書の設定を初期値に戻す"
+
+#: src/menuHandler.cpp:245
+#, fuzzy
+msgid "Transfer files over USB"
+msgstr "USB でファイルを転送"
+
+#: src/menuHandler.cpp:246
+#, fuzzy
+msgid "Enter USB mass storage mode"
+msgstr "USB マスストレージモードにする"
+
+#: src/menuHandler.cpp:256
+#, fuzzy
+msgid "Sort by"
+msgstr "並べ替え"
+
+#: src/menuHandler.cpp:257
+#, fuzzy
+msgid "Author"
+msgstr "著者"
+
+#: src/menuHandler.cpp:257
+#, fuzzy
+msgid "Folder"
+msgstr "フォルダー"
+
+#: src/menuHandler.cpp:257
+#, fuzzy
+msgid "Title"
+msgstr "書名"
+
+#: src/menuHandler.cpp:274
+#, fuzzy
+msgid "Notes"
+msgstr "メモ"
+
+#: src/menuHandler.cpp:275
+#, fuzzy
+msgid "Write notes with a Bluetooth keyboard"
+msgstr "Bluetooth キーボードでメモを書く"
+
+#: src/menuHandler.cpp:284
+#, fuzzy
+msgid "Network libraries"
+msgstr "ネットワークライブラリ"
+
+#: src/menuHandler.cpp:285
+#, fuzzy
+msgid "Book catalogs online and nearby"
+msgstr "オンラインと近くの書籍カタログ"
+
+#: src/menuHandler.cpp:288 src/menuHandler.cpp:1656
+#, fuzzy
+msgid "Catalog"
+msgstr "カタログ"
+
+#: src/menuHandler.cpp:296
+#, fuzzy
+msgid "Join a network"
+msgstr "ネットワークに接続"
+
+#: src/menuHandler.cpp:296
+#, fuzzy
+msgid "Wi-Fi"
+msgstr "Wi-Fi"
+
+#: src/menuHandler.cpp:298 src/menuHandler.cpp:1485
+#, fuzzy
+msgid "Bluetooth"
+msgstr "Bluetooth"
+
+#: src/menuHandler.cpp:299
+#, fuzzy
+msgid "Keyboards and page-turn remotes"
+msgstr "キーボードとページめくりリモコン"
+
+#: src/menuHandler.cpp:323
+#, fuzzy
+msgid "Language"
+msgstr "言語"
+
+#: src/menuHandler.cpp:323
+#, fuzzy
+msgid "The language of the menus"
+msgstr "メニューの言語"
+
+#: src/menuHandler.cpp:328
+#, fuzzy
+msgid "Menu font"
+msgstr "メニューのフォント"
+
+#: src/menuHandler.cpp:328
+#, fuzzy
+msgid "Typeface of the text in menus"
+msgstr "メニューの文字の書体"
+
+#: src/menuHandler.cpp:330
+#, fuzzy
+msgid "Menu text size"
+msgstr "メニューの文字サイズ"
+
+#: src/menuHandler.cpp:330
+#, fuzzy
+msgid "Size of the text in menus"
+msgstr "メニューの文字の大きさ"
+
+#: src/menuHandler.cpp:334
+#, fuzzy
+msgid "Hold time before a button repeats"
+msgstr "ボタンのリピートが始まるまでの時間"
+
+#: src/menuHandler.cpp:334
+#, fuzzy
+msgid "Key repeat delay"
+msgstr "キーリピートの遅延"
+
+#: src/menuHandler.cpp:335 src/menuHandler.cpp:338
+#, fuzzy
+msgid "0.3 s"
+msgstr "0.3 秒"
+
+#: src/menuHandler.cpp:335 src/menuHandler.cpp:338
+#, fuzzy
+msgid "0.5 s"
+msgstr "0.5 秒"
+
+#: src/menuHandler.cpp:335
+#, fuzzy
+msgid "0.75 s"
+msgstr "0.75 秒"
+
+#: src/menuHandler.cpp:335
+#, fuzzy
+msgid "1 s"
+msgstr "1 秒"
+
+#: src/menuHandler.cpp:337
+#, fuzzy
+msgid "Key repeat interval"
+msgstr "キーリピートの間隔"
+
+#: src/menuHandler.cpp:337
+#, fuzzy
+msgid "Time between repeats while held"
+msgstr "押し続けたときのリピート間隔"
+
+#: src/menuHandler.cpp:338
+#, fuzzy
+msgid "0.1 s"
+msgstr "0.1 秒"
+
+#: src/menuHandler.cpp:338
+#, fuzzy
+msgid "0.2 s"
+msgstr "0.2 秒"
+
+#: src/menuHandler.cpp:367
+#, fuzzy
+msgid "For the clock"
+msgstr "時計用"
+
+#: src/menuHandler.cpp:367
+#, fuzzy
+msgid "Time zone"
+msgstr "時間帯"
+
+#: src/menuHandler.cpp:374
+#, fuzzy
+msgid "Check card and library"
+msgstr "カードとライブラリを確認"
+
+#: src/menuHandler.cpp:375
+#, fuzzy
+msgid "Free lost space, read every book again"
+msgstr "失われた領域を解放し、すべての本を読み直す"
+
+#: src/menuHandler.cpp:377
+#, fuzzy
+msgid "Checking the card"
+msgstr "カードを確認しています"
+
+#: src/menuHandler.cpp:406
+#, fuzzy, c-format
+msgid "Not checked: %s"
+msgstr "未確認：%s"
+
+#: src/menuHandler.cpp:407
+#, fuzzy
+msgid "The card is damaged"
+msgstr "カードが破損しています"
+
+#: src/menuHandler.cpp:408
+#, fuzzy
+msgid "The card has no problems"
+msgstr "カードに問題はありません"
+
+#: src/menuHandler.cpp:414
+#, fuzzy, c-format
+msgid "%s MB lost in a crash"
+msgstr "クラッシュで %s MB が失われました"
+
+#: src/menuHandler.cpp:414
+#, fuzzy, c-format
+msgid "Freed %s MB lost in a crash"
+msgstr "クラッシュで失われた %s MB を解放しました"
+
+#: src/menuHandler.cpp:415
+#, fuzzy, c-format
+msgid "%s KB lost in a crash"
+msgstr "クラッシュで %s KB が失われました"
+
+#: src/menuHandler.cpp:415
+#, fuzzy, c-format
+msgid "Freed %s KB lost in a crash"
+msgstr "クラッシュで失われた %s KB を解放しました"
+
+#: src/menuHandler.cpp:425
+#, fuzzy
+msgid "Repair it from a computer, as the manual describes"
+msgstr "説明書のとおり、コンピューターで修復してください"
+
+#: src/menuHandler.cpp:824
+#, fuzzy
+msgid "Restarting in the language chosen"
+msgstr "選んだ言語で再起動しています"
+
+#: src/menuHandler.cpp:964
+#, fuzzy, c-format
+msgid "Delete %s?"
+msgstr "%s を削除しますか？"
+
+#: src/menuHandler.cpp:965
+#, fuzzy
+msgid "Delete it"
+msgstr "削除する"
+
+#: src/menuHandler.cpp:965 src/menuHandler.cpp:1526
+#, fuzzy
+msgid "Keep it"
+msgstr "残す"
+
+#: src/menuHandler.cpp:1100
+#, fuzzy
+msgid "The clock is not set"
+msgstr "時計が設定されていません"
+
+#: src/menuHandler.cpp:1103
+#, fuzzy, c-format
+msgid "Time set by %s"
+msgstr "%s で時刻を設定"
+
+#: src/menuHandler.cpp:1141
+#, fuzzy, c-format
+msgid "Fair signal (%s dBm)"
+msgstr "電波：普通（%s dBm）"
+
+#. TRANSLATORS: a Wi-Fi signal's strength and its level in dBm.
+#: src/menuHandler.cpp:1141
+#, fuzzy, c-format
+msgid "Weak signal (%s dBm)"
+msgstr "電波：弱い（%s dBm）"
+
+#: src/menuHandler.cpp:1142
+#, fuzzy, c-format
+msgid "Good signal (%s dBm)"
+msgstr "電波：良好（%s dBm）"
+
+#: src/menuHandler.cpp:1142
+#, fuzzy, c-format
+msgid "Strong signal (%s dBm)"
+msgstr "電波：強い（%s dBm）"
+
+#: src/menuHandler.cpp:1172 src/menuHandler.cpp:1499 src/menuHandler.cpp:1507
+#, fuzzy
+msgid "Status"
+msgstr "状態"
+
+#: src/menuHandler.cpp:1179
+#, fuzzy, c-format
+msgid "%s, open"
+msgstr "%s、暗号化なし"
+
+#: src/menuHandler.cpp:1179
+#, fuzzy, c-format
+msgid "%s, open, saved"
+msgstr "%s、暗号化なし、保存済み"
+
+#: src/menuHandler.cpp:1179
+#, fuzzy, c-format
+msgid "%s, secured"
+msgstr "%s、保護あり"
+
+#: src/menuHandler.cpp:1179
+#, fuzzy, c-format
+msgid "%s, secured, saved"
+msgstr "%s、保護あり、保存済み"
+
+#: src/menuHandler.cpp:1190
+#, fuzzy
+msgid "Looking for networks…"
+msgstr "ネットワークを探しています…"
+
+#: src/menuHandler.cpp:1192
+#, fuzzy
+msgid "Look again"
+msgstr "もう一度探す"
+
+#: src/menuHandler.cpp:1192
+#, fuzzy
+msgid "No networks found"
+msgstr "ネットワークが見つかりません"
+
+#: src/menuHandler.cpp:1197
+#, fuzzy
+msgid "Saved networks"
+msgstr "保存したネットワーク"
+
+#: src/menuHandler.cpp:1198
+#, fuzzy, c-format
+msgid "%s network; choose one to forget it"
+msgid_plural "%s networks; choose one to forget it"
+msgstr[0] "%s 件のネットワーク。選ぶと削除できます"
+
+#: src/menuHandler.cpp:1206
+#, fuzzy
+msgid "Forget it and its password"
+msgstr "パスワードとともに削除"
+
+#: src/menuHandler.cpp:1206
+#, fuzzy
+msgid "Joined last; forget it and its password"
+msgstr "最後に接続。パスワードとともに削除"
+
+#: src/menuHandler.cpp:1226 src/menuHandler.cpp:1230
+#, fuzzy
+msgid "Device name"
+msgstr "本体の名前"
+
+#: src/menuHandler.cpp:1227
+#, fuzzy, c-format
+msgid "Automatic: %s"
+msgstr "自動：%s"
+
+#: src/menuHandler.cpp:1228
+#, fuzzy, c-format
+msgid "%1$s, as %2$s"
+msgstr "%1$s（%2$s）"
+
+#: src/menuHandler.cpp:1231
+#, fuzzy
+msgid "Type a name for the device on your network, or clear it to have one chosen, then choose Done."
+msgstr "ネットワーク上での本体の名前を入力するか、消去して自動で決めるようにして、「完了」を選んでください。"
+
+#: src/menuHandler.cpp:1243 src/menuHandler.cpp:1247 src/menuHandler.cpp:1942
+#, fuzzy
+msgid "Password"
+msgstr "パスワード"
+
+#: src/menuHandler.cpp:1244
+#, fuzzy
+msgid "None: the web page is open to the network"
+msgstr "なし：ウェブページはネットワークに公開されています"
+
+#: src/menuHandler.cpp:1245
+#, fuzzy, c-format
+msgid "Asked for by the web page and Calibre: %s"
+msgstr "ウェブページと Calibre で使用：%s"
+
+#: src/menuHandler.cpp:1248
+#, fuzzy
+msgid "Type a password for the web page and Calibre, or clear it to leave them open, then choose Done."
+msgstr "ウェブページと Calibre のパスワードを入力するか、消去して公開のままにして、「完了」を選んでください。"
+
+#: src/menuHandler.cpp:1275 src/menuHandler.cpp:1281
+#, fuzzy
+msgid "Wi-Fi password"
+msgstr "Wi-Fi のパスワード"
+
+#: src/menuHandler.cpp:1276
+#, fuzzy, c-format
+msgid "The password typed for %s was not accepted. Correct it below, then choose Done."
+msgstr "%s に入力したパスワードは受け付けられませんでした。下で修正して、「完了」を選んでください。"
+
+#: src/menuHandler.cpp:1282
+#, fuzzy, c-format
+msgid "The saved password for %s is below. Choose Done to use it, or edit it first."
+msgstr "%s の保存済みパスワードは下のとおりです。「完了」でそのまま使うか、先に編集してください。"
+
+#: src/menuHandler.cpp:1283 src/menuHandler.cpp:1944
+#, fuzzy, c-format
+msgid "Type the password for %s, then choose Done."
+msgstr "%s のパスワードを入力して、「完了」を選んでください。"
+
+#: src/menuHandler.cpp:1357
+#, fuzzy
+msgid "Over 75,000 free books"
+msgstr "75,000 冊以上の無料の本"
+
+#: src/menuHandler.cpp:1358
+#, fuzzy
+msgid "Free and openly licensed books"
+msgstr "無料でオープンなライセンスの本"
+
+#: src/menuHandler.cpp:1359
+#, fuzzy
+msgid "Works from English Wikisource"
+msgstr "英語版ウィキソースの作品"
+
+#: src/menuHandler.cpp:1360
+#, fuzzy
+msgid "Classiques en français"
+msgstr "フランス語の古典"
+
+#: src/menuHandler.cpp:1361
+#, fuzzy
+msgid "Clásicos en español"
+msgstr "スペイン語の古典"
+
+#: src/menuHandler.cpp:1486
+#, fuzzy
+msgid "For keyboards and page-turn remotes"
+msgstr "キーボードとページめくりリモコン用"
+
+#: src/menuHandler.cpp:1491
+#, fuzzy
+msgid "Turn off when idle"
+msgstr "使っていないときはオフ"
+
+#: src/menuHandler.cpp:1492
+#, fuzzy
+msgid "Minutes without a key"
+msgstr "キー操作のない時間（分）"
+
+#: src/menuHandler.cpp:1500
+#, fuzzy
+msgid "Stopped when idle; choose to start"
+msgstr "無操作のため停止中。選ぶと開始"
+
+#: src/menuHandler.cpp:1508 src/menuHandler.cpp:2052
+#, fuzzy, c-format
+msgid "Connected to %s"
+msgstr "%s に接続中"
+
+#: src/menuHandler.cpp:1508
+#, fuzzy
+msgid "Not connected: press a key"
+msgstr "未接続：キーを押してください"
+
+#: src/menuHandler.cpp:1510
+#, fuzzy
+msgid "Find keyboards and remotes"
+msgstr "キーボードとリモコンを探す"
+
+#: src/menuHandler.cpp:1511
+#, fuzzy
+msgid "Searching..."
+msgstr "探しています..."
+
+#: src/menuHandler.cpp:1511
+#, fuzzy
+msgid "Set the keyboard to pairing mode"
+msgstr "キーボードをペアリングモードにしてください"
+
+#: src/menuHandler.cpp:1519
+#, fuzzy
+msgid "Choose to pair"
+msgstr "選ぶとペアリング"
+
+#: src/menuHandler.cpp:1521
+#, fuzzy, c-format
+msgid "Connecting to %s..."
+msgstr "%s に接続しています..."
+
+#: src/menuHandler.cpp:1524
+#, fuzzy
+msgid "Paired: choose to forget it"
+msgstr "ペアリング済み：選ぶと削除"
+
+#: src/menuHandler.cpp:1525
+#, fuzzy, c-format
+msgid "Forget %s?"
+msgstr "%s を削除しますか？"
+
+#: src/menuHandler.cpp:1526
+#, fuzzy
+msgid "Forget it"
+msgstr "削除する"
+
+#: src/menuHandler.cpp:1597
+#, fuzzy
+msgid "New note"
+msgstr "新しいメモ"
+
+#: src/menuHandler.cpp:1598
+#, fuzzy
+msgid "Start a note"
+msgstr "メモを書き始める"
+
+#: src/menuHandler.cpp:1612
+#, fuzzy
+msgid "This note could not be read."
+msgstr "このメモを読み込めませんでした。"
+
+#: src/menuHandler.cpp:1637
+#, fuzzy
+msgid "Calibre"
+msgstr "Calibre"
+
+#: src/menuHandler.cpp:1638
+#, fuzzy
+msgid "Looking for Calibre's content server"
+msgstr "Calibre のコンテンツサーバーを探しています"
+
+#: src/menuHandler.cpp:1645 src/menuHandler.cpp:1647
+#, fuzzy
+msgid "Catalog by address"
+msgstr "アドレスでカタログを指定"
+
+#: src/menuHandler.cpp:1646
+#, fuzzy
+msgid "Type the address of an OPDS catalog"
+msgstr "OPDS カタログのアドレスを入力"
+
+#: src/menuHandler.cpp:1648
+#, fuzzy
+msgid "Type the address of the catalog's OPDS feed, then choose Done."
+msgstr "カタログの OPDS フィードのアドレスを入力して、「完了」を選んでください。"
+
+#: src/menuHandler.cpp:1671
+#, fuzzy
+msgid "Connect to a network in Settings, Wi-Fi"
+msgstr "「設定」の「Wi-Fi」でネットワークに接続してください"
+
+#: src/menuHandler.cpp:1672
+#, fuzzy, c-format
+msgid "%s is out of range"
+msgstr "%s は圏外です"
+
+#: src/menuHandler.cpp:1673
+#, fuzzy
+msgid "No saved network is in range"
+msgstr "保存したネットワークが圏内にありません"
+
+#: src/menuHandler.cpp:1674
+#, fuzzy, c-format
+msgid "The password for %s was not accepted"
+msgstr "%s のパスワードは受け付けられませんでした"
+
+#: src/menuHandler.cpp:1675
+#, fuzzy, c-format
+msgid "Could not connect to %s"
+msgstr "%s に接続できませんでした"
+
+#: src/menuHandler.cpp:1676
+#, fuzzy
+msgid "Not searched for without a network"
+msgstr "ネットワークがないため検索していません"
+
+#: src/menuHandler.cpp:1677 src/menuHandler.cpp:2050
+#, fuzzy
+msgid "Not connected"
+msgstr "未接続"
+
+#. TRANSLATORS: where a Calibre content server was found: its name and address.
+#: src/menuHandler.cpp:1720
+#, fuzzy, c-format
+msgid "On %1$s, at %2$s"
+msgstr "%1$s（%2$s）"
+
+#: src/menuHandler.cpp:1721
+#, fuzzy, c-format
+msgid "At %s"
+msgstr "%s"
+
+#: src/menuHandler.cpp:1730
+#, fuzzy, c-format
+msgid "On your network, at %s"
+msgstr "ネットワーク上（%s）"
+
+#: src/menuHandler.cpp:1737
+#, fuzzy
+msgid "None found: start Calibre's content server"
+msgstr "見つかりません：Calibre のコンテンツサーバーを起動してください"
+
+#: src/menuHandler.cpp:1783 src/menuHandler.cpp:1998 src/menuHandler.cpp:2127
+#: src/menuHandler.cpp:2174
+#, fuzzy
+msgid "Connect to a Wi-Fi network first."
+msgstr "先に Wi-Fi ネットワークに接続してください。"
+
+#: src/menuHandler.cpp:1798
+#, fuzzy, c-format
+msgid "%s now asks for the password unencrypted, so it was not sent."
+msgstr "%s が暗号化せずにパスワードを求めたため、送信しませんでした。"
+
+#: src/menuHandler.cpp:1799
+#, fuzzy, c-format
+msgid "%s asks for a login."
+msgstr "%s はログインが必要です。"
+
+#: src/menuHandler.cpp:1799
+#, fuzzy, c-format
+msgid "The login for %s was not accepted."
+msgstr "%s へのログインは受け付けられませんでした。"
+
+#: src/menuHandler.cpp:1802
+#, fuzzy, c-format
+msgid "The catalog could not be loaded: %s"
+msgstr "カタログを読み込めませんでした：%s"
+
+#: src/menuHandler.cpp:1803 src/menuHandler.cpp:2020
+#, fuzzy, c-format
+msgid "status %s"
+msgstr "ステータス %s"
+
+#: src/menuHandler.cpp:1829
+#, fuzzy
+msgid "Log in"
+msgstr "ログイン"
+
+#: src/menuHandler.cpp:1830
+#, fuzzy
+msgid "Sent unencrypted, readable on the network"
+msgstr "暗号化されずに送信され、ネットワーク上で読み取れます"
+
+#: src/menuHandler.cpp:1831
+#, fuzzy
+msgid "Type the user name and password it asks for"
+msgstr "求められたユーザー名とパスワードを入力"
+
+#: src/menuHandler.cpp:1833
+#, fuzzy
+msgid "Try again"
+msgstr "再試行"
+
+#: src/menuHandler.cpp:1850
+#, fuzzy
+msgid "Find books by title, author, or subject"
+msgstr "書名、著者、主題で本を探す"
+
+#: src/menuHandler.cpp:1850
+#, fuzzy
+msgid "Search"
+msgstr "検索"
+
+#: src/menuHandler.cpp:1851
+#, fuzzy, c-format
+msgid "Search %s"
+msgstr "%s を検索"
+
+#: src/menuHandler.cpp:1852
+#, fuzzy
+msgid "Type words from a title, an author, or a subject, then choose Done."
+msgstr "書名、著者、主題の言葉を入力して、「完了」を選んでください。"
+
+#: src/menuHandler.cpp:1866
+#, fuzzy, c-format
+msgid "%s cannot be searched."
+msgstr "%s は検索できません。"
+
+#: src/menuHandler.cpp:1888
+#, fuzzy, c-format
+msgid "%1$s, %2$s MB"
+msgstr "%1$s、%2$s MB"
+
+#: src/menuHandler.cpp:1890
+#, fuzzy, c-format
+msgid "Download %s"
+msgstr "%s をダウンロード"
+
+#: src/menuHandler.cpp:1911
+#, fuzzy
+msgid "More"
+msgstr "続き"
+
+#: src/menuHandler.cpp:1911
+#, fuzzy
+msgid "The next page"
+msgstr "次のページ"
+
+#: src/menuHandler.cpp:1916
+#, fuzzy
+msgid "Remove from Network libraries"
+msgstr "ネットワークライブラリから削除"
+
+#: src/menuHandler.cpp:1935
+#, fuzzy
+msgid "User name"
+msgstr "ユーザー名"
+
+#: src/menuHandler.cpp:1936
+#, fuzzy, c-format
+msgid "Type the user name for %s, then choose Done."
+msgstr "%s のユーザー名を入力して、「完了」を選んでください。"
+
+#: src/menuHandler.cpp:1943
+#, fuzzy, c-format
+msgid "Type the password for %s, then choose Done. It will be sent unencrypted, so anyone on the network could read it."
+msgstr "%s のパスワードを入力して、「完了」を選んでください。暗号化されずに送信されるため、ネットワーク上の誰でも読み取れます。"
+
+#: src/menuHandler.cpp:2014
+#, fuzzy
+msgid "In the library, in Downloads"
+msgstr "ライブラリの「ダウンロード」にあります"
+
+#: src/menuHandler.cpp:2019
+#, fuzzy, c-format
+msgid "The download failed: %s"
+msgstr "ダウンロードに失敗しました：%s"
+
+#: src/menuHandler.cpp:2023
+#, fuzzy
+msgid "Cannot write the book to the card."
+msgstr "本をカードに書き込めません。"
+
+#: src/menuHandler.cpp:2032
+#, fuzzy, c-format
+msgid "Downloaded %s."
+msgstr "%s をダウンロードしました。"
+
+#: src/menuHandler.cpp:2033
+#, fuzzy
+msgid "Back to the catalog"
+msgstr "カタログに戻る"
+
+#: src/menuHandler.cpp:2033
+#, fuzzy
+msgid "Open book"
+msgstr "本を開く"
+
+#: src/menuHandler.cpp:2065
+#, fuzzy, c-format
+msgid "Disconnect from %s"
+msgstr "%s から切断"
+
+#: src/menuHandler.cpp:2075
+#, fuzzy, c-format
+msgid "Connect to %s"
+msgstr "%s に接続"
+
+#: src/menuHandler.cpp:2075
+#, fuzzy
+msgid "With its saved password"
+msgstr "保存済みのパスワードで"
+
+#: src/menuHandler.cpp:2078
+#, fuzzy
+msgid "Connect to Wi-Fi"
+msgstr "Wi-Fi に接続"
+
+#: src/menuHandler.cpp:2079
+#, fuzzy, c-format
+msgid "The strongest in range of its %s saved network"
+msgid_plural "The strongest in range of its %s saved networks"
+msgstr[0] "保存した %s 件のネットワークのうち、圏内で最も強いもの"
+
+#: src/menuHandler.cpp:2106
+#, fuzzy
+msgid "Stop transferring files over Wi-Fi"
+msgstr "Wi-Fi でのファイル転送を終了"
+
+#: src/menuHandler.cpp:2107
+#, fuzzy, c-format
+msgid "Browse to %s"
+msgstr "%s をブラウザーで開いてください"
+
+#: src/menuHandler.cpp:2109
+#, fuzzy, c-format
+msgid "or %s"
+msgstr "または %s"
+
+#: src/menuHandler.cpp:2112
+#, fuzzy
+msgid "Transfer files over Wi-Fi"
+msgstr "Wi-Fi でファイルを転送"
+
+#: src/menuHandler.cpp:2113
+#, fuzzy
+msgid "Move files with a web browser on your network"
+msgstr "ネットワーク上のウェブブラウザーでファイルを移動"
+
+#: src/menuHandler.cpp:2129 src/menuHandler.cpp:2176 src/menuHandler.cpp:2232
+#, fuzzy
+msgid "Connecting to Wi-Fi"
+msgstr "Wi-Fi に接続しています"
+
+#: src/menuHandler.cpp:2131 src/menuHandler.cpp:2178 src/menuHandler.cpp:2265
+#, fuzzy
+msgid "No saved network is in range."
+msgstr "保存したネットワークが圏内にありません。"
+
+#: src/menuHandler.cpp:2132 src/menuHandler.cpp:2179 src/menuHandler.cpp:2268
+#, fuzzy, c-format
+msgid "Could not connect to %s."
+msgstr "%s に接続できませんでした。"
+
+#: src/menuHandler.cpp:2133
+#, fuzzy
+msgid "The web server could not be started."
+msgstr "ウェブサーバーを起動できませんでした。"
+
+#: src/menuHandler.cpp:2161
+#, fuzzy
+msgid "Connect to Calibre"
+msgstr "Calibre に接続"
+
+#: src/menuHandler.cpp:2161
+#, fuzzy
+msgid "Disconnect from Calibre"
+msgstr "Calibre から切断"
+
+#: src/menuHandler.cpp:2162
+#, fuzzy
+msgid "Calibre's wireless connection"
+msgstr "Calibre のワイヤレス接続"
+
+#: src/menuHandler.cpp:2180
+#, fuzzy
+msgid "The Calibre connection could not be started."
+msgstr "Calibre との接続を開始できませんでした。"
+
+#: src/menuHandler.cpp:2221
+#, fuzzy, c-format
+msgid "Connecting to %s"
+msgstr "%s に接続しています"
+
+#: src/menuHandler.cpp:2256
+#, fuzzy, c-format
+msgid "Connected to %1$s as %2$s. No time server answered."
+msgstr "%1$s に %2$s として接続しました。時刻サーバーから応答がありません。"
+
+#: src/menuHandler.cpp:2257
+#, fuzzy, c-format
+msgid "Connected to %1$s as %2$s."
+msgstr "%1$s に %2$s として接続しました。"
+
+#: src/menuHandler.cpp:2258
+#, fuzzy, c-format
+msgid "Connected to %1$s as %2$s. The time is %3$s."
+msgstr "%1$s に %2$s として接続しました。現在の時刻は %3$s です。"
+
+#: src/menuHandler.cpp:2262
+#, fuzzy, c-format
+msgid "The password for %s was not accepted."
+msgstr "%s のパスワードは受け付けられませんでした。"
+
+#: src/menuHandler.cpp:2265
+#, fuzzy, c-format
+msgid "%s is out of range."
+msgstr "%s は圏外です。"
+
+#: src/menuHandler.cpp:2485
+#, fuzzy
+msgid "Font"
+msgstr "フォント"
+
+#: src/menuHandler.cpp:2485
+#, fuzzy
+msgid "Font used for text in books"
+msgstr "本文に使うフォント"
+
+#: src/notificationHandler.cpp:60
+#, fuzzy
+msgid "Loading book:"
+msgstr "本を読み込んでいます："
+
+#: src/notificationHandler.cpp:109
+#, fuzzy
+msgid "Opening book:"
+msgstr "本を開いています："
+
+#: src/notificationHandler.cpp:123
+#, fuzzy
+msgid "Cannot open book:"
+msgstr "本を開けません："
+
+#: src/notificationHandler.cpp:126
+#, fuzzy
+msgid "Error rendering book:"
+msgstr "本の表示エラー："
+
+#: src/notificationHandler.cpp:126
+#, fuzzy
+msgid "Please inform the Diptyx development team"
+msgstr "Diptyx の開発チームにお知らせください"
+
+#: src/notificationHandler.cpp:151
+#, fuzzy
+msgid "Error mounting SD card, shutting down :("
+msgstr "SD カードをマウントできません。電源を切ります :("
+
+#: src/notificationHandler.cpp:151
+#, fuzzy
+msgid "Please refer to the Diptyx documentation"
+msgstr "Diptyx の説明書を参照してください"
+
+#: src/notificationHandler.cpp:160
+#, fuzzy
+msgid "Debug storage access"
+msgstr "ストレージへのアクセス（デバッグ）"
+
+#: src/notificationHandler.cpp:160
+#, fuzzy
+msgid "Unplug USB cable to restart device"
+msgstr "USB ケーブルを抜くと再起動します"
+
+#: src/notificationHandler.cpp:173
+#, fuzzy
+msgid "Powered off"
+msgstr "電源オフ"
+
+#: src/notificationHandler.cpp:176
+#, fuzzy
+msgid "Power"
+msgstr "電源"
+
+#: src/notificationHandler.cpp:207
+#, fuzzy
+msgid "Loading library…"
+msgstr "ライブラリを読み込んでいます…"
+
+#: src/notificationHandler.cpp:330
+#, fuzzy
+msgid "Connected to computer"
+msgstr "コンピューターに接続中"
+
+#: src/notificationHandler.cpp:331
+#, fuzzy
+msgid "Your Diptyx appears as the drive DIPTYX. Add or remove books there, then eject it to return to reading."
+msgstr "Diptyx は DIPTYX ドライブとして表示されます。そこで本を追加・削除し、取り出すと読書に戻ります。"
+
+#: src/notificationHandler.cpp:341
+#, fuzzy
+msgid "Connect to your computer"
+msgstr "コンピューターに接続"
+
+#: src/notificationHandler.cpp:342
+#, fuzzy
+msgid "Plug the USB cable into your computer, and your Diptyx will be the drive DIPTYX there."
+msgstr "USB ケーブルをコンピューターにつなぐと、Diptyx が DIPTYX ドライブとして表示されます。"
+
+#: src/notificationHandler.cpp:345
+#, fuzzy
+msgid "Exit"
+msgstr "終了"
+
+#: src/notificationHandler.cpp:360
+#, fuzzy
+msgid "Not enough memory"
+msgstr "メモリーが足りません"
+
+#: src/notificationHandler.cpp:361
+#, fuzzy
+msgid "There was not enough memory, so the book was closed. Close returns to the library."
+msgstr "メモリーが足りないため本を閉じました。「閉じる」でライブラリに戻ります。"
+
+#: src/notificationHandler.cpp:362
+#, fuzzy
+msgid "There was not enough memory to finish that. Close returns to the menu."
+msgstr "メモリーが足りないため完了できませんでした。「閉じる」でメニューに戻ります。"
+
+#: src/notificationHandler.cpp:366
+#, fuzzy
+msgid "Close"
+msgstr "閉じる"
+
+#: src/webServer.cpp:645
+#, fuzzy, c-format
+msgid "Sending %s"
+msgstr "送信中：%s"
+
+#: src/webServer.cpp:662
+#, fuzzy, c-format
+msgid "Could not send %s"
+msgstr "%s を送信できませんでした"
+
+#: src/webServer.cpp:662
+#, fuzzy, c-format
+msgid "Sent %s"
+msgstr "送信しました：%s"
+
+#: src/webServer.cpp:696
+#, fuzzy, c-format
+msgid "Could not receive %s"
+msgstr "%s を受信できませんでした"
+
+#: src/webServer.cpp:707
+#, fuzzy, c-format
+msgid "Received %s"
+msgstr "受信しました：%s"
+
+#: src/webServer.cpp:726
+#, fuzzy, c-format
+msgid "Deleted %s"
+msgstr "削除しました：%s"
+
+#: src/wifi.cpp:192
+#, fuzzy, c-format
+msgid "Out of memory (%s KB free)"
+msgstr "メモリー不足（空き %s KB）"
+
+#: src/wifi.cpp:193
+#, fuzzy, c-format
+msgid "Radio failed: %s"
+msgstr "無線の起動に失敗：%s"
+
+#: src/wifi.cpp:242
+#, fuzzy, c-format
+msgid "Scan failed: %s"
+msgstr "検索に失敗：%s"
+
+#: src/wifi.cpp:300
+#, fuzzy, c-format
+msgid "Setup failed: %s"
+msgstr "設定に失敗：%s"
+
+#: src/wifi.cpp:310
+#, fuzzy, c-format
+msgid "Connect failed: %s"
+msgstr "接続に失敗：%s"
+
+#: src/wifi.cpp:332
+#, fuzzy, c-format
+msgid "Wrong password for %s"
+msgstr "%s のパスワードが違います"
+
+#: src/wifi.cpp:335
+#, fuzzy, c-format
+msgid "%s not found"
+msgstr "%s が見つかりません"
+
+#: src/wifi.cpp:338
+#, fuzzy, c-format
+msgid "%s too weak"
+msgstr "%s の電波が弱すぎます"
+
+#: src/wifi.cpp:342
+#, fuzzy, c-format
+msgid "%s: unsupported security"
+msgstr "%s：対応していないセキュリティ方式です"
+
+#: src/wifi.cpp:346
+#, fuzzy, c-format
+msgid "No address from %s"
+msgstr "%s からアドレスを取得できません"
+
+#: src/wifi.cpp:349
+#, fuzzy, c-format
+msgid "Lost %s"
+msgstr "%s との接続が切れました"
+
+#: src/wifi.cpp:352
+#, fuzzy, c-format
+msgid "%1$s refused (reason %2$s)"
+msgstr "%1$s が拒否しました（理由 %2$s）"
+
+#: src/wifi.cpp:433
+#, fuzzy
+msgid "No saved networks"
+msgstr "保存したネットワークはありません"
+
+#: src/wifi.cpp:445
+#, fuzzy
+msgid "No saved network in range"
+msgstr "保存したネットワークが圏内にありません"
