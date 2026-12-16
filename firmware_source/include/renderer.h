@@ -59,6 +59,10 @@ public:
     void drawLevel(int x, int y, int level);
     long imagePixels = 0; // picture pixels drawn, counted per spread by the parsers
     int levelAt(int x, int y) const;
+    // Move the page's rows from to to (rows counted down from the page's top, as the layout
+    // counts them) down by rows, clearing the rows they leave: room for a float at the top of
+    // a page already set (ContentParser::parseBlockFloat).
+    void moveRowsDown(int from, int to, int rows);
     // A glyph's pixel at a level of ink over what is there: ink (color) darkens it to the
     // level, white text on black lightens it to the level's inverse.
     void inkLevel(int x, int y, int level, bool color);

@@ -324,7 +324,29 @@ void Style::apply(const StyleMap &declarations, bool block)
                       value == "table-cell" ? DISPLAY_BLOCK : display;
         } else if (property == "float") {
             floatSide = value == "left" || value == "inline-start" ? FLOAT_LEFT :
-                        value == "right" || value == "inline-end" ? FLOAT_RIGHT : FLOAT_NONE;
+                        value == "right" || value == "inline-end" ? FLOAT_RIGHT :
+                        value == "top" || value == "block-start" ? FLOAT_TOP :
+                        value == "bottom" || value == "block-end" ? FLOAT_BOTTOM :
+                        value == "snap-block" || value.rfind("snap-block(", 0) == 0 ? FLOAT_SNAP : FLOAT_NONE;
+            // snap-block is snap-block(2em, near).
+            snapLength = "2em";
+            snapEdge = 0;
+            size_t open = value.find('(');
+            if (floatSide == FLOAT_SNAP && open != std::string::npos) {
+                std::string args = value.substr(open + 1, value.rfind(')') - open - 1);
+                size_t comma = args.find(',');
+                auto trim = [](std::string s) {
+                    s.erase(0, s.find_first_not_of(" \t"));
+                    s.erase(s.find_last_not_of(" \t") + 1);
+                    return s;
+                };
+                snapLength = trim(args.substr(0, comma));
+                std::string edge = comma == std::string::npos ? "" : trim(args.substr(comma + 1));
+                snapEdge = edge == "start" ? 1 : edge == "end" ? 2 : 0;
+            }
+        } else if (property == "float-defer") {
+            // A page float set later: so many pages on, or on the page it is reached on.
+            floatDefer = value == "none" ? 0 : std::max(0, atoi(value.c_str()));
         } else if (property == "initial-letter" || property == "-webkit-initial-letter") {
             // normal | <number> [<integer> | drop | raise]
             initialLetter = initialSink = 0;
