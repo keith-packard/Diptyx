@@ -10,11 +10,14 @@
 
 #include <JPEGDEC.h>
 // JPEGDEC and PNGdec define the same byte order macros, spaced differently, which C counts as
-// a redefinition; PNGdec's are the ones left defined.
+// a redefinition; PNGdec's are the ones left defined. So does REGISTER_WIDTH, which JPEGDEC
+// sets to 64 on a 64-bit host (the simulator, layout-check) and PNGdec always to 32; only
+// JPEGDEC's own source (jpeg.inl) uses it, so neither value is used after both are read.
 #undef INTELSHORT
 #undef INTELLONG
 #undef MOTOSHORT
 #undef MOTOLONG
+#undef REGISTER_WIDTH
 #include "PNGdec.h"
 #undef Trace
 
