@@ -1413,23 +1413,55 @@ static bool shapeRadius(const std::string &word, int em, int base, int c, int si
     return true;
 }
 
-// CSS's basic shapes for shape-outside, in the float's margin box: polygon(), with an
-// optional fill rule first, of points as lengths or percentages; circle() and ellipse(),
-// with radii and a center, which the float follows as polygons of 48 points; and inset(),
-// with one to four offsets as margins take them (its rounded corners are left square). Text
-// runs up to the shape rather than the box. A shape not read (url(), an image's outline)
-// leaves the float its box, as does a reference box other than the margin box.
+// A rounded corner's points, a quarter of an ellipse of radii rx and ry about (cx, cy), from
+// angle start (in quarter turns, y down) on, after the corner before it.
+static void shapeCorner(std::vector<std::pair<int, int>> &points, int cx, int cy, int rx, int ry, int start)
+{
+    for (int i = 0; i <= 8; i++) {
+        double angle = M_PI / 2 * (start + i / 8.0);
+        points.push_back({cx + (int)lround(rx * cos(angle)), cy + (int)lround(ry * sin(angle))});
+    }
+}
+
+// CSS's basic shapes for shape-outside, in the float's reference box (margin-box, the
+// default, or border-box, padding-box, or content-box; borders are not drawn, so the border
+// box is the padding box): polygon(), with an optional fill rule first, of points as lengths
+// or percentages; circle() and ellipse(), with radii and a center, which the float follows as
+// polygons of 48 points; inset(), with one to four offsets as margins take them and its
+// corners rounded as border-radius gives them; or the reference box alone. Text runs up to
+// the shape rather than the box. url() (a picture's outline) leaves the float its box.
 void ContentParser::shapeFloat(const Style &style, FloatBox &box)
 {
-    const std::string &value = style.shapeOutside;
+    std::string value = trim(style.shapeOutside);
     size_t open = value.find('(');
     size_t close = value.rfind(')');
-    if (open == std::string::npos || close == std::string::npos || close < open) return;
-    std::string name = trim(value.substr(0, open));
-    std::string rest = trim(value.substr(close + 1));
-    if (!rest.empty() && rest != "margin-box") return;
-    std::string list = value.substr(open + 1, close - open - 1);
-    int w = box.width, h = box.bottom - box.top, em = style.pixels;
+    std::string name, rest, list;
+    if (open == std::string::npos) {
+        rest = value;
+        name = "inset";
+        list = "0";
+    } else {
+        if (close == std::string::npos || close < open) return;
+        name = trim(value.substr(0, open));
+        rest = trim(value.substr(close + 1));
+        list = value.substr(open + 1, close - open - 1);
+    }
+    // The reference box, within the margin box the float takes.
+    int inTop = 0, inRight = 0, inBottom = 0, inLeft = 0;
+    int marginTop = style.marginTop - style.ownPadding[0], marginRight = style.ownRight - style.ownPadding[1];
+    int marginBottom = style.marginBottom - style.ownPadding[2], marginLeft = style.ownLeft - style.ownPadding[3];
+    if (rest == "border-box" || rest == "padding-box" || rest == "content-box") {
+        inTop = marginTop; inRight = marginRight; inBottom = marginBottom; inLeft = marginLeft;
+        if (rest == "content-box") {
+            inTop += style.ownPadding[0]; inRight += style.ownPadding[1];
+            inBottom += style.ownPadding[2]; inLeft += style.ownPadding[3];
+        }
+    } else if (!rest.empty() && rest != "margin-box") return;
+    int x0 = box.x + std::max(0, inLeft), y0 = box.top + std::max(0, inTop);
+    int w = box.width - std::max(0, inLeft) - std::max(0, inRight);
+    int h = box.bottom - box.top - std::max(0, inTop) - std::max(0, inBottom);
+    if (w <= 0 || h <= 0) return;
+    int em = style.pixels;
     std::vector<std::pair<int, int>> points;
     if (name == "polygon") {
         size_t start = 0;
@@ -1443,7 +1475,7 @@ void ContentParser::shapeFloat(const Style &style, FloatBox &box)
             int px, py;
             if (!cssLength(trim(point.substr(0, space)), em, w, px) ||
                 !cssLength(trim(point.substr(space)), em, h, py)) return;
-            points.push_back({box.x + px, box.top + py});
+            points.push_back({x0 + px, y0 + py});
         }
     } else if (name == "circle" || name == "ellipse") {
         std::vector<std::string> words = shapeWords(list);
@@ -1468,7 +1500,7 @@ void ContentParser::shapeFloat(const Style &style, FloatBox &box)
         if (rx <= 0 || ry <= 0) return;
         for (int i = 0; i < 48; i++) {
             double angle = 2 * M_PI * i / 48;
-            points.push_back({box.x + cx + (int)lround(rx * cos(angle)), box.top + cy + (int)lround(ry * sin(angle))});
+            points.push_back({x0 + cx + (int)lround(rx * cos(angle)), y0 + cy + (int)lround(ry * sin(angle))});
         }
     } else if (name == "inset") {
         std::vector<std::string> words = shapeWords(list);
@@ -1480,8 +1512,49 @@ void ContentParser::shapeFloat(const Style &style, FloatBox &box)
         int top = offsets[0], right = round > 1 ? offsets[1] : top;
         int bottom = round > 2 ? offsets[2] : top, left = round > 3 ? offsets[3] : right;
         if (left + right >= w || top + bottom >= h) return;
-        points = {{box.x + left, box.top + top}, {box.x + w - right, box.top + top},
-                  {box.x + w - right, box.bottom - bottom}, {box.x + left, box.bottom - bottom}};
+        int l = x0 + left, r = x0 + w - right, t = y0 + top, b = y0 + h - bottom;
+        // Its corners' radii as border-radius gives them: one to four horizontal radii, then
+        // after "/" one to four vertical ones (the horizontal ones again without), top left,
+        // top right, bottom right, bottom left; percentages of the inset rectangle's width and
+        // height; scaled down together should two on a side overlap.
+        double radius[2][4] = {{0, 0, 0, 0}, {0, 0, 0, 0}};
+        if (round < words.size()) {
+            std::vector<std::string> sets[2];
+            int which = 0;
+            for (size_t i = round + 1; i < words.size(); i++) {
+                if (words[i] == "/") { which = 1; continue; }
+                size_t slash = words[i].find('/');
+                if (slash != std::string::npos) {
+                    if (slash > 0) sets[which].push_back(words[i].substr(0, slash));
+                    which = 1;
+                    if (slash + 1 < words[i].size()) sets[1].push_back(words[i].substr(slash + 1));
+                } else sets[which].push_back(words[i]);
+            }
+            if (sets[1].empty()) sets[1] = sets[0];
+            for (int axis = 0; axis < 2; axis++) {
+                std::vector<std::string> &set = sets[axis];
+                if (set.empty() || set.size() > 4) return;
+                int n = set.size(), values[4];
+                for (int i = 0; i < n; i++)
+                    if (!cssLength(set[i], em, axis ? b - t : r - l, values[i])) return;
+                int corner[4] = {values[0], n > 1 ? values[1] : values[0], n > 2 ? values[2] : values[0],
+                                 n > 3 ? values[3] : (n > 1 ? values[1] : values[0])};
+                for (int i = 0; i < 4; i++) radius[axis][i] = std::max(0, corner[i]);
+            }
+            double scale = 1;
+            auto fit = [&](double a, double c, double side) { if (a + c > side && a + c > 0) scale = std::min(scale, side / (a + c)); };
+            fit(radius[0][0], radius[0][1], r - l);
+            fit(radius[0][3], radius[0][2], r - l);
+            fit(radius[1][0], radius[1][3], b - t);
+            fit(radius[1][1], radius[1][2], b - t);
+            for (auto &axis : radius) for (double &v : axis) v *= scale;
+        }
+        auto rx = [&](int i) { return (int)lround(radius[0][i]); };
+        auto ry = [&](int i) { return (int)lround(radius[1][i]); };
+        shapeCorner(points, l + rx(0), t + ry(0), rx(0), ry(0), 2);
+        shapeCorner(points, r - rx(1), t + ry(1), rx(1), ry(1), 3);
+        shapeCorner(points, r - rx(2), b - ry(2), rx(2), ry(2), 0);
+        shapeCorner(points, l + rx(3), b - ry(3), rx(3), ry(3), 1);
     } else return;
     if (points.size() < 3) return;
     box.shape = std::move(points);

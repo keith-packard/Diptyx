@@ -80,6 +80,7 @@ public:
     int initialLetter = 0;
     int initialSink = 0;
     int clear = CLEAR_NONE;
+    int ownPadding[4] = {0, 0, 0, 0}; // its own padding, top, right, bottom, left (shape boxes)
     int ownLeft = 0;     // the block's own left and right margins and padding, which left and
     int ownRight = 0;    // right add to its parent's
     bool autoLeft = false;  // margin-left and margin-right are auto: a block image between

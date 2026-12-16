@@ -449,7 +449,10 @@ void Style::apply(const StyleMap &declarations, bool block)
     {
         int length;
         if (!margin[side].empty() && cssLength(margin[side], pixels, lineWidth, length)) sides[side] += length;
-        if (!padding[side].empty() && cssLength(padding[side], pixels, lineWidth, length)) sides[side] += length;
+        if (!padding[side].empty() && cssLength(padding[side], pixels, lineWidth, length)) {
+            sides[side] += length;
+            ownPadding[side] = std::max(0, length);
+        }
     }
     marginTop = std::max(0, sides[0]);
     marginBottom = std::max(0, sides[2]);
