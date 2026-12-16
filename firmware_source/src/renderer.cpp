@@ -1422,12 +1422,17 @@ void Renderer::drawBattery(unsigned char* framebuffer,int level,bool overBook)
 {
     this->framebuffer = framebuffer;
     if (fullBleed.count(framebuffer)) return;
-    // The status line is not mirrored yet: its items keep their places at the right.
+    // Over a book, the status line is the book's and keeps its places. Over the menus in a
+    // right-to-left interface, its items are mirrored as the menus are: each in the place
+    // across from its own, the battery still drawn as it is.
     struct Unmirrored {
         Renderer *r;
-        Unmirrored(Renderer *r) : r(r) { r->unmirrored++; }
-        ~Unmirrored() { r->unmirrored--; }
-    } unmirror(this);
+        bool on;
+        Unmirrored(Renderer *r, bool on) : r(r), on(on) { if (on) r->unmirrored++; }
+        ~Unmirrored() { if (on) r->unmirrored--; }
+    } unmirror(this, overBook);
+    auto rectangle = [&](int x, int y, int w, int h, bool ink) { drawUiRectangle(x, y, w, h, ink); };
+    bool flip = mirroring();
     StatusText text(this, overBook);
     int pixels = text.pixels;
     int band = text.height(), baseline = 1 - text.descender;
@@ -1476,7 +1481,7 @@ void Renderer::drawBattery(unsigned char* framebuffer,int level,bool overBook)
     auto last = lastLeft.find(framebuffer);
     int clearFrom = last == lastLeft.end() ? x : std::min(x, last->second);
     lastLeft[framebuffer] = x;
-    drawRectangle(clearFrom, 0, EPD_HEIGHT - clearFrom, band, false);
+    rectangle(clearFrom, 0, EPD_HEIGHT - clearFrom, band, false);
     if (serving) drawUiText(servingX, baseline, "⇅", pixels, false);
     if (wifi) {
         // The arcs span a right angle, opening upward from the dot, each pixel inked by
@@ -1493,20 +1498,22 @@ void Renderer::drawBattery(unsigned char* framebuffer,int level,bool overBook)
                     float outer = dot + k * spacing, inner = outer - spacing + gap;
                     if (r >= inner && r <= outer) ink = k <= strength || (dx + dy) % 2 == 0;
                 }
-                if (ink) drawPixel(cx + dx, y + dy, true);
+                if (ink) drawPixel(flip ? EPD_HEIGHT - 1 - (cx + dx) : cx + dx, y + dy, true);
             }
     }
     std::string clock = overBook ? "" : Device::getInstance().clockText();
     if (!clock.empty()) {
         int clockWidth = text.width(clock);
-        drawRectangle((EPD_HEIGHT - clockWidth) / 2 - GLYPH_WIDTH/2, 0, clockWidth + GLYPH_WIDTH, band, false);
+        rectangle((EPD_HEIGHT - clockWidth) / 2 - GLYPH_WIDTH/2, 0, clockWidth + GLYPH_WIDTH, band, false);
         text.draw((EPD_HEIGHT - clockWidth) / 2, baseline, clock);
     }
     int sunlightWidth = uiTextWidth("☼", false, pixels) + GLYPH_WIDTH;
-    drawRectangle(0, 0, sunlightWidth, band, false);
+    rectangle(0, 0, sunlightWidth, band, false);
     if (battery) {
         text.draw(levelX, baseline, levelString);
         int y = baseline + (digits - height) / 2;
+        // The battery, body and nub, in its place, mirrored or not, drawn the same way round.
+        if (flip) batteryX = mirrorX(batteryX, width + nub);
         drawRectangle(batteryX, y, width, height, true);
         drawRectangle(batteryX + 1, y + 1, width - 2, height - 2, false);
         drawRectangle(batteryX + 2, y + 2, (width - 4) * std::min(std::max(level, 0), 100) / 100, height - 4, true);
