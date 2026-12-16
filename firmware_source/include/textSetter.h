@@ -64,6 +64,12 @@ struct TextContext {
 class TextSetter {
 public:
     explicit TextSetter(Renderer *renderer) : renderer(renderer) {}
+    // Choose the face of a character made in a style (its code point and TextStyle set), when
+    // the style's face lacks it: the book's own family, the family chosen for the text's
+    // language, the interface's icons, then the first family of its block that has it
+    // (FontHandler::characterFamily); else Unifont draws it. Characters of scripts that are
+    // shaped are left to shapeWord, which chooses a word's faces whole.
+    void chooseFace(TextCharacter &c, const TextContext &context) const;
     // Finish a character made in a style (its code point and TextStyle set): default
     // ignorable characters take no room, and the rest are measured.
     void finish(TextCharacter &c) const;

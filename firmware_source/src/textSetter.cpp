@@ -54,6 +54,48 @@ int TextSetter::draw(int x, int baseline, const TextCharacter &c, bool mirrored,
     return renderer->drawTextCharacter(x, baseline + c.rise, index, c.style, color);
 }
 
+void TextSetter::chooseFace(TextCharacter &c, const TextContext &context) const
+{
+    int index = c.index;
+    if (index == ' ' || index == 0x00A0 || index == 0x00AD || index == 0x2003 || index == '\n' || index == '\t' ||
+        defaultIgnorable(index))
+        return;
+    FontHandler &fonts = renderer->fontHandler;
+    if (fonts.uniFontEnabled || fonts.hasTextGlyph(index, c.style)) return;
+    hb_script_t script = hb_unicode_script(hb_unicode_funcs_get_default(), index);
+    if (FontHandler::shapedScript(script)) return;
+    uint64_t key = (uint64_t)index | (uint64_t)((c.style.family + 8) & 0x3FF) << 21 |
+                   (uint64_t)((context.namedFamily + 8) & 0x3FF) << 31 | (uint64_t)((context.orthography + 1) & 0xFF) << 41 |
+                   (uint64_t)(context.fontClass & 7) << 49;
+    auto known = fonts.faceChoices.find(key);
+    if (known != fonts.faceChoices.end()) {
+        if (known->second != c.style.family) c.style.family = known->second;
+        return;
+    }
+    if (fonts.faceChoices.size() >= FontHandler::CHARACTER_FAMILIES) fonts.faceChoices.clear();
+    int chosen = c.style.family;
+    FontHandler::TextStyle candidate = c.style;
+    auto has = [&](int family) {
+        candidate.family = family;
+        return fonts.hasTextGlyph(index, candidate);
+    };
+    if (context.namedFamily >= 0 && context.namedFamily != c.style.family && has(context.namedFamily))
+        chosen = context.namedFamily;
+    else {
+        // Each search gives a family's index, or -1 when none has the character.
+        int family = -1;
+        if (context.orthography >= 0 && Orthography::writtenIn(context.orthography, hb_script_to_iso15924_tag(script))) {
+            std::vector<int> one{index};
+            family = fonts.langFamily(context.orthography, one, 0, 1, context.fontClass);
+        }
+        if (family >= 0) chosen = family;
+        else if (has(FontHandler::ICON_FAMILY)) chosen = FontHandler::ICON_FAMILY;
+        else if ((family = fonts.characterFamily(index, context.fontClass)) >= 0) chosen = family;
+    }
+    fonts.faceChoices.emplace(key, chosen);
+    c.style.family = chosen;
+}
+
 void TextSetter::finish(TextCharacter &c) const
 {
     // A soft hyphen is a place a word may break, not drawn unless a line ends there, when a

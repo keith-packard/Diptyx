@@ -664,6 +664,12 @@ OutlineFont &FontHandler::textFace(const TextStyle &text, bool &realBold, bool &
 
 OutlineFont &FontHandler::chooseTextFace(const TextStyle &text, bool &realBold, bool &realItalic, int &drawScale)
 {
+    // The interface's icons, at the size asked for, in their one style.
+    if (text.family == ICON_FAMILY) {
+        realBold = realItalic = false;
+        drawScale = 1;
+        return *uiFont(uiFonts[2], text.pixels > 0 ? text.pixels : currentFont.pixels);
+    }
     // Text in a family other than the book font's uses the monospace faces, or that family's.
     Faces *faces = nullptr;
     if (text.family == MONO_FAMILY) faces = &mono;
@@ -795,6 +801,58 @@ int FontHandler::scriptFamily(const std::vector<int> &text, int from, int to, in
         }
     }
     return -1;
+}
+
+// The OS/2 ulUnicodeRange bit of the block holding a character set a character at a time
+// (Latin beyond ASCII, Greek, Cyrillic, punctuation and symbols, CJK, Hangul), or -1.
+static int characterRangeBit(int c)
+{
+    static const struct { int first, last, bit; } blocks[] = {
+        {0x0080, 0x00FF, 1}, {0x0100, 0x017F, 2}, {0x0180, 0x024F, 3}, {0x0250, 0x02AF, 4},
+        {0x02B0, 0x02FF, 5}, {0x0300, 0x036F, 6}, {0x0370, 0x03FF, 7}, {0x0400, 0x052F, 9},
+        {0x1100, 0x11FF, 28}, {0x1E00, 0x1EFF, 29}, {0x1F00, 0x1FFF, 30}, {0x2000, 0x206F, 31},
+        {0x2070, 0x209F, 32}, {0x20A0, 0x20CF, 33}, {0x2100, 0x214F, 35}, {0x2150, 0x218F, 36},
+        {0x2190, 0x21FF, 37}, {0x2200, 0x22FF, 38}, {0x2300, 0x23FF, 39}, {0x2460, 0x24FF, 42},
+        {0x2500, 0x257F, 43}, {0x2580, 0x259F, 44}, {0x25A0, 0x25FF, 45}, {0x2600, 0x26FF, 46},
+        {0x2700, 0x27BF, 47}, {0x3000, 0x303F, 48}, {0x3040, 0x309F, 49}, {0x30A0, 0x30FF, 50},
+        {0x3100, 0x312F, 51}, {0x3130, 0x318F, 52}, {0x3200, 0x32FF, 54}, {0x3300, 0x33FF, 55},
+        {0x3400, 0x4DBF, 59}, {0x4E00, 0x9FFF, 59}, {0xAC00, 0xD7AF, 56}, {0xF900, 0xFAFF, 61},
+        {0xFF00, 0xFFEF, 68}, {0x20000, 0x2FFFF, 57},
+    };
+    for (const auto &b : blocks)
+        if (c >= b.first && c <= b.last) return b.bit;
+    return -1;
+}
+
+int FontHandler::characterFamily(int c, int fontClass)
+{
+    int bit = characterRangeBit(c);
+    if (bit < 0 || uncoverable.count(c)) return -1;
+    // Kept for the character and class, in a table of bounded size: emptied when full.
+    uint64_t key = (uint64_t)c << 3 | fontClass;
+    auto known = characterFamilies.find(key);
+    if (known != characterFamilies.end()) return known->second;
+    if (characterFamilies.size() >= CHARACTER_FAMILIES) characterFamilies.clear();
+    // The families of the block in a fixed order: text faces of the class, then any text
+    // face, then any, styles for some text alone (Kufi, Rashi, Nastaliq) last; the first that
+    // has the character.
+    int found = -1;
+    for (int pass = 0; pass < 3 && found < 0; pass++)
+        for (int i = 0; i < (int)families.size() && found < 0; i++) {
+            const fontFamily &fam = families[i];
+            if (fam.stylePaths[0].empty() || !fam.strikes.empty() || !(fam.ranges[bit / 32] & (1u << (bit % 32)))) continue;
+            bool special = specialStyle(fam), text = fam.kind == OutlineFont::TEXT;
+            if (pass == 0 && (special || !text || fam.fontClass != fontClass)) continue;
+            if (pass == 1 && (special || !text || fam.fontClass == fontClass)) continue;
+            if (pass == 2 && text && !special) continue;
+            if (familyHas(*this, i, c)) found = i;
+        }
+    if (found < 0) {
+        uncoverable.insert(c);
+        ESP_LOGI(TAG, "No font has U+%04X", c);
+    }
+    characterFamilies.emplace(key, found);
+    return found;
 }
 
 int FontHandler::partialFamily(const std::vector<int> &text, int from, int to, int fontClass)
@@ -1121,6 +1179,8 @@ void FontHandler::indexFonts() {
     scriptFamilies.clear();
     partialFamilies.clear();
     langFamilies.clear();
+    characterFamilies.clear();
+    faceChoices.clear();
     uncoverable.clear();
     familyByName.clear();
     // Indexing again, after fonts arrive while the device runs, replaces the card's fallbacks,

@@ -183,7 +183,11 @@ private:
     int hyphenation(const Character &first, const std::vector<Character> &rest, int room, const Style &style, int family);
     // The context TextSetter chooses a style's faces by: the book's own family, the
     // language, the font class, and the line's direction.
-    TextContext textContext(const Style &style) const;
+    const TextContext &textContext(const Style &style) const;
+    // textContext's last answer, and what it was for.
+    mutable TextContext lastContext;
+    mutable int lastContextLanguage = -2, lastContextNamed = -2, lastContextClass = -2, lastContextDirection = -2,
+                lastContextParagraph = -2;
     std::vector<int> letters;          // hyphenation's scratch: a run of a word's letters, lowercase
     std::vector<bool> letterBreaks;    // and where the run may break
     void addCharacter(const Character &c);

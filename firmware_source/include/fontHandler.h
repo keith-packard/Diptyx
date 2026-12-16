@@ -105,7 +105,8 @@ public:
 
     // A TextStyle says how a character of book text is set: in a family (the book's, the
     // monospace one, or another), in a style, at a size in pixels per em.
-    static const int BOOK_FAMILY = -1, MONO_FAMILY = -2;
+    // ICON_FAMILY is the interface's icons (ui-icons.ttf), which any text may fall back to.
+    static const int BOOK_FAMILY = -1, MONO_FAMILY = -2, ICON_FAMILY = -3;
     struct TextStyle {
         int pixels = 0;
         bool bold = false, italic = false;
@@ -132,6 +133,10 @@ public:
     // first family of the range, in scriptFamily's order, to shape what it has. -1 if no
     // family has the range.
     int partialFamily(const std::vector<int> &text, int from, int to, int fontClass);
+    // A family for a character set a character at a time (Latin, Greek, Cyrillic, symbols,
+    // CJK, Hangul) that its style's face lacks: the first of its block's families, in a
+    // fixed order (text faces of the class first), that has it. -1 if none.
+    int characterFamily(int c, int fontClass);
     // A family for text in a language (Orthography) that the style's face cannot set: one
     // with all the language's letters and the run's, chosen once for the language and class
     // in a fixed order (the language's own style, as Nastaliq is Urdu's, then text faces of
@@ -174,6 +179,12 @@ public:
     std::unordered_map<int, std::vector<int>> scriptFamilies;
     std::unordered_map<int, int> partialFamilies;
     std::unordered_map<int, std::vector<int>> langFamilies;
+    // characterFamily's choices, by character and class; emptied when it holds this many.
+    static const size_t CHARACTER_FAMILIES = 4096;
+    std::unordered_map<uint64_t, int> characterFamilies;
+    // TextSetter::chooseFace's choices, by character, style family, and context; emptied when
+    // it holds CHARACTER_FAMILIES.
+    std::unordered_map<uint64_t, int> faceChoices;
     // Code points no family with their range has, found as a search fails, so text holding
     // one is not searched for again: each search opens the range's faces on the card.
     std::unordered_set<int> uncoverable;

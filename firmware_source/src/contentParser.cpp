@@ -175,6 +175,7 @@ ContentParser::Character ContentParser::character(int index, const Style &style,
     }
     wordStart = space;
     c.index = index;
+    renderer->text.chooseFace(c, textContext(style));
     renderer->text.finish(c);
     return c;
 }
@@ -184,9 +185,18 @@ int ContentParser::characterWidth(const Character &c) const
     return renderer->text.width(c);
 }
 
-TextContext ContentParser::textContext(const Style &style) const
+const TextContext &ContentParser::textContext(const Style &style) const
 {
-    TextContext context;
+    if (style.language == lastContextLanguage && style.namedFamily == lastContextNamed &&
+        style.fontClass == lastContextClass && lineDirection == lastContextDirection && bidiParagraph == lastContextParagraph)
+        return lastContext;
+    lastContextLanguage = style.language;
+    lastContextNamed = style.namedFamily;
+    lastContextClass = style.fontClass;
+    lastContextDirection = lineDirection;
+    lastContextParagraph = bidiParagraph;
+    TextContext &context = lastContext;
+    context = TextContext();
     context.namedFamily = style.namedFamily;
     context.language = Hyphenator::languageTag(style.language);
     context.orthography = Orthography::find(context.language);
