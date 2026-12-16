@@ -127,9 +127,11 @@ SectionEnd
 !insertmacro MUI_UNFUNCTION_DESCRIPTION_END
 
 ; Started through Explorer, the simulator runs as the user, not elevated as an installation
-; for everyone is, and comes to the front: a program the installer started itself was kept
-; behind it, shown only in the taskbar.
+; for everyone is.
 Function StartSimulator
+  ; The installer has the foreground and may hand it on; without this, Windows keeps the
+  ; window of a program it starts behind, as a taskbar button.
+  System::Call 'user32::AllowSetForegroundWindow(i -1)'
   Exec '"$WINDIR\explorer.exe" "$INSTDIR\diptyx-simulator.exe"'
 FunctionEnd
 

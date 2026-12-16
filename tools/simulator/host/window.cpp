@@ -69,6 +69,9 @@ int windowLoop(double scale)
         fprintf(stderr, "SDL: %s\n", SDL_GetError());
         return 1;
     }
+    // Shown in front, and not minimized however the program was started.
+    if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) SDL_RestoreWindow(window);
+    SDL_RaiseWindow(window);
     // Scaled in whole pixels when it can be, so the panels' pixels stay sharp.
     SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_NEAREST);
     SDL_SetRenderLogicalPresentation(renderer, WIDTH, HEIGHT, SDL_LOGICAL_PRESENTATION_LETTERBOX);
