@@ -21,6 +21,7 @@
  */
 #include "translation.h"
 #include "orthography.h"
+#include "device.h"
 
 #include <algorithm>
 #include <ctype.h>
@@ -28,12 +29,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <unordered_map>
-#ifdef ESP_PLATFORM
 #include "esp_log.h"
-#else
-#define ESP_LOGI(tag, ...) ((void)0)
-#define ESP_LOGW(tag, ...) ((void)0)
-#endif
 
 namespace Translation {
 
@@ -297,11 +293,21 @@ void scan()
 {
     found.clear();
     found.push_back({"en", "English", ""});
-    DIR *dir = opendir(LOCALE_DIR);
-    if (!dir) return;
+    // The folder read through the card layer, as the fonts and books folders are, so the
+    // simulator can list the installed collections' translations with the card's own.
+    std::vector<std::string> names;
+    uint32_t cluster = 0;
+    std::vector<SDCard::DirectoryEntry> entries;
+    SDCard *card = Device::getInstance().sd;
+    if (card && card->readDirectory(LOCALE_DIR, cluster, entries)) {
+        for (const auto &entry : entries)
+            if (!entry.directory) names.push_back(entry.name);
+    } else if (DIR *dir = opendir(LOCALE_DIR)) {
+        while (struct dirent *entry = readdir(dir)) names.push_back(entry->d_name);
+        closedir(dir);
+    }
     std::vector<Language> more;
-    while (struct dirent *entry = readdir(dir)) {
-        std::string name = entry->d_name;
+    for (const std::string &name : names) {
         if (name.size() < 4 || name[0] == '.' || strcasecmp(name.c_str() + name.size() - 3, ".po")) continue;
         Language language;
         language.tag = name.substr(0, name.size() - 3);
@@ -323,7 +329,6 @@ void scan()
         }
         more.push_back(language);
     }
-    closedir(dir);
     std::sort(more.begin(), more.end(), [](const Language &a, const Language &b) { return a.tag < b.tag; });
     found.insert(found.end(), more.begin(), more.end());
     ESP_LOGI(TAG, "%d languages on the card", (int)more.size());
