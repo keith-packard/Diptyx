@@ -1145,8 +1145,17 @@ void FontHandler::useBook(const std::string &book)
     currentBook = book;
 }
 
-void FontHandler::addEmbeddedFace(const std::string &book, const std::string &family, bool bold, bool italic,
-                                  const std::string &inBook)
+// How well a face of a weight suits a style, as CSS matches weights; lower is better. A face
+// of 600 or more serves the bold styles: the heaviest from 700 up first, then lighter. A
+// lighter face serves the regular ones: 400, then up to 500, then lighter, then heavier.
+static int weightRank(int weight, bool bold)
+{
+    if (bold) return weight >= 700 ? weight - 700 : 10000 + 700 - weight;
+    return weight >= 400 && weight <= 500 ? weight - 400 : weight < 400 ? 1000 + 400 - weight : 2000 + weight - 500;
+}
+
+void FontHandler::addEmbeddedFace(const std::string &book, const std::string &family, int weightLow, int weightHigh,
+                                  bool italic, const std::string &inBook)
 {
     std::string path = BOOK_FONT + inBook;
     useBook(book);
@@ -1160,16 +1169,24 @@ void FontHandler::addEmbeddedFace(const std::string &book, const std::string &fa
         familyByName.clear();
         known = embeddedFamilies.end() - 1;
     }
+    // A variable font's range serves at the weight in it nearest the style's.
+    bool bold = weightHigh >= 600;
+    int target = bold ? 700 : 400;
+    int weight = std::max(weightLow, std::min(weightHigh, target));
+    int rank = weightRank(weight, bold);
     int style = bold + 2 * italic;
     if (known->stylePaths[style] == path) return;
+    if (known->styleRanks[style] >= 0 && known->styleRanks[style] <= rank) return; // a better face holds it
     known->stylePaths[style] = path;
-    if (style == 0 || known->stylePaths[0].empty()) known->stylePaths[0] = path;
+    known->styleRanks[style] = rank;
+    // Until the family has a regular face, the first of any style stands in for it.
+    if (known->stylePaths[0].empty()) known->stylePaths[0] = path;
     // A face replacing another in this family's slots is opened again when next used, and
     // a new regular face is asked for anew.
     familyFaces.erase(EMBEDDED_FAMILY + (int)(known - embeddedFamilies.begin()));
     if (probeFamily == EMBEDDED_FAMILY + (int)(known - embeddedFamilies.begin())) forgetProbe();
     if (style == 0) known->bookFontState = 0;
-    ESP_LOGI(TAG, "The book's font %s: %s%s%s", path.c_str(), family.c_str(), bold ? " bold" : "", italic ? " italic" : "");
+    ESP_LOGI(TAG, "The book's font %s: %s %d%s", path.c_str(), family.c_str(), weight, italic ? " italic" : "");
 }
 
 const char *const FontHandler::GROUP_NAMES[GROUPS] = {"Serif", "Sans serif", "Monospace", "Script", "Display",
@@ -1724,17 +1741,13 @@ void FontHandler::indexOutlineFonts(const std::vector<std::string> &fileNames,
     // lighter, then heavier; 700 for bold, preferring heavier, then lighter. Before, each
     // style went to the face met first, so a family with Thin, Light, and Regular faces was
     // set in whichever the card listed first.
-    auto weightRank = [](const Face *face) {
-        int w = face->weight;
-        if (face->bold) return w >= 700 ? w - 700 : 10000 + 700 - w;
-        return w >= 400 && w <= 500 ? w - 400 : w < 400 ? 1000 + 400 - w : 2000 + w - 500;
-    };
+    auto faceRank = [](const Face *face) { return weightRank(face->weight, face->bold); };
     std::unordered_map<std::string, std::array<const Face *, 4>> chosen;
     for (const auto &[family, relatives] : byFamily) {
         std::array<const Face *, 4> best{};
         for (const Face *face : relatives) {
             const Face *&held = best[face->bold + 2 * face->italic];
-            if (!held || weightRank(face) < weightRank(held)) held = face;
+            if (!held || faceRank(face) < faceRank(held)) held = face;
         }
         chosen[family] = best;
     }

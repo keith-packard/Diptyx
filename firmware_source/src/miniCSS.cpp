@@ -197,8 +197,19 @@ void StyleSheet::addFontFace(const StyleMap &declarations, const std::string &ba
     face.base = base;
     found = declarations.find("font-weight");
     if (found != declarations.end()) {
-        std::string weight = lower(trim(found->second));
-        face.bold = weight == "bold" || weight == "bolder" || atoi(weight.c_str()) >= 600;
+        // normal, bold, a weight, or a variable font's range of them.
+        std::vector<int> weights;
+        std::istringstream words(lower(trim(found->second)));
+        for (std::string word; words >> word;) {
+            if (word == "normal") weights.push_back(400);
+            else if (word == "bold" || word == "bolder") weights.push_back(700);
+            else if (word == "lighter") weights.push_back(100);
+            else if (int w = atoi(word.c_str()); w >= 1 && w <= 1000) weights.push_back(w);
+        }
+        if (!weights.empty()) {
+            face.weightLow = std::min(weights.front(), weights.back());
+            face.weightHigh = std::max(weights.front(), weights.back());
+        }
     }
     found = declarations.find("font-style");
     if (found != declarations.end()) face.italic = lower(trim(found->second)) != "normal";

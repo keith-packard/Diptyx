@@ -30,10 +30,12 @@ public:
     // Read css, whose @font-face URLs are relative to the file at base.
     void parse(const std::string &css, const std::string &base = "");
     // A FontFace is a font the book supplies (@font-face). It records the family as CSS
-    // names it, lowercased, the face's style, and its file, a URL relative to base.
+    // names it, lowercased, the face's style, and its file, a URL relative to base. Its
+    // weight is a range, for a variable font, or one weight (low and high the same).
     struct FontFace {
         std::string family, url, base;
-        bool bold = false, italic = false;
+        int weightLow = 400, weightHigh = 400;
+        bool italic = false;
     };
     const std::vector<FontFace> &fontFaces() const { return data->fontFaces; }
     // This returns the declarations applying to an element, resolved in cascade order: the

@@ -68,6 +68,9 @@ public:
         uint32_t ranges[4] = {};
         // Its regular face's languages (Orthography), a bit each: those whose letters it has.
         uint32_t langs[4] = {};
+        // A book's family: how well each style's face suits it (weightRank, lower better),
+        // or -1 for none, or for a face of another style standing in for the regular one.
+        int styleRanks[4] = {-1, -1, -1, -1};
     };
     // The font pickers' groups of families, in the order they are listed. Serif and Sans serif
     // hold the families one reads books in: text faces with all four of their faces.
@@ -211,8 +214,10 @@ public:
     // (BookFontCache) only when it is first needed: when a style first names its family,
     // which needs its class, or when text is first set in the face. Writing every font a
     // book's style sheets declare took a first opening seconds a font, many never used.
-    void addEmbeddedFace(const std::string &book, const std::string &family, bool bold, bool italic,
-                         const std::string &path);
+    // Each of the family's four styles takes the face whose weight suits it best, as CSS
+    // matches weights (weightRank), whatever order the book declares them in.
+    void addEmbeddedFace(const std::string &book, const std::string &family, int weightLow, int weightHigh,
+                         bool italic, const std::string &path);
     // Where a book's fonts are written out to the card and found there, by their paths in
     // the book, giving their class (EpubParser::cache_font): each parser of a book offers
     // itself as it loads and withdraws as it goes, and the latest serves, so a parser of a

@@ -330,7 +330,7 @@ void HtmlParser::registerFontFaces()
     std::string path = resolve_relative_path(face.base, face.url, epub->get_base_path());
     if (path.empty()) continue; // on the web, outside the book
     // Written out to the card only when first needed (FontHandler::addEmbeddedFace).
-    renderer->fontHandler.addEmbeddedFace(epub->get_path(), face.family, face.bold, face.italic, path);
+    renderer->fontHandler.addEmbeddedFace(epub->get_path(), face.family, face.weightLow, face.weightHigh, face.italic, path);
   }
 }
 
