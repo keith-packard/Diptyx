@@ -17,18 +17,13 @@ extern "C" {
 class ContentParser {
 public:
     // A character of a line and how it is set.
-    struct Character {
-        int index;
-        FontHandler::TextStyle style;
-        int rise; // its baseline's height above the line's
-        int advance = -1; // for a tab, the space it leaves; otherwise -1, for the glyph's
-        int width = -1;   // the glyph's advance, measured when the character is made
-        int lineHeight = -1; // its CSS line-height in pixels, or -1 for its font's own
-    };
+    using Character = TextCharacter;
 
     ContentParser(Renderer* renderer);
     ~ContentParser();
-    void parseTextBlock(const std::vector<int> &textBlock, bool newLine, const Style &style, bool draw);
+    // base is the place of textBlock's first character in its paragraph's text (collectText),
+    // or -1 for text the layout adds.
+    void parseTextBlock(const std::vector<int> &textBlock, bool newLine, const Style &style, bool draw, int base = -1);
     void parseImage(Image& image, Style& style,bool draw);
     // Set a floated element's text (a drop cap, say) in a box at the side of the lines, which
     // the following lines run beside. Returns FLOAT_PLACED, FLOAT_NO_ROOM when the page has no
@@ -66,11 +61,14 @@ public:
     // On a fresh line (after a cell's column was passed), the line is begun there.
     void tabTo(int x, const Style &style, bool fresh = false);
     // Set a list item's marker, hanging before its first line in the list's indent.
-    void parseMarker(const std::vector<int> &marker, const Style &style);
+    // Begin a list item's line with its marker, hanging before it; the line before, if any,
+    // is finished, drawn if draw.
+    void parseMarker(const std::vector<int> &marker, const Style &style, bool draw);
     // Set a horizontal rule as a line of its own. Returns false, drawing nothing, when this
     // page already has lines and no room for it.
     bool parseRule(const Style &style, bool draw);
     std::vector <int> textOverflowBuffer;
+    int overflowBase = -1; // the place of textOverflowBuffer's first character in its paragraph's text
     Image *imageOverflowBuffer = nullptr;
     // A block image is no taller than this, in pixels, when it is above 0 (a figure's picture
     // shrunk so its caption fits on the page with it); images counts the block images set,
@@ -85,6 +83,85 @@ public:
     int currentLine;
     int pageSpacing = 0; // pixels of top margin and block spacing above currentLine on this page
     int lineIndent = 0;  // pixels of first-line indent before the line, which may be negative
+    int lineDirection = DIRECTION_LTR; // its paragraph's direction (Style::direction)
+    // The bidirectional algorithm resolves a whole paragraph, then each line is reordered. A
+    // paragraph's text, as the HTML parser decodes it, is gathered in paragraphText
+    // (collectText) up to BIDI_PARAGRAPH_LIMIT characters, and the drawn lines of one that
+    // needs the algorithm are held (heldLines) until it ends (endBidiParagraph), when it is
+    // resolved and they are drawn; the HTML parser reads on past its last page to there
+    // (holdingLines). A paragraph longer than the limit has each line resolved on its own,
+    // between the strong letters around it (bidiBefore and bidiAfter). Either way a page is
+    // drawn the same however it is reached: drawn from its start (Book::PageStart), the text
+    // of its paragraph before it is decoded and gathered from paragraphNode, the text node
+    // where the paragraph began.
+    static const int BIDI_PARAGRAPH_LIMIT = 65536;
+    std::vector<uint32_t> paragraphText;
+    int paragraphLength = 0;  // characters gathered, past the limit too
+    int paragraphDropped = 0; // of them, the first not kept, once past the limit
+    int paragraphNode = -1;   // the text node it began in
+    int collectedNode = -1;   // the text node gathered last
+    bool paragraphBidi = false; // it has right-to-left letters, Arabic numbers, or explicit formatting
+    bool paragraphLeft = false;     // it has left-to-right letters
+    bool paragraphExplicit = false; // it has explicit formatting characters
+    void noteParagraphText(const uint32_t *text, size_t n);
+    // Gather the decoded text of text node node; returns the place of its first character
+    // in its paragraph's text. A skipped node (before a page drawn from its start) ends the
+    // paragraph at a preformatted line break in it, as laying it out would.
+    int collectText(int node, const std::vector<int> &text, bool skipped);
+    bool paragraphFits() const { return paragraphLength <= BIDI_PARAGRAPH_LIMIT; }
+    // The text node where the paragraph being laid out began, or -1 when it has no text yet.
+    int paragraphStart() const { return paragraphLength > 0 ? paragraphNode : -1; }
+    // A drawn line kept to be drawn when its paragraph has been resolved, or drawn at once.
+    struct HeldLine {
+        std::vector<Character> chars;
+        size_t end;                 // its characters before its trailing spaces
+        int left, room, baseline, width, align, indent;
+        bool wrapped;
+        int direction;              // its paragraph's (Style::direction)
+        int paragraph;              // its paragraph's level, as resolving it alone takes it
+        int before, after;          // bidiBefore and bidiAfter as it ended
+        unsigned char *framebuffer;
+    };
+    std::vector<HeldLine> heldLines;
+    bool holdingLines() const { return !heldLines.empty(); }
+    // Draw the held lines: resolving their paragraph whole when it fits the limit, else each
+    // line on its own.
+    void releaseHeldLines(bool whole);
+    void drawLine(const HeldLine &held, const std::vector<Character> &chars, int paragraph);
+    // A line's bidirectional levels and visual order (bidiLevels, bidiOrder), kept so they
+    // are rarely allocated.
+    std::vector<uint8_t> bidiLevels;
+    std::vector<uint32_t> bidiOrder;
+    std::vector<uint32_t> bidiText;
+    std::vector<uint8_t> bidiClasses;
+    // Resolve a line of a paragraph too long to resolve whole, between the strong letters
+    // around it; returns its paragraph's level, or -1 for a line of left-to-right text in a
+    // left-to-right paragraph, which needs no reordering.
+    int bidiLine(const HeldLine &held, const std::vector<Character> &chars);
+    // Order a line of a paragraph resolved whole, from the paragraph's levels.
+    void bidiLineFromParagraph(const std::vector<Character> &chars, size_t end, int paragraph,
+                               const std::vector<uint8_t> &levels);
+    // What a paragraph carries from line to line for its lines resolved on their own: the
+    // level a paragraph of direction auto took from its first strong letter (rules P2 and
+    // P3), -1 until it has one; and the class (Bidi::L, R, or AL) of the last strong letter
+    // of its earlier lines outside embeddings and isolates, -1 for none. Both are kept with
+    // each page start (bidiState).
+    int bidiParagraph = -1;
+    int bidiBefore = -1;
+    // The class of the first strong letter or number of the word after a line that wraps
+    // (Bidi::L, or R for the others, as rule N1 counts numbers); -1 when none is known. Set
+    // for one line.
+    int bidiAfter = -1;
+    // End a bidirectional paragraph: at a block boundary (which ends its direction too) or a
+    // forced break of class B (<br>, a preformatted line break). Its held lines are drawn.
+    // Its text is forgotten, but for what follows keepFrom when it is 0 or more (the text
+    // after a preformatted line break, which begins the next); returns the places that text
+    // moved back by.
+    int endBidiParagraph(bool block, int keepFrom = -1);
+    int bidiState() const;
+    void setBidiState(int state);
+    // Set bidiAfter from characters that follow the line, unless an earlier call has.
+    void followedBy(const Character *chars, size_t n);
     bool afterHeading = false; // the next block follows a heading, so its paragraph is not indented
     int currentTextBlockIndex;
     Renderer *renderer = nullptr;
@@ -100,11 +177,17 @@ private:
     Character character(int index, const Style &style, bool &wordStart) const;
     // The same, with the family runFamily gives the style, which a text block works out once.
     Character character(int index, const Style &style, bool &wordStart, int family) const;
-    int measure(const Character &c) const;
     std::vector<Character> word; // parseTextBlock's characters of the word being laid out, after its first
     // How many of a word's characters (first, then rest) end a line when it is hyphenated to
     // fit room, with a hyphen after them; 0 when it may not be broken so.
     int hyphenation(const Character &first, const std::vector<Character> &rest, int room, const Style &style, int family);
+    // The context TextSetter chooses a style's faces by: the book's own family, the
+    // language, the font class, and the line's direction.
+    const TextContext &textContext(const Style &style) const;
+    // textContext's last answer, and what it was for.
+    mutable TextContext lastContext;
+    mutable int lastContextLanguage = -2, lastContextNamed = -2, lastContextClass = -2, lastContextDirection = -2,
+                lastContextParagraph = -2;
     std::vector<int> letters;          // hyphenation's scratch: a run of a word's letters, lowercase
     std::vector<bool> letterBreaks;    // and where the run may break
     void addCharacter(const Character &c);
@@ -113,6 +196,8 @@ public:
     // The page began at a forced break (a chapter's start, or break-before), so the space
     // before its first line is kept.
     bool forcedBreak = true;
+    // A <wbr> came since the last text: a line may break before the next character.
+    bool breakOpportunity = false;
 private:
     int pendingSpace = 0;   // space to leave before the next line
     bool lineStarted = false;
@@ -145,6 +230,7 @@ private:
     int textBottom() const;
     // Set the line's margins from its block's and the floats beside it.
     void fitLine();
+    int floatsOpen() const;
     // Find a place for a float of width by height, outer size, from top down, beside the
     // floats already there, in the column containerLeft and containerRight from the text
     // margins. Returns false when it does not fit above the status line.

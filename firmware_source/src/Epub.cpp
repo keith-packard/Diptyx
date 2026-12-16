@@ -1,4 +1,5 @@
 #include "allocation.h"
+#include "translation.h"
 #include "cacheStats.h"
 #include "profile.h"
 #include "mbedtls/sha1.h"
@@ -295,7 +296,9 @@ bool EpubParser::parse_content_opf(std::string &content_opf_file)
   if (creators.empty())
   {
       ESP_LOGE(TAG, "Missing author");
-      m_author = std::string("unknown author");
+      // TRANSLATORS: the author of a book that names none, which names its group in the
+      // library sorted by author.
+      m_author = std::string(N_("unknown author"));
   }
   else
   {
@@ -326,7 +329,7 @@ bool EpubParser::parse_content_opf(std::string &content_opf_file)
           }
       }
 
-      m_author = creator->GetText() ? creator->GetText() : "unknown author";
+      m_author = creator->GetText() ? creator->GetText() : N_("unknown author");
 
       // Find the author as the book says it sorts, surname first. That is the EPUB 2
       // file-as attribute, or an EPUB 3 file-as meta refining the creator.
@@ -809,7 +812,7 @@ bool EpubParser::load(Book *activeBook)
   if (content_encrypted())
   {
     ESP_LOGE(TAG, "The book's text is encrypted: %s", m_path.c_str());
-    activeBook->parseError = "It is protected by DRM, which the reader cannot remove.";
+    activeBook->parseError = _("It is protected by DRM, which the reader cannot remove.");
     return false;
   }
   // The table of contents is only used for navigation, so a book without a usable one
@@ -940,6 +943,8 @@ bool EpubParser::renderPageToBuffers(int pageNumber, unsigned char *leftScreenBu
             parser->previewSpread = true;
             parser->previewFirstLetter = start->firstLetter;
             parser->previewLeadingSpace = start->leadingSpace;
+            parser->previewBidi = start->bidi;
+            parser->previewParagraph = start->paragraph;
             if(startPage != currentPageInChapter) parser->previewPage = startPage;
         }
         parser->imageSizes = &activeBook->imageSizes;
@@ -959,6 +964,8 @@ bool EpubParser::renderPageToBuffers(int pageNumber, unsigned char *leftScreenBu
         pageRightElement[pageCacheIndex] = parser->rightPageElement;
         pageRightOffset[pageCacheIndex] = parser->rightPageOffset;
         pageRightForced[pageCacheIndex] = parser->rightPageForced;
+        pageRightBidi[pageCacheIndex] = parser->rightPageBidi;
+        pageRightParagraph[pageCacheIndex] = parser->rightPageParagraph;
         delete parser; parser = nullptr;
         return true;
     }
@@ -966,7 +973,7 @@ bool EpubParser::renderPageToBuffers(int pageNumber, unsigned char *leftScreenBu
   return false;
 }
 
-bool EpubParser::renderPreview(int chapter, int element, int offset, bool forced, unsigned char *buffer)
+bool EpubParser::renderPreview(int chapter, int element, int offset, bool forced, int bidi, int paragraph, unsigned char *buffer)
 {
   if (element < 0 || chapter < 0 || chapter >= get_spine_items_count()) return false;
   std::string chapterPath = get_spine_item(chapter);
@@ -978,6 +985,8 @@ bool EpubParser::renderPreview(int chapter, int element, int offset, bool forced
   parser.previewElement = element;
   parser.previewOffset = offset;
   parser.previewForcedBreak = forced;
+  parser.previewBidi = bidi;
+  parser.previewParagraph = paragraph;
   parser.imageSizes = &activeBook->imageSizes;
   parser.parse();
   return parser.previewStarted;

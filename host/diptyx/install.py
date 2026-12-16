@@ -25,14 +25,15 @@
   diptyx install ID... --drive DIR      install them into the card mounted at DIR (diptyx transfer)
 
 The collections are those the fonts page and the Diptyx's own web page offer, from the
-repository's font-collections branch: book fonts, reading fonts, the full Unifont, hyphenation
-for 81 languages, and Microsoft's core fonts for the web. Each zip holds the card's own folders
-(fonts/, hyphenation/, and their licenses/), and its files go there.
-
-Fonts this computer has installed, under /usr/share/fonts (Debian's fonts-urw-base35,
-fonts-dejavu-core, fonts-dejavu-extra, fonts-sil-charis, and ttf-bitstream-vera), are copied
-from there, with their packages' copyright files; only the rest are downloaded. With --offline nothing is downloaded, and fonts not
-installed here are left out.
+repository's font-collections branch: book fonts, reading fonts, the world's writing systems,
+Chinese, Japanese, and Korean, historic scripts, the full Unifont, hyphenation for 81
+languages, the interface's reviewed translations, sample books, and Microsoft's core fonts for
+the web. Each
+zip holds the card's own folders (fonts/, hyphenation/, locale/, Samples/, and the licenses/), and its
+files go there, checked against the
+SHA-256 the collections' list gives. They are the collections' own builds, hinted for the
+panels, never a font of the same name this computer has, which may be another build. --source
+names another place to take them from, a URL or a folder (a copy of the branch's fonts/).
 
 Microsoft's fonts may be copied only as their original installers, with their license
 agreement, so they are fetched as those installers and unpacked here, with bsdtar or
@@ -45,6 +46,7 @@ Written into a mounted card, they are found when the card is ejected and the Dip
 """
 
 import argparse
+import hashlib
 import io
 import json
 import os
@@ -96,76 +98,31 @@ def microsoft_files(index, base):
     return files
 
 
-SYSTEM_FONTS = os.environ.get("DIPTYX_SYSTEM_FONTS", "/usr/share/fonts")
-
-
-def system_fonts():
-    """The fonts installed on this computer, by file name."""
-    return {path.name: path for path in pathlib.Path(SYSTEM_FONTS).rglob("*") if path.is_file()}
-
-
-def package_copyright(path):
-    """(package, copyright file contents) for the Debian package holding path, or None."""
-    try:
-        owner = subprocess.run(["dpkg-query", "-S", str(path)], capture_output=True, text=True)
-    except OSError:
-        return None
-    package = owner.stdout.split(":", 1)[0].strip() if owner.returncode == 0 else ""
-    try:
-        return package, open(f"/usr/share/doc/{package}/copyright", "rb").read()
-    except OSError:
-        return None
-
-
-def collection_files(collection, base, local, offline):
-    """A collection's files: (folder, name, data) for each. Fonts installed on this computer
-    come from there; the rest, and their licenses, from the collection's zip."""
-    names = [f for family in collection["families"] for f in family["files"]]
-    here = [n for n in names if n in local]
-    missing = [n for n in names if n not in local]
-    files = []
-    # What its families are, where their fonts do not say, for the font picker: carried in
-    # the index, so it is written whether the fonts come from here or from the zip.
-    classes = collection.get("classes")
-    if classes:
-        files.append(("fonts", classes["file"], classes["text"].encode()))
-    licenses = {}
-    for name in here:
-        files.append(("fonts", name, local[name].read_bytes()))
-        found = package_copyright(local[name])
-        if found:
-            licenses[found[0]] = found[1]
-    files += [("fonts/licenses", f"{package}.txt", text) for package, text in sorted(licenses.items())]
-    if here:
-        print(f"{collection['title']}: {len(here)} of {len(names)} {collection.get('unit', 'fonts')} "
-              "from this computer", flush=True)
-    if not missing:
-        return files
-    if offline:
-        print(f"{collection['title']}: left out, as they are not installed here: {', '.join(missing)}",
-              file=sys.stderr)
-        return files
+def collection_files(collection, base):
+    """A collection's files, (folder, name, data) for each, from its zip, checked against the
+    SHA-256 the collections' list gives."""
     print(f"downloading {collection['title']} ({size(collection['size'])})", flush=True)
-    with zipfile.ZipFile(io.BytesIO(fetch(base, collection["file"]))) as z:
+    data = fetch(base, collection["file"])
+    digest = hashlib.sha256(data).hexdigest()
+    if collection.get("sha256") and digest != collection["sha256"]:
+        sys.exit(f"{collection['file']}: SHA-256 {digest}, not the list's {collection['sha256']}")
+    files = []
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
         for name in z.namelist():
             folder, _, base_name = name.rpartition("/")
             if not base_name or not folder or folder.startswith("/") or ".." in folder.split("/"):
                 continue
-            if classes and base_name == classes["file"]:
-                continue
-            if folder.endswith("licenses") or base_name not in local:
-                files.append((folder, base_name, z.read(name)))
+            files.append((folder, base_name, z.read(name)))
     return files
 
 
-def load_index(base, offline):
-    """The collections' index: from base, or the copy this tool carries when offline or
-    when base cannot be reached."""
-    if not offline:
-        try:
-            return json.loads(fetch(base, "index.json"))
-        except (OSError, ValueError) as e:
-            print(f"could not fetch the collections' list ({e}); using the copy carried here", file=sys.stderr)
+def load_index(base):
+    """The collections' list, from base; for --list, the copy this tool carries when base
+    cannot be reached."""
+    try:
+        return json.loads(fetch(base, "index.json"))
+    except (OSError, ValueError) as e:
+        print(f"could not fetch the collections' list ({e}); using the copy carried here", file=sys.stderr)
     return json.loads((pathlib.Path(__file__).parent / "collections.json").read_text())
 
 
@@ -177,23 +134,18 @@ def main(argv=None):
     ap.add_argument("--drive", metavar="DIR", help="write into the card mounted at DIR instead of over Wi-Fi")
     ap.add_argument("--accept-microsoft-eula", action="store_true",
                     help="accept the license agreement of Microsoft's fonts, to install them")
-    ap.add_argument("--offline", action="store_true",
-                    help="download nothing: install only fonts this computer has")
     ap.add_argument("--source", default=SOURCE, help="where the collections are (default: the font-collections branch)")
     web.add_arguments(ap)
     args = ap.parse_args(argv)
     base = args.source if args.source.endswith("/") else args.source + "/"
-    index = load_index(base, args.offline)
+    index = load_index(base)
     collections = {c["id"]: c for c in index["collections"]}
 
     if args.list or not args.ids:
-        local = system_fonts()
         for c in index["collections"]:
             names = [f for family in c["families"] for f in family["files"]]
             count = len(c["families"]) if c.get("unit") else len(names)
-            here = sum(n in local for n in names)
-            print(f"{c['id']:12} {c['title']} ({count} {c.get('unit', 'fonts')}, {size(c['size'])})"
-                  + (f"; {here} installed on this computer" if here else ""))
+            print(f"{c['id']:12} {c['title']} ({count} {c.get('unit', 'fonts')}, {size(c['size'])})")
         ms = index["microsoft"]
         print(f"{'microsoft':12} {ms['title']} ({size(sum(i['size'] for i in ms['installers']))}); "
               f"its license agreement: {base}{ms['eula']}")
@@ -226,15 +178,11 @@ def main(argv=None):
             return device.put(f"/{folder}/{name}", data)
 
     written = failed = 0
-    local = system_fonts()
     for id in args.ids:
         if id == "microsoft":
-            if args.offline:
-                print("Microsoft's fonts: left out, as they must be downloaded", file=sys.stderr)
-                continue
             files = microsoft_files(index, base)
         else:
-            files = collection_files(collections[id], base, local, args.offline)
+            files = collection_files(collections[id], base)
         for folder, name, data in files:
             error = write(folder, name, data)
             if error:

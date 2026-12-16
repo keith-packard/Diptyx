@@ -5,6 +5,7 @@
 #include "cJSON.h"
 #include "esp_log.h"
 #include "device.h"
+#include "translation.h"
 #include "localTime.h"
 #include "frame.h"
 #include <algorithm>
@@ -100,6 +101,26 @@ static const batt_table_t batt_table[] = {
     {3.55,  0},
 };
 
+std::string Device::savedLanguage()
+{
+    nvs_handle_t nvs;
+    char tag[36] = "";
+    size_t length = sizeof tag;
+    if (nvs_open("device", NVS_READONLY, &nvs) != ESP_OK) return "";
+    if (nvs_get_str(nvs, "language", tag, &length) != ESP_OK) tag[0] = 0;
+    nvs_close(nvs);
+    return tag;
+}
+
+void Device::saveLanguage(const std::string &tag)
+{
+    nvs_handle_t nvs;
+    if (nvs_open("device", NVS_READWRITE, &nvs) != ESP_OK) return;
+    nvs_set_str(nvs, "language", tag.substr(0, 35).c_str());
+    nvs_commit(nvs);
+    nvs_close(nvs);
+}
+
 void Device::saveSettings() {
     nvs_handle_t nvs;
     esp_err_t err = nvs_open("device", NVS_READWRITE, &nvs);
@@ -180,13 +201,17 @@ void Device::saveSettings() {
 }
 
 void Device::loadSettings() {
+    // Without settings, start with the built-in font, which every device has. The namespace
+    // can be there without them, holding the language or another setting saved on its own.
+    auto defaults = [&] {
+        renderSettings.fontPoints = 16;
+        renderSettings.fontFamily = renderer->fontHandler.familyIndex(FontHandler::BUILTIN_FAMILY);
+    };
     nvs_handle_t nvs;
     esp_err_t err = nvs_open("device", NVS_READONLY, &nvs);
     if (err != ESP_OK) {
         ESP_LOGW("Device", "No settings found in NVS, using defaults");
-        // Start with the built-in font, which every device has.
-        renderSettings.fontPoints = 16;
-        renderSettings.fontFamily = renderer->fontHandler.familyIndex(FontHandler::BUILTIN_FAMILY);
+        defaults();
         return;
     }
 
@@ -194,6 +219,7 @@ void Device::loadSettings() {
     if (nvs_get_blob(nvs, "settings", NULL, &len) != ESP_OK || len == 0) {
         ESP_LOGW("Device", "Settings blob missing, using defaults");
         nvs_close(nvs);
+        defaults();
         return;
     }
 
@@ -738,6 +764,28 @@ uint32_t Device::queueKey(uint16_t page, uint16_t usage, uint8_t modifiers, bool
     return number;
 }
 
+uint32_t Device::queueText(uint32_t character)
+{
+    bool dropped = false;
+    uint32_t number;
+    taskENTER_CRITICAL(&buttonEventLock);
+    if (buttonEventCount == BUTTON_EVENTS) {
+        buttonEventHead = (buttonEventHead + 1) % BUTTON_EVENTS;
+        buttonEventCount--;
+        dropped = true;
+    }
+    number = buttonEventNumber++;
+    ButtonEvent e = {number, esp_timer_get_time(), 0, true, false, true, 0, 0, 0};
+    e.text = true;
+    e.character = character;
+    buttonEvents[(buttonEventHead + buttonEventCount) % BUTTON_EVENTS] = e;
+    buttonEventCount++;
+    taskEXIT_CRITICAL(&buttonEventLock);
+    if (dropped) ESP_LOGW("Device", "input events full: the oldest dropped");
+    wake();
+    return number;
+}
+
 void Device::latchQueued()
 {
     if (esp_timer_get_time() <= latchTimeOut) return;
@@ -894,6 +942,7 @@ static void standbyCover(Renderer *renderer, const std::string &message)
 
 void Device::displayOffScreen(std::string message)
 {
+    message = Translation::text(message); // marked by its callers (N_)
     //when entering deep sleep, there are 3 possible idle screens. 
 
     // Idle screen 1 is a picture across both pages: idle_screen_left.jpg and

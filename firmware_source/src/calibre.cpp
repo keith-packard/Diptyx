@@ -21,6 +21,7 @@
  */
 
 #include "allocation.h"
+#include "translation.h"
 #include "cardFs.h"
 #include "calibre.h"
 #include <errno.h>
@@ -533,8 +534,10 @@ static bool receiveBook(Session &session, Records &records, cJSON *arguments)
     }
     int index = (int)number(arguments, "thisBook"), count = (int)number(arguments, "totalBooks");
     const char *title = cJSON_GetStringValue(cJSON_GetObjectItem(metadata, "title"));
-    setStatus("Receiving " + (count > 1 ? std::to_string(index + 1) + " of " + std::to_string(count) + ", " : std::string()) +
-              (title ? title : lpath));
+    std::string name = title ? title : lpath;
+    // TRANSLATORS: a book Calibre sends: its number, of how many, and its title.
+    setStatus(count > 1 ? Translation::format(_("Receiving %1$s of %2$s, %3$s"), {std::to_string(index + 1), std::to_string(count), name})
+                        : Translation::format(_("Receiving %s"), {name}));
     cJSON *accepted = cJSON_CreateObject();
     cJSON_AddStringToObject(accepted, "lpath", lpath);
     if (!session.send(Op::OK, accepted)) return false;
@@ -686,7 +689,7 @@ static bool deleteBooks(Session &session, Records &records, cJSON *arguments)
         if (!session.send(Op::OK, reply)) return false;
     }
     records.save();
-    setStatus("Calibre deleted books");
+    setStatus(_("Calibre deleted books"));
     return true;
 }
 
@@ -759,7 +762,7 @@ static void converse(Session &session, const std::string &host)
             cJSON_AddStringToObject(reply, "version", version);
             cJSON_AddStringToObject(reply, "device_version", version);
             ok = session.send(Op::OK, reply);
-            if (!asked) setStatus("Connected to Calibre on " + host);
+            if (!asked) setStatus(Translation::format(_("Connected to Calibre on %s"), {host}));
             asked = true;
             break;
         }
@@ -806,7 +809,7 @@ static void converse(Session &session, const std::string &host)
         case Op::SEND_BOOK:
             ok = receiveBook(session, records, arguments);
             if (ok && number(arguments, "thisBook") + 1 >= number(arguments, "totalBooks"))
-                setStatus("Connected to Calibre on " + host);
+                setStatus(Translation::format(_("Connected to Calibre on %s"), {host}));
             break;
         case Op::DELETE_BOOK:
             ok = deleteBooks(session, records, arguments);
@@ -825,21 +828,22 @@ static void converse(Session &session, const std::string &host)
             }
             ok = session.send(Op::OK, nullptr);
             if (cJSON_GetObjectItem(arguments, "ejecting")) {
-                setStatus("Calibre disconnected");
+                setStatus(_("Calibre disconnected"));
                 end = true;
             }
             break;
         case Op::DISPLAY_MESSAGE:
             ok = session.send(Op::OK, nullptr);
             if (number(arguments, "messageKind") == 1) {
-                setStatus(password.empty() ? "Calibre asks for a password: set it in Settings, Wi-Fi, Password"
-                                           : "Calibre refused the password");
+                setStatus(password.empty() ? _("Calibre asks for a password: set it in Settings, Wi-Fi, Password")
+                                           : _("Calibre refused the password"));
                 end = true;
             }
             break;
         case Op::CALIBRE_BUSY: {
             const char *other = cJSON_GetStringValue(cJSON_GetObjectItem(arguments, "otherDevice"));
-            setStatus(std::string("Calibre is connected to ") + (other ? other : "another device"));
+            setStatus(other ? Translation::format(_("Calibre is connected to %s"), {other})
+                            : std::string(_("Calibre is connected to another device")));
             end = true;
             break;
         }
@@ -851,7 +855,7 @@ static void converse(Session &session, const std::string &host)
         if (end) return; // the status says why
         if (!ok) break;
     }
-    if (!stopping && asked) setStatus("Calibre disconnected");
+    if (!stopping && asked) setStatus(_("Calibre disconnected"));
 }
 
 static void sessionTaskBody(void * a0);
@@ -876,9 +880,9 @@ static void sessionTaskBody(void * a0)
         std::lock_guard<std::mutex> guard(lock);
         statusNew = true;
     });
-    setStatus("Looking for Calibre");
+    setStatus(_("Looking for Calibre"));
     if (!discover(calibre, host)) {
-        if (!stopping) setStatus("Calibre was not found: start its wireless device connection");
+        if (!stopping) setStatus(_("Calibre was not found: start its wireless device connection"));
     }
     else {
         sock = socket(AF_INET, SOCK_STREAM, IPPROTO_IP);
@@ -889,14 +893,14 @@ static void sessionTaskBody(void * a0)
         sessionSocket = sock;
         char address[16];
         inet_ntoa_r(calibre.sin_addr, address, sizeof address);
-        setStatus("Connecting to Calibre on " + host);
+        setStatus(Translation::format(_("Connecting to Calibre on %s"), {host}));
         if (sock >= 0 && connect(sock, (sockaddr *)&calibre, sizeof calibre) == 0) {
             ESP_LOGI(TAG, "Connected to %s:%d", address, ntohs(calibre.sin_port));
             linked = true;
             Session session(sock);
             converse(session, host);
         }
-        else if (!stopping) setStatus("Calibre on " + host + " did not answer");
+        else if (!stopping) setStatus(Translation::format(_("Calibre on %s did not answer"), {host}));
         sessionSocket = -1;
         if (sock >= 0) close(sock);
         sock = -1;
@@ -921,7 +925,7 @@ bool Calibre::start()
     // The task's stack is in internal RAM, as it writes the card and NVS.
     if (xTaskCreate(sessionTask, "calibre", 12288, nullptr, 5, nullptr) != pdPASS) {
         active = false;
-        setStatus("The Calibre connection could not be started");
+        setStatus(_("The Calibre connection could not be started"));
         return false;
     }
     return true;
@@ -934,7 +938,7 @@ void Calibre::stop()
     int sock = sessionSocket;
     if (sock >= 0) shutdown(sock, SHUT_RDWR);
     while (active) vTaskDelay(pdMS_TO_TICKS(50));
-    setStatus("Disconnected from Calibre");
+    setStatus(_("Disconnected from Calibre"));
 }
 
 bool Calibre::running()

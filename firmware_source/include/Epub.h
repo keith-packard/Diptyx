@@ -83,7 +83,7 @@ public:
   int getCurrentChapter(int currentPage) override;
   bool load(Book *activeBook) override;
   bool renderPageToBuffers(int pageNumber, unsigned char *leftScreenBuffer, unsigned char *rightScreenBuffer, int pageCacheIndex=1) override;
-  bool renderPreview(int chapter, int element, int offset, bool forced, unsigned char *buffer) override;
+  bool renderPreview(int chapter, int element, int offset, bool forced, int bidi, int paragraph, unsigned char *buffer) override;
   bool indexChapters() override;
   void beginIndexing() override;
   bool countChapter(int chapter, bool abandonOnInput) override;

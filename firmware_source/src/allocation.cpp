@@ -23,7 +23,9 @@
 #include "allocation.h"
 
 #include <atomic>
+#include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <new>
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -124,6 +126,15 @@ void *Memory::reallocate(void *old, size_t bytes)
 // For stb_image, which is C (lib/stb_image/src/stb_image.c).
 extern "C" void *memoryAllocate(size_t bytes) { return Memory::allocate(bytes); }
 extern "C" void *memoryReallocate(void *p, size_t bytes) { return Memory::reallocate(p, bytes); }
+// For HarfBuzz, which is C++ but allocates as C does (components/harfbuzz/hb-diptyx-config.h).
+extern "C" void *memoryCallocate(size_t count, size_t bytes)
+{
+    if (bytes && count > SIZE_MAX / bytes) return nullptr;
+    void *p = Memory::allocate(count * bytes);
+    if (p) memset(p, 0, count * bytes);
+    return p;
+}
+extern "C" void memoryFree(void *p) { free(p); }
 
 Memory::Busy::Busy() { if (xTaskGetCurrentTaskHandle() == mainTask) busy++; }
 Memory::Busy::~Busy() { if (xTaskGetCurrentTaskHandle() == mainTask) busy--; }

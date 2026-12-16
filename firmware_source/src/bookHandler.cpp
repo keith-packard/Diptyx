@@ -1,6 +1,7 @@
 #include <cstring>
 #include "allocation.h"
 #include "bookHandler.h"
+#include "translation.h"
 #include "notificationHandler.h"
 #include "htmlParser.h"
 #include "reader.h"
@@ -15,6 +16,20 @@
 #include <algorithm>
 #include "device.h"
 #include "esp_log.h"
+
+// Whether a folder's entry is itself a folder: from the entry where the C library says (as
+// ESP-IDF's and glibc's do), else from the file (MinGW's dirent has no type, for the
+// simulator's Windows build).
+static bool directoryEntry(const char *folder, const struct dirent *entry)
+{
+#ifdef DT_DIR
+    (void)folder;
+    return entry->d_type == DT_DIR;
+#else
+    struct stat st;
+    return stat((std::string(folder) + "/" + entry->d_name).c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+#endif
+}
 
 static const char *TAG = "Bookhandler";
 // No book's record comes near this (they are a few KB); a length past it is damage, in the
@@ -178,7 +193,7 @@ void BookHandler::initFilesystem() {
     } else {
         size_t total, used;
         esp_littlefs_info("bookStorage", &total, &used);
-        ESP_LOGI("FS", "LittleFS mounted. Partition size: total: %d, used: %d", total, used);
+        ESP_LOGI("FS", "LittleFS mounted. Partition size: total: %zu, used: %zu", total, used);
     }
     ensureBooksDir();
 
@@ -244,18 +259,20 @@ std::string Book::toJSON(bool summary) const {
 
         // Where each page of each chapter laid out begins (pageStarts), so the book reopens
         // at its position, and the spread before, without laying the chapter out from its
-        // start to find them: three numbers a page, the text node, the characters before the
-        // page in it, and the flags (PAGE_START_FLAGS). They belong to the page counts, and
+        // start to find them: four numbers a page, the text node, the characters before the
+        // page in it, the flags (PAGE_START_FLAGS), and how many text nodes before it its
+        // bidirectional paragraph began (-1 for none). They belong to the page counts, and
         // go with them when the render settings or the layout change.
         if (!pageStarts.empty()) {
             cJSON *chaptersStarts = cJSON_CreateArray();
             for (const auto &starts : pageStarts) {
                 cJSON *flat = cJSON_CreateArray();
                 for (const PageStart &s : starts) {
-                    int flags = (s.forced ? 1 : 0) | (s.usable ? 2 : 0) | (s.firstLetter ? 4 : 0) | (s.leadingSpace ? 8 : 0);
+                    int flags = (s.forced ? 1 : 0) | (s.usable ? 2 : 0) | (s.firstLetter ? 4 : 0) | (s.leadingSpace ? 8 : 0) | s.bidi << 4;
                     cJSON_AddItemToArray(flat, cJSON_CreateNumber(s.element));
                     cJSON_AddItemToArray(flat, cJSON_CreateNumber(s.offset));
                     cJSON_AddItemToArray(flat, cJSON_CreateNumber(flags));
+                    cJSON_AddItemToArray(flat, cJSON_CreateNumber(s.paragraph < 0 ? -1 : s.element - s.paragraph));
                 }
                 cJSON_AddItemToArray(chaptersStarts, flat);
             }
@@ -382,15 +399,15 @@ Book *Book::fromJSON(const std::string &json) {
         if (!anyEstimated) book->chapterEstimated.clear();
     }
 
-    // pageStarts, a chapter's starts in threes; kept only for a book whose chapters they fit
+    // pageStarts, a chapter's starts in fours; kept only for a book whose chapters they fit
     if (cJSON_IsArray(jstarts) && cJSON_GetArraySize(jstarts) <= (int)book->chapterPageCounts.size()) {
         cJSON *chapter;
         cJSON_ArrayForEach(chapter, jstarts) {
             std::vector<PageStart> starts;
-            int n = cJSON_IsArray(chapter) ? cJSON_GetArraySize(chapter) / 3 : 0;
+            int n = cJSON_IsArray(chapter) ? cJSON_GetArraySize(chapter) / 4 : 0;
             starts.reserve(n);
             cJSON *item = cJSON_IsArray(chapter) ? chapter->child : nullptr;
-            for (int i = 0; i < n && item && item->next && item->next->next; i++) {
+            for (int i = 0; i < n && item && item->next && item->next->next && item->next->next->next; i++) {
                 PageStart s;
                 s.element = item->valueint;
                 s.offset = item->next->valueint;
@@ -399,8 +416,11 @@ Book *Book::fromJSON(const std::string &json) {
                 s.usable = flags & 2;
                 s.firstLetter = flags & 4;
                 s.leadingSpace = flags & 8;
+                s.bidi = (flags >> 4) & 15;
+                int before = item->next->next->next->valueint;
+                s.paragraph = before < 0 ? -1 : s.element - before;
                 starts.push_back(s);
-                item = item->next->next->next;
+                item = item->next->next->next->next;
             }
             book->pageStarts.push_back(std::move(starts));
         }
@@ -873,7 +893,7 @@ void BookHandler::loadBooks()
         int64_t p0 = esp_timer_get_time();
         if (notices) notices->drawSplashProgress(10 + 40 * done++ / std::max(1, total));
         tProgress += esp_timer_get_time() - p0;
-        if (entry->d_type == DT_DIR) continue;
+        if (directoryEntry(basePath, entry)) continue;
 
         std::string filename(entry->d_name);
         if (!ends_with(filename.c_str(), ".json")) continue;
@@ -923,7 +943,7 @@ void BookHandler::loadBooks()
 
     ESP_LOGI(
         TAG,
-        "Loaded %d books from %s",
+        "Loaded %zu books from %s",
         indexedBooks.size(),
         loadFromSD ? "SD card" : "flash"
     );
@@ -1072,7 +1092,7 @@ void BookHandler::transferDataToSD()
 
     struct dirent *entry;
     while ((entry = readdir(dir)) != nullptr) {
-        if (entry->d_type == DT_DIR) continue;
+        if (directoryEntry(flashPath, entry)) continue;
 
         std::string filename(entry->d_name);
         if (!ends_with(filename.c_str(), ".json")) continue;
@@ -1136,7 +1156,7 @@ void BookHandler::transferDataToFlash()
 
     struct dirent *entry;
     while ((entry = readdir(dir)) != nullptr) {
-        if (entry->d_type == DT_DIR) continue;
+        if (directoryEntry(sdPath, entry)) continue;
 
         std::string filename(entry->d_name);
         if (!ends_with(filename.c_str(), ".json")) continue;
@@ -1305,7 +1325,7 @@ void BookHandler::listBooks(bool loaded, bool writeIndexNow)
         if (cluster && !scannedClusters.insert(cluster).second)
         {
             ESP_LOGE(TAG, "Not scanning %s: already scanned (cluster %lu); the filesystem may be damaged",
-                     directoryPath.c_str(), cluster);
+                     directoryPath.c_str(), (unsigned long)cluster);
             return;
         }
 
@@ -1575,7 +1595,10 @@ void BookHandler::organize()
     authorList.clear();
     folderList.clear();
     alphabeticList.clear();
-    Folder parseErrorFolder("*Error during parsing");
+    // Its name is the interface's, unlike the others' (an author's, a folder's, a letter), and
+    // it sorts first by a key of its own, whatever the language.
+    Folder parseErrorFolder(_("Error during parsing"));
+    parseErrorFolder.sortName = "\x01";
 
     // Find an existing group or create a new one
     auto getOrCreateGroup = [](std::vector<Folder>& groups,
@@ -1609,7 +1632,9 @@ void BookHandler::organize()
         if (authorFolder.sortName.empty()) authorFolder.sortName = b->sortAuthor;
 
         // Group by parent folder, relative to /sdcard
-        std::string folderName = "Root";
+        // TRANSLATORS: the group of books at the top of the card, in the library sorted by
+        // folder.
+        std::string folderName = N_("Root");
         const std::string root = "/sdcard/";
         const std::string& path = b->path;
 
@@ -1621,7 +1646,7 @@ void BookHandler::organize()
 
             if (parentPath == "/sdcard")
             {
-                folderName = "Root";
+                folderName = N_("Root");
             }
             else if (parentPath.compare(0, root.size(), root) == 0)
             {

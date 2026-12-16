@@ -20,6 +20,11 @@
  * DEALINGS IN THE SOFTWARE.
  */
 
-// Host stand-in: Device holds a pointer to the reader, which the layout code never uses.
+// Host stand-in: Device holds a pointer to the reader, which the layout code never uses; the
+// renderer asks whether its in-book menu is open (Renderer::mirroring), and here none is.
 #pragma once
-class Reader;
+class Reader {
+public:
+    enum class State { Reading, BookMarkMenu };
+    State state = State::Reading;
+};

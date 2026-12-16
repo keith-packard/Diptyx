@@ -1,0 +1,130 @@
+.\" SPDX-License-Identifier: MIT
+.\"
+.\" Copyright © 2026 Keith Packard
+.\"
+.\" Permission is hereby granted, free of charge, to any person obtaining a copy of this
+.\" software and associated documentation files (the "Software"), to deal in the Software
+.\" without restriction, including without limitation the rights to use, copy, modify, merge,
+.\" publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+.\" to whom the Software is furnished to do so, subject to the following conditions:
+.\"
+.\" The above copyright notice and this permission notice shall be included in all copies or
+.\" substantial portions of the Software.
+.\"
+.\" THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+.\" INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+.\" PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+.\" FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+.\" OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+.TH DIPTYX-SIMULATOR 1 2026-12-16 "diptyx 1.2.0+keithp5" "User Commands"
+.SH NAME
+diptyx-simulator \- the Diptyx e-reader's interface, on a computer
+.SH SYNOPSIS
+.B diptyx-simulator
+.RB [ \-\-card
+.IR dir ]
+.RB [ \-\-state
+.IR dir ]
+.RB [ \-\-assets
+.IR dir ]
+.RB [ \-\-scale
+.IR n ]
+.RB [ \-\-soft\-keyboard ]
+.RB [ \-\-headless ]
+.RB [ \-v ]
+.SH DESCRIPTION
+.B diptyx-simulator
+runs the firmware of the Diptyx, a dual-screen e-paper e-reader, on a computer: its menus,
+its books, its notices, and its translations, laid out and drawn by the firmware's own code
+into a window showing the two pages as the panels show them, in their four grays.
+It is for trying the reader without one, for translators checking their work in place, and
+for testing.
+.PP
+A folder stands in for the reader's SD card: books put in it are in the library at the next
+start, and the reader's places in them, its fonts index, and its library index are kept there
+as the reader keeps them on its card.
+The fonts installed on the computer are in the card's
+.I fonts
+folder too, found through fontconfig, so a book or a language needing them finds them.
+Collections installed with the simulator (in
+.IR /usr/share/diptyx-simulator/card )
+are on every user's card as well, each user's own files coming first.
+.SH KEYS
+.TP
+.BR Left ", " Right
+the page buttons (back and forward in the menus, mirrored in a right-to-left language)
+.TP
+.BR Up ", " Down
+the joystick
+.TP
+.BR Enter ", " Space
+the joystick's center
+.TP
+.BR "Page Up" ", " "Page Down"
+a chapter back or forward in a book; a page of a menu or list
+.TP
+.BR Escape ", " Backspace
+back: from a book to its menu, or up a level
+.TP
+.B F12
+a picture of the pages,
+.IR diptyx-N.png ,
+in the current folder
+.PP
+While a note or a text box is open, the keyboard types into it, as a keyboard connected to
+the reader does, in the computer's keyboard layout;
+.B Ctrl+V
+pastes the computer's clipboard, and what a note cuts or copies goes onto it.
+.SH OPTIONS
+.TP
+.BI \-\-card " dir"
+the folder standing in for the SD card (default:
+.IR ~/.local/share/diptyx ,
+or
+.I $XDG_DATA_HOME/diptyx )
+.TP
+.BI \-\-state " dir"
+where the settings, which the reader keeps in its flash, are kept (default:
+.IR ~/.config/diptyx ,
+or
+.I $XDG_CONFIG_HOME/diptyx )
+.TP
+.BI \-\-assets " dir"
+the folder holding the reader's built-in manual (default:
+.IR /usr/share/diptyx-simulator/assets )
+.TP
+.BI \-\-scale " n"
+the window's size, as a multiple of the panels' pixels
+.TP
+.B \-\-soft\-keyboard
+notes and text boxes show the reader's soft keyboard, as a reader with no keyboard connected
+does, rather than take the computer's keyboard
+.TP
+.B \-\-headless
+no window: commands are read from standard input, one a line:
+.BI "press " name
+(pageleft, pageright, up, down, left, right, middle),
+.BR "jump forward" ,
+.BR "jump back" ,
+.BR back ,
+.BI "open " path
+(a book, by its path on the card),
+.BI "sleep " ms ,
+.BI "shot " file.png ,
+.BI "type " text
+and
+.BI "key " name
+(typing into an open note or text box, as the reader's console does), and
+.BR quit .
+.TP
+.B \-v
+print the firmware's log on standard error
+.SH FILES
+.TP
+.I ~/.config/diptyx/nvs.bin
+the settings
+.TP
+.I ~/.local/share/diptyx/book_data
+the reader's records of its books
+.SH SEE ALSO
+.BR diptyx (1)

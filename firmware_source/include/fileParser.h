@@ -60,10 +60,13 @@ public:
     std::vector <int> pageRightElement {-1,-1,-1};
     std::vector <int> pageRightOffset {0,0,0};
     std::vector <bool> pageRightForced {false,false,false}; // the right page began at a forced break
+    std::vector <int> pageRightBidi {0,0,0}; // and its bidirectional state (ContentParser::bidiState)
+    std::vector <int> pageRightParagraph {-1,-1,-1}; // and the text node its paragraph began in
 
     // Lay out one page of a chapter into buffer with the current settings, beginning at a
-    // text node and a character in it. Returns false when the parser cannot (plain text).
-    virtual bool renderPreview(int chapter, int element, int offset, bool forced, unsigned char *buffer) { return false; }
+    // text node and a character in it, in the bidirectional state there, its paragraph begun
+    // in text node paragraph. Returns false when the parser cannot (plain text).
+    virtual bool renderPreview(int chapter, int element, int offset, bool forced, int bidi, int paragraph, unsigned char *buffer) { return false; }
 
     // std::string &get_path();
     // std::string &get_title();

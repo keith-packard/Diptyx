@@ -154,6 +154,9 @@ public:
     // Returns the event's number.
     uint32_t queueButton(gpio_num_t pin, bool down, bool jump = false, int64_t time = 0);
     uint32_t queueKey(uint16_t page, uint16_t usage, uint8_t modifiers, bool down);
+    // A character typed, as the soft keyboard types one, from another task: a keyboard on the
+    // computer the simulator runs on, typing in its own layout.
+    uint32_t queueText(uint32_t character);
     // The main loop's choice of where a key goes: to what takes keys, or to a button, which it
     // latches (latchPress), returning true. Set once, at startup.
     bool (*keyDispatcher)(const ButtonEvent &event) = nullptr;
@@ -348,6 +351,16 @@ public:
     void loadFont();
     // Set interface text in the menuFont setting's family.
     void applyMenuFont();
+    // The interface's language (Translation), by its tag, kept in NVS apart from the other
+    // settings, as it is needed before they are read; "" is English.
+    static std::string savedLanguage();
+    // Act on the latched presses by the state (src/buttons.cpp); whether a note took input.
+    bool dispatchPresses();
+    // The button that goes back, for a keyboard's Escape: from a book to its menu, the
+    // middle; in the menus, the left page button, or the right where they are mirrored.
+    gpio_num_t backButton();
+    bool memoryNoticeShown = false;   // the notice that memory ran out, until Close (Page Left)
+    static void saveLanguage(const std::string &tag);
     // Index the card's fonts again, after fonts arrived or went while the device ran, keeping
     // the book and menu fonts by family name. Returns whether the menu font changed.
     bool rescanFonts();
@@ -364,3 +377,6 @@ private:
     // Private constructor
     Device() = default;
 };
+
+// Where a key goes, taken by the main loop in its place among the presses (buttons.cpp).
+bool dispatchKey(const Device::ButtonEvent &event);

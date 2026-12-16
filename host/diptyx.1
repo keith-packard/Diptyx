@@ -231,7 +231,7 @@ With the package's
 .B diptyx\-mount.service
 the card is mounted by itself while the Diptyx is plugged in (see FILES).
 .TP
-.BR install " [" \-\-list "] [" \-\-offline "] [" "\-\-drive \fIdir\fR" "] \fIcollection\fR..."
+.BR install " [" \-\-list "] [" "\-\-drive \fIdir\fR" "] [" "\-\-source \fIplace\fR" "] \fIcollection\fR..."
 Install font and hyphenation collections on the card, over Wi-Fi, or with
 .B \-\-drive
 into the card mounted at
@@ -243,11 +243,21 @@ lists the collections:
 .B standins
 (free fonts for those books ask for most, with the same widths where they exist),
 .B reading
-(Literata, Atkinson Hyperlegible, and Bitstream Vera Serif),
+(Literata, Atkinson Hyperlegible, Old Standard TT, and Bitstream Vera Serif),
+.B world
+(Noto for the world's living writing systems, symbols, mathematics, and music),
+.B eastasian
+(Noto Serif and Sans CJK, for Chinese, Japanese, and Korean),
+.B historic
+(Noto for scripts no longer written),
 .B unifont
 (GNU Unifont, for characters a book's font lacks),
 .B hyphenation
-(patterns for 81 languages), and
+(patterns for 81 languages),
+.B translations
+(the interface in other languages, with the entries their reviewers have confirmed),
+.B samples
+(a sample book, our illustrated Alice), and
 .B microsoft
 (Microsoft's core fonts for the web, unpacked here from Microsoft's own installers, which
 needs
@@ -256,17 +266,14 @@ after reading their license agreement, and
 .BR bsdtar (1)
 or
 .BR cabextract (1)).
-Fonts this computer has installed under
-.I /usr/share/fonts
-are copied from there, with their packages' copyright files; the rest are downloaded from
-the repository's
+The collections are downloaded from the repository's
 .B font\-collections
-branch
-.RB ( \-\-source
-names another place).
-With
-.BR \-\-offline ,
-nothing is downloaded, and fonts not installed here are left out.
+branch and checked against the SHA\-256 its list gives;
+.B \-\-source
+names another place, a URL or a folder holding a copy of the branch's
+.IR fonts/ .
+They are the collections' own builds, hinted for the panels, never a font of the same name
+this computer has.
 .TP
 .BR capture " [" \-\-scale "\fIn\fR] [" \-\-pages "] [" \-\-photo "] \fIname\fR"
 Save what the screens show as

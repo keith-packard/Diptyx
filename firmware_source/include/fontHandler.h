@@ -5,6 +5,7 @@
 #include <memory>
 #include <map>
 #include <unordered_map>
+#include <unordered_set>
 #include <functional>
 #include "outlineFont.h"
 
@@ -63,6 +64,10 @@ public:
         // A book's family: whether its regular face has been had (1), could not be (-1), or
         // has not yet been asked for (0), its class unknown until then.
         int bookFontState = 0;
+        // Its regular face's OS/2 Unicode ranges (OutlineFont::describe), all zero if unknown.
+        uint32_t ranges[4] = {};
+        // Its regular face's languages (Orthography), a bit each: those whose letters it has.
+        uint32_t langs[4] = {};
     };
     // The font pickers' groups of families, in the order they are listed. Serif and Sans serif
     // hold the families one reads books in: text faces with all four of their faces.
@@ -94,13 +99,16 @@ public:
     // nearest each size. An empty or unknown name restores Vera Sans (or the files
     // overriding it).
     void setUiFamily(const std::string &family);
+    // The interface's family (the menu font), the default of its text's style.
+    int uiFamily = -1;
     // This returns the interface text font's line metrics at a pixel size. The descender is
     // negative.
     void uiLineMetrics(int pixels, int &ascender, int &descender, int &lineHeight);
 
     // A TextStyle says how a character of book text is set: in a family (the book's, the
     // monospace one, or another), in a style, at a size in pixels per em.
-    static const int BOOK_FAMILY = -1, MONO_FAMILY = -2;
+    // ICON_FAMILY is the interface's icons (ui-icons.ttf), which any text may fall back to.
+    static const int BOOK_FAMILY = -1, MONO_FAMILY = -2, ICON_FAMILY = -3;
     struct TextStyle {
         int pixels = 0;
         bool bold = false, italic = false;
@@ -117,6 +125,29 @@ public:
     // This says whether text in a style has its own glyph for a character, rather than
     // Unifont's.
     bool hasTextGlyph(int index, const TextStyle &style);
+    // A family to set text[from, to) in when its style's own face lacks some of its
+    // characters, as a word of Arabic or Devanagari in a Latin book font: a card family whose
+    // OS/2 Unicode ranges include the block of the first character in a script shaping
+    // serves, and whose regular face has every character, preferring a text face of
+    // fontClass. -1 if none.
+    int scriptFamily(const std::vector<int> &text, int from, int to, int fontClass);
+    // When none has them all (Urdu's heh goal and yeh barree, which DejaVu Sans lacks): the
+    // first family of the range, in scriptFamily's order, to shape what it has. -1 if no
+    // family has the range.
+    int partialFamily(const std::vector<int> &text, int from, int to, int fontClass);
+    // A family for a character set a character at a time (Latin, Greek, Cyrillic, symbols,
+    // CJK, Hangul) that its style's face lacks: the first of the families whose Unicode
+    // ranges (OS/2) name its block, in a fixed order (text faces of the class first), that
+    // has it. -1 if none.
+    int characterFamily(int c, int fontClass);
+    // A family for text in a language (Orthography) that the style's face cannot set: one
+    // with all the language's letters and the run's, chosen once for the language and class
+    // in a fixed order (the language's own style, as Nastaliq is Urdu's, then text faces of
+    // the class), so a book's text in it is set in one face. -1 if none has them.
+    int langFamily(int language, const std::vector<int> &text, int from, int to, int fontClass);
+    // Whether text in a script (HarfBuzz's hb_script_t) is shaped: not Latin, Greek,
+    // Cyrillic, or CJK, which are set a character at a time as before.
+    static bool shapedScript(uint32_t script);
     // This returns the advance of a character in a style, in pixels, including the pixel a
     // synthesized bold adds.
     int textWidth(int index, const TextStyle &style);
@@ -146,6 +177,20 @@ public:
     // style names a family, at every layout, and searching the families by name is slow
     // with a card of fonts. Forgotten whenever the families change.
     std::unordered_map<std::string, int> familyByName;
+    // scriptFamily's candidates in order, and partialFamily's choices, by Unicode range bit
+    // and font class.
+    std::unordered_map<int, std::vector<int>> scriptFamilies;
+    std::unordered_map<int, int> partialFamilies;
+    std::unordered_map<int, std::vector<int>> langFamilies;
+    // characterFamily's choices, by character and class; emptied when it holds this many.
+    static const size_t CHARACTER_FAMILIES = 4096;
+    std::unordered_map<uint64_t, int> characterFamilies;
+    // TextSetter::chooseFace's choices, by character, style family, and context; emptied when
+    // it holds CHARACTER_FAMILIES.
+    std::unordered_map<uint64_t, int> faceChoices;
+    // Code points no family with their range has, found as a search fails, so text holding
+    // one is not searched for again: each search opens the range's faces on the card.
+    std::unordered_set<int> uncoverable;
     // A book's own fonts (@font-face), read from the book font cache while it is read, are
     // families numbered from EMBEDDED_FAMILY, which the font menu does not list.
     static const int EMBEDDED_FAMILY = 10000;

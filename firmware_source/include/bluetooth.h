@@ -70,6 +70,8 @@ namespace Bluetooth {
     bool running();
     // Whether a keyboard is connected and ready: a device whose reports hold keyboard keys.
     bool keyboardConnected();
+    // Whether the connected device is a media remote, its track keys turning pages.
+    bool mediaRemote();
     // Whether the connected device's latest reports hold this keyboard-page key down: what a
     // held key's repeat checks, so a release lost on the way stops it anyway.
     bool keyHeld(uint16_t page, uint16_t usage);
