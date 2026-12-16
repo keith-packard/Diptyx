@@ -17,6 +17,20 @@
 #include "device.h"
 #include "esp_log.h"
 
+// Whether a folder's entry is itself a folder: from the entry where the C library says (as
+// ESP-IDF's and glibc's do), else from the file (MinGW's dirent has no type, for the
+// simulator's Windows build).
+static bool directoryEntry(const char *folder, const struct dirent *entry)
+{
+#ifdef DT_DIR
+    (void)folder;
+    return entry->d_type == DT_DIR;
+#else
+    struct stat st;
+    return stat((std::string(folder) + "/" + entry->d_name).c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+#endif
+}
+
 static const char *TAG = "Bookhandler";
 // No book's record comes near this (they are a few KB); a length past it is damage, in the
 // index or a record file, which is read as unreadable rather than allocated, as the index is
@@ -879,7 +893,7 @@ void BookHandler::loadBooks()
         int64_t p0 = esp_timer_get_time();
         if (notices) notices->drawSplashProgress(10 + 40 * done++ / std::max(1, total));
         tProgress += esp_timer_get_time() - p0;
-        if (entry->d_type == DT_DIR) continue;
+        if (directoryEntry(basePath, entry)) continue;
 
         std::string filename(entry->d_name);
         if (!ends_with(filename.c_str(), ".json")) continue;
@@ -1078,7 +1092,7 @@ void BookHandler::transferDataToSD()
 
     struct dirent *entry;
     while ((entry = readdir(dir)) != nullptr) {
-        if (entry->d_type == DT_DIR) continue;
+        if (directoryEntry(flashPath, entry)) continue;
 
         std::string filename(entry->d_name);
         if (!ends_with(filename.c_str(), ".json")) continue;
@@ -1142,7 +1156,7 @@ void BookHandler::transferDataToFlash()
 
     struct dirent *entry;
     while ((entry = readdir(dir)) != nullptr) {
-        if (entry->d_type == DT_DIR) continue;
+        if (directoryEntry(sdPath, entry)) continue;
 
         std::string filename(entry->d_name);
         if (!ends_with(filename.c_str(), ".json")) continue;
