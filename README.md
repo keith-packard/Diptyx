@@ -75,9 +75,19 @@ font packages where it has them), and `diptyx capture` saves the screens as an i
 - `font-collections`: the font and hyphenation collections the fonts page installs
 - `debian`: packaging of the `diptyx` tool in `host/`, in progress
 
-Problems with this firmware go to this repository's issues, rather than to upstream.
+## Questions, problems, and contributions
+
+Report problems and ask questions about this firmware, the `diptyx` tool, and the simulator
+as [issues here](https://github.com/keith-packard/Diptyx/issues), with a copy of the book when one renders wrongly; send
+changes as [pull requests here](https://github.com/keith-packard/Diptyx/pulls).
+
+This fork began from [Martijn den Hoed's Diptyx](https://github.com/MartijndenHoed/Diptyx),
+which holds the device's hardware design and the original firmware. That project does not
+support this fork: please bring questions about it here, not there.
 
 ## Upstream's README
+
+*The original project's README, kept as it was, for reference.*
 
 # Diptyx
 Here, technical documentation for the Diptyx E-reader will be provided, including schematics, diagrams and the firmware source. 
