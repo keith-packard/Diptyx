@@ -29,6 +29,7 @@ diptyx-simulator \- the Diptyx e-reader's interface, on a computer
 .IR dir ]
 .RB [ \-\-scale
 .IR n ]
+.RB [ \-\-soft\-keyboard ]
 .RB [ \-\-headless ]
 .RB [ \-v ]
 .SH DESCRIPTION
@@ -69,6 +70,11 @@ back: from a book to its menu, or up a level
 a picture of the pages,
 .IR diptyx-N.png ,
 in the current folder
+.PP
+While a note or a text box is open, the keyboard types into it, as a keyboard connected to
+the reader does, in the computer's keyboard layout;
+.B Ctrl+V
+pastes the computer's clipboard, and what a note cuts or copies goes onto it.
 .SH OPTIONS
 .TP
 .BI \-\-card " dir"
@@ -90,6 +96,10 @@ the folder holding the reader's built-in manual (default:
 .BI \-\-scale " n"
 the window's size, as a multiple of the panels' pixels
 .TP
+.B \-\-soft\-keyboard
+notes and text boxes show the reader's soft keyboard, as a reader with no keyboard connected
+does, rather than take the computer's keyboard
+.TP
 .B \-\-headless
 no window: commands are read from standard input, one a line:
 .BI "press " name
@@ -101,7 +111,10 @@ no window: commands are read from standard input, one a line:
 (a book, by its path on the card),
 .BI "sleep " ms ,
 .BI "shot " file.png ,
+.BI "type " text
 and
+.BI "key " name
+(typing into an open note or text box, as the reader's console does), and
 .BR quit .
 .TP
 .B \-v

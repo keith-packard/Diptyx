@@ -154,6 +154,9 @@ public:
     // Returns the event's number.
     uint32_t queueButton(gpio_num_t pin, bool down, bool jump = false, int64_t time = 0);
     uint32_t queueKey(uint16_t page, uint16_t usage, uint8_t modifiers, bool down);
+    // A character typed, as the soft keyboard types one, from another task: a keyboard on the
+    // computer the simulator runs on, typing in its own layout.
+    uint32_t queueText(uint32_t character);
     // The main loop's choice of where a key goes: to what takes keys, or to a button, which it
     // latches (latchPress), returning true. Set once, at startup.
     bool (*keyDispatcher)(const ButtonEvent &event) = nullptr;
@@ -374,3 +377,6 @@ private:
     // Private constructor
     Device() = default;
 };
+
+// Where a key goes, taken by the main loop in its place among the presses (buttons.cpp).
+bool dispatchKey(const Device::ButtonEvent &event);

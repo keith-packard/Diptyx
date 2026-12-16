@@ -24,6 +24,8 @@
 // web server, Calibre's connection, and Bluetooth are not here yet: they read as stopped.
 // On Windows, HTTP is WinHTTP's (host/winhttp.cpp), and the address Winsock's.
 #include "bluetooth.h"
+#include "device.h"
+#include "sim.h"
 #include "calibre.h"
 #include "http.h"
 #include "webServer.h"
@@ -155,19 +157,24 @@ void protect(const std::string &) {}
 } // namespace Calibre
 
 namespace Bluetooth {
-bool keyFor(const KeyEvent &, Key &) { return false; }
 void setEventHandler(void (*)(const KeyEvent &)) {}
-void deliver(const KeyEvent &) {}
+// The computer's keyboard, typing into a note or a text box (host/window.cpp), and the
+// console's "type" and "key": queued as a keyboard's keys are.
+void deliver(const KeyEvent &event)
+{
+    Device::getInstance().queueKey(event.page, event.usage, event.modifiers, event.down);
+}
 int64_t lastKey() { return 0; }
 void maintain() {}
 int64_t nextDue() { return INT64_MAX; }
 void setWakeHook(void (*)()) {}
 void printHistory() {}
-int character(const KeyEvent &) { return 0; }
 bool start() { return false; }
 void stop() {}
 bool running() { return false; }
-bool keyboardConnected() { return false; }
+// The computer's keyboard is one, unless the simulator shows the soft keyboard instead.
+bool keyboardConnected() { return !Sim::softKeyboard; }
+bool mediaRemote() { return false; }
 bool keyHeld(uint16_t, uint16_t) { return false; }
 std::string connectedName() { return ""; }
 uint32_t changes() { return 0; }

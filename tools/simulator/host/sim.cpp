@@ -24,27 +24,34 @@
 // part that takes presses: latched as the device latches them and acted on by the firmware's
 // own dispatch (Device::dispatchPresses).
 //
-// Usage: diptyx-simulator [--card DIR] [--state DIR] [--assets DIR] [--headless] [-v]
+// Usage: diptyx-simulator [--card DIR] [--state DIR] [--assets DIR] [--scale N]
+//                         [--soft-keyboard] [--headless] [-v]
 //   --card    the folder standing in for the card (default: ~/.local/share/diptyx on Linux,
 //             %LOCALAPPDATA%\Diptyx on Windows; Paths::useDefaults)
 //   --state   where settings and /littlefs are kept (default: ~/.config/diptyx on Linux,
 //             %APPDATA%\Diptyx on Windows)
 //   --assets  the folder /assets is, with the manual (default: the firmware's data/ folder)
+//   --scale   the window's size, as a multiple of the panels' pixels
+//   --soft-keyboard  notes and text boxes show the soft keyboard, as a device without a
+//             keyboard does, rather than take the computer's
 //   --headless no window: commands on standard input, one a line: press NAME (pageleft,
 //              pageright, up, down, left, right, middle; each after the one before's
 //              double-press window), jump forward, jump back (a chapter in a book, a
 //              page of a list), back, open PATH (a book on the card), sleep MS,
-//              shot FILE.png, quit
+//              shot FILE.png, type TEXT and key NAME (as the device's console's, into an
+//              open note or text box), quit
 #include "paths.h"
 #include "systemFonts.h"
 #include "sim.h"
 
+#include "bluetooth.h"
 #include "bookFontCache.h"
 #include "bookHandler.h"
 #include "device.h"
 #include "frame.h"
 #include "menuHandler.h"
 #include "miniz_custom.h"
+#include "noteEditor.h"
 #include "notificationHandler.h"
 #include "reader.h"
 #include "renderer.h"
@@ -69,6 +76,7 @@ int64_t last_interaction_time = 0;
 
 namespace Sim {
 bool verbose = false;
+bool softKeyboard = false;
 static char **arguments;
 static std::vector<uint8_t> pages[2] = {std::vector<uint8_t>(480 * 648, 255), std::vector<uint8_t>(480 * 648, 255)};
 static std::atomic<uint32_t> shownUpdates{0};
@@ -153,6 +161,30 @@ static bool takeCommand(std::string &command)
     return true;
 }
 
+// Text typed or pasted is given to the main loop a little at a time, the rest put back first
+// in line, so its events, two a key, do not overrun the input queue (64 events).
+static const size_t TYPED_A_PASS = 16;
+// Code points from one on, as UTF-8.
+static std::string utf8From(const std::vector<int> &text, size_t from)
+{
+    std::string out;
+    for (size_t i = from; i < text.size(); i++) {
+        int c = text[i];
+        if (c < 0x80) out += (char)c;
+        else if (c < 0x800) { out += (char)(0xC0 | c >> 6); out += (char)(0x80 | (c & 0x3F)); }
+        else if (c < 0x10000) { out += (char)(0xE0 | c >> 12); out += (char)(0x80 | (c >> 6 & 0x3F)); out += (char)(0x80 | (c & 0x3F)); }
+        else { out += (char)(0xF0 | c >> 18); out += (char)(0x80 | (c >> 12 & 0x3F)); out += (char)(0x80 | (c >> 6 & 0x3F)); out += (char)(0x80 | (c & 0x3F)); }
+    }
+    return out;
+}
+static bool yielded = false;
+static void putBack(const std::string &command)
+{
+    std::lock_guard<std::mutex> guard(commandsLock);
+    commands.push_front(command);
+    yielded = true;
+}
+
 static void run(const std::string &command)
 {
     Device &device = Device::getInstance();
@@ -198,6 +230,25 @@ static void run(const std::string &command)
             }
             device.menuHandler->openBook(found);
         }
+    } else if (command.rfind("type ", 0) == 0) {
+        // Typed as a keyboard types, into an open note or text box, as the console's is.
+        std::string text = command.substr(5);
+        NoteEditor::instance().console(("type " + text.substr(0, TYPED_A_PASS)).c_str());
+        if (text.size() > TYPED_A_PASS) putBack("type " + text.substr(TYPED_A_PASS));
+    } else if (command.rfind("key ", 0) == 0) {
+        NoteEditor::instance().console(command.c_str());
+    } else if (command.rfind("paste ", 0) == 0) {
+        // The computer's clipboard, typed in its characters, its line ends as Enter.
+        std::vector<int> text = utf8ToCodePoints(command.substr(6));
+        size_t n = 0;
+        for (; n < text.size() && n < TYPED_A_PASS; n++) {
+            if (text[n] == '\r') continue;
+            if (text[n] == '\n') {
+                Bluetooth::deliver({7, 0x28, 0, true});
+                Bluetooth::deliver({7, 0x28, 0, false});
+            } else device.queueText(text[n]);
+        }
+        if (n < text.size()) putBack("paste " + utf8From(text, n));
     } else if (command == "back") {
         // Escape, as a keyboard's: from a book to its menu, otherwise up a level.
         device.queueButton(device.backButton(), true);
@@ -211,9 +262,29 @@ static void run(const std::string &command)
 }
 
 // The firmware's startup, from app_main, as far as the host has it.
+namespace Sim {
+static std::string copiedText;
+bool typing()
+{
+    Device &device = Device::getInstance();
+    return device.state == Device::State::Notes ||
+           (device.state == Device::State::Menu && device.menuHandler && device.menuHandler->typingText());
+}
+std::string takeCopied()
+{
+    std::string text;
+    text.swap(copiedText);
+    return text;
+}
+} // namespace Sim
+
 static void start()
 {
     Device &device = Device::getInstance();
+    // Keys and typed characters go where the firmware's main loop sends them, and what a note
+    // copies is kept for the computer's clipboard.
+    device.keyDispatcher = dispatchKey;
+    NoteEditor::copied = [](const std::string &text) { Sim::copiedText = text; };
     Renderer *renderer = new Renderer();
     device.renderer = renderer;
     renderer->init();
@@ -339,8 +410,9 @@ int main(int argc, char **argv)
         else if (a == "--scale" && i + 1 < argc) scale = atof(argv[++i]);
         else if (a == "--headless") headless = true;
         else if (a == "-v") Sim::verbose = true;
+        else if (a == "--soft-keyboard") Sim::softKeyboard = true;
         else {
-            fprintf(stderr, "usage: %s [--card DIR] [--state DIR] [--assets DIR] [--scale N] [--headless] [-v]\n", argv[0]);
+            fprintf(stderr, "usage: %s [--card DIR] [--state DIR] [--assets DIR] [--scale N] [--soft-keyboard] [--headless] [-v]\n", argv[0]);
             return 2;
         }
     }
@@ -383,7 +455,8 @@ int main(int argc, char **argv)
 void simPass()
 {
     std::string command;
-    while (takeCommand(command)) run(command);
+    yielded = false;
+    while (!yielded && takeCommand(command)) run(command);
     pass();
 }
 bool simQuitting() { return quitting; }

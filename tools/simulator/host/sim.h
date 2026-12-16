@@ -27,6 +27,9 @@
 
 namespace Sim {
 extern bool verbose;
+// Whether notes and text boxes show the soft keyboard, as on a device with no keyboard
+// connected (--soft-keyboard), rather than take the computer's.
+extern bool softKeyboard;
 // Start the program again, with its arguments (esp_restart).
 [[noreturn]] void restart();
 // The panels as shown: each page 480 by 648, a byte of gray per pixel (0 black, 255 white),
@@ -37,4 +40,8 @@ uint32_t updates();
 void showPage(bool left, const unsigned char *frame);
 // Write both pages, side by side, as a PNG.
 bool savePng(const std::string &path);
+// Whether a note or a text box is open, which the computer's keyboard types into.
+bool typing();
+// Text a note cut or copied since last asked, for the computer's clipboard; empty if none.
+std::string takeCopied();
 }

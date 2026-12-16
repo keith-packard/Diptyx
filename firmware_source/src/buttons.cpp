@@ -25,6 +25,9 @@
 #include "renderer.h"
 #include "noteEditor.h"
 #include "esp_log.h"
+#include "bluetooth.h"
+
+extern int64_t last_interaction_time;
 
 static const char *TAG = "EPD_MAIN";
 
@@ -32,6 +35,75 @@ static const char *TAG = "EPD_MAIN";
 // reader, or a note being written. The main loop calls it, and the host's simulator
 // (tools/simulator) too, so a press there takes the firmware's own path. Returns whether a
 // note being written took input, which counts as using the device.
+// Where a key goes, taken by the main loop in its place among the presses (Device::latchQueued):
+// an open note takes every key, and an open text box (the keyboard panel) its typing;
+// otherwise the keys that stand for buttons press them. The joystick moves only up and down,
+// so left and right are the page buttons, as remotes that send arrows expect. Returns true
+// when the key latched a press.
+bool dispatchKey(const Device::ButtonEvent &event)
+{
+    Device &device = Device::getInstance();
+    // A character typed on the soft keyboard goes where a keyboard's typing would.
+    if (event.text) {
+        if (NoteEditor::instance().takeText(event.character)) return false;
+        if (device.state == Device::State::Menu && device.menuHandler && device.menuHandler->typingText()) {
+            device.menuHandler->textCharacter(event.character);
+            last_interaction_time = esp_timer_get_time();
+        }
+        return false;
+    }
+    Bluetooth::KeyEvent key = {event.page, event.usage, event.modifiers, event.down};
+    if (NoteEditor::instance().takeKey(key)) return false;
+    if (device.state == Device::State::Menu && device.menuHandler && device.menuHandler->typingText()) {
+        device.menuHandler->textKey(key);
+        last_interaction_time = esp_timer_get_time();
+        return false;
+    }
+    Bluetooth::Key button;
+    if (!Bluetooth::keyFor(key, button)) return false;
+    // The arrows and page keys hold their buttons down while they are, so they repeat as the
+    // buttons do; Enter and Escape are single presses, as repeating them would open or leave
+    // one thing after another.
+    static gpio_num_t heldPin[16] = {GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC,
+                                     GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC};
+    int k = (int)button;
+    if (!event.down) {
+        if (heldPin[k] != GPIO_NUM_NC) device.holdButton(heldPin[k], false);
+        heldPin[k] = GPIO_NUM_NC;
+        return false;
+    }
+    gpio_num_t pin;
+    if (button == Bluetooth::Key::PageUp || button == Bluetooth::Key::PageDown) {
+        // In a book they turn pages; in menus and the chapter and bookmark lists they jump a
+        // page, as a double press of up or down does.
+        bool page = device.state == Device::State::Reading && device.reader && device.reader->state == Reader::State::Reading;
+        if (page) button = button == Bluetooth::Key::PageUp ? Bluetooth::Key::PageLeft : Bluetooth::Key::PageRight;
+        else {
+            device.latchPress(button == Bluetooth::Key::PageUp ? ARROW_UP_BUTTON : ARROW_DOWN_BUTTON, true, event.number, event.time);
+            return true;
+        }
+    }
+    switch (button) {
+    case Bluetooth::Key::PageLeft: case Bluetooth::Key::Left: pin = PAGE_LEFT_BUTTON; break;
+    case Bluetooth::Key::PageRight: case Bluetooth::Key::Right: pin = PAGE_RIGHT_BUTTON; break;
+    case Bluetooth::Key::Up: pin = ARROW_UP_BUTTON; break;
+    case Bluetooth::Key::Down: pin = ARROW_DOWN_BUTTON; break;
+    case Bluetooth::Key::Back:
+        // Escape goes back: in the menus as the page button that goes back does, and from a
+        // book to the menus.
+        pin = device.backButton();
+        break;
+    default: pin = MIDDLE_BUTTON; break;
+    }
+    device.latchPress(pin, false, event.number, event.time);
+    if (button != Bluetooth::Key::Middle && button != Bluetooth::Key::Back) {
+        heldPin[k] = pin;
+        device.holdButton(pin, true);
+    }
+    return true;
+}
+
+
 gpio_num_t Device::backButton()
 {
     if(state==Device::State::Reading) return MIDDLE_BUTTON;

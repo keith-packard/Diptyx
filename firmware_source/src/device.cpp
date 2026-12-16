@@ -764,6 +764,28 @@ uint32_t Device::queueKey(uint16_t page, uint16_t usage, uint8_t modifiers, bool
     return number;
 }
 
+uint32_t Device::queueText(uint32_t character)
+{
+    bool dropped = false;
+    uint32_t number;
+    taskENTER_CRITICAL(&buttonEventLock);
+    if (buttonEventCount == BUTTON_EVENTS) {
+        buttonEventHead = (buttonEventHead + 1) % BUTTON_EVENTS;
+        buttonEventCount--;
+        dropped = true;
+    }
+    number = buttonEventNumber++;
+    ButtonEvent e = {number, esp_timer_get_time(), 0, true, false, true, 0, 0, 0};
+    e.text = true;
+    e.character = character;
+    buttonEvents[(buttonEventHead + buttonEventCount) % BUTTON_EVENTS] = e;
+    buttonEventCount++;
+    taskEXIT_CRITICAL(&buttonEventLock);
+    if (dropped) ESP_LOGW("Device", "input events full: the oldest dropped");
+    wake();
+    return number;
+}
+
 void Device::latchQueued()
 {
     if (esp_timer_get_time() <= latchTimeOut) return;

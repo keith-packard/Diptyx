@@ -137,7 +137,7 @@ set(FIRMWARE_SOURCES pageShowcase fileParser byteSource choiceBar orthography Tx
     bookMarkMenuHandler textEntry allocation CbzParser textSetter bookFontCache jsonReader
     softKeyboard ZipFile localTime hyphenator notificationHandler bidi styleHandler translation
     note miniCSS opds UIElements xmlTree reader outlineFont device imageHandler contentParser
-    htmlParser noteEditor renderer fontHandler Epub bookHandler menuHandler buttons)
+    htmlParser noteEditor renderer fontHandler Epub bookHandler menuHandler buttons keyMap)
 list(TRANSFORM FIRMWARE_SOURCES PREPEND "${FW}/src/")
 list(TRANSFORM FIRMWARE_SOURCES APPEND ".cpp")
 set(PNG_ZLIB adler32 crc32 zutil inftrees inffast inflate infback)
