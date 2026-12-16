@@ -20,6 +20,7 @@
  * DEALINGS IN THE SOFTWARE.
  */
 #include "translation.h"
+#include "orthography.h"
 
 #include <algorithm>
 #include <ctype.h>
@@ -372,11 +373,28 @@ const std::string &current()
     return inUse.empty() ? english : inUse;
 }
 
+// TRANSLATORS: the direction of the interface. Translate this as "default:RTL" for a
+// language written right to left; otherwise leave it as it is. (GTK's convention.)
+static const char *const DIRECTION = N_("default:LTR");
+
 bool rightToLeft()
 {
-    std::string language = current().substr(0, current().find('-'));
-    for (const char *rtl : {"ar", "fa", "he", "ur", "ps", "sd", "ckb", "yi", "dv", "ug", "ks"})
-        if (language == rtl) return true;
+    // As the translation says, where it says.
+    auto said = catalog.find(DIRECTION);
+    if (said != catalog.end()) return said->second == "default:RTL";
+    // Else as the script its language is written in: the tag's script subtag (pa-Arab), else
+    // the one CLDR gives the language (Orthography), else none known: left to right.
+    std::string tag = current(), script;
+    for (size_t at = tag.find('-'); at != std::string::npos; at = tag.find('-', at + 1)) {
+        size_t next = tag.find('-', at + 1);
+        std::string subtag = tag.substr(at + 1, next == std::string::npos ? std::string::npos : next - at - 1);
+        if (subtag.size() == 4) script = subtag;
+    }
+    if (script.empty()) script = Orthography::script(Orthography::find(tag.c_str()));
+    // The scripts written right to left that are in use today (Unicode's Scripts.txt, by
+    // their Bidi_Class R or AL letters).
+    for (const char *rtl : {"Arab", "Hebr", "Syrc", "Thaa", "Nkoo", "Adlm", "Rohg", "Samr", "Mand", "Mend", "Yezi"})
+        if (strcasecmp(script.c_str(), rtl) == 0) return true;
     return false;
 }
 

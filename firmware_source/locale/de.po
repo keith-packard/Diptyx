@@ -9,7 +9,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Diptyx v1.2.0+keithp5-13-gc5974f77\n"
 "Report-Msgid-Bugs-To: https://github.com/keith-packard/Diptyx/issues\n"
-"POT-Creation-Date: 2026-12-15 19:47-0800\n"
+"POT-Creation-Date: 2026-12-15 20:35-0800\n"
 "PO-Revision-Date: 2026-12-15 19:44-0800\n"
 "Last-Translator: Draft by Claude (AI), not yet reviewed\n"
 "Language-Team: Deutsch\n"
@@ -1691,6 +1691,12 @@ msgstr "Der Speicher reichte nicht aus, um das abzuschließen. Schließen führt
 #, fuzzy
 msgid "Close"
 msgstr "Schließen"
+
+#. TRANSLATORS: the direction of the interface. Translate this as "default:RTL" for a
+#. language written right to left; otherwise leave it as it is. (GTK's convention.)
+#: src/translation.cpp:378
+msgid "default:LTR"
+msgstr ""
 
 #: src/webServer.cpp:645
 #, fuzzy, c-format

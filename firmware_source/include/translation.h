@@ -61,7 +61,8 @@ void scan();
 // when its file could not be read.
 bool use(const std::string &tag);
 const std::string &current();
-// Whether the language in use is written right to left (its tag: ar, fa, he, ur, ...).
+// Whether the interface is set right to left: as its translation says (its msgid
+// "default:LTR" translated "default:RTL", GTK's convention), else as its language's script.
 bool rightToLeft();
 
 // The text in the language in use, or itself when it has no translation.
