@@ -131,7 +131,7 @@ LIVING = [
     "NotoSansMongolian", "NotoSansNagMundari", "NotoSansNewa", "NotoSansNewTaiLue", "NotoSansNKo",
     "NotoSansOlChiki", "NotoSansOsage", "NotoSansOsmanya", "NotoSansPahawhHmong", "NotoSansPauCinHau",
     "NotoSansSaurashtra", "NotoSansSoraSompeng", "NotoSansSundanese", "NotoSansSunuwar", "NotoSansSylotiNagri",
-    "NotoSansSyriac", "NotoSansTagalog", "NotoSansTagbanwa", "NotoSansTaiLe", "NotoSansTaiTham",
+    "NotoSansSyriac", "NotoSansSyriacEastern", "NotoSansSyriacWestern", "NotoSansTagalog", "NotoSansTagbanwa", "NotoSansTaiLe", "NotoSansTaiTham",
     "NotoSansTaiViet", "NotoSansTangsa", "NotoSansThaana", "NotoSansTifinagh", "NotoSansVai",
     "NotoSansWancho", "NotoSansWarangCiti", "NotoSansYi", "NotoSerifNPHmong", "NotoSerifToto",
 ]
@@ -148,7 +148,7 @@ HISTORIC = [
     "NotoSansMayanNumerals", "NotoSansMeroitic", "NotoSansModi", "NotoSansMro", "NotoSansMultani",
     "NotoSansNabataean", "NotoSansNandinagari", "NotoSansNushu", "NotoSansOgham", "NotoSansOldHungarian",
     "NotoSansOldItalic", "NotoSansOldNorthArabian", "NotoSansOldPermic", "NotoSansOldPersian",
-    "NotoSansOldSogdian", "NotoSansOldSouthArabian", "NotoSansOldTurkic", "NotoSansPhagsPa",
+    "NotoSansOldSogdian", "NotoSansOldSouthArabian", "NotoSansOldTurkic", "NotoSansPalmyrene", "NotoSansPhagsPa",
     "NotoSansPhoenician", "NotoSansPsalterPahlavi", "NotoSansRejang", "NotoSansRunic", "NotoSansSamaritan",
     "NotoSansSharada", "NotoSansShavian", "NotoSansSiddham", "NotoSansSignWriting", "NotoSansSogdian",
     "NotoSansSoyombo", "NotoSansTakri", "NotoSansTamilSupplement", "NotoSansTirhuta", "NotoSansUgaritic",
@@ -245,6 +245,7 @@ COLLECTIONS = [
         # Noto's families set only their own scripts, so the firmware uses them for text its
         # fonts lack rather than listing them in its font picker.
         "classes": {"Noto Serif*": "serif", "Noto Naskh Arabic": "serif", "Noto Nastaliq Urdu": "serif",
+                    "Noto Rashi Hebrew": "serif", "Noto Kufi Arabic": "sans-serif",
                     "Noto Sans*": "sans-serif", "Noto Music": "symbol"},
         "description": "Noto fonts for the world's living writing systems, from the Noto project's "
                        "current releases: Arabic, Persian, Urdu (in Nastaliq, as it is printed), Hebrew, "
@@ -255,10 +256,13 @@ COLLECTIONS = [
             ("Noto Serif and Noto Sans (Latin, Greek, Cyrillic, in full)",
              noto("NotoSerif", "NotoSans", styles=("Regular", "Bold", "Italic", "BoldItalic"))),
             ("Noto Naskh Arabic and Noto Sans Arabic (Arabic, Persian)", noto("NotoNaskhArabic", "NotoSansArabic")),
+            # The Kufi and Rashi styles set only text that asks for them by name.
+            ("Noto Kufi Arabic", noto("NotoKufiArabic")),
             # CSS Fonts 4: "It is important not to fall back to a naskh style for languages
             # such as Urdu and Kashmiri." The firmware uses it for text in those languages.
             ("Noto Nastaliq Urdu (Urdu, Kashmiri)", noto("NotoNastaliqUrdu")),
             ("Noto Serif Hebrew and Noto Sans Hebrew", noto("NotoSerifHebrew", "NotoSansHebrew")),
+            ("Noto Rashi Hebrew", noto("NotoRashiHebrew")),
             ("Noto Serif and Sans Devanagari (Hindi, Marathi, Nepali, Sanskrit)", noto("NotoSerifDevanagari", "NotoSansDevanagari")),
             ("Noto Serif and Sans Bengali (Bengali, Assamese)", noto("NotoSerifBengali", "NotoSansBengali")),
             ("Noto Serif and Sans Gurmukhi (Punjabi)", noto("NotoSerifGurmukhi", "NotoSansGurmukhi")),
@@ -269,8 +273,8 @@ COLLECTIONS = [
             ("Noto Serif and Sans Kannada", noto("NotoSerifKannada", "NotoSansKannada")),
             ("Noto Serif and Sans Malayalam", noto("NotoSerifMalayalam", "NotoSansMalayalam")),
             ("Noto Serif and Sans Sinhala", noto("NotoSerifSinhala", "NotoSansSinhala")),
-            ("Noto Serif and Sans Thai", noto("NotoSerifThai", "NotoSansThai")),
-            ("Noto Serif and Sans Lao", noto("NotoSerifLao", "NotoSansLao")),
+            ("Noto Serif and Sans Thai, and the looped Sans", noto("NotoSerifThai", "NotoSansThai", "NotoSansThaiLooped")),
+            ("Noto Serif and Sans Lao, and the looped Sans", noto("NotoSerifLao", "NotoSansLao", "NotoSansLaoLooped")),
             ("Noto Serif and Sans Khmer", noto("NotoSerifKhmer", "NotoSansKhmer")),
             ("Noto Serif and Sans Myanmar (Burmese)", noto("NotoSerifMyanmar", "NotoSansMyanmar")),
             ("Noto Serif Tibetan", noto("NotoSerifTibetan")),
