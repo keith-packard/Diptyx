@@ -5,6 +5,7 @@
 #include <memory>
 #include <map>
 #include <unordered_map>
+#include <unordered_set>
 #include <functional>
 #include "outlineFont.h"
 
@@ -125,6 +126,10 @@ public:
     // serves, and whose regular face has every character, preferring a text face of
     // fontClass. -1 if none.
     int scriptFamily(const std::vector<int> &text, int from, int to, int fontClass);
+    // When none has them all (Urdu's heh goal and yeh barree, which DejaVu Sans lacks): the
+    // first family of the range, in scriptFamily's order, to shape what it has. -1 if no
+    // family has the range.
+    int partialFamily(const std::vector<int> &text, int from, int to, int fontClass);
     // This returns the advance of a character in a style, in pixels, including the pixel a
     // synthesized bold adds.
     int textWidth(int index, const TextStyle &style);
@@ -154,8 +159,13 @@ public:
     // style names a family, at every layout, and searching the families by name is slow
     // with a card of fonts. Forgotten whenever the families change.
     std::unordered_map<std::string, int> familyByName;
-    // scriptFamily's choices, by Unicode range bit and font class.
-    std::unordered_map<int, int> scriptFamilies;
+    // scriptFamily's candidates in order, and partialFamily's choices, by Unicode range bit
+    // and font class.
+    std::unordered_map<int, std::vector<int>> scriptFamilies;
+    std::unordered_map<int, int> partialFamilies;
+    // Code points no family with their range has, found as a search fails, so text holding
+    // one is not searched for again: each search opens the range's faces on the card.
+    std::unordered_set<int> uncoverable;
     // A book's own fonts (@font-face), read from the book font cache while it is read, are
     // families numbered from EMBEDDED_FAMILY, which the font menu does not list.
     static const int EMBEDDED_FAMILY = 10000;

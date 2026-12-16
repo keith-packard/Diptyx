@@ -683,8 +683,8 @@ bool releaseShaped()
 }
 } // namespace
 
-bool OutlineFont::shape(const std::vector<int> &text, int from, int to, uint32_t script, bool rightToLeft,
-                        const char *language, std::vector<Shaped> &glyphs)
+bool OutlineFont::shape(const std::vector<int> &text, int contextFrom, int contextTo, int from, int to, uint32_t script,
+                        bool rightToLeft, const char *language, std::vector<Shaped> &glyphs)
 {
     ProfileSpan span(PROFILE_SHAPE);
     glyphs.clear();
@@ -696,12 +696,13 @@ bool OutlineFont::shape(const std::vector<int> &text, int from, int to, uint32_t
         registered = true;
     }
     std::string key;
-    key.reserve(16 + (to - from) * 4);
-    uint32_t head[4] = {hbSerial, (uint32_t)hbPixels, script, rightToLeft};
+    key.reserve(24 + (contextTo - contextFrom) * 4);
+    uint32_t head[6] = {hbSerial, (uint32_t)hbPixels, script, rightToLeft, (uint32_t)(from - contextFrom),
+                        (uint32_t)(to - contextFrom)};
     key.append(reinterpret_cast<const char *>(head), sizeof head);
     key.append(language ? language : "");
     key.push_back('\0');
-    key.append(reinterpret_cast<const char *>(text.data() + from), (to - from) * sizeof(int));
+    key.append(reinterpret_cast<const char *>(text.data() + contextFrom), (contextTo - contextFrom) * sizeof(int));
     auto found = shapedWords.find(key);
     if (found != shapedWords.end()) {
         shapedStats.hit();
@@ -713,8 +714,8 @@ bool OutlineFont::shape(const std::vector<int> &text, int from, int to, uint32_t
     // One buffer serves every run, as only the main task lays out text.
     static hb_buffer_t *buffer = hb_buffer_create();
     hb_buffer_clear_contents(buffer);
-    hb_buffer_add_codepoints(buffer, reinterpret_cast<const hb_codepoint_t *>(text.data()), (int)text.size(), from,
-                             to - from);
+    hb_buffer_add_codepoints(buffer, reinterpret_cast<const hb_codepoint_t *>(text.data() + contextFrom),
+                             contextTo - contextFrom, from - contextFrom, to - from);
     hb_buffer_set_direction(buffer, rightToLeft ? HB_DIRECTION_RTL : HB_DIRECTION_LTR);
     hb_buffer_set_script(buffer, (hb_script_t)script);
     hb_buffer_set_language(buffer, language && *language ? hb_language_from_string(language, -1) : HB_LANGUAGE_INVALID);

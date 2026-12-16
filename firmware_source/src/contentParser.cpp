@@ -1449,20 +1449,30 @@ bool ContentParser::shapeWord(const std::vector<int> &text, int from, int to, co
         a = b;
         if (!shapedScript(scripts[runStart])) continue;
         FontHandler::TextStyle textStyle = character(runStart).style;
+        auto has = [&](int k, const FontHandler::TextStyle &candidate) {
+            return text[from + k] == 0x00A0 || fonts.hasTextGlyph(text[from + k], candidate);
+        };
         auto covers = [&](const FontHandler::TextStyle &candidate) {
             for (int k = runStart; k < b; k++)
-                if (text[from + k] != 0x00A0 && !fonts.hasTextGlyph(text[from + k], candidate)) return false;
+                if (!has(k, candidate)) return false;
             return true;
         };
         // The style's face; else the book's own font for this text, which the reader's font
         // replaced ("Use my font for") but which may be the only one that has its script (a
-        // Hindi book's FreeSerif); else a card family that has it.
+        // Hindi book's FreeSerif); else a card family that has it; else the card family that
+        // has the most of it, shaping what it has, the rest left to the fallback font (an
+        // Urdu word's heh goal, which DejaVu Sans lacks, rather than the whole word).
+        bool partial = false;
         if (!covers(textStyle)) {
             FontHandler::TextStyle named = textStyle;
             named.family = style.namedFamily;
             if (style.namedFamily >= 0 && style.namedFamily != textStyle.family && covers(named)) textStyle = named;
             else {
                 int family = fonts.scriptFamily(text, from + runStart, from + b, fontClass);
+                if (family < 0) {
+                    family = fonts.partialFamily(text, from + runStart, from + b, fontClass);
+                    partial = true;
+                }
                 if (family < 0) continue;
                 textStyle.family = family;
             }
@@ -1471,23 +1481,33 @@ bool ContentParser::shapeWord(const std::vector<int> &text, int from, int to, co
         int scale;
         OutlineFont &face = fonts.textFace(textStyle, realBold, realItalic, scale);
         if (scale != 1 || !face.isScalable()) continue;
-        auto glyphs = std::make_shared<std::vector<OutlineFont::Shaped>>();
-        if (!face.shape(text, from + runStart, from + b, scripts[runStart], levels[runStart] & 1, language, *glyphs))
-            continue;
-        // The run's first character carries its glyphs and width; the others take no room. A
-        // joiner beginning it (no room of its own, as an ignorable) still carries it.
-        for (int k = runStart; k < b; k++) {
-            Character &c = character(k);
-            c.style = textStyle;
-            c.width = 0;
-            c.shapedPart = true;
+        for (int s = runStart; s < b;) {
+            int e = s + 1;
+            if (partial) {
+                if (!has(s, textStyle)) { s = e; continue; }
+                while (e < b && has(e, textStyle)) e++;
+            } else e = b;
+            auto glyphs = std::make_shared<std::vector<OutlineFont::Shaped>>();
+            if (!face.shape(text, from, to, from + s, from + e, scripts[s], levels[s] & 1, language, *glyphs)) {
+                s = e;
+                continue;
+            }
+            // The run's first character carries its glyphs and width; the others take no
+            // room. A joiner beginning it (no room of its own, as an ignorable) still carries it.
+            for (int k = s; k < e; k++) {
+                Character &c = character(k);
+                c.style = textStyle;
+                c.width = 0;
+                c.shapedPart = true;
+            }
+            Character &head = character(s);
+            head.shapedPart = false;
+            head.advance = -1;
+            head.width = renderer->shapedWidth(*glyphs, textStyle);
+            head.shaped = std::move(glyphs);
+            shaped = true;
+            s = e;
         }
-        Character &head = character(runStart);
-        head.shapedPart = false;
-        head.advance = -1;
-        head.width = renderer->shapedWidth(*glyphs, textStyle);
-        head.shaped = std::move(glyphs);
-        shaped = true;
     }
     return shaped;
 }

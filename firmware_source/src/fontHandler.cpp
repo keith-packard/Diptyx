@@ -681,39 +681,97 @@ static int unicodeRangeBit(int c)
     return -1;
 }
 
+// The scalable regular face of a family has a code point.
+static bool familyHas(FontHandler &fonts, int family, int codepoint)
+{
+    FontHandler::TextStyle style;
+    style.family = family;
+    bool realBold, realItalic;
+    int scale;
+    OutlineFont &face = fonts.textFace(style, realBold, realItalic, scale);
+    return face.isScalable() && face.hasGlyph(codepoint);
+}
+
+static bool blank(int c)
+{
+    return c == ' ' || c == 0x00A0;
+}
+
 int FontHandler::scriptFamily(const std::vector<int> &text, int from, int to, int fontClass)
 {
     int bit = -1;
     for (int i = from; i < to && bit < 0; i++) bit = unicodeRangeBit(text[i]);
     if (bit < 0) return -1;
+    for (int i = from; i < to; i++)
+        if (uncoverable.count(text[i])) return -1;
     auto covers = [&](int family) {
-        TextStyle style;
-        style.family = family;
-        bool realBold, realItalic;
-        int scale;
-        OutlineFont &face = textFace(style, realBold, realItalic, scale);
-        if (!face.isScalable()) return false;
         for (int i = from; i < to; i++)
-            if (text[i] != ' ' && text[i] != 0x00A0 && !face.hasGlyph(text[i])) return false;
+            if (!blank(text[i]) && !familyHas(*this, family, text[i])) return false;
         return true;
     };
+    auto inRange = [&](const fontFamily &fam) {
+        return !fam.stylePaths[0].empty() && fam.strikes.empty() && (fam.ranges[bit / 32] & (1u << (bit % 32)));
+    };
+    // The range's families in the order they are tried: a text face of the style's own kind
+    // (serif, sans serif), then any text face, then any. Each run takes the first that has
+    // all of it, whatever runs came before, so a page is set the same however its chapter was
+    // reached; the first nearly always does.
     int key = bit * 4 + fontClass;
     auto known = scriptFamilies.find(key);
-    if (known != scriptFamilies.end() && (known->second < 0 || covers(known->second))) return known->second;
-    // A text face of the style's own kind (serif, sans serif), then any text face, then any.
+    if (known == scriptFamilies.end()) {
+        std::vector<int> order;
+        for (int pass = 0; pass < 3; pass++)
+            for (int i = 0; i < (int)families.size(); i++) {
+                const fontFamily &fam = families[i];
+                if (!inRange(fam) || std::find(order.begin(), order.end(), i) != order.end()) continue;
+                if (pass == 0 && (fam.fontClass != fontClass || fam.kind != OutlineFont::TEXT)) continue;
+                if (pass == 1 && fam.kind != OutlineFont::TEXT) continue;
+                order.push_back(i);
+            }
+        known = scriptFamilies.emplace(key, std::move(order)).first;
+    }
+    for (int family : known->second)
+        if (covers(family)) return family;
+    // A search that found nothing is not kept, as another word of the script may be covered;
+    // but the code points no family of the range has are, so a word holding one is not
+    // searched for again.
+    for (int i = from; i < to; i++) {
+        if (blank(text[i]) || uncoverable.count(text[i])) continue;
+        bool any = false;
+        for (int f = 0; f < (int)families.size() && !any; f++)
+            any = inRange(families[f]) && familyHas(*this, f, text[i]);
+        if (!any) {
+            uncoverable.insert(text[i]);
+            ESP_LOGI(TAG, "No font has U+%04X", text[i]);
+        }
+    }
+    return -1;
+}
+
+int FontHandler::partialFamily(const std::vector<int> &text, int from, int to, int fontClass)
+{
+    int bit = -1;
+    for (int i = from; i < to && bit < 0; i++) bit = unicodeRangeBit(text[i]);
+    if (bit < 0) return -1;
+    int key = bit * 4 + fontClass;
+    auto known = partialFamilies.find(key);
+    if (known != partialFamilies.end()) return known->second;
+    // Chosen by the families' order alone, not by the text that first asks, so a page is set
+    // the same however its chapter was reached: a text face of the class, then any.
     int chosen = -1;
-    for (int pass = 0; pass < 3 && chosen < 0; pass++)
+    for (int pass = 0; pass < 2 && chosen < 0; pass++)
         for (int i = 0; i < (int)families.size() && chosen < 0; i++) {
             const fontFamily &fam = families[i];
-            if (fam.stylePaths[0].empty() || !fam.strikes.empty()) continue;
-            if (!(fam.ranges[bit / 32] & (1u << (bit % 32)))) continue;
+            if (fam.stylePaths[0].empty() || !fam.strikes.empty() || !(fam.ranges[bit / 32] & (1u << (bit % 32)))) continue;
             if (pass == 0 && (fam.fontClass != fontClass || fam.kind != OutlineFont::TEXT)) continue;
-            if (pass == 1 && fam.kind != OutlineFont::TEXT) continue;
-            if (covers(i)) chosen = i;
+            TextStyle style;
+            style.family = i;
+            bool realBold, realItalic;
+            int scale;
+            if (textFace(style, realBold, realItalic, scale).isScalable()) chosen = i;
         }
-    if (chosen >= 0) ESP_LOGI(TAG, "%s sets text in Unicode range %d", families[chosen].name.c_str(), bit);
-    // A search that found nothing is not kept: another word of the script may be covered.
-    if (chosen >= 0) scriptFamilies[key] = chosen;
+    if (chosen >= 0) ESP_LOGI(TAG, "%s sets what it has of text in Unicode range %d", families[chosen].name.c_str(), bit);
+    partialFamilies[key] = chosen;
     return chosen;
 }
 
@@ -967,6 +1025,8 @@ void FontHandler::indexFonts() {
     forgetTextFace();
     families.clear();
     scriptFamilies.clear();
+    partialFamilies.clear();
+    uncoverable.clear();
     familyByName.clear();
     // Indexing again, after fonts arrive while the device runs, replaces the card's fallbacks,
     // which come before the built-in ones in the chain.

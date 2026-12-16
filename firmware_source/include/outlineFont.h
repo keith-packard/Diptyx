@@ -113,12 +113,15 @@ public:
         int32_t yOffset;
     };
     // Shape text[from, to) with HarfBuzz as one run of one script (HarfBuzz's hb_script_t, an
-    // ISO 15924 tag), direction, and language (a BCP 47 tag, or null), the rest of text its
-    // context (so Arabic letters join across the run's ends). The glyphs come in visual order,
-    // left to right, their clusters descending in right-to-left text. False for a font that
-    // cannot be shaped (a bitmap font), or when memory runs out.
-    bool shape(const std::vector<int> &text, int from, int to, uint32_t script, bool rightToLeft,
-               const char *language, std::vector<Shaped> &glyphs);
+    // ISO 15924 tag), direction, and language (a BCP 47 tag, or null), with text[contextFrom,
+    // contextTo), its word, as the context HarfBuzz reads beyond the run's ends (so Arabic
+    // letters join across them): only the word, so a run is shaped the same wherever its text
+    // block begins (a page's start, the rest of a node carried over). The glyphs come in visual
+    // order, left to right, their clusters descending in right-to-left text. False for a font
+    // that cannot be shaped (a bitmap font), or when memory runs out. Shaped words are kept,
+    // within a budget, and reused.
+    bool shape(const std::vector<int> &text, int contextFrom, int contextTo, int from, int to, uint32_t script,
+               bool rightToLeft, const char *language, std::vector<Shaped> &glyphs);
     // This returns a code point's advance in pixels, as glyph() would give it, but for an
     // outline font without loading the glyph: laying out text needs only advances.
     int advance(int codepoint);
