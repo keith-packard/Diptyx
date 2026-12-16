@@ -1471,8 +1471,8 @@
    "title": "Every alphabet (Unifont)",
    "description": "GNU Unifont 18.0.02 in full, a bitmap font covering nearly all of Unicode, used for characters a book's font lacks.",
    "file": "unifont.zip",
-   "size": 2204496,
-   "sha256": "e8d68187f152221464a162f8fb59f1b426e6f4e79d0e03b6be59358c91d46168",
+   "size": 1868171,
+   "sha256": "805e3245aef5b447965cc48d819e8f36c9097d0fe643f8af2709f63d4b2d6ac5",
    "families": [
     {
      "title": "Unifont",
