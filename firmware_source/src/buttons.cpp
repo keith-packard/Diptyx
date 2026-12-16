@@ -139,9 +139,10 @@ bool Device::dispatchPresses()
         }
         return interacted;
     }
-    // In a right-to-left interface the menus are mirrored, and so are their page buttons, as
-    // phones mirror back and forward: the right one goes back, the left one forward.
-    bool mirrored = state==Device::State::Menu && renderer && renderer->mirroring();
+    // In a right-to-left interface the menus are mirrored, the in-book menu too, and so are
+    // their page buttons, as phones mirror back and forward: the right one goes back, the left
+    // one forward.
+    bool mirrored = renderer && renderer->mirroring();
     if(buttonFires(PAGE_LEFT_BUTTON))
     {
         if(state==Device::State::Menu)
@@ -151,7 +152,8 @@ bool Device::dispatchPresses()
         }
         else if(state==Device::State::Reading)
         {
-            reader->leftPageAction();
+            if(mirrored) reader->rightPageAction();
+            else reader->leftPageAction();
         }
     }
     if(buttonFires(MIDDLE_BUTTON))
@@ -201,7 +203,8 @@ bool Device::dispatchPresses()
         }
         else if(state==Device::State::Reading)
         {
-            reader->rightPageAction();
+            if(mirrored) reader->leftPageAction();
+            else reader->rightPageAction();
         }
     }
     return interacted;

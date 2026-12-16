@@ -6,9 +6,9 @@
 #, fuzzy
 msgid ""
 msgstr ""
-"Project-Id-Version: Diptyx v1.2.0+keithp5-49-g2c56d4ba\n"
+"Project-Id-Version: Diptyx v1.2.0+keithp5-64-gea04ac61\n"
 "Report-Msgid-Bugs-To: https://github.com/keith-packard/Diptyx/issues\n"
-"POT-Creation-Date: 2026-12-16 00:30-0800\n"
+"POT-Creation-Date: 2026-12-16 01:28-0800\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -85,6 +85,12 @@ msgstr ""
 #: src/bookMarkMenuHandler.cpp:12
 msgctxt "in-book menu"
 msgid "Settings"
+msgstr ""
+
+#. TRANSLATORS: a bookmark in the in-book menu's list: the pages of the spread it marks.
+#: src/bookMarkMenuHandler.cpp:173
+#, c-format
+msgid "Page: %s-%s"
 msgstr ""
 
 #. TRANSLATORS: a book Calibre sends: its number, of how many, and its title.
@@ -166,7 +172,7 @@ msgstr ""
 msgid "Restoring settings from a computer. The Diptyx restarts when done."
 msgstr ""
 
-#: src/main.cpp:1454 src/main.cpp:1640
+#: src/main.cpp:1387 src/main.cpp:1573
 msgid "Standby"
 msgstr ""
 
@@ -1438,7 +1444,7 @@ msgstr ""
 
 #. TRANSLATORS: the direction of the interface. Translate this as "default:RTL" for a
 #. language written right to left; otherwise leave it as it is. (GTK's convention.)
-#: src/translation.cpp:383
+#: src/translation.cpp:385
 msgid "default:LTR"
 msgstr ""
 

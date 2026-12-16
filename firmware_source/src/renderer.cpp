@@ -10,6 +10,7 @@
 #include "renderer.h"
 #include "bidi.h"
 #include "translation.h"
+#include "reader.h"
 #include "orthography.h"
 #include "lineBreak.h"
 #include <hb.h>
@@ -871,7 +872,11 @@ int Renderer::textLineWidth(const std::vector<TextCharacter> &chars)
 
 bool Renderer::mirroring() const
 {
-    return !unmirrored && Device::getInstance().state == Device::State::Menu && Translation::rightToLeft();
+    if (unmirrored || !Translation::rightToLeft()) return false;
+    Device &device = Device::getInstance();
+    // The menus, and the in-book menu over a book's page.
+    return device.state == Device::State::Menu ||
+           (device.state == Device::State::Reading && device.reader && device.reader->state == Reader::State::BookMarkMenu);
 }
 
 int Renderer::drawTextLine(int x, int baseline, const std::vector<int> &codes, const std::vector<TextCharacter> &chars, bool color, int direction)
