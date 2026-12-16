@@ -346,7 +346,9 @@ int main(int argc, char **argv)
     }
     Paths::useDefaults();
     SystemFonts::scan();
-    if (Sim::verbose) fprintf(stderr, "card: %s\nsettings: %s\n", Paths::card.c_str(), Paths::state.c_str());
+    if (Sim::verbose)
+        fprintf(stderr, "card: %s\nsettings: %s\nassets: %s\ncollections: %s\n", Paths::card.c_str(), Paths::state.c_str(),
+                Paths::assets.c_str(), Paths::collections.empty() ? "none" : Paths::collections.c_str());
 #ifndef HAVE_SDL3
     headless = true;
 #endif

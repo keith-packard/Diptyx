@@ -201,6 +201,18 @@ foreach(call ${WRAPPED})
     target_link_options(diptyx-simulator PRIVATE "-Wl,--wrap=${call}")
 endforeach()
 
+# Installed on Linux, as a package does: the program, its manual and the firmware's other
+# assets in share/diptyx-simulator/assets (where host/paths.cpp looks, beside the program's
+# folder), its man page, and its desktop entry.
+if(NOT WIN32)
+    include(GNUInstallDirs)
+    install(TARGETS diptyx-simulator RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(FILES "${FW}/data/userManual.epub" "${FW}/data/firmwareVersion.epub"
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/diptyx-simulator/assets)
+    install(FILES diptyx-simulator.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
+    install(FILES diptyx-simulator.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+endif()
+
 # The Windows installer (windows/installer.nsi): the program and the collections of the
 # font-collections branch, its fonts folder named by COLLECTIONS. ninja installer.
 if(WIN32 AND SDL3_MINGW)
