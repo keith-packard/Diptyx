@@ -1311,7 +1311,14 @@ void ContentParser::parseFloatImage(Image &image, Style &style, bool draw)
     bool right = style.floatSide == FLOAT_RIGHT;
     int top = floatTop();
     int x, y;
-    auto outerW = [&] { return w + style.ownLeft + style.ownRight; };
+    // The float is its figure's width, if wider than the picture, which sits in it by its
+    // own margins.
+    auto boxW = [&] { return std::max(w, style.floatBoxWidth); };
+    auto inset = [&] {
+        int spare = boxW() - w;
+        return style.autoLeft && style.autoRight ? spare / 2 : style.autoLeft ? spare : 0;
+    };
+    auto outerW = [&] { return boxW() + style.ownLeft + style.ownRight; };
     auto outerH = [&] { return h + style.marginTop + style.marginBottom; };
     bool fits = w > 0 && h > 0 && placeFloat(right, outerW(), outerH(), containerLeft, containerRight, top, x, y);
     bool empty = currentLine == 0 && line.empty() && floats.empty();
@@ -1340,7 +1347,7 @@ void ContentParser::parseFloatImage(Image &image, Style &style, bool draw)
             image.floydSteinbergDither();
             image.keepDithered(w, h, false);
         }
-        renderer->drawImage(image, x + style.ownLeft, y + style.marginTop);
+        renderer->drawImage(image, x + style.ownLeft + inset(), y + style.marginTop);
     } else {
         image.imageWidth = w;
         image.imageHeight = h;

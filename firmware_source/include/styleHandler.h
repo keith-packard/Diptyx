@@ -79,6 +79,9 @@ public:
     bool autoRight = false; // them is centered, or set against the other side
     int floatTop = 0;    // its top and bottom margins and padding, negative ones too, which
     int floatBottom = 0; // move a float (a drop cap pulled up to its line, say)
+    // A floated figure's width, when it sets one: the float is that wide, its one picture
+    // inside it as its own margins place it (centered by auto margins), however narrow.
+    int floatBoxWidth = 0;
     bool floatPage = false; // float-reference: page (CSS Page Floats): it floats at the page's top
     std::string shapeOutside; // a float's shape-outside, as given, and its shape-margin
     std::string shapeMargin;

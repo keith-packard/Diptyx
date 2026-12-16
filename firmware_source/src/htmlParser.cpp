@@ -457,9 +457,10 @@ void HtmlParser::layoutFloat()
   if (captured.images == 1 && onlySpace)
   {
     Style style = captured.imageStyle;
-    // A figure's width limits the image in it.
+    // A figure's width limits the image in it, and is the float's.
     if (captured.style.widthSet && !style.widthSet)
       style.maxWidth = style.maxWidth ? std::min(style.maxWidth, captured.style.width) : captured.style.width;
+    if (captured.style.widthSet) style.floatBoxWidth = captured.style.width;
     style.floatSide = captured.style.floatSide;
     style.ownLeft = captured.style.ownLeft;
     style.ownRight = captured.style.ownRight;
