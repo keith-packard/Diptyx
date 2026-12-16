@@ -1,3 +1,17 @@
+diptyx (1.2.0+keithp5+git20261216.1+dfsg-1) UNRELEASED; urgency=medium
+
+  * Snapshot of the harfbuzz branch, for testing the simulator's package.
+  * New binary package diptyx-simulator: the firmware's interface and book
+    layout built for the computer, with its manual, man page, and desktop
+    entry. The interface fonts, DejaVu Serif's italics, and the built-in
+    English hyphenation that the dfsg tree leaves out are made at build
+    time from Debian's DejaVu, Material Icons, Unifont, and TeX Live.
+  * diptyx: suggest diptyx-simulator; no longer recommend font packages,
+    as diptyx install now installs only the project's own collections,
+    each checked against its published checksum.
+
+ -- Keith Packard <keithp@keithp.com>  Wed, 16 Dec 2026 00:45:26 -0800
+
 diptyx (1.2.0+keithp5+dfsg2-1) unstable; urgency=medium
 
   * Repack without the firmware's built-in fonts, hyphenation patterns, and

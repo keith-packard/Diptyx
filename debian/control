@@ -2,11 +2,24 @@ Source: diptyx
 Section: utils
 Maintainer: Keith Packard <keithp@keithp.com>
 Build-Depends:
+ cmake,
  debhelper-compat (= 14),
  dh-sequence-python3,
- dh-sequence-single-binary,
+ fonts-dejavu-core,
+ fonts-dejavu-extra,
+ fonts-material-design-icons-iconfont,
+ libcjson-dev,
+ libcurl4-openssl-dev,
+ libfontconfig-dev,
+ libsdl3-dev,
  libsystemd-dev,
+ ninja-build,
  pkgconf,
+ python3-fonttools,
+ texlive-lang-english,
+ unicode-cldr-core,
+ unicode-data,
+ unifont,
  pybuild-plugin-pyproject,
  python3,
  python3-setuptools,
@@ -26,15 +39,8 @@ Depends:
  ${misc:Depends},
  ${python3:Depends},
  ${shlibs:Depends},
-Recommends:
- fonts-atkinson-hyperlegible,
- fonts-dejavu-core,
- fonts-dejavu-extra,
- fonts-ebgaramond,
- fonts-liberation,
- fonts-sil-charis,
- fonts-urw-base35,
 Suggests:
+ diptyx-simulator,
  libarchive-tools | cabextract,
  python3-pil,
  sudo,
@@ -49,10 +55,39 @@ Description: manage a Diptyx e-reader: firmware, settings, files, and fonts
  the Diptyx is plugged in and in use, through mount.diptyx, a mount(8) helper,
  and diptyx-mount.service.
  .
- Fonts for the collections are copied from the font packages it recommends,
- and the rest are downloaded. The udev rules included let the user logged in
- at the seat open the Diptyx's serial ports, and start the mount; a polkit
- rule lets that user mount and unmount the card without a password.
+ The collections are downloaded from the project's pages, each checked
+ against the checksum published with it. The udev rules included let the
+ user logged in at the seat open the Diptyx's serial ports, and start the
+ mount; a polkit rule lets that user mount and unmount the card without a
+ password.
  .
  It needs the Diptyx firmware from https://github.com/keith-packard/Diptyx,
  which it can install over the original firmware.
+
+Package: diptyx-simulator
+Architecture: any
+Depends:
+ ${misc:Depends},
+ ${shlibs:Depends},
+Recommends:
+ fonts-noto-cjk,
+ fonts-noto-core,
+Suggests:
+ diptyx,
+ fonts-crosextra-caladea,
+ fonts-crosextra-carlito,
+ fonts-liberation2,
+ fonts-noto-extra,
+ fonts-unifont,
+ fonts-urw-base35,
+Description: Diptyx e-reader's interface and book layout on a computer
+ The Diptyx is a dual-screen e-paper e-reader. This program runs its firmware
+ on a computer, in a window showing its two pages as its panels show them:
+ its menus, its notices, and its translations, and books laid out and drawn
+ by the firmware's own code. It is for trying the reader without one, for
+ translators checking their work in place, and for testing.
+ .
+ A folder stands in for the reader's SD card, and the computer's fonts are on
+ it too, found through fontconfig. The fonts recommended cover the scripts the
+ interface and most books are written in; those suggested stand in for the
+ fonts books ask for by name.

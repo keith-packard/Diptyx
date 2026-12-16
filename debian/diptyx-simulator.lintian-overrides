@@ -1,0 +1,9 @@
+# The simulator lays books out exactly as the reader does, so it is built from the
+# firmware's own libraries rather than the system's: FreeType with the firmware's changes
+# (CFF subroutines read through a fixed cache, the old CFF hinting engine compiled in, and
+# its module list), Expat as the firmware builds it, and the zlib inflater PNGdec carries.
+# None of their symbols is exported, so the system's copies, which fontconfig uses, are not
+# displaced.
+diptyx-simulator: embedded-library expat [usr/bin/diptyx-simulator]
+diptyx-simulator: embedded-library freetype [usr/bin/diptyx-simulator]
+diptyx-simulator: embedded-library zlib [usr/bin/diptyx-simulator]

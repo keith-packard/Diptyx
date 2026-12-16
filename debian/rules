@@ -2,20 +2,62 @@
 
 export DEB_BUILD_MAINT_OPTIONS = hardening=+all
 include /usr/share/dpkg/buildtools.mk
+include /usr/share/dpkg/pkg-info.mk
 
 export PYBUILD_NAME = diptyx
+# The host tool's module and program go in the diptyx package (pybuild would name a package
+# for the module when there are several).
+export PYBUILD_DESTDIR = debian/diptyx
 # The tests read the man page beside the package; it is removed again so it is not
 # installed with the module.
 export PYBUILD_BEFORE_TEST = cp {dir}/diptyx.1 {build_dir}/
 export PYBUILD_AFTER_TEST = rm -f {build_dir}/diptyx.1
 
+FW = firmware_source
+# The version shown, as the firmware names it: the upstream version without the repack's
+# +dfsg, which also keeps it within the firmware's 31 characters.
+SIM_VERSION = $(shell echo $(DEB_VERSION_UPSTREAM) | sed 's/+dfsg[0-9]*$$//')
+SIMULATOR = build-simulator
+# The files the dfsg tree leaves out for want of their sources (debian/copyright), made
+# here from Debian's: DejaVu Serif's italics; the interface's icons, from DejaVu Sans and
+# Material Icons; its Unifont subset, from Unifont's .hex sources; the built-in US and
+# British English hyphenation, from TeX's hyph-utf8 patterns; and the bidirectional and
+# orthography tables, from the Unicode Character Database and CLDR.
+DEJAVU = /usr/share/fonts/truetype/dejavu
+MATERIAL = /usr/share/fonts/truetype/material-design-icons-iconfont/MaterialIcons-Regular.ttf
+UNIFONT = /usr/share/unifont
+HYPH_UTF8 = /usr/share/texlive/texmf-dist/tex/generic/hyph-utf8
+GENERATED = $(FW)/src/fonts/DejaVuSeIt.ttf $(FW)/src/fonts/DejaVuSeBI.ttf \
+	$(FW)/src/fonts/ui-icons.ttf $(FW)/src/fonts/unifont-ui.otb $(FW)/src/hyphenation \
+	$(FW)/src/bidiTables.h $(FW)/src/langTables.h
+
 %:
 	dh $@ --buildsystem=pybuild --sourcedirectory=host
 
+execute_before_dh_auto_configure:
+	cp $(DEJAVU)/DejaVuSerif-Italic.ttf $(FW)/src/fonts/DejaVuSeIt.ttf
+	cp $(DEJAVU)/DejaVuSerif-BoldItalic.ttf $(FW)/src/fonts/DejaVuSeBI.ttf
+	cd $(FW) && python3 make_ui_fonts.py --font dejavu-sans=$(DEJAVU)/DejaVuSans.ttf \
+		--font material=$(MATERIAL) --unifont $(UNIFONT)
+	python3 tools/hyphenation.py --from $(HYPH_UTF8) --unchecked $(FW)/src/hyphenation en-us en-gb
+	python3 tools/bidi-tables.py --unchecked /usr/share/unicode $(FW)/src/bidiTables.h
+	python3 tools/lang-tables.py --unchecked /usr/share/unicode/cldr $(FW)/src/langTables.h
+
+# The simulator, the firmware's interface built for the computer, beside the host tool.
+execute_after_dh_auto_configure:
+	dh_auto_configure --buildsystem=cmake+ninja --sourcedirectory=tools/simulator \
+		--builddirectory=$(SIMULATOR) -- -DSIM_VERSION=$(SIM_VERSION) \
+		-DSIM_ASSETS=/usr/share/diptyx-simulator/assets
+
 # mount.diptyx, mount(8)'s helper, and diptyx-automount, which the mount service runs, are
-# C; the rest is Python.
+# C; the rest of the host tool is Python.
 execute_after_dh_auto_build:
 	$(MAKE) -C host CC="$(CC)" PKG_CONFIG="$(PKG_CONFIG)"
+	dh_auto_build --buildsystem=cmake+ninja --builddirectory=$(SIMULATOR)
+
+execute_after_dh_auto_install:
+	dh_auto_install --buildsystem=cmake+ninja --builddirectory=$(SIMULATOR) --destdir=debian/tmp
 
 execute_after_dh_auto_clean:
 	$(MAKE) -C host clean
+	rm -rf $(SIMULATOR) $(GENERATED)
