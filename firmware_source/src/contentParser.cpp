@@ -681,7 +681,9 @@ void ContentParser::parseImage(Image& image, Style& style,bool draw)
     }
     applySpace();
     // A block image is set below the floats, as a block that makes its own layout is.
+    int aboveFloats = lineTop();
     if (!image.cover) clearFloats(CLEAR_BOTH);
+    bool belowFloats = lineTop() > aboveFloats;
     ESP_LOGI(TAG, "Image height: %d",image.imageHeight);
     ESP_LOGI(TAG, "Image width: %d",image.imageWidth);
     imageSize(image, style);
@@ -706,7 +708,8 @@ void ContentParser::parseImage(Image& image, Style& style,bool draw)
     ESP_LOGI(TAG, "Final image height: %d",h);
     ESP_LOGI(TAG, "Final image width: %d",w);
 
-    bool overflows = !image.cover && currentLine > 0 && y + h > bottom;
+    // Below lines, or below floats (a page float that took the page's top), it can move on.
+    bool overflows = !image.cover && (currentLine > 0 || belowFloats) && y + h > bottom;
     if (image.cover && y != 0) overflows = true;
     currentLine += h/fontHeight+1;
     if(overflows)
@@ -766,6 +769,13 @@ void ContentParser::parseOverflowedImage(Style style,bool draw)
     }
     int x = imageLeft(style, w);
 
+    // Below the page floats that took the new page's top, as on the page it left; should they
+    // leave it too little room, it goes on to the next page.
+    if (!image.cover) {
+        int aboveFloats = lineTop();
+        clearFloats(CLEAR_BOTH);
+        if (lineTop() > aboveFloats && lineTop() + h > textBottom()) return;
+    }
     int y= image.cover && w >= EPD_HEIGHT ? 0 : (currentLine*fontHeight)+pageSpacing;
     currentLine += h/fontHeight+1;
     if(draw)

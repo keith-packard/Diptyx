@@ -430,7 +430,9 @@ void HtmlParser::layoutImage(const std::string &imagePath, Style style)
 
   if(drawPage && !contentParser->imageOverflowBuffer) imagePresentOnPage=true;
 
-  if(contentParser->imageOverflowBuffer) //If the image overflows to the next page, we don't draw it yet, but push it to the next page
+  // An image that overflows goes to the next page whole, and on again should the page floats
+  // waiting for that page leave it too little room (each page takes at least one of them).
+  while (contentParser->imageOverflowBuffer && !doneParsing)
   {
       contentParser->finishBlock(drawPage, styleHierarchy.back().align);
       contentParser->finishPage();

@@ -35,6 +35,8 @@ public:
     FloatResult parseFloatText(const std::vector<int> &text, const Style &style, bool draw, const Style *around = nullptr);
     // Move what follows below the floats on the sides given (Clear).
     void clearFloats(int sides);
+    // Place the image that went to this page; should the page's floats leave it too little
+    // room, it stays in imageOverflowBuffer for the next.
     void parseOverflowedImage(Style style,bool draw);
     void imageSize(Image &image, Style &style);
     int imageLeft(const Style &style, int width);
