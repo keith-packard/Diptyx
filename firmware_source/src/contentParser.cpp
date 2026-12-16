@@ -919,10 +919,11 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
                 lineWidth = EPD_HEIGHT - 2 * horizontalMargin() - lineLeft - lineRight;
                 if(linesUsed() >= maxLines)
                 {
+                    // The line, begun with nothing set on it, goes on at the next page's top
+                    // as it began, a paragraph's first line keeping its indent, as a line
+                    // begun on a full page does.
                     line.clear();
-                    lineBufferWidth = 0;
-                    lineIndent = 0;
-                    lineStarted = false;
+                    lineBufferWidth = lineIndent;
                     this->finishPage();
                     flushToOVerflowBuffer(textBlock, textBlockIndex);
                     overflowBase = base < 0 ? -1 : base + textBlockIndex;
