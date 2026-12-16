@@ -230,6 +230,7 @@ private:
     int textBottom() const;
     // Set the line's margins from its block's and the floats beside it.
     void fitLine();
+    int floatsOpen() const;
     // Find a place for a float of width by height, outer size, from top down, beside the
     // floats already there, in the column containerLeft and containerRight from the text
     // margins. Returns false when it does not fit above the status line.

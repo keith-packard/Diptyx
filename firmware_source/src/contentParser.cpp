@@ -921,14 +921,7 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
             // Not even this word fits beside the floats, so the line moves down to where the
             // first of them beside it ends, or its shape turns, as CSS sets lines past floats.
             // A shaped float opens up where its outline next turns, below the line's top.
-            int top = lineTop(), next = INT_MAX;
-            for(const FloatBox &f : floats)
-            {
-                if(f.top >= top + fontHeight || f.bottom <= top) continue;
-                next = std::min(next, f.bottom);
-                for(const auto &point : f.shape)
-                    if(point.second > top) next = std::min(next, point.second + 1);
-            }
+            int top = lineTop(), next = floatsOpen();
             if(next != INT_MAX && next > top)
             {
                 pageSpacing += next - top;
@@ -1032,6 +1025,31 @@ void ContentParser::placePageFloats(bool draw)
     std::vector<PageFloat> waiting;
     waiting.swap(pageFloats);
     updateMetrics();
+    // Page floats take the page's top, above what has begun its first line: the start of a
+    // word carried over from the page before (an opening quote before an italic word), which
+    // is set again beside them.
+    std::vector<Character> begun;
+    if (currentLine == 0 && !line.empty()) {
+        begun.swap(line);
+        for (const Character &c : begun) lineBufferWidth -= characterWidth(c);
+        lineHeight = lineAscent = lineDescent = 0;
+    }
+    // As parseTextBlock sets a word, the line moves down past the floats until the word fits
+    // beside them, in a gap of four ems or more.
+    auto setBegun = [&] {
+        if (begun.empty()) return;
+        int width = lineBufferWidth;
+        for (const Character &c : begun) width += characterWidth(c);
+        for (fitLine(); lineNarrowed;) {
+            int room = EPD_HEIGHT - 2 * horizontalMargin() - lineLeft - lineRight;
+            if (width <= room && room >= 4 * begun.front().style.pixels) break;
+            int top = lineTop(), next = floatsOpen();
+            if (next == INT_MAX || next <= top) break;
+            pageSpacing += next - top;
+            fitLine();
+        }
+        for (const Character &c : begun) addCharacter(c);
+    };
     for (PageFloat &pending : waiting) {
         if (!pageFloatSideFits(pending.style)) {
             pageFloats.push_back(pending); // for a page of its side
@@ -1049,6 +1067,21 @@ void ContentParser::placePageFloats(bool draw)
             pageFloats.push_back(pending);
         }
     }
+    setBegun();
+}
+
+// Where the floats beside the line now begun end, or their shapes turn, below its top: as CSS
+// sets lines past floats, a line with no room beside them moves down to there.
+int ContentParser::floatsOpen() const
+{
+    int top = lineTop(), next = INT_MAX;
+    for (const FloatBox &f : floats) {
+        if (f.top >= top + fontHeight || f.bottom <= top) continue;
+        next = std::min(next, f.bottom);
+        for (const auto &point : f.shape)
+            if (point.second > top) next = std::min(next, point.second + 1);
+    }
+    return next;
 }
 
 int ContentParser::textBottom() const
