@@ -59,8 +59,9 @@ VIAddVersionKey "LegalCopyright" "MIT License; see licenses\NOTICES.txt"
 !define UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\Diptyx"
 !define MUI_ABORTWARNING
 !define MUI_COMPONENTSPAGE_SMALLDESC
-!define MUI_FINISHPAGE_RUN "$INSTDIR\diptyx-simulator.exe"
+!define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_TEXT "Start the Diptyx simulator"
+!define MUI_FINISHPAGE_RUN_FUNCTION StartSimulator
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "${STAGE}\program\licenses\Diptyx.txt"
@@ -120,6 +121,13 @@ SectionEnd
   !insertmacro MUI_DESCRIPTION_TEXT ${sec_unprogram} "The simulator."
   !insertmacro MUI_DESCRIPTION_TEXT ${sec_uncard} "Also your card in $APPDATA\Diptyx (its books and reading places) and your settings."
 !insertmacro MUI_UNFUNCTION_DESCRIPTION_END
+
+; Started through Explorer, the simulator runs as the user, not elevated as an installation
+; for everyone is, and comes to the front: a program the installer started itself was kept
+; behind it, shown only in the taskbar.
+Function StartSimulator
+  Exec '"$WINDIR\explorer.exe" "$INSTDIR\diptyx-simulator.exe"'
+FunctionEnd
 
 Function .onInit
   !insertmacro MULTIUSER_INIT
