@@ -68,6 +68,7 @@ Description: manage a Diptyx e-reader: firmware, settings, files, and fonts
 Package: diptyx-simulator
 Architecture: any
 Depends:
+ diptyx-simulator-data (= ${source:Version}),
  ${misc:Depends},
  ${shlibs:Depends},
 Recommends:
@@ -92,3 +93,16 @@ Description: Diptyx e-reader's interface and book layout on a computer
  it too, found through fontconfig. The fonts recommended cover the scripts the
  interface and most books are written in; those suggested stand in for the
  fonts books ask for by name.
+
+Package: diptyx-simulator-data
+Architecture: all
+Multi-Arch: foreign
+Depends:
+ ${misc:Depends},
+Description: Diptyx e-reader simulator's manual and sample book
+ The Diptyx is a dual-screen e-paper e-reader. These are the files its
+ simulator, diptyx-simulator, reads besides its own program: the reader's
+ manual and firmware-version book, as the device keeps them, and the files the
+ simulator reads as if on each user's card: a sample book, Alice's Adventures
+ in Wonderland with Tenniel's illustrations, set as its first edition sets it,
+ and the interface's reviewed translations.
