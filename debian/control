@@ -8,6 +8,7 @@ Build-Depends:
  fonts-dejavu-core,
  fonts-dejavu-extra,
  fonts-material-design-icons-iconfont,
+ gettext,
  libcjson-dev,
  libcurl4-openssl-dev,
  libfontconfig-dev,

@@ -55,8 +55,23 @@ execute_after_dh_auto_build:
 	$(MAKE) -C host CC="$(CC)" PKG_CONFIG="$(PKG_CONFIG)"
 	dh_auto_build --buildsystem=cmake+ninja --builddirectory=$(SIMULATOR)
 
+# The card's shared files, read as if on each user's card: the sample book, made from our
+# edition, and the interface's translations, each with only its reviewed entries (a language
+# with none left out, the pseudo-locales always), as the collections are made.
+CARD = debian/tmp/usr/share/diptyx-simulator/card
+SAMPLE = Alice's Adventures in Wonderland - Lewis Carroll.epub
+
 execute_after_dh_auto_install:
 	dh_auto_install --buildsystem=cmake+ninja --builddirectory=$(SIMULATOR) --destdir=debian/tmp
+	mkdir -p $(CARD)/Samples $(CARD)/locale
+	python3 tools/samples/alice.py tools/samples/alice-first-edition-layout.epub "$(CARD)/Samples/$(SAMPLE)"
+	set -e; for po in $(FW)/locale/*.po; do \
+		tag=$$(basename $$po .po); \
+		case $$tag in en-XA|ar-XB) continue;; esac; \
+		msgattrib --translated --no-fuzzy --no-wrap --sort-output $$po > $(CARD)/locale/$$tag.po; \
+		grep -q '^msgid "[^"]' $(CARD)/locale/$$tag.po || rm $(CARD)/locale/$$tag.po; \
+	done
+	rmdir --ignore-fail-on-non-empty $(CARD)/locale
 
 execute_after_dh_auto_clean:
 	$(MAKE) -C host clean

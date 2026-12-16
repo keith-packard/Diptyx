@@ -74,6 +74,12 @@ Files: firmware_source/components/esp-dsp/applications/azure_board_apps/graphics
 Copyright: 2018-2025 Espressif Systems (Shanghai) CO LTD
 License: CC0-1.0
 
+Files: tools/samples/alice-first-edition-layout.epub
+Copyright: Lewis Carroll's text and John Tenniel's illustrations are in the public domain
+ Standard Ebooks' edition of them, and Keith Packard's changes to it, are dedicated to the
+ public domain
+License: CC0-1.0
+
 Files: firmware_source/components/esp_tinyusb/*
 Copyright: 2020-2025 Espressif Systems (Shanghai) CO LTD
  2026 Keith Packard <keithp@keithp.com>
