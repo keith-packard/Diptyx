@@ -723,6 +723,11 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
     isNewLine = true;
     afterBreak = true;
   }
+  else if (strcasecmp(tag_name, "wbr") == 0)
+  {
+    // A line may break here, as at a zero width space.
+    if (!styleHierarchy.empty()) contentParser->breakOpportunity = true;
+  }
   else if (strcasecmp(tag_name, "hr") == 0)
   {
     if (styleHierarchy.empty() || (previewElement >= 0 && !previewStarted)) return true;

@@ -189,6 +189,9 @@ private:
     void startLine(const Style &style, bool firstLine);
     void applySpace();
     Character character(int index, const Style &style, bool &wordStart) const;
+    // Whether a line may break between a and b, a last resort in a phrase of a script written
+    // without spaces (complexContext): between two of its clusters.
+    static bool clusterBoundary(int a, int b);
     // The same, with the family runFamily gives the style, which a text block works out once.
     Character character(int index, const Style &style, bool &wordStart, int family) const;
     int measure(const Character &c) const;
@@ -212,6 +215,8 @@ public:
     // The page began at a forced break (a chapter's start, or break-before), so the space
     // before its first line is kept.
     bool forcedBreak = true;
+    // A <wbr> came since the last text: a line may break before the next character.
+    bool breakOpportunity = false;
 private:
     int pendingSpace = 0;   // space to leave before the next line
     bool lineStarted = false;

@@ -831,6 +831,10 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
     int lineWidth = EPD_HEIGHT - 2 * horizontalMargin() - lineLeft - lineRight;
     bool wordStart = line.empty() || line.back().index == ' ';
     int textBlockIndex = 0;
+    // Where a phrase too long for a line, in a script written without spaces, was cut to
+    // begin another word; and a <wbr> before this text, which lets the line break before it.
+    int clusterBreak = breakOpportunity ? 0 : -1;
+    breakOpportunity = false;
     // The block's characters share its style, so its family is worked out once, and each
     // word's characters are made and measured once, when its width is found, then added.
     int family = renderer->fontHandler.runFamily(style.fontClass, style.namedFamily, style.bodyClass,
@@ -873,7 +877,8 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
         // A word starts after a space, at a line's start, and where East Asian text may
         // break between two characters.
         int previous = textBlockIndex > 0 ? textBlock[textBlockIndex - 1] : (line.empty() ? ' ' : line.back().index);
-        bool startsWord = index != ' ' && (wordStart || line.empty() || breakBetween(previous, index));
+        bool startsWord = index != ' ' && (wordStart || line.empty() || breakBetween(previous, index) ||
+                                           textBlockIndex == clusterBreak);
         bool capitalize = wordStart;
         Character c;
         if(!startsWord && textBlockIndex >= wordFrom && textBlockIndex < wordFrom + (int)word.size())
@@ -893,10 +898,23 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
             bool nextWordStart = capitalize;
             word.clear();
             wordFrom = textBlockIndex + 1;
+            int lastCluster = -1, widthAtCluster = 0;
             for(int i = textBlockIndex + 1; i < textBlockSize && textBlock[i] != ' ' && textBlock[i] != '\n' &&
                     !breakBetween(textBlock[i - 1], textBlock[i]); i++)
             {
-                word.push_back(character(textBlock[i], style, nextWordStart, family));
+                if(clusterBoundary(textBlock[i - 1], textBlock[i])) { lastCluster = i; widthAtCluster = wordWidth; }
+                Character next = character(textBlock[i], style, nextWordStart, family);
+                // Thai, Lao, Khmer, and Burmese phrases (UAX #14's SA) are broken by a
+                // dictionary, which this has not: one wider than a line ends at the last
+                // cluster that fits it, and the rest begins another word.
+                if(lastCluster > textBlockIndex && wordWidth + characterWidth(next) > lineWidth)
+                {
+                    word.resize(lastCluster - wordFrom);
+                    wordWidth = widthAtCluster;
+                    clusterBreak = lastCluster;
+                    break;
+                }
+                word.push_back(next);
                 wordWidth += characterWidth(word.back());
             }
             if(shapeWord(textBlock, textBlockIndex, wordFrom + (int)word.size(), style, c, word))
@@ -1381,6 +1399,25 @@ int ContentParser::hyphenation(const Character &first, const std::vector<Charact
         if (can[b]) best = b;
     }
     return best;
+}
+
+bool ContentParser::clusterBoundary(int a, int b)
+{
+    if(!complexContext(a) || !complexContext(b) || a == 0x200D || b == 0x200D) return false;
+    // Not before a mark, nor after a sign that stacks the next consonant under its own
+    // (Khmer's coeng, Myanmar's virama, Tai Tham's sakot), nor after a vowel written before
+    // its consonant (Thai's and Lao's sara e to ai maimalai).
+    switch(hb_unicode_general_category(hb_unicode_funcs_get_default(), b))
+    {
+    case HB_UNICODE_GENERAL_CATEGORY_NON_SPACING_MARK: case HB_UNICODE_GENERAL_CATEGORY_SPACING_MARK:
+    case HB_UNICODE_GENERAL_CATEGORY_ENCLOSING_MARK:
+        return false;
+    default:
+        break;
+    }
+    if(a == 0x17D2 || a == 0x1039 || a == 0x1A60) return false;
+    if((a >= 0x0E40 && a <= 0x0E44) || (a >= 0x0EC0 && a <= 0x0EC4)) return false;
+    return true;
 }
 
 bool ContentParser::shapeWord(const std::vector<int> &text, int from, int to, const Style &style, Character &first,

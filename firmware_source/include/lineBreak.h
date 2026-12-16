@@ -81,11 +81,27 @@ inline bool noLineEnd(int c)
 }
 
 // Whether a line may break between a and b, two characters with no space between them:
-// beside an East Asian wide character, unless kinsoku forbids it.
+// after a zero width space (UAX #14's ZW), which Thai, Lao, Khmer, and Burmese text may
+// carry between its words, and beside an East Asian wide character, unless kinsoku forbids
+// it.
 inline bool breakBetween(int a, int b)
 {
     if (a == ' ' || b == ' ' || a == '\n' || b == '\n' || a == 0x00A0 || b == 0x00A0) return false;
+    if (a == 0x200B) return true;
     return (eastAsianWide(a) || eastAsianWide(b)) && !noLineStart(b) && !noLineEnd(a);
+}
+// Scripts written without spaces between words, whose words only a dictionary finds (UAX
+// #14's class SA): Thai, Lao, Burmese, Khmer, Tai Tham, New Tai Lue, and Tai Viet. Without
+// one, a phrase too long for a line breaks between its clusters, where it reaches the margin.
+inline bool complexContext(int c)
+{
+    return (c >= 0x0E00 && c <= 0x0EFF) ||   // Thai, Lao
+           (c >= 0x1000 && c <= 0x109F) ||   // Myanmar
+           (c >= 0x1780 && c <= 0x17FF) ||   // Khmer
+           (c >= 0x1950 && c <= 0x19FF) ||   // Tai Le, New Tai Lue, Khmer symbols
+           (c >= 0x1A20 && c <= 0x1AAF) ||   // Tai Tham
+           (c >= 0xA9E0 && c <= 0xA9FF) ||   // Myanmar extended B
+           (c >= 0xAA60 && c <= 0xAADF);     // Myanmar extended A, Tai Viet
 }
 
 // CJK punctuation a full line may hang into the margin, as Japanese typesetting does
