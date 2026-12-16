@@ -14,7 +14,7 @@ enum Display { DISPLAY_DEFAULT, DISPLAY_INLINE, DISPLAY_BLOCK, DISPLAY_NONE };
 // CSS float, and clear as the sides it clears.
 // float: left and right (inline-start, inline-end), and CSS Page Floats' top and bottom of
 // the page (block-start, block-end) and snap-block, the nearer of the two.
-enum Float { FLOAT_NONE, FLOAT_LEFT, FLOAT_RIGHT, FLOAT_TOP, FLOAT_BOTTOM, FLOAT_SNAP };
+enum Float { FLOAT_NONE, FLOAT_LEFT, FLOAT_RIGHT, FLOAT_TOP, FLOAT_BOTTOM, FLOAT_SNAP, FLOAT_SNAP_INLINE };
 inline bool sideFloat(int side) { return side == FLOAT_LEFT || side == FLOAT_RIGHT; }
 enum Clear { CLEAR_NONE = 0, CLEAR_LEFT = 1, CLEAR_RIGHT = 2, CLEAR_BOTH = 3 };
 enum ListStyle { LIST_DISC, LIST_CIRCLE, LIST_SQUARE, LIST_DECIMAL, LIST_LOWER_ALPHA, LIST_UPPER_ALPHA,
@@ -92,8 +92,11 @@ public:
     int floatBoxWidth = 0;
     bool floatPage = false; // float-reference: page (CSS Page Floats): it floats at the page's top
     int floatDefer = 0;     // float-defer: a page float is set this many pages later
-    // snap-block(): the distance from the page's top or foot within which it floats there,
-    // and the edges it may: 0 near (either), 1 start (the top), 2 end (the foot).
+    std::string floatOffset; // float-offset: how far a float is pushed from the edge it floats to
+    int shapeThreshold = 0;  // shape-image-threshold, as an alpha from 0 to 255
+    // snap-block() and snap-inline(): the distance from the page's top or foot, or the
+    // column's left or right, within which it floats there, and the edges it may: 0 near
+    // (either), 1 start (the top) or left, 2 end (the foot) or right.
     std::string snapLength;
     int snapEdge = 0;
     std::string shapeOutside; // a float's shape-outside, as given, and its shape-margin

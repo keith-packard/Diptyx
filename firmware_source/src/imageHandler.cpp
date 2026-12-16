@@ -327,6 +327,7 @@ struct PNGContext {
     uint8_t* row;         // a row at the source's width
     int paletteSize;      // entries of paletteGray made, from the first row, or 0
     uint8_t paletteGray[256]; // each palette entry's pixel as pngPixel gives it
+    bool alphaOnly = false;   // each pixel's alpha rather than its gray over white
 };
 
 static PNGContext* s_pngCtx = nullptr;
@@ -364,7 +365,7 @@ static unsigned pngSample(const uint8_t* row, int i, int bits)
 // alphas, gray and color samples scaled to 8 bits, alpha channels, and the single
 // transparent value tRNS gives gray and color images, as a browser composites them over a
 // white page. Line art is often drawn this way, in one color whose alpha is the drawing.
-static uint8_t pngPixel(const PNGDRAW* d, const PNGContext* ctx, int x)
+static uint8_t pngPixel(const PNGDRAW* d, const PNGContext* ctx, int x, bool wantAlpha = false)
 {
     const uint8_t* row = d->pPixels;
     int bits = d->iBpp;
@@ -407,6 +408,7 @@ static uint8_t pngPixel(const PNGDRAW* d, const PNGContext* ctx, int x)
     default:
         return 255;
     }
+    if (wantAlpha) return alpha;
     return (gray * alpha + 255 * (255 - alpha) + 127) / 255;
 }
 
@@ -426,7 +428,9 @@ void pngLineCallbackBody(PNGDRAW* pDraw)
     // looked up (a pixel of each made once, through pngPixel), and 8-bit gray or color
     // without transparency.
     const uint8_t* pixels = pDraw->pPixels;
-    if (pDraw->iPixelType == PNG_PIXEL_INDEXED) {
+    if (ctx->alphaOnly)
+        for (int x = 0; x < ctx->srcW; x++) ctx->row[x] = pngPixel(pDraw, ctx, x, true);
+    else if (pDraw->iPixelType == PNG_PIXEL_INDEXED) {
         int entries = 1 << std::min(pDraw->iBpp, 8);
         if (ctx->paletteSize != entries) {
             PNGDRAW one = *pDraw;
@@ -1025,7 +1029,7 @@ void Image::decodePNGAndScale(int targetW, int targetH)
             const stbi_uc *p = pixels + (size_t)y * width * 2;
             for (int x = 0; x < width; x++) {
                 unsigned v = p[2 * x], a = p[2 * x + 1];
-                gray[x] = (v * a + 255 * (255 - a) + 127) / 255;
+                gray[x] = alphaOnly ? a : (v * a + 255 * (255 - a) + 127) / 255;
             }
             resampler.add(gray.get());
         }
@@ -1052,7 +1056,8 @@ void Image::decodePNGAndScale(int targetW, int targetH)
         .transparent = 0,
         .row      = nullptr,
         .paletteSize = 0,
-        .paletteGray = {}
+        .paletteGray = {},
+        .alphaOnly = alphaOnly
     };
     FastVector<uint8_t> row(imageWidth);
     ctx.row = row.data();

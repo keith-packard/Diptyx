@@ -389,8 +389,28 @@ static std::vector<int> listMarker(int listStyle, int number)
   return marker;
 }
 
+void HtmlParser::resolveShapeUrl(Style &style)
+{
+  contentParser->shapeZip = zip;
+  contentParser->shapeBase = epub ? epub->get_path() : "";
+  std::string &value = style.shapeOutside;
+  size_t url = value.find("url(");
+  size_t end = url == std::string::npos ? url : value.find(')', url);
+  if (end == std::string::npos) return;
+  std::string path = value.substr(url + 4, end - url - 4);
+  // Marked by the style sheet as within the book already; else relative to the chapter.
+  if (!path.empty() && path[0] == '\x1f') path = normalize_path(path.substr(1));
+  else {
+    path = trim(path);
+    if (path.size() >= 2 && (path[0] == '"' || path[0] == '\'') && path.back() == path[0]) path = path.substr(1, path.size() - 2);
+    path = epub ? resolve_relative_path(base_path, path, epub->get_base_path()) : "";
+  }
+  value = value.substr(0, url) + "url(" + path + ")" + value.substr(end + 1);
+}
+
 void HtmlParser::layoutImage(const std::string &imagePath, Style style)
 {
+  if (style.shapeOutside.find("url(") != std::string::npos) resolveShapeUrl(style);
   if(!tocPending.empty() && !measuring) placeTocEntries();
   Image image = Image(imagePath,epub->get_path());
   image.zip = this->zip;
@@ -422,6 +442,9 @@ void HtmlParser::layoutImage(const std::string &imagePath, Style style)
     image.cached = true;   // parseImage need not read its size again
   }
   int ownWidth = image.imageWidth, ownHeight = image.imageHeight;
+
+  if (style.floatSide == FLOAT_SNAP_INLINE)
+    style.floatSide = contentParser->snapInlineSide(image, style, style.display != DISPLAY_BLOCK && contentParser->lineHasWords());
 
   // An inline picture (CSS's <img>, unless its display is block) is set in its line, as a
   // character.
@@ -506,17 +529,20 @@ void HtmlParser::layoutFloat()
     style.marginBottom = captured.style.marginBottom;
     style.floatPage = captured.style.floatPage;
     style.floatDefer = captured.style.floatDefer;
+    style.floatOffset = captured.style.floatOffset;
     style.snapLength = captured.style.snapLength;
     style.snapEdge = captured.style.snapEdge;
     style.breakSide = captured.style.breakSide;
     if (style.shapeOutside.empty()) style.shapeOutside = captured.style.shapeOutside;
     if (style.shapeMargin.empty()) style.shapeMargin = captured.style.shapeMargin;
+    style.shapeThreshold = captured.style.shapeThreshold;
     layoutImage(captured.image, style);
     return;
   }
   if (onlySpace && captured.images == 0) return;
   if (captured.images == 0 && !captured.block)
   {
+    if (captured.style.shapeOutside.find("url(") != std::string::npos) resolveShapeUrl(captured.style);
     ContentParser::FloatResult result = contentParser->parseFloatText(captured.text, captured.style, drawingPage(), &captured.around);
     if (result == ContentParser::FLOAT_NO_ROOM)
     {

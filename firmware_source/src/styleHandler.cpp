@@ -330,12 +330,13 @@ void Style::apply(const StyleMap &declarations, bool block)
                         value == "right" || value == "inline-end" ? FLOAT_RIGHT :
                         value == "top" || value == "block-start" ? FLOAT_TOP :
                         value == "bottom" || value == "block-end" ? FLOAT_BOTTOM :
-                        value == "snap-block" || value.rfind("snap-block(", 0) == 0 ? FLOAT_SNAP : FLOAT_NONE;
-            // snap-block is snap-block(2em, near).
+                        value == "snap-block" || value.rfind("snap-block(", 0) == 0 ? FLOAT_SNAP :
+                        value == "snap-inline" || value.rfind("snap-inline(", 0) == 0 ? FLOAT_SNAP_INLINE : FLOAT_NONE;
+            // snap-block is snap-block(2em, near), and snap-inline snap-inline(2em, near).
             snapLength = "2em";
             snapEdge = 0;
             size_t open = value.find('(');
-            if (floatSide == FLOAT_SNAP && open != std::string::npos) {
+            if ((floatSide == FLOAT_SNAP || floatSide == FLOAT_SNAP_INLINE) && open != std::string::npos) {
                 std::string args = value.substr(open + 1, value.rfind(')') - open - 1);
                 size_t comma = args.find(',');
                 auto trim = [](std::string s) {
@@ -345,8 +346,15 @@ void Style::apply(const StyleMap &declarations, bool block)
                 };
                 snapLength = trim(args.substr(0, comma));
                 std::string edge = comma == std::string::npos ? "" : trim(args.substr(comma + 1));
-                snapEdge = edge == "start" ? 1 : edge == "end" ? 2 : 0;
+                snapEdge = edge == "start" || edge == "left" ? 1 : edge == "end" || edge == "right" ? 2 : 0;
             }
+        } else if (property == "shape-image-threshold") {
+            char *end = nullptr;
+            double v = strtod(value.c_str(), &end);
+            if (end && *end == '%') v /= 100;
+            if (end != value.c_str()) shapeThreshold = (int)lround(std::clamp(v, 0.0, 1.0) * 255);
+        } else if (property == "float-offset") {
+            floatOffset = value;
         } else if (property == "float-defer") {
             // A page float set later: so many pages on, or on the page it is reached on.
             floatDefer = value == "none" ? 0 : std::max(0, atoi(value.c_str()));

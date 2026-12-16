@@ -1215,6 +1215,26 @@ int ContentParser::snapSide(Image &image, const Style &style)
     return FLOAT_NONE;
 }
 
+// CSS Page Floats' snap-inline(): a float only when where it would be set (in its line, or as
+// its block's alignment places it) lies within the distance of the column's left or right,
+// the nearer where both are allowed.
+int ContentParser::snapInlineSide(Image &image, const Style &style, bool inLine)
+{
+    Style probe = style;
+    probe.floatSide = FLOAT_NONE;
+    imageSize(image, probe);
+    int w = probe.width;
+    int columnLeft = horizontalMargin() + blockLeft, columnRight = EPD_HEIGHT - horizontalMargin() - blockRight;
+    int x = inLine ? columnLeft + lineIndent + lineBufferWidth : imageLeft(probe, w);
+    int distance = 0;
+    if (!cssLength(style.snapLength.empty() ? "2em" : style.snapLength, style.pixels, columnRight - columnLeft, distance)) distance = 2 * style.pixels;
+    int fromLeft = x - columnLeft, fromRight = columnRight - (x + w);
+    bool left = style.snapEdge != 2, right = style.snapEdge != 1;
+    if (left && fromLeft <= distance && (!right || fromLeft <= fromRight)) return FLOAT_LEFT;
+    if (right && fromRight <= distance) return FLOAT_RIGHT;
+    return FLOAT_NONE;
+}
+
 // Move what is set on the page from row from on down by rows, and with it the floats beside
 // the lines, the lines held for their paragraph's end, and where the next line goes.
 void ContentParser::moveDown(int from, int rows, bool draw)
@@ -1249,8 +1269,13 @@ void ContentParser::parseBlockFloat(Image &image, Style &style, bool draw, const
     imageSize(image, style);
     int w = style.width, h = style.height;
     if (w <= 0 || h <= 0) return;
-    int outerH = h + style.marginTop + style.marginBottom;
     int top = topFloats ? topFloats : verticalMargin();
+    // float-offset pushes it from the page's top or foot toward the middle, the space between
+    // kept empty.
+    int offset = 0;
+    if (!style.floatOffset.empty() && cssLength(style.floatOffset, style.pixels, textBottom() - verticalMargin(), offset))
+        offset = std::max(0, offset);
+    int outerH = h + style.marginTop + style.marginBottom + offset;
     int used = blockTop();
     bool empty = currentLine == 0 && line.empty() && floats.empty() && lineTop() <= top;
     int side = style.floatSide;
@@ -1261,7 +1286,7 @@ void ContentParser::parseBlockFloat(Image &image, Style &style, bool draw, const
     }
     int y;
     if (side == FLOAT_TOP) {
-        y = top;
+        y = top + offset;
         moveDown(top, outerH, draw && !empty);
         topFloats = top + outerH;
     } else {
@@ -1413,6 +1438,69 @@ static bool shapeRadius(const std::string &word, int em, int base, int c, int si
     return true;
 }
 
+// The last pictures' shapes, by picture, size, threshold, and side: a page is laid out
+// more than once (counted, drawn, previewed), and each would decode the picture again.
+struct PictureShape {
+    std::string path;
+    int w, h, threshold;
+    bool right;
+    std::vector<std::pair<int, int>> profile; // band tops and the edge's x, from the box's corner
+};
+static std::vector<PictureShape> pictureShapes;
+
+bool ContentParser::pictureShape(const std::string &path, int x0, int y0, int w, int h, int threshold, bool right,
+                                 std::vector<std::pair<int, int>> &points)
+{
+    if (path.empty()) return false;
+    const PictureShape *found = nullptr;
+    for (const PictureShape &s : pictureShapes)
+        if (s.path == path && s.w == w && s.h == h && s.threshold == threshold && s.right == right) found = &s;
+    if (!found) {
+        Image image(path, shapeBase);
+        image.zip = shapeZip;
+        image.alphaOnly = true;
+        image.prepare();
+        if (image.imageWidth <= 0 || image.imageHeight <= 0) return false;
+        PictureShape shape{path, w, h, threshold, right, {}};
+        // A picture with no alpha (a JPEG, an opaque PNG) is opaque throughout: its box.
+        if (image.format == ImageFormat::PNG) {
+            image.decodeAndScale(w, h);
+            if ((int)image.imageData.size() < w * h) return false;
+        }
+        const int band = 4;
+        for (int top = 0; top < h; top += band) {
+            int edge = right ? w : 0;
+            bool any = false;
+            for (int y = top; y < std::min(h, top + band); y++)
+                for (int x = 0; x < w; x++) {
+                    bool opaque = image.format != ImageFormat::PNG || image.imageData[(size_t)y * w + x] > threshold;
+                    if (!opaque) continue;
+                    any = true;
+                    if (right) edge = std::min(edge, x);
+                    else edge = std::max(edge, x + 1);
+                }
+            // A band with nothing opaque reaches no farther than the box's outer side.
+            if (!any) edge = right ? w : 0;
+            shape.profile.push_back({top, edge});
+        }
+        if (pictureShapes.size() >= 8) pictureShapes.erase(pictureShapes.begin());
+        pictureShapes.push_back(std::move(shape));
+        found = &pictureShapes.back();
+    }
+    // A staircase down the profile, closed along the box's outer side.
+    points.clear();
+    int outer = right ? x0 + w : x0;
+    points.push_back({outer, y0});
+    for (size_t i = 0; i < found->profile.size(); i++) {
+        int top = found->profile[i].first;
+        int bottom = i + 1 < found->profile.size() ? found->profile[i + 1].first : h;
+        points.push_back({x0 + found->profile[i].second, y0 + top});
+        points.push_back({x0 + found->profile[i].second, y0 + bottom});
+    }
+    points.push_back({outer, y0 + h});
+    return true;
+}
+
 // A rounded corner's points, a quarter of an ellipse of radii rx and ry about (cx, cy), from
 // angle start (in quarter turns, y down) on, after the corner before it.
 static void shapeCorner(std::vector<std::pair<int, int>> &points, int cx, int cy, int rx, int ry, int start)
@@ -1433,6 +1521,21 @@ static void shapeCorner(std::vector<std::pair<int, int>> &points, int cx, int cy
 void ContentParser::shapeFloat(const Style &style, FloatBox &box)
 {
     std::string value = trim(style.shapeOutside);
+    if (value.compare(0, 4, "url(") == 0) {
+        // A picture's shape: where it is opaque, sized to the float's content box.
+        size_t close = value.find(')');
+        if (close == std::string::npos) return;
+        int inTop = style.marginTop, inBottom = style.marginBottom, inLeft = style.ownLeft, inRight = style.ownRight;
+        int x0 = box.x + std::max(0, inLeft), y0 = box.top + std::max(0, inTop);
+        int w = box.width - std::max(0, inLeft) - std::max(0, inRight);
+        int h = box.bottom - box.top - std::max(0, inTop) - std::max(0, inBottom);
+        std::vector<std::pair<int, int>> points;
+        if (w <= 0 || h <= 0 || !pictureShape(value.substr(4, close - 4), x0, y0, w, h, style.shapeThreshold, box.right, points)) return;
+        box.shape = std::move(points);
+        int margin;
+        if (!style.shapeMargin.empty() && cssLength(style.shapeMargin, style.pixels, box.width, margin)) box.shapeMargin = std::max(0, margin);
+        return;
+    }
     size_t open = value.find('(');
     size_t close = value.rfind(')');
     std::string name, rest, list;
@@ -1715,6 +1818,14 @@ void ContentParser::parseFloatImage(Image &image, Style &style, bool draw)
         y = top;
         x = right ? EPD_HEIGHT - horizontalMargin() - containerRight - outerW() : horizontalMargin() + containerLeft;
         floats.push_back({right, x, y, outerW(), y + outerH()});
+    }
+    // float-offset pushes it from its side toward the other, within the column; the text
+    // flows around it where it lands.
+    int offset = 0, column = EPD_HEIGHT - 2 * horizontalMargin() - containerLeft - containerRight;
+    if (!style.floatOffset.empty() && cssLength(style.floatOffset, style.pixels, column, offset)) {
+        offset = std::clamp(offset, 0, std::max(0, column - outerW()));
+        x += right ? -offset : offset;
+        floats.back().x = x;
     }
     shapeFloat(style, floats.back());
     style.width = w;

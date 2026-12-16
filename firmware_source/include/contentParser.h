@@ -204,12 +204,18 @@ public:
     // The inline picture parseTextBlock sets as U+FFFC, and whether the line has words on it
     // (a picture after them is set in the line, CSS's inline <img>).
     std::shared_ptr<const InlinePicture> pendingPicture;
+    // The book's archive and file, for a shape-outside url()'s picture.
+    ZipFile *shapeZip = nullptr;
+    std::string shapeBase;
     int pendingPictureRise = 0;
     int pendingStrutAscent = 0, pendingStrutDescent = 0; // its text's face
     bool lineHasWords() const { return lineHasText; }
     // Make the image the inline picture to set next, at its CSS size in the column and its
     // vertical-align; returns false for one with no size.
     bool setInlinePicture(Image &image, Style &style);
+    // Where a snap-inline float goes: FLOAT_LEFT or FLOAT_RIGHT, or FLOAT_NONE to stay where
+    // it is, in the line (inline) or the block's alignment.
+    int snapInlineSide(Image &image, const Style &style, bool inLine);
     void drawInlinePicture(const InlinePicture &picture, int x, int baseline);
     // The pending picture's line, with it, would reach past the page's foot, below something
     // set on the page: the line goes on at the next page's top.
@@ -238,6 +244,10 @@ private:
     };
     // Give the float just placed the shape its style gives it (shape-outside: polygon()).
     void shapeFloat(const Style &style, FloatBox &box);
+    // The edge a float's text runs up to, from where a picture is opaque past the threshold:
+    // for each band of rows, the farthest an opaque pixel reaches toward the text.
+    bool pictureShape(const std::string &path, int x0, int y0, int w, int h, int threshold, bool right,
+                      std::vector<std::pair<int, int>> &points);
     // The farthest a float's shape reaches into the lines between top and bottom: its
     // rightmost point there for a left float, its leftmost for a right one. Returns false
     // when the shape does not reach those lines.

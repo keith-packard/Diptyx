@@ -75,6 +75,8 @@ private:
     void layoutFloat();
     // Lay out an image of the chapter, at the size and place its style gives it.
     void layoutImage(const std::string &imagePath, Style style);
+    // Make a shape-outside url() a path within the book, for the content parser to read.
+    void resolveShapeUrl(Style &style);
     // Hand the font handler the book's fonts that the style sheet has gained (@font-face).
     void registerFontFaces();
     size_t fontFacesRegistered = 0;
