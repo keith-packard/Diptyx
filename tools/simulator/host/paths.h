@@ -24,8 +24,14 @@
 
 // The host's folders the firmware's paths name (host/paths.cpp).
 namespace Paths {
-extern std::string card, state, assets;
+extern std::string card, state, assets, collections;
+// A firmware path's host path to read: the card's file, else the installed collections'
+// (as if on the card), else the computer's font of that name in the fonts folder.
 std::string map(const char *path);
+// A firmware path's host path to write or remove: always the card's own.
+std::string mapWrite(const char *path);
+// The installed collections' folder standing for a card folder, or "" if none.
+std::string sharedFolder(const char *path);
 // Fill in the card and settings folders not given, by the system's conventions, and make them.
 void useDefaults();
 }

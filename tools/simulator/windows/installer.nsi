@@ -19,10 +19,13 @@
 ; OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 ; DEALINGS IN THE SOFTWARE.
 ;
-; The Diptyx simulator's installer for Windows (NSIS 3): the program, per user, without
-; administrator rights, into %LOCALAPPDATA%\Programs\Diptyx, and the collections chosen
-; (fonts, hyphenation, translations, the sample book) into the card the simulator reads,
-; %APPDATA%\Diptyx\card. stage.py lays out STAGE and writes its sections, and makensis
+; The Diptyx simulator's installer for Windows (NSIS 3): the program and the collections
+; chosen (fonts, hyphenation, translations, the sample book), for everyone into Program
+; Files or for one user into %LOCALAPPDATA%\Programs, as NSIS's MultiUser page offers (an
+; administrator is asked to elevate first; anyone else installs for themselves). The
+; collections go in card beside the program, which the simulator reads as if on each
+; user's card (%APPDATA%\Diptyx\card), whose own files, the books and their places, come
+; first. stage.py lays out STAGE and writes its sections, and makensis
 ; builds from them; the Windows build's installer target runs both (configure it with
 ; -DCOLLECTIONS=FONT-COLLECTIONS/fonts, then ninja installer):
 ;
@@ -30,12 +33,21 @@
 
 Unicode true
 !include "MUI2.nsh"
+!include "x64.nsh"
 
 Name "Diptyx simulator"
 OutFile "${OUTFILE}"
-RequestExecutionLevel user
-InstallDir "$LOCALAPPDATA\Programs\Diptyx"
-InstallDirRegKey HKCU "Software\Diptyx" "InstallDir"
+
+!define MULTIUSER_EXECUTIONLEVEL Highest
+!define MULTIUSER_MUI
+!define MULTIUSER_INSTALLMODE_COMMANDLINE
+!define MULTIUSER_USE_PROGRAMFILES64
+!define MULTIUSER_INSTALLMODE_INSTDIR "Diptyx"
+!define MULTIUSER_INSTALLMODE_INSTDIR_REGISTRY_KEY "Software\Diptyx"
+!define MULTIUSER_INSTALLMODE_INSTDIR_REGISTRY_VALUENAME "InstallDir"
+!define MULTIUSER_INSTALLMODE_DEFAULT_REGISTRY_KEY "Software\Diptyx"
+!define MULTIUSER_INSTALLMODE_DEFAULT_REGISTRY_VALUENAME "InstallDir"
+!include "MultiUser.nsh"
 SetCompressor /SOLID lzma
 VIProductVersion "0.0.0.0"
 VIAddVersionKey "ProductName" "Diptyx simulator"
@@ -52,6 +64,7 @@ VIAddVersionKey "LegalCopyright" "MIT License; see licenses\NOTICES.txt"
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "${STAGE}\program\licenses\Diptyx.txt"
+!insertmacro MULTIUSER_PAGE_INSTALLMODE
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
@@ -66,25 +79,25 @@ Section "Diptyx simulator (required)" sec_program
   SetOutPath "$INSTDIR"
   File /r "${STAGE}\program\*"
   WriteUninstaller "$INSTDIR\uninstall.exe"
-  WriteRegStr HKCU "Software\Diptyx" "InstallDir" "$INSTDIR"
+  WriteRegStr SHCTX "Software\Diptyx" "InstallDir" "$INSTDIR"
   CreateShortcut "$SMPROGRAMS\Diptyx simulator.lnk" "$INSTDIR\diptyx-simulator.exe"
-  WriteRegStr HKCU "${UNINSTALL}" "DisplayName" "Diptyx simulator"
-  WriteRegStr HKCU "${UNINSTALL}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKCU "${UNINSTALL}" "Publisher" "The Diptyx project"
-  WriteRegStr HKCU "${UNINSTALL}" "URLInfoAbout" "https://github.com/keith-packard/Diptyx"
-  WriteRegStr HKCU "${UNINSTALL}" "DisplayIcon" "$INSTDIR\diptyx-simulator.exe"
-  WriteRegStr HKCU "${UNINSTALL}" "UninstallString" '"$INSTDIR\uninstall.exe"'
-  WriteRegDWORD HKCU "${UNINSTALL}" "NoModify" 1
-  WriteRegDWORD HKCU "${UNINSTALL}" "NoRepair" 1
+  WriteRegStr SHCTX "${UNINSTALL}" "DisplayName" "Diptyx simulator"
+  WriteRegStr SHCTX "${UNINSTALL}" "DisplayVersion" "${VERSION}"
+  WriteRegStr SHCTX "${UNINSTALL}" "Publisher" "The Diptyx project"
+  WriteRegStr SHCTX "${UNINSTALL}" "URLInfoAbout" "https://github.com/keith-packard/Diptyx"
+  WriteRegStr SHCTX "${UNINSTALL}" "DisplayIcon" "$INSTDIR\diptyx-simulator.exe"
+  WriteRegStr SHCTX "${UNINSTALL}" "UninstallString" '"$INSTDIR\uninstall.exe"'
+  WriteRegDWORD SHCTX "${UNINSTALL}" "NoModify" 1
+  WriteRegDWORD SHCTX "${UNINSTALL}" "NoRepair" 1
 SectionEnd
 
-SectionGroup /e "The card's collections" sec_card
+SectionGroup /e "Collections for the card" sec_card
 !include "${STAGE}\collections.nsh"
 SectionGroupEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${sec_program} "The simulator, the manual, and the licenses of what it is made of."
-  !insertmacro MUI_DESCRIPTION_TEXT ${sec_card} "Fonts, hyphenation, translations, and a sample book, for the simulator's card in $APPDATA\Diptyx\card."
+  !insertmacro MUI_DESCRIPTION_TEXT ${sec_card} "Fonts, hyphenation, translations, and a sample book, read as if on the simulator's card."
 !include "${STAGE}\descriptions.nsh"
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
@@ -92,17 +105,26 @@ Section "un.Diptyx simulator" sec_unprogram
   SectionIn RO
   Delete "$SMPROGRAMS\Diptyx simulator.lnk"
   RMDir /r "$INSTDIR"
-  DeleteRegKey HKCU "${UNINSTALL}"
-  DeleteRegKey HKCU "Software\Diptyx"
+  DeleteRegKey SHCTX "${UNINSTALL}"
+  DeleteRegKey SHCTX "Software\Diptyx"
 SectionEnd
 
 ; The card holds the reader's books and their places in them, and the settings; they stay
-; unless asked for.
-Section /o "un.The card and the settings" sec_uncard
+; unless asked for, and only the uninstalling user's go.
+Section /o "un.My card and settings" sec_uncard
+  SetShellVarContext current
   RMDir /r "$APPDATA\Diptyx"
 SectionEnd
 
 !insertmacro MUI_UNFUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${sec_unprogram} "The simulator."
-  !insertmacro MUI_DESCRIPTION_TEXT ${sec_uncard} "Also the card in $APPDATA\Diptyx (its books, fonts, and reading places) and the settings."
+  !insertmacro MUI_DESCRIPTION_TEXT ${sec_uncard} "Also your card in $APPDATA\Diptyx (its books and reading places) and your settings."
 !insertmacro MUI_UNFUNCTION_DESCRIPTION_END
+
+Function .onInit
+  !insertmacro MULTIUSER_INIT
+FunctionEnd
+
+Function un.onInit
+  !insertmacro MULTIUSER_UNINIT
+FunctionEnd

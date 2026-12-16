@@ -43,7 +43,7 @@
 #endif
 
 namespace Paths {
-std::string card, state, assets;
+std::string card, state, assets, collections;
 
 // A folder and those above it, as mkdir -p makes them.
 static void makeFolders(const std::string &path)
@@ -110,14 +110,56 @@ void useDefaults()
             if (assets.empty() && hostStat((candidate + "/userManual.epub").c_str(), &st) == 0) assets = candidate;
         if (assets.empty()) assets = SIM_ASSETS;
     }
+    // The collections installed with the program, for every user (fonts, hyphenation,
+    // translations, sample books), read as if on each user's card, whose own files come
+    // first: card beside the program on Windows, ../share/diptyx-simulator/card in a Linux
+    // package.
+    if (collections.empty()) {
+        std::string here = programFolder();
+        struct stat st;
+        for (const std::string &candidate : {here + "/card", here + "/../share/diptyx-simulator/card"})
+            if (collections.empty() && hostStat(candidate.c_str(), &st) == 0 && S_ISDIR(st.st_mode))
+                collections = candidate;
+    }
     makeFolders(card);
     makeFolders(state);
     makeFolders(state + "/books");
 }
 
+// A path under the card, after /sdcard (or /fat), or null.
+static const char *onCard(const char *path)
+{
+    for (const char *root : {"/sdcard", "/fat"}) {
+        size_t n = strlen(root);
+        if (strncmp(path, root, n) == 0 && (path[n] == 0 || path[n] == '/')) return path + n;
+    }
+    return nullptr;
+}
+
+std::string sharedFolder(const char *path)
+{
+    const char *rest = path ? onCard(path) : nullptr;
+    struct stat st;
+    if (!rest || collections.empty()) return "";
+    std::string shared = collections + rest;
+    return hostStat(shared.c_str(), &st) == 0 && S_ISDIR(st.st_mode) ? shared : "";
+}
+
+std::string mapWrite(const char *path)
+{
+    if (!path) return "";
+    if (const char *rest = onCard(path)) return card + rest;
+    return map(path);
+}
+
 std::string map(const char *path)
 {
     if (!path) return "";
+    if (const char *rest = onCard(path); rest && *rest && !collections.empty()) {
+        std::string own = card + rest, shared = collections + rest;
+        struct stat st;
+        if (hostStat(own.c_str(), &st) != 0 && hostStat(shared.c_str(), &st) == 0) return shared;
+    }
     // A font in the card's fonts folder that the card lacks is the computer's, if it has one
     // (host/systemFonts.cpp).
     static const char FONTS[] = "/sdcard/fonts/";
@@ -139,6 +181,7 @@ std::string map(const char *path)
 } // namespace Paths
 
 using Paths::map;
+using Paths::mapWrite;
 
 extern "C" {
 FILE *__real_fopen(const char *, const char *);
@@ -159,6 +202,9 @@ int __real_truncate(const char *, off_t);
 int __real_statvfs(const char *, struct statvfs *);
 #endif
 
+// Whether fopen's mode writes.
+static bool writes(const char *mode) { return strpbrk(mode, "wa+") != nullptr; }
+
 // Every file is opened as binary: the firmware never wants Windows' text mode, which turns
 // line ends and stops at a Ctrl-Z.
 FILE *__wrap_fopen(const char *path, const char *mode)
@@ -166,9 +212,9 @@ FILE *__wrap_fopen(const char *path, const char *mode)
 #ifdef _WIN32
     std::string binary = mode;
     if (binary.find('b') == std::string::npos) binary += 'b';
-    return __real_fopen(map(path).c_str(), binary.c_str());
+    return __real_fopen(writes(mode) ? mapWrite(path).c_str() : map(path).c_str(), binary.c_str());
 #else
-    return __real_fopen(map(path).c_str(), mode);
+    return __real_fopen(writes(mode) ? mapWrite(path).c_str() : map(path).c_str(), mode);
 #endif
 }
 int __wrap_open(const char *path, int flags, ...)
@@ -183,7 +229,8 @@ int __wrap_open(const char *path, int flags, ...)
 #ifdef _WIN32
     flags |= O_BINARY;
 #endif
-    return __real_open(map(path).c_str(), flags, mode);
+    bool write = flags & (O_WRONLY | O_RDWR | O_CREAT | O_TRUNC | O_APPEND);
+    return __real_open(write ? mapWrite(path).c_str() : map(path).c_str(), flags, mode);
 }
 DIR *__wrap_opendir(const char *path) { return __real_opendir(map(path).c_str()); }
 #ifndef _WIN32
@@ -192,23 +239,23 @@ int __wrap_stat(const char *path, struct stat *st) { return __real_stat(map(path
 #ifdef _WIN32
 #undef mkdir
 #undef stat
-int sim_mkdir(const char *path, int) { return _mkdir(map(path).c_str()); }
+int sim_mkdir(const char *path, int) { return _mkdir(mapWrite(path).c_str()); }
 int sim_stat(const char *path, struct stat *st) { return stat(map(path).c_str(), st); }
 #else
 int __wrap_lstat(const char *path, struct stat *st) { return __real_lstat(map(path).c_str(), st); }
-int __wrap_mkdir(const char *path, mode_t mode) { return __real_mkdir(map(path).c_str(), mode); }
+int __wrap_mkdir(const char *path, mode_t mode) { return __real_mkdir(mapWrite(path).c_str(), mode); }
 #endif
-int __wrap_remove(const char *path) { return __real_remove(map(path).c_str()); }
-int __wrap_unlink(const char *path) { return __real_unlink(map(path).c_str()); }
-int __wrap_rename(const char *from, const char *to) { return __real_rename(map(from).c_str(), map(to).c_str()); }
+int __wrap_remove(const char *path) { return __real_remove(mapWrite(path).c_str()); }
+int __wrap_unlink(const char *path) { return __real_unlink(mapWrite(path).c_str()); }
+int __wrap_rename(const char *from, const char *to) { return __real_rename(mapWrite(from).c_str(), mapWrite(to).c_str()); }
 int __wrap_access(const char *path, int mode) { return __real_access(map(path).c_str(), mode); }
-int __wrap_rmdir(const char *path) { return __real_rmdir(map(path).c_str()); }
+int __wrap_rmdir(const char *path) { return __real_rmdir(mapWrite(path).c_str()); }
 #ifndef _WIN32
 FILE *__real_fopen64(const char *, const char *);
 int __real_stat64(const char *, struct stat64 *);
-FILE *__wrap_fopen64(const char *path, const char *mode) { return __real_fopen64(map(path).c_str(), mode); }
+FILE *__wrap_fopen64(const char *path, const char *mode) { return __real_fopen64(writes(mode) ? mapWrite(path).c_str() : map(path).c_str(), mode); }
 int __wrap_stat64(const char *path, struct stat64 *st) { return __real_stat64(map(path).c_str(), st); }
-int __wrap_truncate(const char *path, off_t length) { return __real_truncate(map(path).c_str(), length); }
+int __wrap_truncate(const char *path, off_t length) { return __real_truncate(mapWrite(path).c_str(), length); }
 int __wrap_statvfs(const char *path, struct statvfs *st) { return __real_statvfs(map(path).c_str(), st); }
 #endif
 }

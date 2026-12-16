@@ -133,7 +133,7 @@ def main():
             continue
         chosen = "" if c["id"] not in UNCHOSEN else "/o "
         sections.append(f'Section "{chosen}{nsis(c["title"])}" sec_{c["id"]}\n'
-                        f'  SetOutPath "$APPDATA\\Diptyx\\card"\n'
+                        f'  SetOutPath "$INSTDIR\\card"\n'
                         f'  File /r "${{STAGE}}\\card\\{c["id"]}\\*"\n'
                         f'SectionEnd\n')
         descriptions.append(f'  !insertmacro MUI_DESCRIPTION_TEXT ${{sec_{c["id"]}}} "{nsis(c["description"])}"\n')

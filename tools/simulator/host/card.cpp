@@ -34,31 +34,36 @@ extern "C" DIR *__real_opendir(const char *);
 
 bool SDCard::readDirectory(const std::string &path, uint32_t &cluster, std::vector<DirectoryEntry> &entries)
 {
-    std::string folder = Paths::map(path.c_str());
     bool fonts = path == "/sdcard/fonts";
-    struct stat st;
     entries.clear();
     cluster = 0;
-    DIR *dir = hostStat(folder.c_str(), &st) == 0 ? __real_opendir(folder.c_str()) : nullptr;
-    // The fonts folder is there whether the card has one or not, with the computer's fonts.
-    if (!dir && !fonts) return false;
-    if (dir) {
-        cluster = (uint32_t)st.st_ino;
+    std::set<std::string> seen;
+    bool any = false;
+    struct stat st;
+    // The card's own folder, then the installed collections' (Paths::sharedFolder), each name
+    // the first one's.
+    auto list = [&](const std::string &folder) {
+        DIR *dir = folder.empty() || hostStat(folder.c_str(), &st) != 0 ? nullptr : __real_opendir(folder.c_str());
+        if (!dir) return;
+        if (!any) cluster = (uint32_t)st.st_ino;
+        any = true;
         while (struct dirent *entry = readdir(dir)) {
             std::string name = entry->d_name;
-            if (name == "." || name == "..") continue;
+            if (name == "." || name == ".." || seen.count(name)) continue;
             if (hostStat((folder + "/" + name).c_str(), &st) != 0) continue;
+            seen.insert(name);
             entries.push_back({name, S_ISDIR(st.st_mode), (uint64_t)st.st_size, st.st_mtime});
         }
         closedir(dir);
-    }
-    // The card's fonts folder has the computer's fonts too, those of names it lacks.
-    if (fonts) {
-        std::set<std::string> own;
-        for (const auto &entry : entries) own.insert(entry.name);
+    };
+    list(Paths::mapWrite(path.c_str()));
+    list(Paths::sharedFolder(path.c_str()));
+    // The fonts folder is there whether the card has one or not, with the computer's fonts,
+    // those of names it lacks.
+    if (!any && !fonts) return false;
+    if (fonts)
         for (const auto &[name, file] : SystemFonts::all())
-            if (!own.count(name) && hostStat(file.c_str(), &st) == 0)
+            if (!seen.count(name) && hostStat(file.c_str(), &st) == 0)
                 entries.push_back({name, false, (uint64_t)st.st_size, st.st_mtime});
-    }
     return true;
 }
