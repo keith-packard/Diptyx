@@ -103,8 +103,9 @@ void MenuElement::renderElement(unsigned char *rightPage)
     // The title spans the page at the title size if it fits, else at the text size,
     // shortened if it still does not fit.
     int titleWidth = EPD_HEIGHT - 2 * MENU_SIDE;
-    int titlePixels = renderer->uiTextWidth(elementName, true, m.titlePixels) <= titleWidth ? m.titlePixels : m.pixels;
-    std::string title = fitText(renderer, elementName, true, titlePixels, titleWidth);
+    std::string name = shownName();
+    int titlePixels = renderer->uiTextWidth(name, true, m.titlePixels) <= titleWidth ? m.titlePixels : m.pixels;
+    std::string title = fitText(renderer, name, true, titlePixels, titleWidth);
     renderer->drawUiText((EPD_HEIGHT - renderer->uiTextWidth(title, true, titlePixels)) / 2, titleBaseline, title, titlePixels, true);
 
     if(selectedChildIndex<0) selectedChildIndex=0;
@@ -157,13 +158,14 @@ void MenuElement::renderElement(unsigned char *rightPage)
         renderer->framebuffer = rightPage;
         int baseline = EPD_WIDTH - m.titleHeight / 2 - (m.ascent - m.descent) / 2;
         std::string count = spreads > 1 ? std::to_string(spread + 1) + " / " + std::to_string(spreads)
-                                        : std::to_string(children.size()) + (children.size() == 1 ? " item" : " items");
+                                        : Translation::format(Translation::ngettext("%s item", "%s items", children.size()),
+                                                                              {std::to_string(children.size())});
         int countWidth = renderer->uiTextWidth(count, false, m.pixels);
         renderer->drawUiText(EPD_HEIGHT - MENU_SIDE - m.pad - countWidth, baseline, count, m.pixels, false);
         if (spreads > 1) {
             // The guide words give the range of the list's content in its order. Controls,
             // such as the library's sorting, and the favorites kept ahead of it are not entries.
-            auto entry = [&](int i) { return children[i]->isEntry() ? children[i]->elementName : std::string(); };
+            auto entry = [&](int i) { return children[i]->isEntry() ? children[i]->shownName() : std::string(); };
             std::string firstName, lastName;
             for (int i = start; i < end && firstName.empty(); i++) firstName = entry(i);
             for (int i = end - 1; i >= start && lastName.empty(); i--) lastName = entry(i);
@@ -255,14 +257,14 @@ void MenuElement::pageUp()
 void UIElement::renderIcon(int y, bool highlight)
 {
     MenuMetrics m = menuMetrics(renderer);
-    drawLines(y, highlight, {elementName, elementDescription, elementExtraDescription}, openMarkWidth(renderer, m));
+    drawLines(y, highlight, {shownName(), shownDescription(), shownExtra()}, openMarkWidth(renderer, m));
     if (leads()) drawOpenMark(y, highlight);
 }
 
 void MenuElement::renderIcon(int y, bool highlight)
 {
     MenuMetrics m = menuMetrics(renderer);
-    drawLines(y, highlight, {elementName, elementDescription}, openMarkWidth(renderer, m));
+    drawLines(y, highlight, {shownName(), shownDescription()}, openMarkWidth(renderer, m));
     drawOpenMark(y, highlight);
 }
 
@@ -300,17 +302,18 @@ void RecentBookElement::renderIcon(int y, bool highlight)
     this->book = Device::getInstance().bookHandler->findBookByPath(Device::getInstance().recentBookPath);
     if(book!=nullptr)
     {
-        this->elementName = "Recently opened";
+        this->elementName = N_("Recently opened");
         this->elementDescription = book->title;
         this->elementExtraDescription = readingProgress(book);
     }
     else
     {
-        this->elementName = "No recently opened books";
+        this->elementName = N_("No recently opened books");
         this->elementDescription = "";
         this->elementExtraDescription = "";
     }
-    drawLines(y, highlight, {elementName, elementDescription, elementExtraDescription}, openMarkWidth(renderer, m));
+    // The heading is interface text; the title below it is the book's.
+    drawLines(y, highlight, {Translation::text(elementName), elementDescription, elementExtraDescription}, openMarkWidth(renderer, m));
     if (leads()) drawOpenMark(y, highlight);
 }
 
@@ -320,7 +323,7 @@ int ValueElement::valueWidth() const
 {
     MenuMetrics m = menuMetrics(renderer);
     int widest = 0;
-    for(const auto &value : valueDescriptions) widest = std::max(widest, renderer->uiTextWidth("< " + value + " >", true, m.pixels));
+    for(int i = 0; i < (int)valueDescriptions.size(); i++) widest = std::max(widest, renderer->uiTextWidth("< " + shownValue(i) + " >", true, m.pixels));
     return widest + m.pad;
 }
 
@@ -335,7 +338,7 @@ int ValueElement::textLines() const
 void ValueElement::renderIcon(int y, bool highlight)
 {
     MenuMetrics m = menuMetrics(renderer);
-    std::string valueString = this->valueDescriptions[selectedValueIndex];
+    std::string valueString = shownValue(selectedValueIndex);
     if(selected && !picker)
     {
         if(selectedValueIndex > 0 || infinitescrolling==true) valueString = "< " + valueString;
@@ -344,7 +347,7 @@ void ValueElement::renderIcon(int y, bool highlight)
     int itemWidth = EPD_HEIGHT - 2 * MENU_SIDE - 2 * m.pad;
     valueString = fitText(renderer, valueString, true, m.pixels, itemWidth / 2);
     int stringWidth = renderer->uiTextWidth(valueString, true, m.pixels);
-    drawLines(y, highlight, {elementName, elementDescription}, stringWidth + 2 * m.pad);
+    drawLines(y, highlight, {shownName(), shownDescription()}, stringWidth + 2 * m.pad);
 
     int baseline = y + getElementHeight() / 2 - (m.ascent - m.descent) / 2; // centered on the item
     int x = EPD_HEIGHT - MENU_SIDE - m.pad - stringWidth;
@@ -369,7 +372,7 @@ void ValueElement::renderPicker()
     bool above = first > 0, below = first + shown < count;
 
     int widest = 0;
-    for(const auto &value : valueDescriptions) widest = std::max(widest, renderer->uiTextWidth(value, true, m.pixels));
+    for(int i = 0; i < (int)valueDescriptions.size(); i++) widest = std::max(widest, renderer->uiTextWidth(shownValue(i), true, m.pixels));
     pickerWidth = widest + 4 * m.pad;
     pickerHeight = (shown + 2) * rowHeight + 2 * padding; // a row above and below for ⌃ and ⌄
     pickerX = EPD_HEIGHT - MENU_SIDE - pickerWidth;
@@ -387,9 +390,9 @@ void ValueElement::renderPicker()
     for(int i = first; i < first + shown; i++)
     {
         rowY -= rowHeight;
-        int x = centerX - renderer->uiTextWidth(valueDescriptions[i], true, m.pixels) / 2;
+        int x = centerX - renderer->uiTextWidth(shownValue(i), true, m.pixels) / 2;
         if(i == selectedValueIndex) renderer->drawRectangle(pickerX + padding, rowY, pickerWidth - 2 * padding, rowHeight, true);
-        renderer->drawUiText(x, rowY + lift, valueDescriptions[i], m.pixels, true, i != selectedValueIndex);
+        renderer->drawUiText(x, rowY + lift, shownValue(i), m.pixels, true, i != selectedValueIndex);
     }
     rowY -= rowHeight;
     if(below) renderer->drawUiCharacter(centerX - renderer->uiTextWidth("⌄", false, m.pixels) / 2, rowY + lift, 0x2304, m.pixels, false);
@@ -450,14 +453,14 @@ void FontEntryElement::renderIcon(int y, bool highlight)
 // row's top and covering the row and the items below it.
 int DropdownElement::labelWidth() const
 {
-    return renderer->uiTextWidth(elementName + ":", true, menuMetrics(renderer).pixels);
+    return renderer->uiTextWidth(shownName() + ":", true, menuMetrics(renderer).pixels);
 }
 
 int DropdownElement::columnWidth() const
 {
     int pixels = menuMetrics(renderer).pixels;
     int widest = 0;
-    for(const auto &value : valueDescriptions) widest = std::max(widest, renderer->uiTextWidth(value, true, pixels));
+    for(int i = 0; i < (int)valueDescriptions.size(); i++) widest = std::max(widest, renderer->uiTextWidth(Translation::text(valueDescriptions[i]), true, pixels));
     return widest;
 }
 
@@ -472,11 +475,11 @@ void DropdownElement::renderIcon(int y, int startX, bool highlight)
     MenuMetrics m = menuMetrics(renderer);
     int height = m.line + 2 * m.pad;
     int baseline = y + m.pad + m.descent;
-    std::string valueString = valueDescriptions[selectedValueIndex];
+    std::string valueString = Translation::text(valueDescriptions[selectedValueIndex]);
 
     bool inverted = highlight && !selected;
     if (inverted) renderer->drawRectangle(startX - m.pad, y, getElementWidth(), height, true);
-    renderer->drawUiText(startX, baseline, elementName + ":", m.pixels, true, !inverted);
+    renderer->drawUiText(startX, baseline, shownName() + ":", m.pixels, true, !inverted);
 
     int columnCenter = startX + labelWidth() + 2 * m.pad + columnWidth()/2;
     if (!selected)
@@ -494,9 +497,9 @@ void DropdownElement::renderIcon(int y, int startX, bool highlight)
     for(int i=0;i<(int)valueDescriptions.size();i++)
     {
         int rowY = boxTop - 2 - rowHeight * (i + 1);
-        int x = columnCenter - renderer->uiTextWidth(valueDescriptions[i], true, m.pixels)/2;
+        int x = columnCenter - renderer->uiTextWidth(Translation::text(valueDescriptions[i]), true, m.pixels)/2;
         if (i == selectedValueIndex) renderer->drawRectangle(boxX + 2, rowY, boxWidth - 4, rowHeight, true);
-        renderer->drawUiText(x, rowY + m.descent, valueDescriptions[i], m.pixels, true, i != selectedValueIndex);
+        renderer->drawUiText(x, rowY + m.descent, Translation::text(valueDescriptions[i]), m.pixels, true, i != selectedValueIndex);
     }
 }
 
@@ -567,8 +570,8 @@ void FavoritesFolderElement::initChildren() {
             }
         }
 
-        elementDescription = "Books: " + std::to_string(favoriteCount);
-        elementName = "Favorite Books";
+        elementDescription = Translation::format(_("Books: %s"), {std::to_string(favoriteCount)});
+        elementName = N_("Favorite Books");
         if(selectedChildIndex>children.size()-1) selectedChildIndex = children.size()-1;
         if(children.size()==0) selectedChildIndex=0;
 }
@@ -605,6 +608,7 @@ void HorizontalMenuElement::renderIcon(int y, bool highlight)
 void UIHorizontalElement::renderIcon(int y, int startX, bool highlight)
 {
     MenuMetrics m = menuMetrics(renderer);
-    if (highlight) renderer->drawRectangle(startX - m.pad, y, renderer->uiTextWidth(elementName, true, m.pixels) + 2 * m.pad, m.line + 2 * m.pad, true);
-    renderer->drawUiText(startX, y + m.pad + m.descent, elementName, m.pixels, true, !highlight);
+    std::string name = shownName();
+    if (highlight) renderer->drawRectangle(startX - m.pad, y, renderer->uiTextWidth(name, true, m.pixels) + 2 * m.pad, m.line + 2 * m.pad, true);
+    renderer->drawUiText(startX, y + m.pad + m.descent, name, m.pixels, true, !highlight);
 }

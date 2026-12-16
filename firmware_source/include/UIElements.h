@@ -13,6 +13,7 @@
 #include <functional>
 #include "bookHandler.h"
 #include "engravings.h"
+#include "translation.h"
 
 // Menu layout at the menu text size, in pixels.
 struct MenuMetrics {
@@ -61,9 +62,16 @@ public:
     void renderElement();
     virtual void renderIcon(int y,bool Highlight);
 
+    // In English, as written (N_), which the console and settings go by; drawn translated.
     std::string elementName;
     std::string elementDescription;
     std::string elementExtraDescription;
+    // Whether its name is interface text to translate, or data (a book's title, a folder's
+    // or font's name) shown as it is.
+    virtual bool translated() const { return true; }
+    std::string shownName() const { return translated() ? Translation::text(elementName) : elementName; }
+    std::string shownDescription() const { return Translation::text(elementDescription); }
+    std::string shownExtra() const { return Translation::text(elementExtraDescription); }
     bool onRight = false; // last drawn on the right page, in a menu spread across both
 
 protected:
@@ -91,7 +99,8 @@ public:
     virtual UIElementType getType() const = 0;
     virtual void renderIcon(int y, int centerX, bool Highlight);
     virtual int getElementWidth() const { return 0; }
-    std::string elementName;
+    std::string elementName; // English, as written (N_); drawn translated
+    std::string shownName() const { return Translation::text(elementName); }
 
 protected:
     std::weak_ptr<UIElement> parent; // weak to avoid cyclic ownership
@@ -178,6 +187,7 @@ class ValueElement : public UIElement {
     // and down, rather than stepping through them in place with left and right.
     bool picker = false;
     void renderPicker();
+    std::string shownValue(int i) const { return Translation::text(valueDescriptions[i]); }
     int textLines() const override;
     int pickerX = 0, pickerY = 0, pickerWidth = 0, pickerHeight = 0; // the list's area, for partial updates
     int valueWidth() const; // pixels: the widest value, as drawn while selected
@@ -192,6 +202,7 @@ class ValueElement : public UIElement {
 class BookElement : public UIElement {
 
 public:
+    bool translated() const override { return false; }
     BookElement(Renderer* renderer, Book* book)
         : UIElement(
             renderer,
@@ -226,10 +237,11 @@ std::vector<Book*> sortedByTitle(std::vector<Book*> books);
 
 class FolderElement : public MenuElement {
 public:
+    bool translated() const override { return false; }
     FolderElement(Renderer* renderer, Folder* folder)
     : MenuElement(renderer,
                   folder ? folder->name : "Favorites",
-                  folder ? "Books: " + std::to_string(folder->bookList.size()) : "Books: 0"),
+                  Translation::format(_("Books: %s"), {std::to_string(folder ? folder->bookList.size() : 0)})),
       folder(folder)
     {
         inset = ENGRAVING_LIBRARY_INSET;
@@ -250,6 +262,7 @@ public:
 
 class FavoritesFolderElement : public FolderElement {
 public:
+    bool translated() const override { return true; }
     FavoritesFolderElement(Renderer* renderer)
         : FolderElement(renderer, nullptr)
     {}
@@ -300,6 +313,7 @@ private:
 // set its name. The first of a group carries the group's heading above it, not selectable.
 class FontEntryElement : public ActionElement {
 public:
+    bool translated() const override { return false; }
     FontEntryElement(Renderer *renderer, int family, std::string name, std::string heading, ActionCallback choose)
         : ActionElement(renderer, std::move(name), "", std::move(choose)), family(family), heading(std::move(heading)) {}
     int family;

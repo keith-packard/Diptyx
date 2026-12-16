@@ -21,6 +21,7 @@
  */
 
 #include "allocation.h"
+#include "translation.h"
 #include "wifi.h"
 #include <ctype.h>
 #include <string.h>
@@ -188,8 +189,8 @@ bool Wifi::start()
     if (err != ESP_OK) {
         // Out of memory is the likely cause: the driver needs about 50 KB of internal RAM.
         unsigned internal = heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024;
-        failed(err == ESP_ERR_NO_MEM ? "Out of memory (" + std::to_string(internal) + " KB free)"
-                                     : std::string("Radio failed: ") + esp_err_to_name(err));
+        failed(err == ESP_ERR_NO_MEM ? Translation::format(_("Out of memory (%s KB free)"), {std::to_string(internal)})
+                                     : Translation::format(_("Radio failed: %s"), {esp_err_to_name(err)}));
         esp_wifi_deinit();
         return false;
     }
@@ -238,7 +239,7 @@ bool Wifi::startScan()
     scanFinished = false;
     esp_err_t err = esp_wifi_scan_start(nullptr, false);
     if (err != ESP_OK) {
-        failed(std::string("Scan failed: ") + esp_err_to_name(err));
+        failed(Translation::format(_("Scan failed: %s"), {esp_err_to_name(err)}));
         return false;
     }
     scanning = true;
@@ -296,7 +297,7 @@ Wifi::Result Wifi::connect(const std::string &ssid, const std::string &password,
     config.sta.channel = channel;
     esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &config);
     if (err != ESP_OK) {
-        failed(std::string("Setup failed: ") + esp_err_to_name(err));
+        failed(Translation::format(_("Setup failed: %s"), {esp_err_to_name(err)}));
         return Result::Failed;
     }
     EventBits_t bits = 0;
@@ -306,7 +307,7 @@ Wifi::Result Wifi::connect(const std::string &ssid, const std::string &password,
         offeredRule[0] = offeredName[0] = 0;
         err = esp_wifi_connect();
         if (err != ESP_OK) {
-            failed(std::string("Connect failed: ") + esp_err_to_name(err));
+            failed(Translation::format(_("Connect failed: %s"), {esp_err_to_name(err)}));
             return Result::Failed;
         }
         bits = xEventGroupWaitBits(events, CONNECTED | FAILED, pdTRUE, pdFALSE, pdMS_TO_TICKS(timeoutMs));
@@ -328,27 +329,27 @@ Wifi::Result Wifi::connect(const std::string &ssid, const std::string &password,
     case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
     case WIFI_REASON_HANDSHAKE_TIMEOUT:
     case WIFI_REASON_MIC_FAILURE:
-        failed("Wrong password for " + ssid);
+        failed(Translation::format(_("Wrong password for %s"), {ssid}));
         return Result::WrongPassword;
     case WIFI_REASON_NO_AP_FOUND:
-        failed(ssid + " not found");
+        failed(Translation::format(_("%s not found"), {ssid}));
         return Result::NotFound;
     case WIFI_REASON_NO_AP_FOUND_IN_RSSI_THRESHOLD:
-        failed(ssid + " too weak");
+        failed(Translation::format(_("%s too weak"), {ssid}));
         return Result::NotFound;
     case WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY:
     case WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD:
-        failed(ssid + ": unsupported security");
+        failed(Translation::format(_("%s: unsupported security"), {ssid}));
         return Result::Failed;
     case 0:
         // No disconnection reported: it joined but got no address in time
-        failed("No address from " + ssid);
+        failed(Translation::format(_("No address from %s"), {ssid}));
         return Result::Failed;
     case WIFI_REASON_BEACON_TIMEOUT:
-        failed("Lost " + ssid);
+        failed(Translation::format(_("Lost %s"), {ssid}));
         return Result::Failed;
     default:
-        failed(ssid + " refused (reason " + std::to_string(reason) + ")");
+        failed(Translation::format(_("%1$s refused (reason %2$s)"), {ssid, std::to_string(reason)}));
         return Result::Failed;
     }
 }
@@ -429,7 +430,7 @@ Wifi::Result Wifi::joinKnown(std::string &network, int timeoutMs)
 {
     std::vector<KnownNetwork> known = knownNetworks();
     if (known.empty()) {
-        failed("No saved networks");
+        failed(_("No saved networks"));
         return Result::NotFound;
     }
     // With one network known, the scan would only delay joining it.
@@ -441,7 +442,7 @@ Wifi::Result Wifi::joinKnown(std::string &network, int timeoutMs)
             if (std::any_of(known.begin(), known.end(), [&](const KnownNetwork &k) { return k.ssid == seen.ssid; }))
                 candidates.push_back(seen);
     if (candidates.empty()) {
-        if (lastFailure.empty()) failed("No saved network in range");
+        if (lastFailure.empty()) failed(_("No saved network in range"));
         return Result::NotFound;
     }
     // The strongest first; the first failure is the one reported.

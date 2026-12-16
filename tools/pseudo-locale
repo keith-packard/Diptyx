@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+#
+# SPDX-License-Identifier: MIT
+#
+# Copyright © 2026 Keith Packard
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy of this
+# software and associated documentation files (the "Software"), to deal in the Software
+# without restriction, including without limitation the rights to use, copy, modify, merge,
+# publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+# to whom the Software is furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all copies or
+# substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+# INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+# PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+# FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+# OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+# DEALINGS IN THE SOFTWARE.
+"""Write a pseudo-locale (en-XA, as Android names it) from the translation template: each
+text accented, bracketed, and about 40% longer, its placeholders (%s, %1$s, %%) kept. It
+is for testing, not reading: it shows text that is not marked for translation (it stays
+plain), and labels that will not fit a longer language.
+
+Usage: pseudo-locale diptyx.pot en-XA.po"""
+
+import re
+import subprocess
+import sys
+
+ACCENTED = dict(zip('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ',
+                    'àƀçđéƒĝĥîĵķĺɱñöþǫŕšţûṽŵẋýžÀƁÇĐÉƑĜĤÎĴĶĹṀÑÖÞǪŔŠŢÛṼŴẊÝŽ'))
+PLACEHOLDER = re.compile(r'%(?:\d+\$)?[sd]|%%|\\[nt"\\]')
+
+
+def pseudo(text):
+    if not text:
+        return text
+    out, at = [], 0
+    for m in PLACEHOLDER.finditer(text):
+        out.append(''.join(ACCENTED.get(c, c) for c in text[at:m.start()]))
+        out.append(m.group(0))
+        at = m.end()
+    out.append(''.join(ACCENTED.get(c, c) for c in text[at:]))
+    letters = sum(c.isalpha() for c in text)
+    return '[' + ''.join(out) + ' ' + '~' * max(1, (letters * 2) // 5) + ']'
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    # msgen copies each msgid into its msgstr (both plural forms), one line each.
+    po = subprocess.run(['msgen', '--no-wrap', sys.argv[1]], check=True, capture_output=True, text=True).stdout
+    lines, header = [], True
+    for line in po.split('\n'):
+        m = re.match(r'(msgstr(?:\[\d+\])?) "(.*)"$', line)
+        if m and not header:
+            line = f'{m.group(1)} "{pseudo(m.group(2))}"'
+        if m and header:
+            header = False
+        lines.append(line)
+    text = '\n'.join(lines)
+    text = text.replace('"Language: \\n"', '"Language: en-XA\\n"')
+    text = text.replace('"Content-Type: text/plain; charset=CHARSET\\n"', '"Content-Type: text/plain; charset=UTF-8\\n"')
+    text = text.replace('"Plural-Forms: nplurals=INTEGER; plural=EXPRESSION;\\n"', '"Plural-Forms: nplurals=2; plural=(n != 1);\\n"')
+    text = re.sub(r'(msgstr ""\n(?:".*"\n)*)', lambda m: m.group(1) + '"X-Language-Name: [Þšéûðö]\\n"\n', text, count=1)
+    text = re.sub(r'^#, fuzzy\n(?=msgid ""\n)', '', text, flags=re.M)
+    text = text.replace('# SOME DESCRIPTIVE TITLE.', '# A pseudo-locale for testing, made by tools/pseudo-locale; do not translate.')
+    open(sys.argv[2], 'w').write(text)
+
+
+if __name__ == '__main__':
+    main()

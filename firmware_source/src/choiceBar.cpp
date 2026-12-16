@@ -29,10 +29,15 @@
 
 static const int MARGIN = 16; // pixels around the message and the buttons, as for the keyboard
 
+#include "translation.h"
+
 ChoiceBar::ChoiceBar(Renderer *renderer, unsigned char *leftPage, std::string message, std::vector<std::string> choices,
                      int selected)
     : renderer(renderer), leftPage(leftPage), message(std::move(message)), choices(std::move(choices)), selected(selected)
 {
+    // Text its caller marked only (N_) is translated here; translated text is left as it is.
+    this->message = Translation::text(this->message);
+    for (std::string &choice : this->choices) choice = Translation::text(choice);
 }
 
 // The buttons are as tall as the keyboard's keys, 2.5 em, and share the width, half an em

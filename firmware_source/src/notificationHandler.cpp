@@ -1,4 +1,5 @@
 #include "notificationHandler.h"
+#include "translation.h"
 #include "frame.h"
 #include "engravings.h"
 #include "menuHandler.h"
@@ -56,7 +57,7 @@ static void showNotice(Renderer *renderer, unsigned char *right)
 // Books are loaded, indexed, and opened over the engraver's workshop.
 void NotificationHandler::drawIndexingNotification(std::string bookTitle)
 {
-    drawSplashNotice(ENGRAVING_BOOK_LEFT, ENGRAVING_BOOK_RIGHT, {{"Loading book:", true}, {bookTitle, true}}, 0);
+    drawSplashNotice(ENGRAVING_BOOK_LEFT, ENGRAVING_BOOK_RIGHT, {{_("Loading book:"), true}, {bookTitle, true}}, 0);
     showSplashNotice();
 }
 
@@ -105,7 +106,7 @@ void NotificationHandler::drawBookOpeningNotification(std::string bookTitle, boo
     renderer->epd.finishRefresh(); // and the page sent last is on it
     engraved = engraved || !renderer->epd.shownKnown(true);
     int top = drawSplashNotice(engraved ? ENGRAVING_BOOK_LEFT : nullptr, engraved ? ENGRAVING_BOOK_RIGHT : nullptr,
-                               {{"Opening book:", true}, {bookTitle, true}}, barHeight);
+                               {{_("Opening book:"), true}, {bookTitle, true}}, barHeight);
     indexingTitle = bookTitle;
     indexingBarY = top - barHeight;
     indexingBarAt = esp_timer_get_time();
@@ -119,10 +120,10 @@ void NotificationHandler::drawErrorNotification(std::string bookTitle, const std
     ESP_LOGW("Notification", "Cannot open book: %s: %s", bookTitle.c_str(), reason.empty() ? "error" : reason.c_str());
     if (!reason.empty())
         drawSplashNotice(ENGRAVING_ERROR_LEFT, ENGRAVING_ERROR_RIGHT,
-                         {{"Cannot open book:", true}, {bookTitle, true}, {reason, false}}, 0, false, true);
+                         {{_("Cannot open book:"), true}, {bookTitle, true}, {reason, false}}, 0, false, true);
     else
         drawSplashNotice(ENGRAVING_ERROR_LEFT, ENGRAVING_ERROR_RIGHT,
-                         {{"Error rendering book:", true}, {bookTitle, true}, {"Please inform the Diptyx development team", false}}, 0, false, true);
+                         {{_("Error rendering book:"), true}, {bookTitle, true}, {_("Please inform the Diptyx development team"), false}}, 0, false, true);
     showSplashNotice();
 }
 
@@ -139,14 +140,15 @@ void NotificationHandler::drawNotification(std::string notificationText)
     renderer->drawInset(ENGRAVING_NOTICE_INSET);
     renderer->framebuffer = reader->leftPageFrameBuffer;
     renderer->clearScreenBuffer();
-    drawNotice(renderer, {{notificationText, true}});
+    // Its text may be marked only (N_), and translated here.
+    drawNotice(renderer, {{Translation::text(notificationText), true}});
     showNotice(renderer, right);
 }
 
 void NotificationHandler::drawSDcardErrorNotification()
 {
     drawSplashNotice(ENGRAVING_ERROR_LEFT, ENGRAVING_ERROR_RIGHT,
-                     {{"Error mounting SD card, shutting down :(", true}, {"Please refer to the Diptyx documentation", false}}, 0, false, true);
+                     {{_("Error mounting SD card, shutting down :("), true}, {_("Please refer to the Diptyx documentation"), false}}, 0, false, true);
     showSplashNotice(true);
 }
 
@@ -155,7 +157,7 @@ void NotificationHandler::drawSDcardErrorNotification()
 void NotificationHandler::drawStorageAccessNotication()
 {
     drawSplashNotice(ENGRAVING_TRANSFER_LEFT, ENGRAVING_TRANSFER_RIGHT,
-                     {{"Debug storage access", true}, {"Unplug USB cable to restart device", false}}, 0, true);
+                     {{_("Debug storage access"), true}, {_("Unplug USB cable to restart device"), false}}, 0, true);
     showSplashNotice(true);
 }
 
@@ -168,10 +170,10 @@ void NotificationHandler::drawPowerOffNotification()
     renderer->fontHandler.uiLineMetrics(pixels, ascender, descender, lineHeight);
     int pad = std::max(4, pixels / 2);
     int width = renderer->uiTextWidth("Power", true, pixels) + 4 * pad, height = lineHeight + 2 * pad;
-    int top = drawSplashNotice(ENGRAVING_POWER_OFF_LEFT, ENGRAVING_POWER_OFF_RIGHT, {{"Powered off", true}}, height, true);
+    int top = drawSplashNotice(ENGRAVING_POWER_OFF_LEFT, ENGRAVING_POWER_OFF_RIGHT, {{_("Powered off"), true}}, height, true);
     int x = Renderer::POWER_BUTTON_X - width / 2, y = top - height;   // centered over the power button
     renderer->drawPaddedBox(x, y, width, height, 1, true);
-    renderer->drawUiText(x + 2 * pad, y + pad - descender, "Power", pixels, true);
+    renderer->drawUiText(x + 2 * pad, y + pad - descender, _("Power"), pixels, true);
     showSplashNotice(true);
 }
 
@@ -202,7 +204,7 @@ void NotificationHandler::drawSplash()
         renderer->drawUiText((EPD_HEIGHT - renderer->uiTextWidth(text, false, size)) / 2, baseline, text, size, false);
     };
     int y = band - pad;
-    centered("Loading library…", y - ascender, pixels);
+    centered(_("Loading library…"), y - ascender, pixels);
     y -= lineHeight + pad;
     splashBarY = y - barHeight;
     renderer->drawProgressBar(splashBarY, 0);
@@ -325,8 +327,8 @@ void NotificationHandler::showSplashNotice(bool full)
 void NotificationHandler::drawFileTransferNotification(bool cabled)
 {
     if (cabled) {
-        drawSplashNotice(ENGRAVING_TRANSFER_LEFT, ENGRAVING_TRANSFER_RIGHT, {{"Connected to computer", true},
-                          {"Your Diptyx appears as the drive DIPTYX. Add or remove books there, then eject it to return to reading.", false}}, 0, true);
+        drawSplashNotice(ENGRAVING_TRANSFER_LEFT, ENGRAVING_TRANSFER_RIGHT, {{_("Connected to computer"), true},
+                          {_("Your Diptyx appears as the drive DIPTYX. Add or remove books there, then eject it to return to reading."), false}}, 0, true);
         showSplashNotice(true);
         return;
     }
@@ -336,11 +338,11 @@ void NotificationHandler::drawFileTransferNotification(bool cabled)
     renderer->fontHandler.uiLineMetrics(pixels, ascender, descender, lineHeight);
     int pad = std::max(4, pixels / 2);
     int width = renderer->uiTextWidth("Exit", true, pixels) + 4 * pad, height = lineHeight + 2 * pad;
-    int top = drawSplashNotice(ENGRAVING_TRANSFER_LEFT, ENGRAVING_TRANSFER_RIGHT, {{"Connect to your computer", true},
-                      {"Plug the USB cable into your computer, and your Diptyx will be the drive DIPTYX there.", false}}, height);
+    int top = drawSplashNotice(ENGRAVING_TRANSFER_LEFT, ENGRAVING_TRANSFER_RIGHT, {{_("Connect to your computer"), true},
+                      {_("Plug the USB cable into your computer, and your Diptyx will be the drive DIPTYX there."), false}}, height);
     int x = EPD_HEIGHT - NOTICE_SIDE - width, y = top - height;
     renderer->drawPaddedBox(x, y, width, height, 1, true);
-    renderer->drawUiText(x + 2 * pad, y + pad - descender, "Exit", pixels, true);
+    renderer->drawUiText(x + 2 * pad, y + pad - descender, _("Exit"), pixels, true);
     showSplashNotice(true);
 }
 
@@ -355,13 +357,13 @@ void NotificationHandler::drawMemoryNotice(bool bookClosed)
     int pad = std::max(4, pixels / 2);
     int width = renderer->uiTextWidth("Close", true, pixels) + 4 * pad, height = lineHeight + 2 * pad;
     int top = drawSplashNotice(ENGRAVING_ERROR_LEFT, ENGRAVING_ERROR_RIGHT,
-                               {{"Not enough memory", true},
-                                {bookClosed ? "There was not enough memory, so the book was closed. Close returns to the library."
-                                            : "There was not enough memory to finish that. Close returns to the menu.", false}},
+                               {{_("Not enough memory"), true},
+                                {bookClosed ? _("There was not enough memory, so the book was closed. Close returns to the library.")
+                                            : _("There was not enough memory to finish that. Close returns to the menu."), false}},
                                height);
     int x = NOTICE_SIDE, y = top - height;
     renderer->drawPaddedBox(x, y, width, height, 1, true);
-    renderer->drawUiText(x + 2 * pad, y + pad - descender, "Close", pixels, true);
+    renderer->drawUiText(x + 2 * pad, y + pad - descender, _("Close"), pixels, true);
     showSplashNotice(true);
 }
 

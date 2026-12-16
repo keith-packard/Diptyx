@@ -1,0 +1,1523 @@
+# A pseudo-locale for testing, made by tools/pseudo-locale; do not translate.
+# Copyright (C) YEAR THE PACKAGE'S COPYRIGHT HOLDER
+# This file is distributed under the same license as the Diptyx package.
+# FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: Diptyx v1.2.0+keithp5-13-gc5974f77\n"
+"Report-Msgid-Bugs-To: https://github.com/keith-packard/Diptyx/issues\n"
+"POT-Creation-Date: 2026-12-15 19:47-0800\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"Language: en-XA\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+"X-Language-Name: [Þšéûðö]\n"
+
+#: include/UIElements.h:244 src/UIElements.cpp:573
+#, c-format
+msgid "Books: %s"
+msgstr "[Ɓööķš: %s ~~]"
+
+#: src/Epub.cpp:813
+msgid "It is protected by DRM, which the reader cannot remove."
+msgstr "[Îţ îš þŕöţéçţéđ ƀý ĐŔṀ, ŵĥîçĥ ţĥé ŕéàđéŕ çàññöţ ŕéɱöṽé. ~~~~~~~~~~~~~~~~~]"
+
+#: src/UIElements.cpp:161
+#, c-format
+msgid "%s item"
+msgid_plural "%s items"
+msgstr[0] "[%s îţéɱ ~~]"
+msgstr[1] "[%s îţéɱš ~~]"
+
+#: src/UIElements.cpp:305
+msgid "Recently opened"
+msgstr "[Ŕéçéñţĺý öþéñéđ ~~~~~]"
+
+#: src/UIElements.cpp:311
+msgid "No recently opened books"
+msgstr "[Ñö ŕéçéñţĺý öþéñéđ ƀööķš ~~~~~~~~]"
+
+#: src/UIElements.cpp:574
+msgid "Favorite Books"
+msgstr "[Ƒàṽöŕîţé Ɓööķš ~~~~~]"
+
+#: src/bookHandler.cpp:1586
+msgid "Error during parsing"
+msgstr "[Éŕŕöŕ đûŕîñĝ þàŕšîñĝ ~~~~~~~]"
+
+#: src/bookMarkMenuHandler.cpp:11
+msgctxt "in-book menu"
+msgid "Add"
+msgstr "[Àđđ ~]"
+
+#: src/bookMarkMenuHandler.cpp:11
+msgctxt "in-book menu"
+msgid "Contents"
+msgstr "[Çöñţéñţš ~~~]"
+
+#: src/bookMarkMenuHandler.cpp:11
+msgctxt "in-book menu"
+msgid "Go to"
+msgstr "[Ĝö ţö ~]"
+
+#: src/bookMarkMenuHandler.cpp:12
+msgctxt "in-book menu"
+msgid "Remove"
+msgstr "[Ŕéɱöṽé ~~]"
+
+#: src/bookMarkMenuHandler.cpp:12
+msgctxt "in-book menu"
+msgid "Settings"
+msgstr "[Šéţţîñĝš ~~~]"
+
+#. TRANSLATORS: a book Calibre sends: its number, of how many, and its title.
+#: src/calibre.cpp:539
+#, c-format
+msgid "Receiving %1$s of %2$s, %3$s"
+msgstr "[Ŕéçéîṽîñĝ %1$s öƒ %2$s, %3$s ~~~~~]"
+
+#: src/calibre.cpp:540 src/webServer.cpp:676
+#, c-format
+msgid "Receiving %s"
+msgstr "[Ŕéçéîṽîñĝ %s ~~~~]"
+
+#: src/calibre.cpp:692
+msgid "Calibre deleted books"
+msgstr "[Çàĺîƀŕé đéĺéţéđ ƀööķš ~~~~~~~]"
+
+#: src/calibre.cpp:765 src/calibre.cpp:812
+#, c-format
+msgid "Connected to Calibre on %s"
+msgstr "[Çöññéçţéđ ţö Çàĺîƀŕé öñ %s ~~~~~~~~]"
+
+#: src/calibre.cpp:831 src/calibre.cpp:858
+msgid "Calibre disconnected"
+msgstr "[Çàĺîƀŕé đîšçöññéçţéđ ~~~~~~~]"
+
+#: src/calibre.cpp:838
+msgid "Calibre asks for a password: set it in Settings, Wi-Fi, Password"
+msgstr "[Çàĺîƀŕé àšķš ƒöŕ à þàššŵöŕđ: šéţ îţ îñ Šéţţîñĝš, Ŵî-Ƒî, Þàššŵöŕđ ~~~~~~~~~~~~~~~~~~~~]"
+
+#: src/calibre.cpp:839
+msgid "Calibre refused the password"
+msgstr "[Çàĺîƀŕé ŕéƒûšéđ ţĥé þàššŵöŕđ ~~~~~~~~~~]"
+
+#: src/calibre.cpp:845
+#, c-format
+msgid "Calibre is connected to %s"
+msgstr "[Çàĺîƀŕé îš çöññéçţéđ ţö %s ~~~~~~~~]"
+
+#: src/calibre.cpp:846
+msgid "Calibre is connected to another device"
+msgstr "[Çàĺîƀŕé îš çöññéçţéđ ţö àñöţĥéŕ đéṽîçé ~~~~~~~~~~~~~]"
+
+#: src/calibre.cpp:883
+msgid "Looking for Calibre"
+msgstr "[Ĺööķîñĝ ƒöŕ Çàĺîƀŕé ~~~~~~]"
+
+#: src/calibre.cpp:885
+msgid "Calibre was not found: start its wireless device connection"
+msgstr "[Çàĺîƀŕé ŵàš ñöţ ƒöûñđ: šţàŕţ îţš ŵîŕéĺéšš đéṽîçé çöññéçţîöñ ~~~~~~~~~~~~~~~~~~~~]"
+
+#: src/calibre.cpp:896
+#, c-format
+msgid "Connecting to Calibre on %s"
+msgstr "[Çöññéçţîñĝ ţö Çàĺîƀŕé öñ %s ~~~~~~~~]"
+
+#: src/calibre.cpp:903
+#, c-format
+msgid "Calibre on %s did not answer"
+msgstr "[Çàĺîƀŕé öñ %s đîđ ñöţ àñšŵéŕ ~~~~~~~~]"
+
+#: src/calibre.cpp:928
+msgid "The Calibre connection could not be started"
+msgstr "[Ţĥé Çàĺîƀŕé çöññéçţîöñ çöûĺđ ñöţ ƀé šţàŕţéđ ~~~~~~~~~~~~~~]"
+
+#: src/calibre.cpp:941
+msgid "Disconnected from Calibre"
+msgstr "[Đîšçöññéçţéđ ƒŕöɱ Çàĺîƀŕé ~~~~~~~~~]"
+
+#: src/main.cpp:201
+msgid "Installing firmware from a computer. Keep the Diptyx connected; it restarts when done."
+msgstr "[Îñšţàĺĺîñĝ ƒîŕɱŵàŕé ƒŕöɱ à çöɱþûţéŕ. Ķééþ ţĥé Đîþţýẋ çöññéçţéđ; îţ ŕéšţàŕţš ŵĥéñ đöñé. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~]"
+
+#: src/main.cpp:202
+msgid "Saving the settings to a computer. The Diptyx restarts when done."
+msgstr "[Šàṽîñĝ ţĥé šéţţîñĝš ţö à çöɱþûţéŕ. Ţĥé Đîþţýẋ ŕéšţàŕţš ŵĥéñ đöñé. ~~~~~~~~~~~~~~~~~~~~~]"
+
+#: src/main.cpp:203
+msgid "Restoring settings from a computer. The Diptyx restarts when done."
+msgstr "[Ŕéšţöŕîñĝ šéţţîñĝš ƒŕöɱ à çöɱþûţéŕ. Ţĥé Đîþţýẋ ŕéšţàŕţš ŵĥéñ đöñé. ~~~~~~~~~~~~~~~~~~~~~~]"
+
+#: src/main.cpp:1454 src/main.cpp:1640
+msgid "Standby"
+msgstr "[Šţàñđƀý ~~]"
+
+#: src/menuHandler.cpp:88
+msgid "Diptyx E-reader"
+msgstr "[Đîþţýẋ É-ŕéàđéŕ ~~~~~]"
+
+#: src/menuHandler.cpp:89
+msgid "Library"
+msgstr "[Ĺîƀŕàŕý ~~]"
+
+#: src/menuHandler.cpp:89
+msgid "Open & read books"
+msgstr "[Öþéñ & ŕéàđ ƀööķš ~~~~~]"
+
+#: src/menuHandler.cpp:90
+msgid "Edit main settings, render settings, etc."
+msgstr "[Éđîţ ɱàîñ šéţţîñĝš, ŕéñđéŕ šéţţîñĝš, éţç. ~~~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:90
+msgid "Settings"
+msgstr "[Šéţţîñĝš ~~~]"
+
+#: src/menuHandler.cpp:91
+msgid "Device settings"
+msgstr "[Đéṽîçé šéţţîñĝš ~~~~~]"
+
+#: src/menuHandler.cpp:91
+msgid "Edit device behaviour"
+msgstr "[Éđîţ đéṽîçé ƀéĥàṽîöûŕ ~~~~~~~]"
+
+#: src/menuHandler.cpp:92
+msgid "Book settings"
+msgstr "[Ɓööķ šéţţîñĝš ~~~~]"
+
+#: src/menuHandler.cpp:92
+msgid "Edit the reading experience"
+msgstr "[Éđîţ ţĥé ŕéàđîñĝ éẋþéŕîéñçé ~~~~~~~~~]"
+
+#: src/menuHandler.cpp:93
+msgid "E-ink settings"
+msgstr "[É-îñķ šéţţîñĝš ~~~~]"
+
+#: src/menuHandler.cpp:93
+msgid "Edit E-ink display behaviour"
+msgstr "[Éđîţ É-îñķ đîšþĺàý ƀéĥàṽîöûŕ ~~~~~~~~~]"
+
+#: src/menuHandler.cpp:100 src/menuHandler.cpp:103
+msgid "Distance between text & display edge"
+msgstr "[Đîšţàñçé ƀéţŵééñ ţéẋţ & đîšþĺàý éđĝé ~~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:100
+msgid "Horizontal margin"
+msgstr "[Ĥöŕîžöñţàĺ ɱàŕĝîñ ~~~~~~]"
+
+#: src/menuHandler.cpp:101 src/menuHandler.cpp:104
+msgid "12 pt"
+msgstr "[12 þţ ~]"
+
+#: src/menuHandler.cpp:101 src/menuHandler.cpp:104
+msgid "16 pt"
+msgstr "[16 þţ ~]"
+
+#: src/menuHandler.cpp:101 src/menuHandler.cpp:104
+msgid "4 pt"
+msgstr "[4 þţ ~]"
+
+#: src/menuHandler.cpp:101 src/menuHandler.cpp:104 src/menuHandler.cpp:331
+msgid "8 pt"
+msgstr "[8 þţ ~]"
+
+#: src/menuHandler.cpp:101 src/menuHandler.cpp:104 src/menuHandler.cpp:113
+#: src/menuHandler.cpp:116 src/menuHandler.cpp:122 src/menuHandler.cpp:150
+msgid "None"
+msgstr "[Ñöñé ~]"
+
+#: src/menuHandler.cpp:103
+msgid "Vertical margin"
+msgstr "[Ṽéŕţîçàĺ ɱàŕĝîñ ~~~~~]"
+
+#: src/menuHandler.cpp:106
+msgid "Battery indicator"
+msgstr "[Ɓàţţéŕý îñđîçàţöŕ ~~~~~~]"
+
+#: src/menuHandler.cpp:106
+msgid "Show or hide battery indicator"
+msgstr "[Šĥöŵ öŕ ĥîđé ƀàţţéŕý îñđîçàţöŕ ~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:107 src/menuHandler.cpp:126 src/menuHandler.cpp:135
+#: src/menuHandler.cpp:141 src/menuHandler.cpp:144 src/menuHandler.cpp:156
+#: src/menuHandler.cpp:159 src/menuHandler.cpp:162 src/menuHandler.cpp:164
+#: src/menuHandler.cpp:335 src/menuHandler.cpp:348 src/menuHandler.cpp:350
+#: src/menuHandler.cpp:1487
+msgid "Off"
+msgstr "[Öƒƒ ~]"
+
+#: src/menuHandler.cpp:107 src/menuHandler.cpp:135 src/menuHandler.cpp:141
+#: src/menuHandler.cpp:144 src/menuHandler.cpp:156 src/menuHandler.cpp:159
+#: src/menuHandler.cpp:348 src/menuHandler.cpp:350 src/menuHandler.cpp:1487
+msgid "On"
+msgstr "[Öñ ~]"
+
+#: src/menuHandler.cpp:109
+msgid "As the book sets it, or scaled"
+msgstr "[Àš ţĥé ƀööķ šéţš îţ, öŕ šçàĺéđ ~~~~~~~~~]"
+
+#: src/menuHandler.cpp:109
+msgid "Line height"
+msgstr "[Ĺîñé ĥéîĝĥţ ~~~~]"
+
+#: src/menuHandler.cpp:110 src/menuHandler.cpp:113 src/menuHandler.cpp:116
+msgid "As book"
+msgstr "[Àš ƀööķ ~~]"
+
+#: src/menuHandler.cpp:112
+msgid "Paragraph spacing"
+msgstr "[Þàŕàĝŕàþĥ šþàçîñĝ ~~~~~~]"
+
+#: src/menuHandler.cpp:112
+msgid "Space between paragraphs"
+msgstr "[Šþàçé ƀéţŵééñ þàŕàĝŕàþĥš ~~~~~~~~]"
+
+#: src/menuHandler.cpp:113
+msgid "1 line"
+msgstr "[1 ĺîñé ~]"
+
+#: src/menuHandler.cpp:113
+msgid "1/2 line"
+msgstr "[1/2 ĺîñé ~]"
+
+#: src/menuHandler.cpp:113
+msgid "1/4 line"
+msgstr "[1/4 ĺîñé ~]"
+
+#: src/menuHandler.cpp:113
+msgid "3/4 line"
+msgstr "[3/4 ĺîñé ~]"
+
+#: src/menuHandler.cpp:115
+msgid "First line's indent"
+msgstr "[Ƒîŕšţ ĺîñé'š îñđéñţ ~~~~~~]"
+
+#: src/menuHandler.cpp:115
+msgid "Paragraph indent"
+msgstr "[Þàŕàĝŕàþĥ îñđéñţ ~~~~~~]"
+
+#: src/menuHandler.cpp:116
+msgid "1em"
+msgstr "[1éɱ ~]"
+
+#: src/menuHandler.cpp:116
+msgid "2em"
+msgstr "[2éɱ ~]"
+
+#: src/menuHandler.cpp:116
+msgid "3em"
+msgstr "[3éɱ ~]"
+
+#: src/menuHandler.cpp:118
+msgid "Default boldness of text in books"
+msgstr "[Đéƒàûĺţ ƀöĺđñéšš öƒ ţéẋţ îñ ƀööķš ~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:118
+msgid "Default font weight"
+msgstr "[Đéƒàûĺţ ƒöñţ ŵéîĝĥţ ~~~~~~]"
+
+#: src/menuHandler.cpp:119
+msgid "Auto"
+msgstr "[Àûţö ~]"
+
+#: src/menuHandler.cpp:119
+msgid "Bold"
+msgstr "[Ɓöĺđ ~]"
+
+#: src/menuHandler.cpp:121
+msgid "Text in your font rather than the book's"
+msgstr "[Ţéẋţ îñ ýöûŕ ƒöñţ ŕàţĥéŕ ţĥàñ ţĥé ƀööķ'š ~~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:121
+msgid "Use my font for"
+msgstr "[Ûšé ɱý ƒöñţ ƒöŕ ~~~~]"
+
+#: src/menuHandler.cpp:122
+msgid "All"
+msgstr "[Àĺĺ ~]"
+
+#: src/menuHandler.cpp:122
+msgid "Body"
+msgstr "[Ɓöđý ~]"
+
+#: src/menuHandler.cpp:125
+msgid "Hyphenation"
+msgstr "[Ĥýþĥéñàţîöñ ~~~~]"
+
+#: src/menuHandler.cpp:125
+msgid "Words broken at the ends of lines"
+msgstr "[Ŵöŕđš ƀŕöķéñ àţ ţĥé éñđš öƒ ĺîñéš ~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:126
+msgid "Always"
+msgstr "[Àĺŵàýš ~~]"
+
+#: src/menuHandler.cpp:126
+msgid "Book's choice"
+msgstr "[Ɓööķ'š çĥöîçé ~~~~]"
+
+#: src/menuHandler.cpp:128
+msgid "Page display"
+msgstr "[Þàĝé đîšþĺàý ~~~~]"
+
+#: src/menuHandler.cpp:128
+msgid "Page number or percentage"
+msgstr "[Þàĝé ñûɱƀéŕ öŕ þéŕçéñţàĝé ~~~~~~~~]"
+
+#: src/menuHandler.cpp:129
+msgid "Number"
+msgstr "[Ñûɱƀéŕ ~~]"
+
+#: src/menuHandler.cpp:129
+msgid "Percentage"
+msgstr "[Þéŕçéñţàĝé ~~~~]"
+
+#: src/menuHandler.cpp:131
+msgid "Full refresh interval"
+msgstr "[Ƒûĺĺ ŕéƒŕéšĥ îñţéŕṽàĺ ~~~~~~~]"
+
+#: src/menuHandler.cpp:131
+msgid "Fully refresh displays after x pages"
+msgstr "[Ƒûĺĺý ŕéƒŕéšĥ đîšþĺàýš àƒţéŕ ẋ þàĝéš ~~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:134
+msgid "Buzz on presses and notices"
+msgstr "[Ɓûžž öñ þŕéššéš àñđ ñöţîçéš ~~~~~~~~~]"
+
+#: src/menuHandler.cpp:134
+msgid "Haptic buzzer"
+msgstr "[Ĥàþţîç ƀûžžéŕ ~~~~]"
+
+#: src/menuHandler.cpp:137
+msgid "Buzzer intensity"
+msgstr "[Ɓûžžéŕ îñţéñšîţý ~~~~~~]"
+
+#: src/menuHandler.cpp:137
+msgid "Strength of buzzes"
+msgstr "[Šţŕéñĝţĥ öƒ ƀûžžéš ~~~~~~]"
+
+#: src/menuHandler.cpp:140 src/menuHandler.cpp:347
+msgid "Dark mode"
+msgstr "[Đàŕķ ɱöđé ~~~]"
+
+#: src/menuHandler.cpp:140 src/menuHandler.cpp:347
+msgid "Invert all colors"
+msgstr "[Îñṽéŕţ àĺĺ çöĺöŕš ~~~~~~]"
+
+#: src/menuHandler.cpp:143 src/menuHandler.cpp:349
+msgid "Less ghosting in sunlight, but slower"
+msgstr "[Ĺéšš ĝĥöšţîñĝ îñ šûñĺîĝĥţ, ƀûţ šĺöŵéŕ ~~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:143 src/menuHandler.cpp:349
+msgid "Sunlight mode"
+msgstr "[Šûñĺîĝĥţ ɱöđé ~~~~]"
+
+#: src/menuHandler.cpp:146
+msgid "Minutes idle before standby"
+msgstr "[Ṁîñûţéš îđĺé ƀéƒöŕé šţàñđƀý ~~~~~~~~~]"
+
+#: src/menuHandler.cpp:146
+msgid "Standby timeout"
+msgstr "[Šţàñđƀý ţîɱéöûţ ~~~~~]"
+
+#: src/menuHandler.cpp:147 src/menuHandler.cpp:1493
+msgid "Never"
+msgstr "[Ñéṽéŕ ~~]"
+
+#: src/menuHandler.cpp:149
+msgid "Standby screen"
+msgstr "[Šţàñđƀý šçŕééñ ~~~~~]"
+
+#: src/menuHandler.cpp:149
+msgid "What standby shows"
+msgstr "[Ŵĥàţ šţàñđƀý šĥöŵš ~~~~~~]"
+
+#: src/menuHandler.cpp:150
+msgid "Current book"
+msgstr "[Çûŕŕéñţ ƀööķ ~~~~]"
+
+#: src/menuHandler.cpp:150
+msgid "Custom"
+msgstr "[Çûšţöɱ ~~]"
+
+#: src/menuHandler.cpp:152
+msgid "Data storage location"
+msgstr "[Đàţà šţöŕàĝé ĺöçàţîöñ ~~~~~~~]"
+
+#: src/menuHandler.cpp:152
+msgid "Location to store book data files"
+msgstr "[Ĺöçàţîöñ ţö šţöŕé ƀööķ đàţà ƒîĺéš ~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:153
+msgid "Internal"
+msgstr "[Îñţéŕñàĺ ~~~]"
+
+#: src/menuHandler.cpp:153
+msgid "SD"
+msgstr "[ŠĐ ~]"
+
+#: src/menuHandler.cpp:155
+msgid "Limit full screen updates to large images"
+msgstr "[Ĺîɱîţ ƒûĺĺ šçŕééñ ûþđàţéš ţö ĺàŕĝé îɱàĝéš ~~~~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:155
+msgid "Smart image updates"
+msgstr "[Šɱàŕţ îɱàĝé ûþđàţéš ~~~~~~]"
+
+#: src/menuHandler.cpp:158
+msgid "Force full refresh in sunlight mode"
+msgstr "[Ƒöŕçé ƒûĺĺ ŕéƒŕéšĥ îñ šûñĺîĝĥţ ɱöđé ~~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:158
+msgid "Sunlight mode full refresh"
+msgstr "[Šûñĺîĝĥţ ɱöđé ƒûĺĺ ŕéƒŕéšĥ ~~~~~~~~~]"
+
+#: src/menuHandler.cpp:161
+msgid "Page button double press"
+msgstr "[Þàĝé ƀûţţöñ đöûƀĺé þŕéšš ~~~~~~~~]"
+
+#: src/menuHandler.cpp:161
+msgid "Twice quickly changes chapter"
+msgstr "[Ţŵîçé ǫûîçķĺý çĥàñĝéš çĥàþţéŕ ~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:162
+msgid "1/2 s"
+msgstr "[1/2 š ~]"
+
+#: src/menuHandler.cpp:162 src/menuHandler.cpp:164
+msgid "1/3 s"
+msgstr "[1/3 š ~]"
+
+#: src/menuHandler.cpp:162
+msgid "2/3 s"
+msgstr "[2/3 š ~]"
+
+#: src/menuHandler.cpp:163
+msgid "Joystick double press"
+msgstr "[Ĵöýšţîçķ đöûƀĺé þŕéšš ~~~~~~~]"
+
+#: src/menuHandler.cpp:163
+msgid "Twice quickly jumps a page of a list"
+msgstr "[Ţŵîçé ǫûîçķĺý ĵûɱþš à þàĝé öƒ à ĺîšţ ~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:164
+msgid "1/4 s"
+msgstr "[1/4 š ~]"
+
+#: src/menuHandler.cpp:164
+msgid "1/5 s"
+msgstr "[1/5 š ~]"
+
+#: src/menuHandler.cpp:166
+msgid "Shutdown after long standby"
+msgstr "[Šĥûţđöŵñ àƒţéŕ ĺöñĝ šţàñđƀý ~~~~~~~~~]"
+
+#: src/menuHandler.cpp:166
+msgid "Shutdown timer"
+msgstr "[Šĥûţđöŵñ ţîɱéŕ ~~~~~]"
+
+#: src/menuHandler.cpp:167
+msgid "1 day"
+msgstr "[1 đàý ~]"
+
+#: src/menuHandler.cpp:167
+msgid "1 week"
+msgstr "[1 ŵééķ ~]"
+
+#: src/menuHandler.cpp:167
+msgid "2 days"
+msgstr "[2 đàýš ~]"
+
+#: src/menuHandler.cpp:167
+msgid "2 weeks"
+msgstr "[2 ŵééķš ~~]"
+
+#: src/menuHandler.cpp:167
+msgid "3 days"
+msgstr "[3 đàýš ~]"
+
+#: src/menuHandler.cpp:167
+msgid "3 weeks"
+msgstr "[3 ŵééķš ~~]"
+
+#: src/menuHandler.cpp:167
+msgid "4 weeks"
+msgstr "[4 ŵééķš ~~]"
+
+#: src/menuHandler.cpp:167
+msgid "disabled"
+msgstr "[đîšàƀĺéđ ~~~]"
+
+#: src/menuHandler.cpp:184 src/menuHandler.cpp:187
+msgid "Don't edit, refer to the web-docs"
+msgstr "[Đöñ'ţ éđîţ, ŕéƒéŕ ţö ţĥé ŵéƀ-đöçš ~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:184
+msgid "Vcom voltage left"
+msgstr "[Ṽçöɱ ṽöĺţàĝé ĺéƒţ ~~~~~~]"
+
+#: src/menuHandler.cpp:187
+msgid "Vcom voltage right"
+msgstr "[Ṽçöɱ ṽöĺţàĝé ŕîĝĥţ ~~~~~~]"
+
+#: src/menuHandler.cpp:190
+msgid "Font size"
+msgstr "[Ƒöñţ šîžé ~~~]"
+
+#: src/menuHandler.cpp:190
+msgid "Size of the text in books"
+msgstr "[Šîžé öƒ ţĥé ţéẋţ îñ ƀööķš ~~~~~~~~]"
+
+#: src/menuHandler.cpp:196
+msgid "Device Manual"
+msgstr "[Đéṽîçé Ṁàñûàĺ ~~~~]"
+
+#: src/menuHandler.cpp:197
+msgid "Review the Diptyx manual"
+msgstr "[Ŕéṽîéŵ ţĥé Đîþţýẋ ɱàñûàĺ ~~~~~~~~]"
+
+#: src/menuHandler.cpp:209
+msgid "Firmware version"
+msgstr "[Ƒîŕɱŵàŕé ṽéŕšîöñ ~~~~~~]"
+
+#: src/menuHandler.cpp:217
+msgid "Restore book settings"
+msgstr "[Ŕéšţöŕé ƀööķ šéţţîñĝš ~~~~~~~]"
+
+#: src/menuHandler.cpp:218
+msgid "Restore the default book settings"
+msgstr "[Ŕéšţöŕé ţĥé đéƒàûĺţ ƀööķ šéţţîñĝš ~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:245
+msgid "Transfer files over USB"
+msgstr "[Ţŕàñšƒéŕ ƒîĺéš öṽéŕ ÛŠƁ ~~~~~~~~]"
+
+#: src/menuHandler.cpp:246
+msgid "Enter USB mass storage mode"
+msgstr "[Éñţéŕ ÛŠƁ ɱàšš šţöŕàĝé ɱöđé ~~~~~~~~~]"
+
+#: src/menuHandler.cpp:256
+msgid "Sort by"
+msgstr "[Šöŕţ ƀý ~~]"
+
+#: src/menuHandler.cpp:257
+msgid "Author"
+msgstr "[Àûţĥöŕ ~~]"
+
+#: src/menuHandler.cpp:257
+msgid "Folder"
+msgstr "[Ƒöĺđéŕ ~~]"
+
+#: src/menuHandler.cpp:257
+msgid "Title"
+msgstr "[Ţîţĺé ~~]"
+
+#: src/menuHandler.cpp:274
+msgid "Notes"
+msgstr "[Ñöţéš ~~]"
+
+#: src/menuHandler.cpp:275
+msgid "Write notes with a Bluetooth keyboard"
+msgstr "[Ŵŕîţé ñöţéš ŵîţĥ à Ɓĺûéţööţĥ ķéýƀöàŕđ ~~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:284
+msgid "Network libraries"
+msgstr "[Ñéţŵöŕķ ĺîƀŕàŕîéš ~~~~~~]"
+
+#: src/menuHandler.cpp:285
+msgid "Book catalogs online and nearby"
+msgstr "[Ɓööķ çàţàĺöĝš öñĺîñé àñđ ñéàŕƀý ~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:288 src/menuHandler.cpp:1656
+msgid "Catalog"
+msgstr "[Çàţàĺöĝ ~~]"
+
+#: src/menuHandler.cpp:296
+msgid "Join a network"
+msgstr "[Ĵöîñ à ñéţŵöŕķ ~~~~]"
+
+#: src/menuHandler.cpp:296
+msgid "Wi-Fi"
+msgstr "[Ŵî-Ƒî ~]"
+
+#: src/menuHandler.cpp:298 src/menuHandler.cpp:1485
+msgid "Bluetooth"
+msgstr "[Ɓĺûéţööţĥ ~~~]"
+
+#: src/menuHandler.cpp:299
+msgid "Keyboards and page-turn remotes"
+msgstr "[Ķéýƀöàŕđš àñđ þàĝé-ţûŕñ ŕéɱöţéš ~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:323
+msgid "Language"
+msgstr "[Ĺàñĝûàĝé ~~~]"
+
+#: src/menuHandler.cpp:323
+msgid "The language of the menus"
+msgstr "[Ţĥé ĺàñĝûàĝé öƒ ţĥé ɱéñûš ~~~~~~~~]"
+
+#: src/menuHandler.cpp:328
+msgid "Menu font"
+msgstr "[Ṁéñû ƒöñţ ~~~]"
+
+#: src/menuHandler.cpp:328
+msgid "Typeface of the text in menus"
+msgstr "[Ţýþéƒàçé öƒ ţĥé ţéẋţ îñ ɱéñûš ~~~~~~~~~]"
+
+#: src/menuHandler.cpp:330
+msgid "Menu text size"
+msgstr "[Ṁéñû ţéẋţ šîžé ~~~~]"
+
+#: src/menuHandler.cpp:330
+msgid "Size of the text in menus"
+msgstr "[Šîžé öƒ ţĥé ţéẋţ îñ ɱéñûš ~~~~~~~~]"
+
+#: src/menuHandler.cpp:334
+msgid "Hold time before a button repeats"
+msgstr "[Ĥöĺđ ţîɱé ƀéƒöŕé à ƀûţţöñ ŕéþéàţš ~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:334
+msgid "Key repeat delay"
+msgstr "[Ķéý ŕéþéàţ đéĺàý ~~~~~]"
+
+#: src/menuHandler.cpp:335 src/menuHandler.cpp:338
+msgid "0.3 s"
+msgstr "[0.3 š ~]"
+
+#: src/menuHandler.cpp:335 src/menuHandler.cpp:338
+msgid "0.5 s"
+msgstr "[0.5 š ~]"
+
+#: src/menuHandler.cpp:335
+msgid "0.75 s"
+msgstr "[0.75 š ~]"
+
+#: src/menuHandler.cpp:335
+msgid "1 s"
+msgstr "[1 š ~]"
+
+#: src/menuHandler.cpp:337
+msgid "Key repeat interval"
+msgstr "[Ķéý ŕéþéàţ îñţéŕṽàĺ ~~~~~~]"
+
+#: src/menuHandler.cpp:337
+msgid "Time between repeats while held"
+msgstr "[Ţîɱé ƀéţŵééñ ŕéþéàţš ŵĥîĺé ĥéĺđ ~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:338
+msgid "0.1 s"
+msgstr "[0.1 š ~]"
+
+#: src/menuHandler.cpp:338
+msgid "0.2 s"
+msgstr "[0.2 š ~]"
+
+#: src/menuHandler.cpp:367
+msgid "For the clock"
+msgstr "[Ƒöŕ ţĥé çĺöçķ ~~~~]"
+
+#: src/menuHandler.cpp:367
+msgid "Time zone"
+msgstr "[Ţîɱé žöñé ~~~]"
+
+#: src/menuHandler.cpp:374
+msgid "Check card and library"
+msgstr "[Çĥéçķ çàŕđ àñđ ĺîƀŕàŕý ~~~~~~~]"
+
+#: src/menuHandler.cpp:375
+msgid "Free lost space, read every book again"
+msgstr "[Ƒŕéé ĺöšţ šþàçé, ŕéàđ éṽéŕý ƀööķ àĝàîñ ~~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:377
+msgid "Checking the card"
+msgstr "[Çĥéçķîñĝ ţĥé çàŕđ ~~~~~~]"
+
+#: src/menuHandler.cpp:406
+#, c-format
+msgid "Not checked: %s"
+msgstr "[Ñöţ çĥéçķéđ: %s ~~~~]"
+
+#: src/menuHandler.cpp:407
+msgid "The card is damaged"
+msgstr "[Ţĥé çàŕđ îš đàɱàĝéđ ~~~~~~]"
+
+#: src/menuHandler.cpp:408
+msgid "The card has no problems"
+msgstr "[Ţĥé çàŕđ ĥàš ñö þŕöƀĺéɱš ~~~~~~~~]"
+
+#: src/menuHandler.cpp:414
+#, c-format
+msgid "%s MB lost in a crash"
+msgstr "[%s ṀƁ ĺöšţ îñ à çŕàšĥ ~~~~~~]"
+
+#: src/menuHandler.cpp:414
+#, c-format
+msgid "Freed %s MB lost in a crash"
+msgstr "[Ƒŕééđ %s ṀƁ ĺöšţ îñ à çŕàšĥ ~~~~~~~~]"
+
+#: src/menuHandler.cpp:415
+#, c-format
+msgid "%s KB lost in a crash"
+msgstr "[%s ĶƁ ĺöšţ îñ à çŕàšĥ ~~~~~~]"
+
+#: src/menuHandler.cpp:415
+#, c-format
+msgid "Freed %s KB lost in a crash"
+msgstr "[Ƒŕééđ %s ĶƁ ĺöšţ îñ à çŕàšĥ ~~~~~~~~]"
+
+#: src/menuHandler.cpp:425
+msgid "Repair it from a computer, as the manual describes"
+msgstr "[Ŕéþàîŕ îţ ƒŕöɱ à çöɱþûţéŕ, àš ţĥé ɱàñûàĺ đéšçŕîƀéš ~~~~~~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:824
+msgid "Restarting in the language chosen"
+msgstr "[Ŕéšţàŕţîñĝ îñ ţĥé ĺàñĝûàĝé çĥöšéñ ~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:964
+#, c-format
+msgid "Delete %s?"
+msgstr "[Đéĺéţé %s? ~~]"
+
+#: src/menuHandler.cpp:965
+msgid "Delete it"
+msgstr "[Đéĺéţé îţ ~~~]"
+
+#: src/menuHandler.cpp:965 src/menuHandler.cpp:1526
+msgid "Keep it"
+msgstr "[Ķééþ îţ ~~]"
+
+#: src/menuHandler.cpp:1100
+msgid "The clock is not set"
+msgstr "[Ţĥé çĺöçķ îš ñöţ šéţ ~~~~~~]"
+
+#: src/menuHandler.cpp:1103
+#, c-format
+msgid "Time set by %s"
+msgstr "[Ţîɱé šéţ ƀý %s ~~~~]"
+
+#: src/menuHandler.cpp:1141
+#, c-format
+msgid "Fair signal (%s dBm)"
+msgstr "[Ƒàîŕ šîĝñàĺ (%s đƁɱ) ~~~~~]"
+
+#. TRANSLATORS: a Wi-Fi signal's strength and its level in dBm.
+#: src/menuHandler.cpp:1141
+#, c-format
+msgid "Weak signal (%s dBm)"
+msgstr "[Ŵéàķ šîĝñàĺ (%s đƁɱ) ~~~~~]"
+
+#: src/menuHandler.cpp:1142
+#, c-format
+msgid "Good signal (%s dBm)"
+msgstr "[Ĝööđ šîĝñàĺ (%s đƁɱ) ~~~~~]"
+
+#: src/menuHandler.cpp:1142
+#, c-format
+msgid "Strong signal (%s dBm)"
+msgstr "[Šţŕöñĝ šîĝñàĺ (%s đƁɱ) ~~~~~~]"
+
+#: src/menuHandler.cpp:1172 src/menuHandler.cpp:1499 src/menuHandler.cpp:1507
+msgid "Status"
+msgstr "[Šţàţûš ~~]"
+
+#: src/menuHandler.cpp:1179
+#, c-format
+msgid "%s, open"
+msgstr "[%s, öþéñ ~~]"
+
+#: src/menuHandler.cpp:1179
+#, c-format
+msgid "%s, open, saved"
+msgstr "[%s, öþéñ, šàṽéđ ~~~~]"
+
+#: src/menuHandler.cpp:1179
+#, c-format
+msgid "%s, secured"
+msgstr "[%s, šéçûŕéđ ~~~]"
+
+#: src/menuHandler.cpp:1179
+#, c-format
+msgid "%s, secured, saved"
+msgstr "[%s, šéçûŕéđ, šàṽéđ ~~~~~]"
+
+#: src/menuHandler.cpp:1190
+msgid "Looking for networks…"
+msgstr "[Ĺööķîñĝ ƒöŕ ñéţŵöŕķš… ~~~~~~~]"
+
+#: src/menuHandler.cpp:1192
+msgid "Look again"
+msgstr "[Ĺööķ àĝàîñ ~~~]"
+
+#: src/menuHandler.cpp:1192
+msgid "No networks found"
+msgstr "[Ñö ñéţŵöŕķš ƒöûñđ ~~~~~~]"
+
+#: src/menuHandler.cpp:1197
+msgid "Saved networks"
+msgstr "[Šàṽéđ ñéţŵöŕķš ~~~~~]"
+
+#: src/menuHandler.cpp:1198
+#, c-format
+msgid "%s network; choose one to forget it"
+msgid_plural "%s networks; choose one to forget it"
+msgstr[0] "[%s ñéţŵöŕķ; çĥööšé öñé ţö ƒöŕĝéţ îţ ~~~~~~~~~~]"
+msgstr[1] "[%s ñéţŵöŕķš; çĥööšé öñé ţö ƒöŕĝéţ îţ ~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:1206
+msgid "Forget it and its password"
+msgstr "[Ƒöŕĝéţ îţ àñđ îţš þàššŵöŕđ ~~~~~~~~]"
+
+#: src/menuHandler.cpp:1206
+msgid "Joined last; forget it and its password"
+msgstr "[Ĵöîñéđ ĺàšţ; ƒöŕĝéţ îţ àñđ îţš þàššŵöŕđ ~~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:1226 src/menuHandler.cpp:1230
+msgid "Device name"
+msgstr "[Đéṽîçé ñàɱé ~~~~]"
+
+#: src/menuHandler.cpp:1227
+#, c-format
+msgid "Automatic: %s"
+msgstr "[Àûţöɱàţîç: %s ~~~~]"
+
+#: src/menuHandler.cpp:1228
+#, c-format
+msgid "%1$s, as %2$s"
+msgstr "[%1$s, àš %2$s ~]"
+
+#: src/menuHandler.cpp:1231
+msgid "Type a name for the device on your network, or clear it to have one chosen, then choose Done."
+msgstr "[Ţýþé à ñàɱé ƒöŕ ţĥé đéṽîçé öñ ýöûŕ ñéţŵöŕķ, öŕ çĺéàŕ îţ ţö ĥàṽé öñé çĥöšéñ, ţĥéñ çĥööšé Đöñé. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:1243 src/menuHandler.cpp:1247 src/menuHandler.cpp:1942
+msgid "Password"
+msgstr "[Þàššŵöŕđ ~~~]"
+
+#: src/menuHandler.cpp:1244
+msgid "None: the web page is open to the network"
+msgstr "[Ñöñé: ţĥé ŵéƀ þàĝé îš öþéñ ţö ţĥé ñéţŵöŕķ ~~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:1245
+#, c-format
+msgid "Asked for by the web page and Calibre: %s"
+msgstr "[Àšķéđ ƒöŕ ƀý ţĥé ŵéƀ þàĝé àñđ Çàĺîƀŕé: %s ~~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:1248
+msgid "Type a password for the web page and Calibre, or clear it to leave them open, then choose Done."
+msgstr "[Ţýþé à þàššŵöŕđ ƒöŕ ţĥé ŵéƀ þàĝé àñđ Çàĺîƀŕé, öŕ çĺéàŕ îţ ţö ĺéàṽé ţĥéɱ öþéñ, ţĥéñ çĥööšé Đöñé. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:1275 src/menuHandler.cpp:1281
+msgid "Wi-Fi password"
+msgstr "[Ŵî-Ƒî þàššŵöŕđ ~~~~]"
+
+#: src/menuHandler.cpp:1276
+#, c-format
+msgid "The password typed for %s was not accepted. Correct it below, then choose Done."
+msgstr "[Ţĥé þàššŵöŕđ ţýþéđ ƒöŕ %s ŵàš ñöţ àççéþţéđ. Çöŕŕéçţ îţ ƀéĺöŵ, ţĥéñ çĥööšé Đöñé. ~~~~~~~~~~~~~~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:1282
+#, c-format
+msgid "The saved password for %s is below. Choose Done to use it, or edit it first."
+msgstr "[Ţĥé šàṽéđ þàššŵöŕđ ƒöŕ %s îš ƀéĺöŵ. Çĥööšé Đöñé ţö ûšé îţ, öŕ éđîţ îţ ƒîŕšţ. ~~~~~~~~~~~~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:1283 src/menuHandler.cpp:1944
+#, c-format
+msgid "Type the password for %s, then choose Done."
+msgstr "[Ţýþé ţĥé þàššŵöŕđ ƒöŕ %s, ţĥéñ çĥööšé Đöñé. ~~~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:1357
+msgid "Over 75,000 free books"
+msgstr "[Öṽéŕ 75,000 ƒŕéé ƀööķš ~~~~~]"
+
+#: src/menuHandler.cpp:1358
+msgid "Free and openly licensed books"
+msgstr "[Ƒŕéé àñđ öþéñĺý ĺîçéñšéđ ƀööķš ~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:1359
+msgid "Works from English Wikisource"
+msgstr "[Ŵöŕķš ƒŕöɱ Éñĝĺîšĥ Ŵîķîšöûŕçé ~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:1360
+msgid "Classiques en français"
+msgstr "[Çĺàššîǫûéš éñ ƒŕàñçàîš ~~~~~~~~]"
+
+#: src/menuHandler.cpp:1361
+msgid "Clásicos en español"
+msgstr "[Çĺášîçöš éñ éšþàñöĺ ~~~~~~]"
+
+#: src/menuHandler.cpp:1486
+msgid "For keyboards and page-turn remotes"
+msgstr "[Ƒöŕ ķéýƀöàŕđš àñđ þàĝé-ţûŕñ ŕéɱöţéš ~~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:1491
+msgid "Turn off when idle"
+msgstr "[Ţûŕñ öƒƒ ŵĥéñ îđĺé ~~~~~~]"
+
+#: src/menuHandler.cpp:1492
+msgid "Minutes without a key"
+msgstr "[Ṁîñûţéš ŵîţĥöûţ à ķéý ~~~~~~~]"
+
+#: src/menuHandler.cpp:1500
+msgid "Stopped when idle; choose to start"
+msgstr "[Šţöþþéđ ŵĥéñ îđĺé; çĥööšé ţö šţàŕţ ~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:1508 src/menuHandler.cpp:2052
+#, c-format
+msgid "Connected to %s"
+msgstr "[Çöññéçţéđ ţö %s ~~~~]"
+
+#: src/menuHandler.cpp:1508
+msgid "Not connected: press a key"
+msgstr "[Ñöţ çöññéçţéđ: þŕéšš à ķéý ~~~~~~~~]"
+
+#: src/menuHandler.cpp:1510
+msgid "Find keyboards and remotes"
+msgstr "[Ƒîñđ ķéýƀöàŕđš àñđ ŕéɱöţéš ~~~~~~~~~]"
+
+#: src/menuHandler.cpp:1511
+msgid "Searching..."
+msgstr "[Šéàŕçĥîñĝ... ~~~]"
+
+#: src/menuHandler.cpp:1511
+msgid "Set the keyboard to pairing mode"
+msgstr "[Šéţ ţĥé ķéýƀöàŕđ ţö þàîŕîñĝ ɱöđé ~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:1519
+msgid "Choose to pair"
+msgstr "[Çĥööšé ţö þàîŕ ~~~~]"
+
+#: src/menuHandler.cpp:1521
+#, c-format
+msgid "Connecting to %s..."
+msgstr "[Çöññéçţîñĝ ţö %s... ~~~~~]"
+
+#: src/menuHandler.cpp:1524
+msgid "Paired: choose to forget it"
+msgstr "[Þàîŕéđ: çĥööšé ţö ƒöŕĝéţ îţ ~~~~~~~~]"
+
+#: src/menuHandler.cpp:1525
+#, c-format
+msgid "Forget %s?"
+msgstr "[Ƒöŕĝéţ %s? ~~]"
+
+#: src/menuHandler.cpp:1526
+msgid "Forget it"
+msgstr "[Ƒöŕĝéţ îţ ~~~]"
+
+#: src/menuHandler.cpp:1597
+msgid "New note"
+msgstr "[Ñéŵ ñöţé ~~]"
+
+#: src/menuHandler.cpp:1598
+msgid "Start a note"
+msgstr "[Šţàŕţ à ñöţé ~~~~]"
+
+#: src/menuHandler.cpp:1612
+msgid "This note could not be read."
+msgstr "[Ţĥîš ñöţé çöûĺđ ñöţ ƀé ŕéàđ. ~~~~~~~~]"
+
+#: src/menuHandler.cpp:1637
+msgid "Calibre"
+msgstr "[Çàĺîƀŕé ~~]"
+
+#: src/menuHandler.cpp:1638
+msgid "Looking for Calibre's content server"
+msgstr "[Ĺööķîñĝ ƒöŕ Çàĺîƀŕé'š çöñţéñţ šéŕṽéŕ ~~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:1645 src/menuHandler.cpp:1647
+msgid "Catalog by address"
+msgstr "[Çàţàĺöĝ ƀý àđđŕéšš ~~~~~~]"
+
+#: src/menuHandler.cpp:1646
+msgid "Type the address of an OPDS catalog"
+msgstr "[Ţýþé ţĥé àđđŕéšš öƒ àñ ÖÞĐŠ çàţàĺöĝ ~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:1648
+msgid "Type the address of the catalog's OPDS feed, then choose Done."
+msgstr "[Ţýþé ţĥé àđđŕéšš öƒ ţĥé çàţàĺöĝ'š ÖÞĐŠ ƒééđ, ţĥéñ çĥööšé Đöñé. ~~~~~~~~~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:1671
+msgid "Connect to a network in Settings, Wi-Fi"
+msgstr "[Çöññéçţ ţö à ñéţŵöŕķ îñ Šéţţîñĝš, Ŵî-Ƒî ~~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:1672
+#, c-format
+msgid "%s is out of range"
+msgstr "[%s îš öûţ öƒ ŕàñĝé ~~~~~]"
+
+#: src/menuHandler.cpp:1673
+msgid "No saved network is in range"
+msgstr "[Ñö šàṽéđ ñéţŵöŕķ îš îñ ŕàñĝé ~~~~~~~~~]"
+
+#: src/menuHandler.cpp:1674
+#, c-format
+msgid "The password for %s was not accepted"
+msgstr "[Ţĥé þàššŵöŕđ ƒöŕ %s ŵàš ñöţ àççéþţéđ ~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:1675
+#, c-format
+msgid "Could not connect to %s"
+msgstr "[Çöûĺđ ñöţ çöññéçţ ţö %s ~~~~~~~]"
+
+#: src/menuHandler.cpp:1676
+msgid "Not searched for without a network"
+msgstr "[Ñöţ šéàŕçĥéđ ƒöŕ ŵîţĥöûţ à ñéţŵöŕķ ~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:1677 src/menuHandler.cpp:2050
+msgid "Not connected"
+msgstr "[Ñöţ çöññéçţéđ ~~~~]"
+
+#. TRANSLATORS: where a Calibre content server was found: its name and address.
+#: src/menuHandler.cpp:1720
+#, c-format
+msgid "On %1$s, at %2$s"
+msgstr "[Öñ %1$s, àţ %2$s ~~]"
+
+#: src/menuHandler.cpp:1721
+#, c-format
+msgid "At %s"
+msgstr "[Àţ %s ~]"
+
+#: src/menuHandler.cpp:1730
+#, c-format
+msgid "On your network, at %s"
+msgstr "[Öñ ýöûŕ ñéţŵöŕķ, àţ %s ~~~~~~]"
+
+#: src/menuHandler.cpp:1737
+msgid "None found: start Calibre's content server"
+msgstr "[Ñöñé ƒöûñđ: šţàŕţ Çàĺîƀŕé'š çöñţéñţ šéŕṽéŕ ~~~~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:1783 src/menuHandler.cpp:1998 src/menuHandler.cpp:2127
+#: src/menuHandler.cpp:2174
+msgid "Connect to a Wi-Fi network first."
+msgstr "[Çöññéçţ ţö à Ŵî-Ƒî ñéţŵöŕķ ƒîŕšţ. ~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:1798
+#, c-format
+msgid "%s now asks for the password unencrypted, so it was not sent."
+msgstr "[%s ñöŵ àšķš ƒöŕ ţĥé þàššŵöŕđ ûñéñçŕýþţéđ, šö îţ ŵàš ñöţ šéñţ. ~~~~~~~~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:1799
+#, c-format
+msgid "%s asks for a login."
+msgstr "[%s àšķš ƒöŕ à ĺöĝîñ. ~~~~~]"
+
+#: src/menuHandler.cpp:1799
+#, c-format
+msgid "The login for %s was not accepted."
+msgstr "[Ţĥé ĺöĝîñ ƒöŕ %s ŵàš ñöţ àççéþţéđ. ~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:1802
+#, c-format
+msgid "The catalog could not be loaded: %s"
+msgstr "[Ţĥé çàţàĺöĝ çöûĺđ ñöţ ƀé ĺöàđéđ: %s ~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:1803 src/menuHandler.cpp:2020
+#, c-format
+msgid "status %s"
+msgstr "[šţàţûš %s ~~]"
+
+#: src/menuHandler.cpp:1829
+msgid "Log in"
+msgstr "[Ĺöĝ îñ ~~]"
+
+#: src/menuHandler.cpp:1830
+msgid "Sent unencrypted, readable on the network"
+msgstr "[Šéñţ ûñéñçŕýþţéđ, ŕéàđàƀĺé öñ ţĥé ñéţŵöŕķ ~~~~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:1831
+msgid "Type the user name and password it asks for"
+msgstr "[Ţýþé ţĥé ûšéŕ ñàɱé àñđ þàššŵöŕđ îţ àšķš ƒöŕ ~~~~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:1833
+msgid "Try again"
+msgstr "[Ţŕý àĝàîñ ~~~]"
+
+#: src/menuHandler.cpp:1850
+msgid "Find books by title, author, or subject"
+msgstr "[Ƒîñđ ƀööķš ƀý ţîţĺé, àûţĥöŕ, öŕ šûƀĵéçţ ~~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:1850
+msgid "Search"
+msgstr "[Šéàŕçĥ ~~]"
+
+#: src/menuHandler.cpp:1851
+#, c-format
+msgid "Search %s"
+msgstr "[Šéàŕçĥ %s ~~]"
+
+#: src/menuHandler.cpp:1852
+msgid "Type words from a title, an author, or a subject, then choose Done."
+msgstr "[Ţýþé ŵöŕđš ƒŕöɱ à ţîţĺé, àñ àûţĥöŕ, öŕ à šûƀĵéçţ, ţĥéñ çĥööšé Đöñé. ~~~~~~~~~~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:1866
+#, c-format
+msgid "%s cannot be searched."
+msgstr "[%s çàññöţ ƀé šéàŕçĥéđ. ~~~~~~]"
+
+#: src/menuHandler.cpp:1888
+#, c-format
+msgid "%1$s, %2$s MB"
+msgstr "[%1$s, %2$s ṀƁ ~]"
+
+#: src/menuHandler.cpp:1890
+#, c-format
+msgid "Download %s"
+msgstr "[Đöŵñĺöàđ %s ~~~]"
+
+#: src/menuHandler.cpp:1911
+msgid "More"
+msgstr "[Ṁöŕé ~]"
+
+#: src/menuHandler.cpp:1911
+msgid "The next page"
+msgstr "[Ţĥé ñéẋţ þàĝé ~~~~]"
+
+#: src/menuHandler.cpp:1916
+msgid "Remove from Network libraries"
+msgstr "[Ŕéɱöṽé ƒŕöɱ Ñéţŵöŕķ ĺîƀŕàŕîéš ~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:1935
+msgid "User name"
+msgstr "[Ûšéŕ ñàɱé ~~~]"
+
+#: src/menuHandler.cpp:1936
+#, c-format
+msgid "Type the user name for %s, then choose Done."
+msgstr "[Ţýþé ţĥé ûšéŕ ñàɱé ƒöŕ %s, ţĥéñ çĥööšé Đöñé. ~~~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:1943
+#, c-format
+msgid "Type the password for %s, then choose Done. It will be sent unencrypted, so anyone on the network could read it."
+msgstr "[Ţýþé ţĥé þàššŵöŕđ ƒöŕ %s, ţĥéñ çĥööšé Đöñé. Îţ ŵîĺĺ ƀé šéñţ ûñéñçŕýþţéđ, šö àñýöñé öñ ţĥé ñéţŵöŕķ çöûĺđ ŕéàđ îţ. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:2014
+msgid "In the library, in Downloads"
+msgstr "[Îñ ţĥé ĺîƀŕàŕý, îñ Đöŵñĺöàđš ~~~~~~~~~]"
+
+#: src/menuHandler.cpp:2019
+#, c-format
+msgid "The download failed: %s"
+msgstr "[Ţĥé đöŵñĺöàđ ƒàîĺéđ: %s ~~~~~~~]"
+
+#: src/menuHandler.cpp:2023
+msgid "Cannot write the book to the card."
+msgstr "[Çàññöţ ŵŕîţé ţĥé ƀööķ ţö ţĥé çàŕđ. ~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:2032
+#, c-format
+msgid "Downloaded %s."
+msgstr "[Đöŵñĺöàđéđ %s. ~~~~]"
+
+#: src/menuHandler.cpp:2033
+msgid "Back to the catalog"
+msgstr "[Ɓàçķ ţö ţĥé çàţàĺöĝ ~~~~~~]"
+
+#: src/menuHandler.cpp:2033
+msgid "Open book"
+msgstr "[Öþéñ ƀööķ ~~~]"
+
+#: src/menuHandler.cpp:2065
+#, c-format
+msgid "Disconnect from %s"
+msgstr "[Đîšçöññéçţ ƒŕöɱ %s ~~~~~~]"
+
+#: src/menuHandler.cpp:2075
+#, c-format
+msgid "Connect to %s"
+msgstr "[Çöññéçţ ţö %s ~~~~]"
+
+#: src/menuHandler.cpp:2075
+msgid "With its saved password"
+msgstr "[Ŵîţĥ îţš šàṽéđ þàššŵöŕđ ~~~~~~~~]"
+
+#: src/menuHandler.cpp:2078
+msgid "Connect to Wi-Fi"
+msgstr "[Çöññéçţ ţö Ŵî-Ƒî ~~~~~]"
+
+#: src/menuHandler.cpp:2079
+#, c-format
+msgid "The strongest in range of its %s saved network"
+msgid_plural "The strongest in range of its %s saved networks"
+msgstr[0] "[Ţĥé šţŕöñĝéšţ îñ ŕàñĝé öƒ îţš %s šàṽéđ ñéţŵöŕķ ~~~~~~~~~~~~~~]"
+msgstr[1] "[Ţĥé šţŕöñĝéšţ îñ ŕàñĝé öƒ îţš %s šàṽéđ ñéţŵöŕķš ~~~~~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:2106
+msgid "Stop transferring files over Wi-Fi"
+msgstr "[Šţöþ ţŕàñšƒéŕŕîñĝ ƒîĺéš öṽéŕ Ŵî-Ƒî ~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:2107
+#, c-format
+msgid "Browse to %s"
+msgstr "[Ɓŕöŵšé ţö %s ~~~]"
+
+#: src/menuHandler.cpp:2109
+#, c-format
+msgid "or %s"
+msgstr "[öŕ %s ~]"
+
+#: src/menuHandler.cpp:2112
+msgid "Transfer files over Wi-Fi"
+msgstr "[Ţŕàñšƒéŕ ƒîĺéš öṽéŕ Ŵî-Ƒî ~~~~~~~~]"
+
+#: src/menuHandler.cpp:2113
+msgid "Move files with a web browser on your network"
+msgstr "[Ṁöṽé ƒîĺéš ŵîţĥ à ŵéƀ ƀŕöŵšéŕ öñ ýöûŕ ñéţŵöŕķ ~~~~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:2129 src/menuHandler.cpp:2176 src/menuHandler.cpp:2232
+msgid "Connecting to Wi-Fi"
+msgstr "[Çöññéçţîñĝ ţö Ŵî-Ƒî ~~~~~~]"
+
+#: src/menuHandler.cpp:2131 src/menuHandler.cpp:2178 src/menuHandler.cpp:2265
+msgid "No saved network is in range."
+msgstr "[Ñö šàṽéđ ñéţŵöŕķ îš îñ ŕàñĝé. ~~~~~~~~~]"
+
+#: src/menuHandler.cpp:2132 src/menuHandler.cpp:2179 src/menuHandler.cpp:2268
+#, c-format
+msgid "Could not connect to %s."
+msgstr "[Çöûĺđ ñöţ çöññéçţ ţö %s. ~~~~~~~]"
+
+#: src/menuHandler.cpp:2133
+msgid "The web server could not be started."
+msgstr "[Ţĥé ŵéƀ šéŕṽéŕ çöûĺđ ñöţ ƀé šţàŕţéđ. ~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:2161
+msgid "Connect to Calibre"
+msgstr "[Çöññéçţ ţö Çàĺîƀŕé ~~~~~~]"
+
+#: src/menuHandler.cpp:2161
+msgid "Disconnect from Calibre"
+msgstr "[Đîšçöññéçţ ƒŕöɱ Çàĺîƀŕé ~~~~~~~~]"
+
+#: src/menuHandler.cpp:2162
+msgid "Calibre's wireless connection"
+msgstr "[Çàĺîƀŕé'š ŵîŕéĺéšš çöññéçţîöñ ~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:2180
+msgid "The Calibre connection could not be started."
+msgstr "[Ţĥé Çàĺîƀŕé çöññéçţîöñ çöûĺđ ñöţ ƀé šţàŕţéđ. ~~~~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:2221
+#, c-format
+msgid "Connecting to %s"
+msgstr "[Çöññéçţîñĝ ţö %s ~~~~~]"
+
+#: src/menuHandler.cpp:2256
+#, c-format
+msgid "Connected to %1$s as %2$s. No time server answered."
+msgstr "[Çöññéçţéđ ţö %1$s àš %2$s. Ñö ţîɱé šéŕṽéŕ àñšŵéŕéđ. ~~~~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:2257
+#, c-format
+msgid "Connected to %1$s as %2$s."
+msgstr "[Çöññéçţéđ ţö %1$s àš %2$s. ~~~~~~]"
+
+#: src/menuHandler.cpp:2258
+#, c-format
+msgid "Connected to %1$s as %2$s. The time is %3$s."
+msgstr "[Çöññéçţéđ ţö %1$s àš %2$s. Ţĥé ţîɱé îš %3$s. ~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:2262
+#, c-format
+msgid "The password for %s was not accepted."
+msgstr "[Ţĥé þàššŵöŕđ ƒöŕ %s ŵàš ñöţ àççéþţéđ. ~~~~~~~~~~~]"
+
+#: src/menuHandler.cpp:2265
+#, c-format
+msgid "%s is out of range."
+msgstr "[%s îš öûţ öƒ ŕàñĝé. ~~~~~]"
+
+#: src/menuHandler.cpp:2485
+msgid "Font"
+msgstr "[Ƒöñţ ~]"
+
+#: src/menuHandler.cpp:2485
+msgid "Font used for text in books"
+msgstr "[Ƒöñţ ûšéđ ƒöŕ ţéẋţ îñ ƀööķš ~~~~~~~~]"
+
+#: src/notificationHandler.cpp:60
+msgid "Loading book:"
+msgstr "[Ĺöàđîñĝ ƀööķ: ~~~~]"
+
+#: src/notificationHandler.cpp:109
+msgid "Opening book:"
+msgstr "[Öþéñîñĝ ƀööķ: ~~~~]"
+
+#: src/notificationHandler.cpp:123
+msgid "Cannot open book:"
+msgstr "[Çàññöţ öþéñ ƀööķ: ~~~~~]"
+
+#: src/notificationHandler.cpp:126
+msgid "Error rendering book:"
+msgstr "[Éŕŕöŕ ŕéñđéŕîñĝ ƀööķ: ~~~~~~~]"
+
+#: src/notificationHandler.cpp:126
+msgid "Please inform the Diptyx development team"
+msgstr "[Þĺéàšé îñƒöŕɱ ţĥé Đîþţýẋ đéṽéĺöþɱéñţ ţéàɱ ~~~~~~~~~~~~~~]"
+
+#: src/notificationHandler.cpp:151
+msgid "Error mounting SD card, shutting down :("
+msgstr "[Éŕŕöŕ ɱöûñţîñĝ ŠĐ çàŕđ, šĥûţţîñĝ đöŵñ :( ~~~~~~~~~~~~]"
+
+#: src/notificationHandler.cpp:151
+msgid "Please refer to the Diptyx documentation"
+msgstr "[Þĺéàšé ŕéƒéŕ ţö ţĥé Đîþţýẋ đöçûɱéñţàţîöñ ~~~~~~~~~~~~~~]"
+
+#: src/notificationHandler.cpp:160
+msgid "Debug storage access"
+msgstr "[Đéƀûĝ šţöŕàĝé àççéšš ~~~~~~~]"
+
+#: src/notificationHandler.cpp:160
+msgid "Unplug USB cable to restart device"
+msgstr "[Ûñþĺûĝ ÛŠƁ çàƀĺé ţö ŕéšţàŕţ đéṽîçé ~~~~~~~~~~~]"
+
+#: src/notificationHandler.cpp:173
+msgid "Powered off"
+msgstr "[Þöŵéŕéđ öƒƒ ~~~~]"
+
+#: src/notificationHandler.cpp:176
+msgid "Power"
+msgstr "[Þöŵéŕ ~~]"
+
+#: src/notificationHandler.cpp:207
+msgid "Loading library…"
+msgstr "[Ĺöàđîñĝ ĺîƀŕàŕý… ~~~~~]"
+
+#: src/notificationHandler.cpp:330
+msgid "Connected to computer"
+msgstr "[Çöññéçţéđ ţö çöɱþûţéŕ ~~~~~~~]"
+
+#: src/notificationHandler.cpp:331
+msgid "Your Diptyx appears as the drive DIPTYX. Add or remove books there, then eject it to return to reading."
+msgstr "[Ýöûŕ Đîþţýẋ àþþéàŕš àš ţĥé đŕîṽé ĐÎÞŢÝẊ. Àđđ öŕ ŕéɱöṽé ƀööķš ţĥéŕé, ţĥéñ éĵéçţ îţ ţö ŕéţûŕñ ţö ŕéàđîñĝ. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~]"
+
+#: src/notificationHandler.cpp:341
+msgid "Connect to your computer"
+msgstr "[Çöññéçţ ţö ýöûŕ çöɱþûţéŕ ~~~~~~~~]"
+
+#: src/notificationHandler.cpp:342
+msgid "Plug the USB cable into your computer, and your Diptyx will be the drive DIPTYX there."
+msgstr "[Þĺûĝ ţĥé ÛŠƁ çàƀĺé îñţö ýöûŕ çöɱþûţéŕ, àñđ ýöûŕ Đîþţýẋ ŵîĺĺ ƀé ţĥé đŕîṽé ĐÎÞŢÝẊ ţĥéŕé. ~~~~~~~~~~~~~~~~~~~~~~~~~~~]"
+
+#: src/notificationHandler.cpp:345
+msgid "Exit"
+msgstr "[Éẋîţ ~]"
+
+#: src/notificationHandler.cpp:360
+msgid "Not enough memory"
+msgstr "[Ñöţ éñöûĝĥ ɱéɱöŕý ~~~~~~]"
+
+#: src/notificationHandler.cpp:361
+msgid "There was not enough memory, so the book was closed. Close returns to the library."
+msgstr "[Ţĥéŕé ŵàš ñöţ éñöûĝĥ ɱéɱöŕý, šö ţĥé ƀööķ ŵàš çĺöšéđ. Çĺöšé ŕéţûŕñš ţö ţĥé ĺîƀŕàŕý. ~~~~~~~~~~~~~~~~~~~~~~~~~~]"
+
+#: src/notificationHandler.cpp:362
+msgid "There was not enough memory to finish that. Close returns to the menu."
+msgstr "[Ţĥéŕé ŵàš ñöţ éñöûĝĥ ɱéɱöŕý ţö ƒîñîšĥ ţĥàţ. Çĺöšé ŕéţûŕñš ţö ţĥé ɱéñû. ~~~~~~~~~~~~~~~~~~~~~~]"
+
+#: src/notificationHandler.cpp:366
+msgid "Close"
+msgstr "[Çĺöšé ~~]"
+
+#: src/webServer.cpp:645
+#, c-format
+msgid "Sending %s"
+msgstr "[Šéñđîñĝ %s ~~~]"
+
+#: src/webServer.cpp:662
+#, c-format
+msgid "Could not send %s"
+msgstr "[Çöûĺđ ñöţ šéñđ %s ~~~~~]"
+
+#: src/webServer.cpp:662
+#, c-format
+msgid "Sent %s"
+msgstr "[Šéñţ %s ~~]"
+
+#: src/webServer.cpp:696
+#, c-format
+msgid "Could not receive %s"
+msgstr "[Çöûĺđ ñöţ ŕéçéîṽé %s ~~~~~~]"
+
+#: src/webServer.cpp:707
+#, c-format
+msgid "Received %s"
+msgstr "[Ŕéçéîṽéđ %s ~~~]"
+
+#: src/webServer.cpp:726
+#, c-format
+msgid "Deleted %s"
+msgstr "[Đéĺéţéđ %s ~~~]"
+
+#: src/wifi.cpp:192
+#, c-format
+msgid "Out of memory (%s KB free)"
+msgstr "[Öûţ öƒ ɱéɱöŕý (%s ĶƁ ƒŕéé) ~~~~~~~]"
+
+#: src/wifi.cpp:193
+#, c-format
+msgid "Radio failed: %s"
+msgstr "[Ŕàđîö ƒàîĺéđ: %s ~~~~]"
+
+#: src/wifi.cpp:242
+#, c-format
+msgid "Scan failed: %s"
+msgstr "[Šçàñ ƒàîĺéđ: %s ~~~~]"
+
+#: src/wifi.cpp:300
+#, c-format
+msgid "Setup failed: %s"
+msgstr "[Šéţûþ ƒàîĺéđ: %s ~~~~]"
+
+#: src/wifi.cpp:310
+#, c-format
+msgid "Connect failed: %s"
+msgstr "[Çöññéçţ ƒàîĺéđ: %s ~~~~~]"
+
+#: src/wifi.cpp:332
+#, c-format
+msgid "Wrong password for %s"
+msgstr "[Ŵŕöñĝ þàššŵöŕđ ƒöŕ %s ~~~~~~]"
+
+#: src/wifi.cpp:335
+#, c-format
+msgid "%s not found"
+msgstr "[%s ñöţ ƒöûñđ ~~~]"
+
+#: src/wifi.cpp:338
+#, c-format
+msgid "%s too weak"
+msgstr "[%s ţöö ŵéàķ ~~~]"
+
+#: src/wifi.cpp:342
+#, c-format
+msgid "%s: unsupported security"
+msgstr "[%s: ûñšûþþöŕţéđ šéçûŕîţý ~~~~~~~~]"
+
+#: src/wifi.cpp:346
+#, c-format
+msgid "No address from %s"
+msgstr "[Ñö àđđŕéšš ƒŕöɱ %s ~~~~~]"
+
+#: src/wifi.cpp:349
+#, c-format
+msgid "Lost %s"
+msgstr "[Ĺöšţ %s ~~]"
+
+#: src/wifi.cpp:352
+#, c-format
+msgid "%1$s refused (reason %2$s)"
+msgstr "[%1$s ŕéƒûšéđ (ŕéàšöñ %2$s) ~~~~~~]"
+
+#: src/wifi.cpp:433
+msgid "No saved networks"
+msgstr "[Ñö šàṽéđ ñéţŵöŕķš ~~~~~~]"
+
+#: src/wifi.cpp:445
+msgid "No saved network in range"
+msgstr "[Ñö šàṽéđ ñéţŵöŕķ îñ ŕàñĝé ~~~~~~~~]"

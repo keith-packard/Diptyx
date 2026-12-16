@@ -1,6 +1,7 @@
 #include <cstring>
 #include "allocation.h"
 #include "bookHandler.h"
+#include "translation.h"
 #include "notificationHandler.h"
 #include "htmlParser.h"
 #include "reader.h"
@@ -1580,7 +1581,10 @@ void BookHandler::organize()
     authorList.clear();
     folderList.clear();
     alphabeticList.clear();
-    Folder parseErrorFolder("*Error during parsing");
+    // Its name is the interface's, unlike the others' (an author's, a folder's, a letter), and
+    // it sorts first by a key of its own, whatever the language.
+    Folder parseErrorFolder(_("Error during parsing"));
+    parseErrorFolder.sortName = "\x01";
 
     // Find an existing group or create a new one
     auto getOrCreateGroup = [](std::vector<Folder>& groups,

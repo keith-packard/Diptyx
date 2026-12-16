@@ -1,0 +1,58 @@
+#!/bin/sh
+#
+# SPDX-License-Identifier: MIT
+#
+# Copyright © 2026 Keith Packard
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy of this
+# software and associated documentation files (the "Software"), to deal in the Software
+# without restriction, including without limitation the rights to use, copy, modify, merge,
+# publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+# to whom the Software is furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all copies or
+# substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+# INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+# PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+# FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+# OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+# DEALINGS IN THE SOFTWARE.
+#
+# Make the interface's translation template, firmware_source/locale/diptyx.pot, from the
+# text the sources mark (the gettext conventions in include/translation.h), bring each
+# translation, locale/TAG.po, up to date with it (msgmerge), and check them (msgfmt -c).
+# New and changed text arrives in each translation untranslated or fuzzy, which the
+# device shows in English until a translator confirms it.
+#
+# Usage: tools/update-translations
+set -e
+top=$(cd "$(dirname "$0")/.." && pwd)
+fw=$top/firmware_source
+cd "$fw"
+version=$(git describe --tags --always 2>/dev/null || echo unknown)
+# Sorted by file, so the template changes only where the text does.
+find src include -name '*.cpp' -o -name '*.h' | LC_ALL=C sort > locale/.sources
+xgettext --from-code=UTF-8 --language=C++ --c++ \
+    -k_ -kN_ -kC_:1c,2 -kNC_:1c,2 -kngettext:1,2 \
+    --add-comments=TRANSLATORS: --sort-by-file --no-wrap \
+    --package-name=Diptyx --package-version="$version" \
+    --msgid-bugs-address=https://github.com/keith-packard/Diptyx/issues \
+    --files-from=locale/.sources -o locale/diptyx.pot.new
+rm -f locale/.sources
+# The creation date alone changes from run to run; keep the old file then.
+if [ -f locale/diptyx.pot ] && diff -q -I '^"POT-Creation-Date' locale/diptyx.pot locale/diptyx.pot.new > /dev/null; then
+    rm locale/diptyx.pot.new
+else
+    mv locale/diptyx.pot.new locale/diptyx.pot
+fi
+echo "locale/diptyx.pot: $(grep -c '^msgid ' locale/diptyx.pot) texts"
+for po in locale/*.po; do
+    [ -e "$po" ] || continue
+    case "$po" in
+    */en-XA.po) "$top/tools/pseudo-locale" locale/diptyx.pot "$po" ;;   # made, not translated
+    *) msgmerge --quiet --update --backup=none --no-wrap --previous "$po" locale/diptyx.pot ;;
+    esac
+    msgfmt -c -o /dev/null --statistics "$po" 2>&1 | sed "s|^|$po: |"
+done

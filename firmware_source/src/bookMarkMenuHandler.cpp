@@ -3,6 +3,14 @@
 #include "esp_log.h"
 #include "device.h"
 #include <algorithm>
+#include "translation.h"
+
+// The in-book menu's words, after their icons in menuElements, for xgettext; each is
+// translated as it is drawn.
+[[maybe_unused]] static const char *const MENU_WORDS[] = {
+    NC_("in-book menu", "Contents"), NC_("in-book menu", "Go to"), NC_("in-book menu", "Add"),
+    NC_("in-book menu", "Remove"), NC_("in-book menu", "Settings"),
+};
 
 BookMarkMenuHandler::BookMarkMenuHandler(Book *book, Renderer *renderer,FileParser *fileParser,unsigned char* leftPageFrameBuffer,unsigned char* rightPageFrameBuffer)
 {
@@ -46,9 +54,11 @@ void BookMarkMenuHandler::moveVertical(int direction, gpio_num_t pin)
 std::string BookMarkMenuHandler::label(int index, bool brief) const
 {
     const std::string &full = menuElements[index].text;
-    if (!brief) return full;
+    size_t space = full.find(' ');
+    if (!brief) return space == std::string::npos ? full
+                                                  : full.substr(0, space + 1) + C_("in-book menu", full.substr(space + 1));
     if (menuElements[index].ID == MenuElementID::AddMark) return bookMarkOnPage ? "\uE000−" : "\uE000+";
-    return full.substr(0, full.find(' '));
+    return full.substr(0, space);
 }
 
 void BookMarkMenuHandler::drawMenu()
@@ -63,7 +73,7 @@ void BookMarkMenuHandler::drawMenu()
     for(auto &element : menuElements)
         if(element.ID==MenuElementID::AddMark) element.text = bookMarkOnPage ? "\uE000 Remove" : "\uE000 Add";
     int menuElementWidth = 0; // the widest action, which sizes the lists
-    for(const auto &element : menuElements) menuElementWidth = std::max(menuElementWidth, renderer->bookTextWidth(element.text, true) + 2 * pad);
+    for(const auto &element : menuElements) menuElementWidth = std::max(menuElementWidth, renderer->bookTextWidth(label(&element - menuElements.data(), false), true) + 2 * pad);
     menuElementWidth = std::min(menuElementWidth, EPD_HEIGHT * 2 / 3);
     int menuElementHeight = lineHeight + 2 * pad;
 

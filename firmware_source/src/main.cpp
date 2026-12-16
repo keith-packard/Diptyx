@@ -33,6 +33,7 @@
 #include "driver/rtc_io.h"
 #include "menuHandler.h"
 #include "device.h"
+#include "translation.h"
 #include "soc/rtc_cntl_reg.h"
 #include "esp_rom_sys.h"
 #include "esp_private/periph_ctrl.h"
@@ -197,9 +198,9 @@ static volatile bool mainLoopRunning = false;
 // "restore"), drawn before the 1200 bps touch reboots into the ROM bootloader. E-paper keeps
 // it on the screen while the flash is worked on, until the firmware starts again.
 static const struct { const char *name; const char *text; } rebootNotices[] = {
-    {"install", "Installing firmware from a computer. Keep the Diptyx connected; it restarts when done."},
-    {"backup", "Saving the settings to a computer. The Diptyx restarts when done."},
-    {"restore", "Restoring settings from a computer. The Diptyx restarts when done."},
+    {"install", N_("Installing firmware from a computer. Keep the Diptyx connected; it restarts when done.")},
+    {"backup", N_("Saving the settings to a computer. The Diptyx restarts when done.")},
+    {"restore", N_("Restoring settings from a computer. The Diptyx restarts when done.")},
 };
 static volatile int rebootNotice = -1;            // the notice asked for, or -1
 static volatile bool rebootNoticeRequested = false; // the reboot task waits for it to be drawn
@@ -750,6 +751,10 @@ void main_task(void *param) {
     // computer, before the library loads, so books can be added without waiting for it.
     bool timerShutdown = wakeupReason==ESP_SLEEP_WAKEUP_TIMER && !debugStandbyWake;
     bool usbAtBoot = !timerShutdown && gpio_get_level(GPIO_NUM_16) && !gpio_get_level(USB_POWER_TRIGGER);
+    // The interface's language, before anything shows its text: the splash, and the menus,
+    // some of whose text is made as they are built.
+    Translation::scan();
+    Translation::use(Device::savedLanguage());
     notificationHandler->splashDueAt = esp_timer_get_time() + SPLASH_GRACE_US; // while the fonts and library load
     renderer->fontHandler.indexFonts(); //load the fonts
     memoryCheckpoint("fonts indexed");
@@ -1446,7 +1451,7 @@ void main_task(void *param) {
                 device.bookHandler->saveBook(device.reader->book);
             }
             if(device.state==Device::State::Notes) NoteEditor::instance().save();
-            device.displayOffScreen("Standby");
+            device.displayOffScreen(N_("Standby"));
             if(finishHold())
             {
                 renderer->deepSleep();
@@ -1632,7 +1637,7 @@ void main_task(void *param) {
                     device.bookHandler->saveBook(device.reader->book);
                 }
                 if(device.state==Device::State::Notes) NoteEditor::instance().save();
-                device.displayOffScreen("Standby");
+                device.displayOffScreen(N_("Standby"));
             }
             // The power button also pulls the wake line low, and it rises later than the
             // button reads released; asleep while it is low, the device would wake at once.

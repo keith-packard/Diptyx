@@ -1,4 +1,5 @@
 #include "allocation.h"
+#include "translation.h"
 #include "cacheStats.h"
 #include "profile.h"
 #include "mbedtls/sha1.h"
@@ -809,7 +810,7 @@ bool EpubParser::load(Book *activeBook)
   if (content_encrypted())
   {
     ESP_LOGE(TAG, "The book's text is encrypted: %s", m_path.c_str());
-    activeBook->parseError = "It is protected by DRM, which the reader cannot remove.";
+    activeBook->parseError = _("It is protected by DRM, which the reader cannot remove.");
     return false;
   }
   // The table of contents is only used for navigation, so a book without a usable one

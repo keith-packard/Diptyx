@@ -5,6 +5,7 @@
 #include "cJSON.h"
 #include "esp_log.h"
 #include "device.h"
+#include "translation.h"
 #include "localTime.h"
 #include "frame.h"
 #include <algorithm>
@@ -99,6 +100,26 @@ static const batt_table_t batt_table[] = {
     {3.70,  25},
     {3.55,  0},
 };
+
+std::string Device::savedLanguage()
+{
+    nvs_handle_t nvs;
+    char tag[36] = "";
+    size_t length = sizeof tag;
+    if (nvs_open("device", NVS_READONLY, &nvs) != ESP_OK) return "";
+    if (nvs_get_str(nvs, "language", tag, &length) != ESP_OK) tag[0] = 0;
+    nvs_close(nvs);
+    return tag;
+}
+
+void Device::saveLanguage(const std::string &tag)
+{
+    nvs_handle_t nvs;
+    if (nvs_open("device", NVS_READWRITE, &nvs) != ESP_OK) return;
+    nvs_set_str(nvs, "language", tag.substr(0, 35).c_str());
+    nvs_commit(nvs);
+    nvs_close(nvs);
+}
 
 void Device::saveSettings() {
     nvs_handle_t nvs;
@@ -894,6 +915,7 @@ static void standbyCover(Renderer *renderer, const std::string &message)
 
 void Device::displayOffScreen(std::string message)
 {
+    message = Translation::text(message); // marked by its callers (N_)
     //when entering deep sleep, there are 3 possible idle screens. 
 
     // Idle screen 1 is a picture across both pages: idle_screen_left.jpg and
