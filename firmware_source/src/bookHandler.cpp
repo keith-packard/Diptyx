@@ -920,8 +920,13 @@ void BookHandler::loadBooks()
 
         int64_t r0 = esp_timer_get_time();
         std::vector<char> buffer(size + 1);
-        fread(buffer.data(), 1, size, f);
+        size_t read = fread(buffer.data(), 1, size, f);
         Memory::released(f, fclose);
+        if (read != (size_t)size) {
+            // A record cut short (a card error) is left out, as one that does not parse is.
+            ESP_LOGW(TAG, "%s: read %zu of %ld bytes", filename.c_str(), read, size);
+            continue;
+        }
         buffer[size] = '\0';
         int64_t r1 = esp_timer_get_time();
         tRead += r1 - r0;
