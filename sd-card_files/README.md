@@ -11,8 +11,12 @@ https://github.com/keith-packard/Diptyx
 and report problems and ask questions there, as issues:
 https://github.com/keith-packard/Diptyx/issues
 
-This firmware began from the original Diptyx firmware, whose repository also holds the
-device's schematics and 3D models:
+This firmware began from the original Diptyx firmware:
 https://github.com/MartijndenHoed/Diptyx
 That project does not support this firmware; please bring questions about it to the
 issues above.
+
+This firmware's support covers its software only. For problems with the device itself,
+contact the Diptyx team at info@diptyx.dev or https://www.diptyx.dev/; the device's
+schematics are to be published at
+https://github.com/MartijndenHoed/Diptyx/tree/main/schematics

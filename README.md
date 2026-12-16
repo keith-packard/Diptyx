@@ -82,8 +82,13 @@ as [issues here](https://github.com/keith-packard/Diptyx/issues), with a copy of
 changes as [pull requests here](https://github.com/keith-packard/Diptyx/pulls).
 
 This fork began from [Martijn den Hoed's Diptyx](https://github.com/MartijndenHoed/Diptyx),
-which holds the device's hardware design and the original firmware. That project does not
-support this fork: please bring questions about it here, not there.
+the original firmware. That project does not support this fork: please bring questions
+about it here, not there.
+
+This fork supports its software only. Problems with the device itself (its battery,
+screens, buttons, or case) go to the Diptyx team, at [diptyx.dev](https://www.diptyx.dev/)
+or info@diptyx.dev; the device's schematics are to be published in
+[upstream's repository](https://github.com/MartijndenHoed/Diptyx/tree/main/schematics).
 
 ## Upstream's README
 
