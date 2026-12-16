@@ -36,6 +36,9 @@ extern const int TIME_ZONE_COUNT;
 // language's patterns unless the book's CSS says hyphens: none; as the book's CSS says, which
 // by CSS's default breaks words only at the soft hyphens a book holds; or never.
 enum Hyphenate { HYPHENATE_ALWAYS, HYPHENATE_BOOK, HYPHENATE_OFF };
+// Where a chapter that does not say begins: on the next page, either screen, as CSS breaks a
+// page; or on a new spread, its left screen, as the device always did.
+enum ChapterStart { CHAPTERS_NEXT_PAGE, CHAPTERS_NEW_SPREAD };
 
 class Device {
 public:
@@ -52,6 +55,7 @@ public:
         int paragraphIndent = -1; // first-line indent of each paragraph in em, or negative to follow the book
         int fontUsage = 1; // the text set in the reader's font, rather than the book's (FontHandler::Usage)
         int hyphenation = 0; // HYPHENATE_ALWAYS, HYPHENATE_BOOK (the book's hyphens), or HYPHENATE_OFF
+        int chapterStart = CHAPTERS_NEXT_PAGE; // where a chapter that does not say begins (ChapterStart)
     };
 
     struct DeviceSettings {

@@ -348,7 +348,8 @@ void HtmlParser::breakPage()
 void HtmlParser::placeOnSide(int side)
 {
   if (!side || measuring || (previewElement >= 0 && !previewStarted)) return;
-  bool left = currentPage % 2 == 0;
+  usedSide = true;
+  bool left = leftSide();
   if (left == (side == 1)) return;
   bool drawPage = drawingPage();
   contentParser->finishBlock(drawPage);
@@ -1571,7 +1572,10 @@ void HtmlParser::parse()
   // A spine item asking to begin on a right page (page-spread-right) begins after a blank
   // left one; chapters otherwise begin on a spread's left page. Not before a preview's page,
   // whose pages before it are not counted.
-  if (epub && epub->pageSpread(base_path) == 2 && previewElement < 0)
+  int spread = epub ? epub->pageSpread(base_path) : 0;
+  if (spread) usedSide = true;
+  contentParser->leftPage = leftSide();
+  if (spread && (spread == 1) != (startSide == 0) && previewElement < 0)
   {
     contentParser->forcedBreak = true;
     nextPage(-1);
@@ -1609,7 +1613,7 @@ void HtmlParser::nextPage(int remaining)
   // Measuring only counts pages: what a figure would do is undone after.
   if (measuring)
   {
-    contentParser->leftPage = currentPage % 2 == 0;
+    contentParser->leftPage = leftSide();
     return;
   }
   // Where the new page begins, as the right page's start is recorded below.
@@ -1633,7 +1637,7 @@ void HtmlParser::nextPage(int remaining)
   struct PlaceFloats {
     HtmlParser *parser;
     ~PlaceFloats() {
-      parser->contentParser->leftPage = parser->currentPage % 2 == 0;
+      parser->contentParser->leftPage = parser->leftSide();
       if (!parser->doneParsing) parser->contentParser->placePageFloats(parser->drawingPage());
     }
   } placeFloats{this};
@@ -1648,7 +1652,7 @@ void HtmlParser::nextPage(int remaining)
       return;
     }
   }
-  if(this->currentPage==this->targetPage+1)
+  if(this->currentPage==this->targetPage+1 && !singlePage)
   {
     renderer->framebuffer=rightScreenBuffer;
     rightPageForced = contentParser->forcedBreak;
@@ -1665,7 +1669,7 @@ void HtmlParser::nextPage(int remaining)
       rightPageOffset = textNodeLength - remaining;
     }
   }
-  if(this->currentPage>this->targetPage+1 && !this->indexingMode) endLayout();
+  if(this->currentPage>this->targetPage + (singlePage ? 0 : 1) && !this->indexingMode) endLayout();
 }
 
 void HtmlParser::endLayout()
@@ -1676,6 +1680,7 @@ void HtmlParser::endLayout()
 
 bool HtmlParser::pageDrawn(int page) const
 {
+  if(singlePage) return page == targetPage && (previewElement < 0 || previewStarted);
   if(previewElement >= 0) return previewStarted && (page == targetPage || (previewSpread && page == targetPage + 1));
   return page == targetPage || page == targetPage + 1;
 }
@@ -1684,6 +1689,7 @@ bool HtmlParser::drawingPage() const
 {
   if(drawingAhead) return true;
   if(measuring) return false;
+  if(singlePage) return currentPage == targetPage && (previewElement < 0 || previewStarted);
   if(previewElement >= 0) return previewStarted && (currentPage == targetPage || (previewSpread && currentPage == targetPage + 1));
   return currentPage == targetPage || currentPage == targetPage + 1;
 }

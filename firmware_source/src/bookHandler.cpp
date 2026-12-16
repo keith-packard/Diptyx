@@ -156,6 +156,7 @@ Book::Book(const Book& other)
     this->chapterCount = other.chapterCount;
     this->chapterPageCounts = other.chapterPageCounts;
     this->chapterEstimated = other.chapterEstimated;
+    this->chapterSides = other.chapterSides;
     this->currentPage = other.currentPage;
     this->renderSettings = other.renderSettings;
     this->wordCount = other.wordCount;
@@ -245,6 +246,11 @@ std::string Book::toJSON(bool summary) const {
             cJSON_AddItemToArray(chapters, cJSON_CreateNumber(estimated ? -chapterPageCounts[i] : chapterPageCounts[i]));
         }
         cJSON_AddItemToObject(root, "chapterPageCounts", chapters);
+        if (!chapterSides.empty()) {
+            cJSON *sides = cJSON_CreateArray();
+            for (int side : chapterSides) cJSON_AddItemToArray(sides, cJSON_CreateNumber(side));
+            cJSON_AddItemToObject(root, "chapterSides", sides);
+        }
 
         // bookmarks (as arrays [page, chapter, element])
         cJSON *bmArray = cJSON_CreateArray();
@@ -300,6 +306,7 @@ std::string Book::toJSON(bool summary) const {
     cJSON_AddNumberToObject(r, "layout", renderSettings.layout);
     cJSON_AddNumberToObject(r, "fontUsage", renderSettings.fontUsage);
     cJSON_AddNumberToObject(r, "hyphenation", renderSettings.hyphenation);
+    cJSON_AddNumberToObject(r, "chapterStart", renderSettings.chapterStart);
     cJSON_AddStringToObject(r, "fontName", renderSettings.fontFamily.c_str());
     cJSON_AddItemToObject(root, "renderSettings", r);
 
@@ -398,6 +405,11 @@ Book *Book::fromJSON(const std::string &json) {
         }
         if (!anyEstimated) book->chapterEstimated.clear();
     }
+    cJSON *jsides = cJSON_GetObjectItem(root, "chapterSides");
+    if (jsides && cJSON_IsArray(jsides)) {
+        cJSON *item;
+        cJSON_ArrayForEach(item, jsides) book->chapterSides.push_back(cJSON_IsNumber(item) ? item->valueint : -1);
+    }
 
     // pageStarts, a chapter's starts in fours; kept only for a book whose chapters they fit
     if (cJSON_IsArray(jstarts) && cJSON_GetArraySize(jstarts) <= (int)book->chapterPageCounts.size()) {
@@ -463,6 +475,7 @@ Book *Book::fromJSON(const std::string &json) {
         cJSON *jl = cJSON_GetObjectItem(jrender, "layout");
         cJSON *ju = cJSON_GetObjectItem(jrender, "fontUsage");
         cJSON *jh = cJSON_GetObjectItem(jrender, "hyphenation");
+        cJSON *jc = cJSON_GetObjectItem(jrender, "chapterStart");
         cJSON *fp = cJSON_GetObjectItem(jrender, "fontPoints");
         cJSON *fn = cJSON_GetObjectItem(jrender, "fontName");
         if (cJSON_IsNumber(jf)) book->renderSettings.fontSize = jf->valueint;
@@ -476,6 +489,7 @@ Book *Book::fromJSON(const std::string &json) {
         if (cJSON_IsNumber(jl)) book->renderSettings.layout = jl->valueint;
         if (cJSON_IsNumber(ju)) book->renderSettings.fontUsage = ju->valueint;
         if (cJSON_IsNumber(jh)) book->renderSettings.hyphenation = jh->valueint;
+        if (cJSON_IsNumber(jc)) book->renderSettings.chapterStart = jc->valueint;
         if (cJSON_IsNumber(fp)) book->renderSettings.fontPoints = fp->valueint;
         if (cJSON_IsString(fn)) book->renderSettings.fontFamily = fn->valuestring;
     }
@@ -505,6 +519,7 @@ bool Book::matchesRenderSettings(const RenderSettings &current) const {
            renderSettings.layout == current.layout &&
            renderSettings.fontUsage == current.fontUsage &&
            renderSettings.hyphenation == current.hyphenation &&
+           renderSettings.chapterStart == current.chapterStart &&
            renderSettings.fontPoints == current.fontPoints &&
            renderSettings.fontFamily == current.fontFamily;
 }
@@ -525,6 +540,7 @@ Book::RenderSettings Book::getCurrentRenderSettings() {
             LAYOUT_VERSION,
             dev.renderSettings.fontUsage,
             dev.renderSettings.hyphenation,
+            dev.renderSettings.chapterStart,
         };
     return currentRS;
 }
@@ -730,6 +746,7 @@ void BookHandler::complete(Book *book)
     }
     book->chapterPageCounts.swap(record->chapterPageCounts);
     book->chapterEstimated.swap(record->chapterEstimated);
+    book->chapterSides.swap(record->chapterSides);
     book->bookMarks.swap(record->bookMarks);
     book->pageStarts.swap(record->pageStarts);
     book->tocPages.swap(record->tocPages);
@@ -749,6 +766,7 @@ void BookHandler::summarize(Book *book)
     // Swapped with empty vectors rather than cleared, so their storage is freed.
     decltype(book->chapterPageCounts)().swap(book->chapterPageCounts);
     decltype(book->chapterEstimated)().swap(book->chapterEstimated);
+    decltype(book->chapterSides)().swap(book->chapterSides);
     decltype(book->bookMarks)().swap(book->bookMarks);
     decltype(book->pageStarts)().swap(book->pageStarts);
     decltype(book->tocPages)().swap(book->tocPages);

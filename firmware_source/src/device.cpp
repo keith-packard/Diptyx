@@ -141,6 +141,7 @@ void Device::saveSettings() {
     cJSON_AddNumberToObject(render, "fontBold", renderSettings.fontBold);
     cJSON_AddNumberToObject(render, "fontUsage", renderSettings.fontUsage);
     cJSON_AddNumberToObject(render, "hyphenation", renderSettings.hyphenation);
+    cJSON_AddNumberToObject(render, "chapterStart", renderSettings.chapterStart);
     cJSON_AddNumberToObject(render, "fontPoints", renderSettings.fontPoints);
     cJSON_AddNumberToObject(render, "lineHeight", spacingToJSON(renderSettings.lineHeight));
     cJSON_AddNumberToObject(render, "paragraphSpace", spacingToJSON(renderSettings.paragraphSpacing));
@@ -247,6 +248,8 @@ void Device::loadSettings() {
                     renderSettings.fontUsage = j->valueint;
                 if ((j = cJSON_GetObjectItem(render, "hyphenation")) && cJSON_IsNumber(j))
                     renderSettings.hyphenation = j->valueint;
+                if ((j = cJSON_GetObjectItem(render, "chapterStart")) && cJSON_IsNumber(j))
+                    renderSettings.chapterStart = j->valueint;
                 if ((j = cJSON_GetObjectItem(render, "fontPoints")) && cJSON_IsNumber(j))
                     renderSettings.fontPoints = j->valueint;
                 // Line spacing added a fraction of a line to the font's; it becomes the line height

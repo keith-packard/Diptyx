@@ -125,6 +125,11 @@ MenuHandler::MenuHandler(Renderer *renderer)
     auto hyphenationBox = std::make_shared<ValueElement>(renderer, std::string(N_("Hyphenation")),std::string(N_("Words broken at the ends of lines")),
     std::vector<int> {HYPHENATE_ALWAYS,HYPHENATE_BOOK,HYPHENATE_OFF}, std::vector<std::string> {std::string(N_("Always")),std::string(N_("Book's choice")),std::string(N_("Off"))},&(Device::getInstance().renderSettings.hyphenation));
 
+    // Where a chapter begins when its book does not say (break-before: left or right, or its
+    // spine's page-spread): on the next page, as CSS breaks a page, or on a new spread.
+    auto chapterStartBox = std::make_shared<ValueElement>(renderer, std::string(N_("Chapters begin")),std::string(N_("Where a chapter begins, unless its book says")),
+    std::vector<int> {CHAPTERS_NEXT_PAGE,CHAPTERS_NEW_SPREAD}, std::vector<std::string> {std::string(N_("Next page")),std::string(N_("New spread"))},&(Device::getInstance().renderSettings.chapterStart));
+
     auto showPagePercentageBox = std::make_shared<ValueElement>(renderer, std::string(N_("Page display")),std::string(N_("Page number or percentage")),
     std::vector<int> {1,0}, std::vector<std::string> {std::string(N_("Percentage")),std::string(N_("Number"))},&(Device::getInstance().deviceSettings.showPagePercentage));
 
@@ -223,6 +228,7 @@ MenuHandler::MenuHandler(Renderer *renderer)
         Device::getInstance().renderSettings.paragraphIndent = -1;
         Device::getInstance().renderSettings.fontUsage = 1;
         Device::getInstance().renderSettings.hyphenation = HYPHENATE_ALWAYS;
+        Device::getInstance().renderSettings.chapterStart = CHAPTERS_NEXT_PAGE;
         Device::getInstance().renderSettings.marginsVertical = 4 * SPACING_ONE;
         Device::getInstance().renderSettings.marginsHorizontal = 4 * SPACING_ONE;
         Device::getInstance().renderSettings.fontPoints = 16;
@@ -341,6 +347,7 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
     readSettingsMenu->addChild(textBoldBox);
     readSettingsMenu->addChild(fontUsageBox);
     readSettingsMenu->addChild(hyphenationBox);
+    readSettingsMenu->addChild(chapterStartBox);
     readSettingsMenu->addChild(showPagePercentageBox);
     // Dark and sunlight modes are the whole device's, in Device settings; they are here too,
     // as the in-book menu opens Book settings, so they can be changed while reading.
