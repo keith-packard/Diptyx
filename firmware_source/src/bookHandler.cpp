@@ -1632,7 +1632,9 @@ void BookHandler::organize()
         if (authorFolder.sortName.empty()) authorFolder.sortName = b->sortAuthor;
 
         // Group by parent folder, relative to /sdcard
-        std::string folderName = "Root";
+        // TRANSLATORS: the group of books at the top of the card, in the library sorted by
+        // folder.
+        std::string folderName = N_("Root");
         const std::string root = "/sdcard/";
         const std::string& path = b->path;
 
@@ -1644,7 +1646,7 @@ void BookHandler::organize()
 
             if (parentPath == "/sdcard")
             {
-                folderName = "Root";
+                folderName = N_("Root");
             }
             else if (parentPath.compare(0, root.size(), root) == 0)
             {

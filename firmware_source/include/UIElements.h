@@ -237,7 +237,9 @@ std::vector<Book*> sortedByTitle(std::vector<Book*> books);
 
 class FolderElement : public MenuElement {
 public:
-    bool translated() const override { return false; }
+    // A folder is named by its books' author or folder, as they are, except the names the
+    // reader gives: books at the card's top, and those naming no author.
+    bool translated() const override { return elementName == "Root" || elementName == "unknown author"; }
     FolderElement(Renderer* renderer, Folder* folder)
     : MenuElement(renderer,
                   folder ? folder->name : "Favorites",
@@ -247,15 +249,18 @@ public:
         inset = ENGRAVING_LIBRARY_INSET;
     }
 
+    // The folder's books, made once: the folder given is the library's sorted copy, which is
+    // gone once the library menu is made, so it is let go of here.
     void initChildren() {
+        if (!folder) return;
         children.clear();
         for (Book* book : sortedByTitle(folder->bookList)) {
             auto bookElement = std::make_shared<BookElement>(renderer, book);
             addChild(bookElement);
         }
+        folder = nullptr;
     }
 
-    
     UIElementType getType() const override { return UIElementType::Folder; }
     Folder* folder;
 };

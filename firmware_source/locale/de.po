@@ -9,7 +9,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Diptyx v1.2.0+keithp5-13-gc5974f77\n"
 "Report-Msgid-Bugs-To: https://github.com/keith-packard/Diptyx/issues\n"
-"POT-Creation-Date: 2026-12-15 20:35-0800\n"
+"POT-Creation-Date: 2026-12-16 00:30-0800\n"
 "PO-Revision-Date: 2026-12-15 19:44-0800\n"
 "Last-Translator: Draft by Claude (AI), not yet reviewed\n"
 "Language-Team: Deutsch\n"
@@ -20,42 +20,56 @@ msgstr ""
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 "X-Language-Name: Deutsch\n"
 
-#: include/UIElements.h:244 src/UIElements.cpp:573
+#: include/UIElements.h:246 src/UIElements.cpp:578
 #, fuzzy, c-format
 msgid "Books: %s"
 msgstr "Bücher: %s"
 
-#: src/Epub.cpp:813
+#. TRANSLATORS: the author of a book that names none, which names its group in the
+#. library sorted by author.
+#: src/Epub.cpp:301 src/Epub.cpp:332
+#, fuzzy
+msgid "unknown author"
+msgstr "unbekannter Autor"
+
+#: src/Epub.cpp:815
 #, fuzzy
 msgid "It is protected by DRM, which the reader cannot remove."
 msgstr "Es ist durch DRM geschützt, das der Reader nicht entfernen kann."
 
-#: src/UIElements.cpp:161
+#: src/UIElements.cpp:166
 #, fuzzy, c-format
 msgid "%s item"
 msgid_plural "%s items"
 msgstr[0] "%s Eintrag"
 msgstr[1] "%s Einträge"
 
-#: src/UIElements.cpp:305
+#: src/UIElements.cpp:310
 #, fuzzy
 msgid "Recently opened"
 msgstr "Zuletzt geöffnet"
 
-#: src/UIElements.cpp:311
+#: src/UIElements.cpp:316
 #, fuzzy
 msgid "No recently opened books"
 msgstr "Keine zuletzt geöffneten Bücher"
 
-#: src/UIElements.cpp:574
+#: src/UIElements.cpp:579
 #, fuzzy
 msgid "Favorite Books"
 msgstr "Lieblingsbücher"
 
-#: src/bookHandler.cpp:1586
+#: src/bookHandler.cpp:1600
 #, fuzzy
 msgid "Error during parsing"
 msgstr "Fehler beim Einlesen"
+
+#. TRANSLATORS: the group of books at the top of the card, in the library sorted by
+#. folder.
+#: src/bookHandler.cpp:1637 src/bookHandler.cpp:1649
+#, fuzzy
+msgid "Root"
+msgstr "Hauptverzeichnis"
 
 #: src/bookMarkMenuHandler.cpp:11
 #, fuzzy
@@ -293,14 +307,14 @@ msgstr "Akkuanzeige ein- oder ausblenden"
 #: src/menuHandler.cpp:141 src/menuHandler.cpp:144 src/menuHandler.cpp:156
 #: src/menuHandler.cpp:159 src/menuHandler.cpp:162 src/menuHandler.cpp:164
 #: src/menuHandler.cpp:335 src/menuHandler.cpp:348 src/menuHandler.cpp:350
-#: src/menuHandler.cpp:1487
+#: src/menuHandler.cpp:1489
 #, fuzzy
 msgid "Off"
 msgstr "Aus"
 
 #: src/menuHandler.cpp:107 src/menuHandler.cpp:135 src/menuHandler.cpp:141
 #: src/menuHandler.cpp:144 src/menuHandler.cpp:156 src/menuHandler.cpp:159
-#: src/menuHandler.cpp:348 src/menuHandler.cpp:350 src/menuHandler.cpp:1487
+#: src/menuHandler.cpp:348 src/menuHandler.cpp:350 src/menuHandler.cpp:1489
 #, fuzzy
 msgid "On"
 msgstr "Ein"
@@ -515,7 +529,7 @@ msgstr "Minuten Inaktivität bis zum Standby"
 msgid "Standby timeout"
 msgstr "Standby nach"
 
-#: src/menuHandler.cpp:147 src/menuHandler.cpp:1493
+#: src/menuHandler.cpp:147 src/menuHandler.cpp:1495
 #, fuzzy
 msgid "Never"
 msgstr "Nie"
@@ -775,7 +789,7 @@ msgstr "Netzwerkbibliotheken"
 msgid "Book catalogs online and nearby"
 msgstr "Buchkataloge online und in der Nähe"
 
-#: src/menuHandler.cpp:288 src/menuHandler.cpp:1656
+#: src/menuHandler.cpp:288 src/menuHandler.cpp:1658
 #, fuzzy
 msgid "Catalog"
 msgstr "Katalog"
@@ -790,7 +804,7 @@ msgstr "Mit einem Netzwerk verbinden"
 msgid "Wi-Fi"
 msgstr "WLAN"
 
-#: src/menuHandler.cpp:298 src/menuHandler.cpp:1485
+#: src/menuHandler.cpp:298 src/menuHandler.cpp:1487
 #, fuzzy
 msgid "Bluetooth"
 msgstr "Bluetooth"
@@ -960,7 +974,7 @@ msgstr "%s löschen?"
 msgid "Delete it"
 msgstr "Löschen"
 
-#: src/menuHandler.cpp:965 src/menuHandler.cpp:1526
+#: src/menuHandler.cpp:965 src/menuHandler.cpp:1528
 #, fuzzy
 msgid "Keep it"
 msgstr "Behalten"
@@ -975,614 +989,614 @@ msgstr "Die Uhr ist nicht gestellt"
 msgid "Time set by %s"
 msgstr "Uhrzeit gestellt von %s"
 
-#: src/menuHandler.cpp:1141
+#: src/menuHandler.cpp:1143
 #, fuzzy, c-format
 msgid "Fair signal (%s dBm)"
 msgstr "Mittleres Signal (%s dBm)"
 
 #. TRANSLATORS: a Wi-Fi signal's strength and its level in dBm.
-#: src/menuHandler.cpp:1141
+#: src/menuHandler.cpp:1143
 #, fuzzy, c-format
 msgid "Weak signal (%s dBm)"
 msgstr "Schwaches Signal (%s dBm)"
 
-#: src/menuHandler.cpp:1142
+#: src/menuHandler.cpp:1144
 #, fuzzy, c-format
 msgid "Good signal (%s dBm)"
 msgstr "Gutes Signal (%s dBm)"
 
-#: src/menuHandler.cpp:1142
+#: src/menuHandler.cpp:1144
 #, fuzzy, c-format
 msgid "Strong signal (%s dBm)"
 msgstr "Starkes Signal (%s dBm)"
 
-#: src/menuHandler.cpp:1172 src/menuHandler.cpp:1499 src/menuHandler.cpp:1507
+#: src/menuHandler.cpp:1174 src/menuHandler.cpp:1501 src/menuHandler.cpp:1509
 #, fuzzy
 msgid "Status"
 msgstr "Status"
 
-#: src/menuHandler.cpp:1179
+#: src/menuHandler.cpp:1181
 #, fuzzy, c-format
 msgid "%s, open"
 msgstr "%s, offen"
 
-#: src/menuHandler.cpp:1179
+#: src/menuHandler.cpp:1181
 #, fuzzy, c-format
 msgid "%s, open, saved"
 msgstr "%s, offen, gespeichert"
 
-#: src/menuHandler.cpp:1179
+#: src/menuHandler.cpp:1181
 #, fuzzy, c-format
 msgid "%s, secured"
 msgstr "%s, gesichert"
 
-#: src/menuHandler.cpp:1179
+#: src/menuHandler.cpp:1181
 #, fuzzy, c-format
 msgid "%s, secured, saved"
 msgstr "%s, gesichert, gespeichert"
 
-#: src/menuHandler.cpp:1190
+#: src/menuHandler.cpp:1192
 #, fuzzy
 msgid "Looking for networks…"
 msgstr "Suche nach Netzwerken…"
 
-#: src/menuHandler.cpp:1192
+#: src/menuHandler.cpp:1194
 #, fuzzy
 msgid "Look again"
 msgstr "Erneut suchen"
 
-#: src/menuHandler.cpp:1192
+#: src/menuHandler.cpp:1194
 #, fuzzy
 msgid "No networks found"
 msgstr "Keine Netzwerke gefunden"
 
-#: src/menuHandler.cpp:1197
+#: src/menuHandler.cpp:1199
 #, fuzzy
 msgid "Saved networks"
 msgstr "Gespeicherte Netzwerke"
 
-#: src/menuHandler.cpp:1198
+#: src/menuHandler.cpp:1200
 #, fuzzy, c-format
 msgid "%s network; choose one to forget it"
 msgid_plural "%s networks; choose one to forget it"
 msgstr[0] "%s Netzwerk; wähle eines, um es zu vergessen"
 msgstr[1] "%s Netzwerke; wähle eines, um es zu vergessen"
 
-#: src/menuHandler.cpp:1206
+#: src/menuHandler.cpp:1208
 #, fuzzy
 msgid "Forget it and its password"
 msgstr "Netzwerk und Passwort vergessen"
 
-#: src/menuHandler.cpp:1206
+#: src/menuHandler.cpp:1208
 #, fuzzy
 msgid "Joined last; forget it and its password"
 msgstr "Zuletzt verbunden; Netzwerk und Passwort vergessen"
 
-#: src/menuHandler.cpp:1226 src/menuHandler.cpp:1230
+#: src/menuHandler.cpp:1228 src/menuHandler.cpp:1232
 #, fuzzy
 msgid "Device name"
 msgstr "Gerätename"
 
-#: src/menuHandler.cpp:1227
+#: src/menuHandler.cpp:1229
 #, fuzzy, c-format
 msgid "Automatic: %s"
 msgstr "Automatisch: %s"
 
-#: src/menuHandler.cpp:1228
+#: src/menuHandler.cpp:1230
 #, fuzzy, c-format
 msgid "%1$s, as %2$s"
 msgstr "%1$s, als %2$s"
 
-#: src/menuHandler.cpp:1231
+#: src/menuHandler.cpp:1233
 #, fuzzy
 msgid "Type a name for the device on your network, or clear it to have one chosen, then choose Done."
 msgstr "Gib einen Namen für das Gerät in deinem Netzwerk ein, oder lösche ihn, damit einer gewählt wird, und wähle dann Fertig."
 
-#: src/menuHandler.cpp:1243 src/menuHandler.cpp:1247 src/menuHandler.cpp:1942
+#: src/menuHandler.cpp:1245 src/menuHandler.cpp:1249 src/menuHandler.cpp:1944
 #, fuzzy
 msgid "Password"
 msgstr "Passwort"
 
-#: src/menuHandler.cpp:1244
+#: src/menuHandler.cpp:1246
 #, fuzzy
 msgid "None: the web page is open to the network"
 msgstr "Keines: die Webseite ist für das Netzwerk offen"
 
-#: src/menuHandler.cpp:1245
+#: src/menuHandler.cpp:1247
 #, fuzzy, c-format
 msgid "Asked for by the web page and Calibre: %s"
 msgstr "Von der Webseite und Calibre verlangt: %s"
 
-#: src/menuHandler.cpp:1248
+#: src/menuHandler.cpp:1250
 #, fuzzy
 msgid "Type a password for the web page and Calibre, or clear it to leave them open, then choose Done."
 msgstr "Gib ein Passwort für die Webseite und Calibre ein, oder lösche es, um sie offen zu lassen, und wähle dann Fertig."
 
-#: src/menuHandler.cpp:1275 src/menuHandler.cpp:1281
+#: src/menuHandler.cpp:1277 src/menuHandler.cpp:1283
 #, fuzzy
 msgid "Wi-Fi password"
 msgstr "WLAN-Passwort"
 
-#: src/menuHandler.cpp:1276
+#: src/menuHandler.cpp:1278
 #, fuzzy, c-format
 msgid "The password typed for %s was not accepted. Correct it below, then choose Done."
 msgstr "Das für %s eingegebene Passwort wurde nicht akzeptiert. Korrigiere es unten und wähle dann Fertig."
 
-#: src/menuHandler.cpp:1282
+#: src/menuHandler.cpp:1284
 #, fuzzy, c-format
 msgid "The saved password for %s is below. Choose Done to use it, or edit it first."
 msgstr "Unten steht das gespeicherte Passwort für %s. Wähle Fertig, um es zu verwenden, oder ändere es zuerst."
 
-#: src/menuHandler.cpp:1283 src/menuHandler.cpp:1944
+#: src/menuHandler.cpp:1285 src/menuHandler.cpp:1946
 #, fuzzy, c-format
 msgid "Type the password for %s, then choose Done."
 msgstr "Gib das Passwort für %s ein und wähle dann Fertig."
 
-#: src/menuHandler.cpp:1357
+#: src/menuHandler.cpp:1359
 #, fuzzy
 msgid "Over 75,000 free books"
 msgstr "Über 75.000 kostenlose Bücher"
 
-#: src/menuHandler.cpp:1358
+#: src/menuHandler.cpp:1360
 #, fuzzy
 msgid "Free and openly licensed books"
 msgstr "Kostenlose und frei lizenzierte Bücher"
 
-#: src/menuHandler.cpp:1359
+#: src/menuHandler.cpp:1361
 #, fuzzy
 msgid "Works from English Wikisource"
 msgstr "Werke aus dem englischen Wikisource"
 
-#: src/menuHandler.cpp:1360
+#: src/menuHandler.cpp:1362
 #, fuzzy
 msgid "Classiques en français"
 msgstr "Französische Klassiker"
 
-#: src/menuHandler.cpp:1361
+#: src/menuHandler.cpp:1363
 #, fuzzy
 msgid "Clásicos en español"
 msgstr "Spanische Klassiker"
 
-#: src/menuHandler.cpp:1486
+#: src/menuHandler.cpp:1488
 #, fuzzy
 msgid "For keyboards and page-turn remotes"
 msgstr "Für Tastaturen und Blätter-Fernbedienungen"
 
-#: src/menuHandler.cpp:1491
+#: src/menuHandler.cpp:1493
 #, fuzzy
 msgid "Turn off when idle"
 msgstr "Bei Inaktivität ausschalten"
 
-#: src/menuHandler.cpp:1492
+#: src/menuHandler.cpp:1494
 #, fuzzy
 msgid "Minutes without a key"
 msgstr "Minuten ohne Tastendruck"
 
-#: src/menuHandler.cpp:1500
+#: src/menuHandler.cpp:1502
 #, fuzzy
 msgid "Stopped when idle; choose to start"
 msgstr "Bei Inaktivität gestoppt; zum Starten wählen"
 
-#: src/menuHandler.cpp:1508 src/menuHandler.cpp:2052
+#: src/menuHandler.cpp:1510 src/menuHandler.cpp:2054
 #, fuzzy, c-format
 msgid "Connected to %s"
 msgstr "Verbunden mit %s"
 
-#: src/menuHandler.cpp:1508
+#: src/menuHandler.cpp:1510
 #, fuzzy
 msgid "Not connected: press a key"
 msgstr "Nicht verbunden: drücke eine Taste"
 
-#: src/menuHandler.cpp:1510
+#: src/menuHandler.cpp:1512
 #, fuzzy
 msgid "Find keyboards and remotes"
 msgstr "Tastaturen und Fernbedienungen suchen"
 
-#: src/menuHandler.cpp:1511
+#: src/menuHandler.cpp:1513
 #, fuzzy
 msgid "Searching..."
 msgstr "Suche..."
 
-#: src/menuHandler.cpp:1511
+#: src/menuHandler.cpp:1513
 #, fuzzy
 msgid "Set the keyboard to pairing mode"
 msgstr "Schalte die Tastatur in den Kopplungsmodus"
 
-#: src/menuHandler.cpp:1519
+#: src/menuHandler.cpp:1521
 #, fuzzy
 msgid "Choose to pair"
 msgstr "Zum Koppeln wählen"
 
-#: src/menuHandler.cpp:1521
+#: src/menuHandler.cpp:1523
 #, fuzzy, c-format
 msgid "Connecting to %s..."
 msgstr "Verbinde mit %s..."
 
-#: src/menuHandler.cpp:1524
+#: src/menuHandler.cpp:1526
 #, fuzzy
 msgid "Paired: choose to forget it"
 msgstr "Gekoppelt: zum Vergessen wählen"
 
-#: src/menuHandler.cpp:1525
+#: src/menuHandler.cpp:1527
 #, fuzzy, c-format
 msgid "Forget %s?"
 msgstr "%s vergessen?"
 
-#: src/menuHandler.cpp:1526
+#: src/menuHandler.cpp:1528
 #, fuzzy
 msgid "Forget it"
 msgstr "Vergessen"
 
-#: src/menuHandler.cpp:1597
+#: src/menuHandler.cpp:1599
 #, fuzzy
 msgid "New note"
 msgstr "Neue Notiz"
 
-#: src/menuHandler.cpp:1598
+#: src/menuHandler.cpp:1600
 #, fuzzy
 msgid "Start a note"
 msgstr "Eine Notiz beginnen"
 
-#: src/menuHandler.cpp:1612
+#: src/menuHandler.cpp:1614
 #, fuzzy
 msgid "This note could not be read."
 msgstr "Diese Notiz konnte nicht gelesen werden."
 
-#: src/menuHandler.cpp:1637
+#: src/menuHandler.cpp:1639
 #, fuzzy
 msgid "Calibre"
 msgstr "Calibre"
 
-#: src/menuHandler.cpp:1638
+#: src/menuHandler.cpp:1640
 #, fuzzy
 msgid "Looking for Calibre's content server"
 msgstr "Suche nach dem Inhaltsserver von Calibre"
 
-#: src/menuHandler.cpp:1645 src/menuHandler.cpp:1647
+#: src/menuHandler.cpp:1647 src/menuHandler.cpp:1649
 #, fuzzy
 msgid "Catalog by address"
 msgstr "Katalog per Adresse"
 
-#: src/menuHandler.cpp:1646
+#: src/menuHandler.cpp:1648
 #, fuzzy
 msgid "Type the address of an OPDS catalog"
 msgstr "Gib die Adresse eines OPDS-Katalogs ein"
 
-#: src/menuHandler.cpp:1648
+#: src/menuHandler.cpp:1650
 #, fuzzy
 msgid "Type the address of the catalog's OPDS feed, then choose Done."
 msgstr "Gib die Adresse des OPDS-Feeds des Katalogs ein und wähle dann Fertig."
 
-#: src/menuHandler.cpp:1671
+#: src/menuHandler.cpp:1673
 #, fuzzy
 msgid "Connect to a network in Settings, Wi-Fi"
 msgstr "Verbinde dich unter Einstellungen, WLAN mit einem Netzwerk"
 
-#: src/menuHandler.cpp:1672
+#: src/menuHandler.cpp:1674
 #, fuzzy, c-format
 msgid "%s is out of range"
 msgstr "%s ist außer Reichweite"
 
-#: src/menuHandler.cpp:1673
+#: src/menuHandler.cpp:1675
 #, fuzzy
 msgid "No saved network is in range"
 msgstr "Kein gespeichertes Netzwerk in Reichweite"
 
-#: src/menuHandler.cpp:1674
+#: src/menuHandler.cpp:1676
 #, fuzzy, c-format
 msgid "The password for %s was not accepted"
 msgstr "Das Passwort für %s wurde nicht akzeptiert"
 
-#: src/menuHandler.cpp:1675
+#: src/menuHandler.cpp:1677
 #, fuzzy, c-format
 msgid "Could not connect to %s"
 msgstr "Verbindung mit %s nicht möglich"
 
-#: src/menuHandler.cpp:1676
+#: src/menuHandler.cpp:1678
 #, fuzzy
 msgid "Not searched for without a network"
 msgstr "Ohne Netzwerk wird nicht gesucht"
 
-#: src/menuHandler.cpp:1677 src/menuHandler.cpp:2050
+#: src/menuHandler.cpp:1679 src/menuHandler.cpp:2052
 #, fuzzy
 msgid "Not connected"
 msgstr "Nicht verbunden"
 
 #. TRANSLATORS: where a Calibre content server was found: its name and address.
-#: src/menuHandler.cpp:1720
+#: src/menuHandler.cpp:1722
 #, fuzzy, c-format
 msgid "On %1$s, at %2$s"
 msgstr "Auf %1$s, unter %2$s"
 
-#: src/menuHandler.cpp:1721
+#: src/menuHandler.cpp:1723
 #, fuzzy, c-format
 msgid "At %s"
 msgstr "Unter %s"
 
-#: src/menuHandler.cpp:1730
+#: src/menuHandler.cpp:1732
 #, fuzzy, c-format
 msgid "On your network, at %s"
 msgstr "In deinem Netzwerk, unter %s"
 
-#: src/menuHandler.cpp:1737
+#: src/menuHandler.cpp:1739
 #, fuzzy
 msgid "None found: start Calibre's content server"
 msgstr "Keiner gefunden: starte den Inhaltsserver von Calibre"
 
-#: src/menuHandler.cpp:1783 src/menuHandler.cpp:1998 src/menuHandler.cpp:2127
-#: src/menuHandler.cpp:2174
+#: src/menuHandler.cpp:1785 src/menuHandler.cpp:2000 src/menuHandler.cpp:2129
+#: src/menuHandler.cpp:2176
 #, fuzzy
 msgid "Connect to a Wi-Fi network first."
 msgstr "Verbinde dich zuerst mit einem WLAN."
 
-#: src/menuHandler.cpp:1798
+#: src/menuHandler.cpp:1800
 #, fuzzy, c-format
 msgid "%s now asks for the password unencrypted, so it was not sent."
 msgstr "%s verlangt das Passwort jetzt unverschlüsselt, daher wurde es nicht gesendet."
 
-#: src/menuHandler.cpp:1799
+#: src/menuHandler.cpp:1801
 #, fuzzy, c-format
 msgid "%s asks for a login."
 msgstr "%s verlangt eine Anmeldung."
 
-#: src/menuHandler.cpp:1799
+#: src/menuHandler.cpp:1801
 #, fuzzy, c-format
 msgid "The login for %s was not accepted."
 msgstr "Die Anmeldung bei %s wurde nicht akzeptiert."
 
-#: src/menuHandler.cpp:1802
+#: src/menuHandler.cpp:1804
 #, fuzzy, c-format
 msgid "The catalog could not be loaded: %s"
 msgstr "Der Katalog konnte nicht geladen werden: %s"
 
-#: src/menuHandler.cpp:1803 src/menuHandler.cpp:2020
+#: src/menuHandler.cpp:1805 src/menuHandler.cpp:2022
 #, fuzzy, c-format
 msgid "status %s"
 msgstr "Status %s"
 
-#: src/menuHandler.cpp:1829
+#: src/menuHandler.cpp:1831
 #, fuzzy
 msgid "Log in"
 msgstr "Anmelden"
 
-#: src/menuHandler.cpp:1830
+#: src/menuHandler.cpp:1832
 #, fuzzy
 msgid "Sent unencrypted, readable on the network"
 msgstr "Unverschlüsselt gesendet, im Netzwerk lesbar"
 
-#: src/menuHandler.cpp:1831
+#: src/menuHandler.cpp:1833
 #, fuzzy
 msgid "Type the user name and password it asks for"
 msgstr "Gib den verlangten Benutzernamen und das Passwort ein"
 
-#: src/menuHandler.cpp:1833
+#: src/menuHandler.cpp:1835
 #, fuzzy
 msgid "Try again"
 msgstr "Erneut versuchen"
 
-#: src/menuHandler.cpp:1850
+#: src/menuHandler.cpp:1852
 #, fuzzy
 msgid "Find books by title, author, or subject"
 msgstr "Bücher nach Titel, Autor oder Thema suchen"
 
-#: src/menuHandler.cpp:1850
+#: src/menuHandler.cpp:1852
 #, fuzzy
 msgid "Search"
 msgstr "Suchen"
 
-#: src/menuHandler.cpp:1851
+#: src/menuHandler.cpp:1853
 #, fuzzy, c-format
 msgid "Search %s"
 msgstr "%s durchsuchen"
 
-#: src/menuHandler.cpp:1852
+#: src/menuHandler.cpp:1854
 #, fuzzy
 msgid "Type words from a title, an author, or a subject, then choose Done."
 msgstr "Gib Wörter aus einem Titel, einem Autor oder einem Thema ein und wähle dann Fertig."
 
-#: src/menuHandler.cpp:1866
+#: src/menuHandler.cpp:1868
 #, fuzzy, c-format
 msgid "%s cannot be searched."
 msgstr "%s kann nicht durchsucht werden."
 
-#: src/menuHandler.cpp:1888
+#: src/menuHandler.cpp:1890
 #, fuzzy, c-format
 msgid "%1$s, %2$s MB"
 msgstr "%1$s, %2$s MB"
 
-#: src/menuHandler.cpp:1890
+#: src/menuHandler.cpp:1892
 #, fuzzy, c-format
 msgid "Download %s"
 msgstr "%s herunterladen"
 
-#: src/menuHandler.cpp:1911
+#: src/menuHandler.cpp:1913
 #, fuzzy
 msgid "More"
 msgstr "Mehr"
 
-#: src/menuHandler.cpp:1911
+#: src/menuHandler.cpp:1913
 #, fuzzy
 msgid "The next page"
 msgstr "Die nächste Seite"
 
-#: src/menuHandler.cpp:1916
+#: src/menuHandler.cpp:1918
 #, fuzzy
 msgid "Remove from Network libraries"
 msgstr "Aus Netzwerkbibliotheken entfernen"
 
-#: src/menuHandler.cpp:1935
+#: src/menuHandler.cpp:1937
 #, fuzzy
 msgid "User name"
 msgstr "Benutzername"
 
-#: src/menuHandler.cpp:1936
+#: src/menuHandler.cpp:1938
 #, fuzzy, c-format
 msgid "Type the user name for %s, then choose Done."
 msgstr "Gib den Benutzernamen für %s ein und wähle dann Fertig."
 
-#: src/menuHandler.cpp:1943
+#: src/menuHandler.cpp:1945
 #, fuzzy, c-format
 msgid "Type the password for %s, then choose Done. It will be sent unencrypted, so anyone on the network could read it."
 msgstr "Gib das Passwort für %s ein und wähle dann Fertig. Es wird unverschlüsselt gesendet, sodass jeder im Netzwerk es lesen könnte."
 
-#: src/menuHandler.cpp:2014
+#: src/menuHandler.cpp:2016
 #, fuzzy
 msgid "In the library, in Downloads"
 msgstr "In der Bibliothek, unter Downloads"
 
-#: src/menuHandler.cpp:2019
+#: src/menuHandler.cpp:2021
 #, fuzzy, c-format
 msgid "The download failed: %s"
 msgstr "Der Download ist fehlgeschlagen: %s"
 
-#: src/menuHandler.cpp:2023
+#: src/menuHandler.cpp:2025
 #, fuzzy
 msgid "Cannot write the book to the card."
 msgstr "Das Buch kann nicht auf die Karte geschrieben werden."
 
-#: src/menuHandler.cpp:2032
+#: src/menuHandler.cpp:2034
 #, fuzzy, c-format
 msgid "Downloaded %s."
 msgstr "%s heruntergeladen."
 
-#: src/menuHandler.cpp:2033
+#: src/menuHandler.cpp:2035
 #, fuzzy
 msgid "Back to the catalog"
 msgstr "Zurück zum Katalog"
 
-#: src/menuHandler.cpp:2033
+#: src/menuHandler.cpp:2035
 #, fuzzy
 msgid "Open book"
 msgstr "Buch öffnen"
 
-#: src/menuHandler.cpp:2065
+#: src/menuHandler.cpp:2067
 #, fuzzy, c-format
 msgid "Disconnect from %s"
 msgstr "Von %s trennen"
 
-#: src/menuHandler.cpp:2075
+#: src/menuHandler.cpp:2077
 #, fuzzy, c-format
 msgid "Connect to %s"
 msgstr "Mit %s verbinden"
 
-#: src/menuHandler.cpp:2075
+#: src/menuHandler.cpp:2077
 #, fuzzy
 msgid "With its saved password"
 msgstr "Mit dem gespeicherten Passwort"
 
-#: src/menuHandler.cpp:2078
+#: src/menuHandler.cpp:2080
 #, fuzzy
 msgid "Connect to Wi-Fi"
 msgstr "Mit WLAN verbinden"
 
-#: src/menuHandler.cpp:2079
+#: src/menuHandler.cpp:2081
 #, fuzzy, c-format
 msgid "The strongest in range of its %s saved network"
 msgid_plural "The strongest in range of its %s saved networks"
 msgstr[0] "Das stärkste erreichbare seines %s gespeicherten Netzwerks"
 msgstr[1] "Das stärkste erreichbare seiner %s gespeicherten Netzwerke"
 
-#: src/menuHandler.cpp:2106
+#: src/menuHandler.cpp:2108
 #, fuzzy
 msgid "Stop transferring files over Wi-Fi"
 msgstr "Dateiübertragung per WLAN beenden"
 
-#: src/menuHandler.cpp:2107
+#: src/menuHandler.cpp:2109
 #, fuzzy, c-format
 msgid "Browse to %s"
 msgstr "Öffne %s im Browser"
 
-#: src/menuHandler.cpp:2109
+#: src/menuHandler.cpp:2111
 #, fuzzy, c-format
 msgid "or %s"
 msgstr "oder %s"
 
-#: src/menuHandler.cpp:2112
+#: src/menuHandler.cpp:2114
 #, fuzzy
 msgid "Transfer files over Wi-Fi"
 msgstr "Dateien per WLAN übertragen"
 
-#: src/menuHandler.cpp:2113
+#: src/menuHandler.cpp:2115
 #, fuzzy
 msgid "Move files with a web browser on your network"
 msgstr "Dateien mit einem Webbrowser in deinem Netzwerk verschieben"
 
-#: src/menuHandler.cpp:2129 src/menuHandler.cpp:2176 src/menuHandler.cpp:2232
+#: src/menuHandler.cpp:2131 src/menuHandler.cpp:2178 src/menuHandler.cpp:2234
 #, fuzzy
 msgid "Connecting to Wi-Fi"
 msgstr "Verbinde mit WLAN"
 
-#: src/menuHandler.cpp:2131 src/menuHandler.cpp:2178 src/menuHandler.cpp:2265
+#: src/menuHandler.cpp:2133 src/menuHandler.cpp:2180 src/menuHandler.cpp:2267
 #, fuzzy
 msgid "No saved network is in range."
 msgstr "Kein gespeichertes Netzwerk in Reichweite."
 
-#: src/menuHandler.cpp:2132 src/menuHandler.cpp:2179 src/menuHandler.cpp:2268
+#: src/menuHandler.cpp:2134 src/menuHandler.cpp:2181 src/menuHandler.cpp:2270
 #, fuzzy, c-format
 msgid "Could not connect to %s."
 msgstr "Verbindung mit %s nicht möglich."
 
-#: src/menuHandler.cpp:2133
+#: src/menuHandler.cpp:2135
 #, fuzzy
 msgid "The web server could not be started."
 msgstr "Der Webserver konnte nicht gestartet werden."
 
-#: src/menuHandler.cpp:2161
+#: src/menuHandler.cpp:2163
 #, fuzzy
 msgid "Connect to Calibre"
 msgstr "Mit Calibre verbinden"
 
-#: src/menuHandler.cpp:2161
+#: src/menuHandler.cpp:2163
 #, fuzzy
 msgid "Disconnect from Calibre"
 msgstr "Von Calibre trennen"
 
-#: src/menuHandler.cpp:2162
+#: src/menuHandler.cpp:2164
 #, fuzzy
 msgid "Calibre's wireless connection"
 msgstr "Drahtlose Verbindung von Calibre"
 
-#: src/menuHandler.cpp:2180
+#: src/menuHandler.cpp:2182
 #, fuzzy
 msgid "The Calibre connection could not be started."
 msgstr "Die Verbindung zu Calibre konnte nicht gestartet werden."
 
-#: src/menuHandler.cpp:2221
+#: src/menuHandler.cpp:2223
 #, fuzzy, c-format
 msgid "Connecting to %s"
 msgstr "Verbinde mit %s"
 
-#: src/menuHandler.cpp:2256
+#: src/menuHandler.cpp:2258
 #, fuzzy, c-format
 msgid "Connected to %1$s as %2$s. No time server answered."
 msgstr "Mit %1$s verbunden als %2$s. Kein Zeitserver hat geantwortet."
 
-#: src/menuHandler.cpp:2257
+#: src/menuHandler.cpp:2259
 #, fuzzy, c-format
 msgid "Connected to %1$s as %2$s."
 msgstr "Mit %1$s verbunden als %2$s."
 
-#: src/menuHandler.cpp:2258
+#: src/menuHandler.cpp:2260
 #, fuzzy, c-format
 msgid "Connected to %1$s as %2$s. The time is %3$s."
 msgstr "Mit %1$s verbunden als %2$s. Es ist %3$s."
 
-#: src/menuHandler.cpp:2262
+#: src/menuHandler.cpp:2264
 #, fuzzy, c-format
 msgid "The password for %s was not accepted."
 msgstr "Das Passwort für %s wurde nicht akzeptiert."
 
-#: src/menuHandler.cpp:2265
+#: src/menuHandler.cpp:2267
 #, fuzzy, c-format
 msgid "%s is out of range."
 msgstr "%s ist außer Reichweite."
 
-#: src/menuHandler.cpp:2485
+#: src/menuHandler.cpp:2487
 #, fuzzy
 msgid "Font"
 msgstr "Schrift"
 
-#: src/menuHandler.cpp:2485
+#: src/menuHandler.cpp:2487
 #, fuzzy
 msgid "Font used for text in books"
 msgstr "Schrift für den Buchtext"
@@ -1694,7 +1708,7 @@ msgstr "Schließen"
 
 #. TRANSLATORS: the direction of the interface. Translate this as "default:RTL" for a
 #. language written right to left; otherwise leave it as it is. (GTK's convention.)
-#: src/translation.cpp:378
+#: src/translation.cpp:383
 msgid "default:LTR"
 msgstr ""
 

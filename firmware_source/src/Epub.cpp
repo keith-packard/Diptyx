@@ -296,7 +296,9 @@ bool EpubParser::parse_content_opf(std::string &content_opf_file)
   if (creators.empty())
   {
       ESP_LOGE(TAG, "Missing author");
-      m_author = std::string("unknown author");
+      // TRANSLATORS: the author of a book that names none, which names its group in the
+      // library sorted by author.
+      m_author = std::string(N_("unknown author"));
   }
   else
   {
@@ -327,7 +329,7 @@ bool EpubParser::parse_content_opf(std::string &content_opf_file)
           }
       }
 
-      m_author = creator->GetText() ? creator->GetText() : "unknown author";
+      m_author = creator->GetText() ? creator->GetText() : N_("unknown author");
 
       // Find the author as the book says it sorts, surname first. That is the EPUB 2
       // file-as attribute, or an EPUB 3 file-as meta refining the creator.

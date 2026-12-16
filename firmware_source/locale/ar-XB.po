@@ -5,9 +5,9 @@
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: Diptyx v1.2.0+keithp5-44-g04cdae21\n"
+"Project-Id-Version: Diptyx v1.2.0+keithp5-49-g2c56d4ba\n"
 "Report-Msgid-Bugs-To: https://github.com/keith-packard/Diptyx/issues\n"
-"POT-Creation-Date: 2026-12-16 00:18-0800\n"
+"POT-Creation-Date: 2026-12-16 00:30-0800\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -18,12 +18,18 @@ msgstr ""
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 "X-Language-Name: ‮Pseudo-RTL‬\n"
 
-#: include/UIElements.h:244 src/UIElements.cpp:578
+#: include/UIElements.h:246 src/UIElements.cpp:578
 #, c-format
 msgid "Books: %s"
 msgstr "‏‮Books: ‬%s"
 
-#: src/Epub.cpp:813
+#. TRANSLATORS: the author of a book that names none, which names its group in the
+#. library sorted by author.
+#: src/Epub.cpp:301 src/Epub.cpp:332
+msgid "unknown author"
+msgstr "‏‮unknown author‬"
+
+#: src/Epub.cpp:815
 msgid "It is protected by DRM, which the reader cannot remove."
 msgstr "‏‮It is protected by DRM, which the reader cannot remove.‬"
 
@@ -49,6 +55,12 @@ msgstr "‏‮Favorite Books‬"
 #: src/bookHandler.cpp:1600
 msgid "Error during parsing"
 msgstr "‏‮Error during parsing‬"
+
+#. TRANSLATORS: the group of books at the top of the card, in the library sorted by
+#. folder.
+#: src/bookHandler.cpp:1637 src/bookHandler.cpp:1649
+msgid "Root"
+msgstr "‏‮Root‬"
 
 #: src/bookMarkMenuHandler.cpp:11
 msgctxt "in-book menu"
