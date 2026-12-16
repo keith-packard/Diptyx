@@ -29,6 +29,7 @@ the note. Needs ttfautohint.
 
 import argparse
 import datetime
+import glob
 import hashlib
 import io
 import json
@@ -614,6 +615,35 @@ def main():
         "unit": "languages", "families": [{"title": lang, "files": [f"{lang}.hyph"]} for lang in langs],
     })
     print(f"hyphenation: {len(langs)} languages, {len(data) / 1048576:.1f} MB", file=sys.stderr)
+
+    # Translations of the interface: the firmware's locale/TAG.po, each with only its reviewed
+    # entries (msgattrib --translated --no-fuzzy), so a draft awaiting review is not shipped;
+    # a language with none is left out, and the pseudo-locales (en-XA, ar-XB) always are.
+    import subprocess
+    locale = os.path.join(args.firmware, "firmware_source", "locale")
+    path = os.path.join(args.out, "translations.zip")
+    pack = Pack(path)
+    shipped = []
+    for po in sorted(glob.glob(os.path.join(locale, "*.po"))):
+        tag = os.path.basename(po)[:-3]
+        if tag.lower() in ("en-xa", "ar-xb"):
+            continue
+        reviewed = subprocess.run(["msgattrib", "--translated", "--no-fuzzy", "--no-wrap", "--sort-output", po],
+                                  check=True, capture_output=True).stdout
+        if b'\nmsgid "' not in reviewed.replace(b'msgid ""', b''):
+            continue
+        pack.add_path(f"locale/{tag}.po", reviewed)
+        shipped.append(tag)
+    pack.close()
+    data = open(path, "rb").read()
+    index["collections"].append({
+        "id": "translations", "title": "Translations",
+        "description": ("The interface in other languages, chosen in Device settings, Language; each "
+                        "with the entries its reviewers have confirmed. They go in the card's locale folder."),
+        "file": os.path.basename(path), "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+        "unit": "languages", "families": [{"title": tag, "files": [f"{tag}.po"]} for tag in shipped],
+    })
+    print(f"translations: {len(shipped)} languages, {len(data) / 1048576:.2f} MB", file=sys.stderr)
 
     folder = os.path.join(args.out, "microsoft")
     os.makedirs(folder, exist_ok=True)

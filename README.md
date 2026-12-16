@@ -37,5 +37,11 @@ the history of the firmware's branches.
   mapping language tags to files and each language's license; it installs into the card's
   `hyphenation` folder. The firmware has US and British English built in.
 
+- `fonts/translations.zip` holds the interface's translations, the firmware checkout's
+  `firmware_source/locale/TAG.po`, each with only the entries its reviewers have confirmed
+  (`msgattrib --translated --no-fuzzy`, which building needs); a language with none is left
+  out, as are the drafts awaiting review and the pseudo-locale. It installs into the card's
+  `locale` folder.
+
 A change to the collections is committed here and pushed; the page sees it once
 raw.githubusercontent.com's cache expires, within about five minutes.

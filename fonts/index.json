@@ -1971,6 +1971,16 @@
      ]
     }
    ]
+  },
+  {
+   "id": "translations",
+   "title": "Translations",
+   "description": "The interface in other languages, chosen in Device settings, Language; each with the entries its reviewers have confirmed. They go in the card's locale folder.",
+   "file": "translations.zip",
+   "size": 22,
+   "sha256": "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85",
+   "unit": "languages",
+   "families": []
   }
  ],
  "microsoft": {
