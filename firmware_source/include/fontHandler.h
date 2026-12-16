@@ -66,6 +66,8 @@ public:
         int bookFontState = 0;
         // Its regular face's OS/2 Unicode ranges (OutlineFont::describe), all zero if unknown.
         uint32_t ranges[4] = {};
+        // Its regular face's languages (Orthography), a bit each: those whose letters it has.
+        uint32_t langs[4] = {};
     };
     // The font pickers' groups of families, in the order they are listed. Serif and Sans serif
     // hold the families one reads books in: text faces with all four of their faces.
@@ -130,6 +132,14 @@ public:
     // first family of the range, in scriptFamily's order, to shape what it has. -1 if no
     // family has the range.
     int partialFamily(const std::vector<int> &text, int from, int to, int fontClass);
+    // A family for text in a language (Orthography) that the style's face cannot set: one
+    // with all the language's letters and the run's, chosen once for the language and class
+    // in a fixed order (the language's own style, as Nastaliq is Urdu's, then text faces of
+    // the class), so a book's text in it is set in one face. -1 if none has them.
+    int langFamily(int language, const std::vector<int> &text, int from, int to, int fontClass);
+    // Whether text in a script (HarfBuzz's hb_script_t) is shaped: not Latin, Greek,
+    // Cyrillic, or CJK, which are set a character at a time as before.
+    static bool shapedScript(uint32_t script);
     // This returns the advance of a character in a style, in pixels, including the pixel a
     // synthesized bold adds.
     int textWidth(int index, const TextStyle &style);
@@ -163,6 +173,7 @@ public:
     // and font class.
     std::unordered_map<int, std::vector<int>> scriptFamilies;
     std::unordered_map<int, int> partialFamilies;
+    std::unordered_map<int, std::vector<int>> langFamilies;
     // Code points no family with their range has, found as a search fails, so text holding
     // one is not searched for again: each search opens the range's faces on the card.
     std::unordered_set<int> uncoverable;

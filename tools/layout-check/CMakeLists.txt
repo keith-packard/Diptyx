@@ -151,7 +151,7 @@ set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/embedded.S" PROPERTIES 
 # TinyXML-2 in firmware from before it.
 set(FIRMWARE_SOURCES Epub.cpp ZipFile.cpp htmlParser.cpp contentParser.cpp styleHandler.cpp miniCSS.cpp
     fontHandler.cpp outlineFont.cpp imageHandler.cpp bookFontCache.cpp hyphenator.cpp)
-foreach(optional allocation.cpp byteSource.cpp xmlTree.cpp bidi.cpp)
+foreach(optional allocation.cpp byteSource.cpp xmlTree.cpp bidi.cpp orthography.cpp)
     if(EXISTS "${FW}/src/${optional}")
         list(APPEND FIRMWARE_SOURCES ${optional})
     endif()

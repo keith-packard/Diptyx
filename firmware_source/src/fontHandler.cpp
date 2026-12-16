@@ -7,6 +7,8 @@
 #include <cstring>
 #include "renderer.h"
 #include "fontHandler.h"
+#include "orthography.h"
+#include <hb.h>
 #include "bookFontCache.h"
 #include "device.h"
 #include "notificationHandler.h"
@@ -681,6 +683,31 @@ static int unicodeRangeBit(int c)
     return -1;
 }
 
+// Scripts set a character at a time, as they were before shaping: their pages are unchanged.
+bool FontHandler::shapedScript(uint32_t script)
+{
+    switch ((hb_script_t)script) {
+    case HB_SCRIPT_COMMON: case HB_SCRIPT_INHERITED: case HB_SCRIPT_UNKNOWN: case HB_SCRIPT_LATIN:
+    case HB_SCRIPT_GREEK: case HB_SCRIPT_CYRILLIC: case HB_SCRIPT_HAN: case HB_SCRIPT_HIRAGANA:
+    case HB_SCRIPT_KATAKANA: case HB_SCRIPT_BOPOMOFO: case HB_SCRIPT_HANGUL:
+        return false;
+    default:
+        return true;
+    }
+}
+
+// A family whose style is for some text and not for running text in its script as a whole:
+// Kufi (display Arabic), Rashi (a Hebrew style for commentary), and Nastaliq, the style of
+// Urdu and Kashmiri, which langFamily chooses for those languages alone.
+static bool specialStyle(const FontHandler::fontFamily &fam)
+{
+    std::string name = fam.name + " " + fam.fontName;
+    for (char &c : name) c = tolower((unsigned char)c);
+    for (const char *style : {"kufi", "rashi", "nastaliq"})
+        if (name.find(style) != std::string::npos) return true;
+    return false;
+}
+
 // The scalable regular face of a family has a code point.
 static bool familyHas(FontHandler &fonts, int family, int codepoint)
 {
@@ -724,6 +751,7 @@ int FontHandler::scriptFamily(const std::vector<int> &text, int from, int to, in
             for (int i = 0; i < (int)families.size(); i++) {
                 const fontFamily &fam = families[i];
                 if (!inRange(fam) || std::find(order.begin(), order.end(), i) != order.end()) continue;
+                if (pass < 2 && specialStyle(fam)) continue;
                 if (pass == 0 && (fam.fontClass != fontClass || fam.kind != OutlineFont::TEXT)) continue;
                 if (pass == 1 && fam.kind != OutlineFont::TEXT) continue;
                 order.push_back(i);
@@ -763,7 +791,7 @@ int FontHandler::partialFamily(const std::vector<int> &text, int from, int to, i
         for (int i = 0; i < (int)families.size() && chosen < 0; i++) {
             const fontFamily &fam = families[i];
             if (fam.stylePaths[0].empty() || !fam.strikes.empty() || !(fam.ranges[bit / 32] & (1u << (bit % 32)))) continue;
-            if (pass == 0 && (fam.fontClass != fontClass || fam.kind != OutlineFont::TEXT)) continue;
+            if (pass == 0 && (specialStyle(fam) || fam.fontClass != fontClass || fam.kind != OutlineFont::TEXT)) continue;
             TextStyle style;
             style.family = i;
             bool realBold, realItalic;
@@ -773,6 +801,51 @@ int FontHandler::partialFamily(const std::vector<int> &text, int from, int to, i
     if (chosen >= 0) ESP_LOGI(TAG, "%s sets what it has of text in Unicode range %d", families[chosen].name.c_str(), bit);
     partialFamilies[key] = chosen;
     return chosen;
+}
+
+int FontHandler::langFamily(int language, const std::vector<int> &text, int from, int to, int fontClass)
+{
+    if (language < 0) return -1;
+    // The families that have the language's letters, in the order they are tried, kept for
+    // the language and class: its own style first where it has one (Nastaliq for Urdu and
+    // Kashmiri, as CSS Fonts 4 asks), then text faces of the class, then any text face, then
+    // any, styles for other text last.
+    int key = language * 4 + fontClass;
+    auto known = langFamilies.find(key);
+    if (known == langFamilies.end()) {
+        const char *tag = Orthography::tag(language);
+        bool nastaliq = !strcmp(tag, "ur") || !strcmp(tag, "ks");
+        auto rank = [&](const fontFamily &fam) {
+            std::string name = fam.name + " " + fam.fontName;
+            for (char &c : name) c = tolower((unsigned char)c);
+            if (nastaliq && name.find("nastaliq") != std::string::npos) return 0;
+            if (specialStyle(fam)) return 4;
+            if (fam.kind == OutlineFont::TEXT && fam.fontClass == fontClass) return 1;
+            if (fam.kind == OutlineFont::TEXT) return 2;
+            return 3;
+        };
+        std::vector<std::pair<int, int>> ranked;
+        for (int i = 0; i < (int)families.size(); i++) {
+            const fontFamily &fam = families[i];
+            if (fam.stylePaths[0].empty() || !fam.strikes.empty()) continue;
+            if (fam.langs[language / 32] & (1u << (language % 32))) ranked.push_back({rank(fam), i});
+        }
+        std::stable_sort(ranked.begin(), ranked.end(), [](auto a, auto b) { return a.first < b.first; });
+        std::vector<int> order;
+        for (auto [r, i] : ranked) order.push_back(i);
+        if (!order.empty())
+            ESP_LOGI(TAG, "%s sets text in %s, %s class", families[order[0]].name.c_str(), tag,
+                     fontClass == OutlineFont::SANS_SERIF ? "sans serif" : fontClass == OutlineFont::MONOSPACE ? "monospace" : "serif");
+        known = langFamilies.emplace(key, std::move(order)).first;
+    }
+    // The first that has the run's characters too (a language's text may hold others: the
+    // Quran's marks in Arabic).
+    for (int family : known->second) {
+        bool all = true;
+        for (int i = from; i < to && all; i++) all = blank(text[i]) || familyHas(*this, family, text[i]);
+        if (all) return family;
+    }
+    return -1;
 }
 
 bool FontHandler::hasTextGlyph(int index, const TextStyle &style)
@@ -1026,6 +1099,7 @@ void FontHandler::indexFonts() {
     families.clear();
     scriptFamilies.clear();
     partialFamilies.clear();
+    langFamilies.clear();
     uncoverable.clear();
     familyByName.clear();
     // Indexing again, after fonts arrive while the device runs, replaces the card's fallbacks,
@@ -1189,7 +1263,8 @@ void FontHandler::applyClassFiles(const char *dir, const std::vector<std::string
 // named the firmware build instead, so every update indexed the fonts again (5.5 s for 24
 // families).
 #define FONT_INDEX_MAGIC "DIPTYX-FONTS"
-#define FONT_INDEX_VERSION 5   // 3: each file's Kind, and monospace as declared; 4: its weight; 5: its Unicode ranges
+#define FONT_INDEX_VERSION 6   // 3: each file's Kind, and monospace as declared; 4: its weight; 5: its Unicode ranges;
+                               // 6: its languages (with the orthography tables' identity)
 
 struct FontIndexEntry {
     long size = 0;
@@ -1201,8 +1276,16 @@ struct FontIndexEntry {
     int kind = OutlineFont::TEXT;
     int weight = 400;
     uint32_t ranges[4] = {};
+    uint32_t langs[4] = {};
     std::vector<int> strikes;
 };
+
+// The index's first line: its format, and the orthography tables its language sets were
+// judged by.
+static std::string fontIndexHeader()
+{
+    return std::string(FONT_INDEX_MAGIC " ") + std::to_string(FONT_INDEX_VERSION) + " " + Orthography::tableId() + "\n";
+}
 
 static std::string fontIndexPath()
 {
@@ -1215,7 +1298,7 @@ static std::map<std::string, FontIndexEntry> readFontIndex()
     FILE *f = fopen(fontIndexPath().c_str(), "r");
     auto unwind_f = Memory::onUnwind([&] { if (f) fclose(f); });
     if (!f) return index;
-    std::string header = std::string(FONT_INDEX_MAGIC " ") + std::to_string(FONT_INDEX_VERSION) + "\n";
+    std::string header = fontIndexHeader();
     char line[512];
     if (!fgets(line, sizeof line, f) || header != line) {
         Memory::released(f, fclose);
@@ -1249,6 +1332,9 @@ static std::map<std::string, FontIndexEntry> readFontIndex()
             if (fields.size() > 13)
                 sscanf(fields[13].c_str(), "%" SCNx32 ",%" SCNx32 ",%" SCNx32 ",%" SCNx32, &entry.ranges[0],
                        &entry.ranges[1], &entry.ranges[2], &entry.ranges[3]);
+            if (fields.size() > 14)
+                sscanf(fields[14].c_str(), "%" SCNx32 ",%" SCNx32 ",%" SCNx32 ",%" SCNx32, &entry.langs[0],
+                       &entry.langs[1], &entry.langs[2], &entry.langs[3]);
         }
         index[fields[0]] = entry;
     }
@@ -1262,14 +1348,16 @@ static void writeFontIndex(const std::map<std::string, FontIndexEntry> &index)
     FILE *f = fopen(temp.c_str(), "w");
     auto unwind_f = Memory::onUnwind([&] { if (f) fclose(f); });
     if (!f) return;
-    bool ok = fprintf(f, FONT_INDEX_MAGIC " %d\n", FONT_INDEX_VERSION) > 0;
+    bool ok = fputs(fontIndexHeader().c_str(), f) >= 0;
     for (const auto &[name, entry] : index) {
         std::string strikes;
         for (int strike : entry.strikes) strikes += (strikes.empty() ? "" : ",") + std::to_string(strike);
-        ok = ok && fprintf(f, "%s\t%ld\t%lld\t%d\t%s\t%s\t%d\t%d\t%d\t%d\t%s\t%d\t%d\t%08" PRIx32 ",%08" PRIx32 ",%08" PRIx32 ",%08" PRIx32 "\n",
+        ok = ok && fprintf(f, "%s\t%ld\t%lld\t%d\t%s\t%s\t%d\t%d\t%d\t%d\t%s\t%d\t%d\t%08" PRIx32 ",%08" PRIx32 ",%08" PRIx32 ",%08" PRIx32
+                           "\t%08" PRIx32 ",%08" PRIx32 ",%08" PRIx32 ",%08" PRIx32 "\n",
                            name.c_str(), entry.size, entry.mtime, entry.usable, entry.family.c_str(), entry.style.c_str(),
                            entry.bold, entry.italic, entry.setsText, entry.fontClass, strikes.c_str(), entry.kind,
-                           entry.weight, entry.ranges[0], entry.ranges[1], entry.ranges[2], entry.ranges[3]) > 0;
+                           entry.weight, entry.ranges[0], entry.ranges[1], entry.ranges[2], entry.ranges[3],
+                           entry.langs[0], entry.langs[1], entry.langs[2], entry.langs[3]) > 0;
     }
     ok = Memory::released(f, fclose) == 0 && ok;
     if (ok) {
@@ -1282,7 +1370,7 @@ static void writeFontIndex(const std::map<std::string, FontIndexEntry> &index)
 
 void FontHandler::indexOutlineFonts(const std::vector<std::string> &fileNames,
                                     const std::map<std::string, std::pair<long, long long>> &listed) {
-    struct Face { std::string path, family, style; bool bold, italic, setsText; std::vector<int> strikes; int fontClass, kind, weight; uint32_t ranges[4]; };
+    struct Face { std::string path, family, style; bool bold, italic, setsText; std::vector<int> strikes; int fontClass, kind, weight; uint32_t ranges[4], langs[4]; };
     std::vector<Face> faces;
     int64_t r0 = esp_timer_get_time();
     std::map<std::string, FontIndexEntry> cached = readFontIndex(), index;
@@ -1320,7 +1408,7 @@ void FontHandler::indexOutlineFonts(const std::vector<std::string> &fileNames,
             entry.mtime = mtime;
             entry.usable = OutlineFont::describe(face.path, entry.family, entry.style, entry.bold, entry.italic,
                                                  entry.setsText, entry.strikes, entry.fontClass, &entry.kind, &entry.weight,
-                                                 entry.ranges);
+                                                 entry.ranges, entry.langs);
         }
         index[fileName] = entry;
         if (!entry.usable) {
@@ -1337,6 +1425,7 @@ void FontHandler::indexOutlineFonts(const std::vector<std::string> &fileNames,
         face.kind = entry.kind;
         face.weight = entry.weight;
         memcpy(face.ranges, entry.ranges, sizeof face.ranges);
+        memcpy(face.langs, entry.langs, sizeof face.langs);
         if (face.family.rfind("Unifont", 0) == 0) {
             cardFallbacks.push_back(face.path);   // opened when first needed (fallbackGlyph)
             continue;
@@ -1407,6 +1496,7 @@ void FontHandler::indexOutlineFonts(const std::vector<std::string> &fileNames,
         fam.fontClass = face.fontClass;
         fam.kind = face.kind;
         memcpy(fam.ranges, face.ranges, sizeof fam.ranges);
+        memcpy(fam.langs, face.langs, sizeof fam.langs);
         std::sort(fam.strikes.begin(), fam.strikes.end());
         families.push_back(fam);
         static const char *const classes[] = {"serif", "sans serif", "monospace"};

@@ -147,10 +147,12 @@ public:
     // cursive when its glyphs say so (see kindOf), else text. weight, when asked for, is its
     // OS/2 weight class (400 regular, 700 bold), else 700 or 400 by bold. ranges, when asked
     // for, are the four words of OS/2's ulUnicodeRange, the Unicode blocks it declares it
-    // covers (all zero when it has no OS/2 table).
+    // covers (all zero when it has no OS/2 table). langs, when asked for, is the set of
+    // languages (Orthography) whose letters its character map has, a bit each.
     static bool describe(const std::string &path, std::string &family, std::string &style,
                          bool &bold, bool &italic, bool &setsText, std::vector<int> &strikes, int &fontClass,
-                         int *kind = nullptr, int *weight = nullptr, uint32_t *ranges = nullptr);
+                         int *kind = nullptr, int *weight = nullptr, uint32_t *ranges = nullptr,
+                         uint32_t *langs = nullptr);
 
 private:
     void clearCache();

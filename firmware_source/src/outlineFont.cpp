@@ -24,6 +24,7 @@
  */
 
 #include "outlineFont.h"
+#include "orthography.h"
 #include <stdio.h>
 #include <string.h>
 #include <ctype.h>
@@ -850,7 +851,7 @@ static int kindOf(FT_Face face, bool italic)
 
 bool OutlineFont::describe(const std::string &path, std::string &family, std::string &style,
                            bool &bold, bool &italic, bool &setsText, std::vector<int> &strikes, int &fontClass,
-                           int *kind, int *weight, uint32_t *ranges)
+                           int *kind, int *weight, uint32_t *ranges, uint32_t *langs)
 {
     FT_Face probe;
     if (!library() || FT_New_Face(library(), path.c_str(), 0, &probe) != 0) return false;
@@ -890,6 +891,12 @@ bool OutlineFont::describe(const std::string &path, std::string &family, std::st
             textCharacters += !isSymbolBlock(c);
     }
     setsText = textCharacters >= TEXT_CHARACTERS;
+    if (langs) {
+        langs[0] = langs[1] = langs[2] = langs[3] = 0;
+        if (probe->charmap && probe->charmap->encoding == FT_ENCODING_UNICODE)
+            for (int language = 0; language < Orthography::count(); language++)
+                if (Orthography::covers(probe, language)) langs[language / 32] |= 1u << (language % 32);
+    }
     strikes.clear();
     if (!FT_IS_SCALABLE(probe))
         for (int i = 0; i < probe->num_fixed_sizes; i++) strikes.push_back((probe->available_sizes[i].y_ppem + 32) >> 6);

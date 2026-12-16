@@ -4,6 +4,7 @@
 #include "contentParser.h"
 #include "hyphenator.h"
 #include "bidi.h"
+#include "orthography.h"
 #include <hb.h>
 #include "esp_log.h"
 #include <stdio.h>
@@ -1382,19 +1383,6 @@ int ContentParser::hyphenation(const Character &first, const std::vector<Charact
     return best;
 }
 
-// Scripts set a character at a time, as they were before shaping: their pages are unchanged.
-static bool shapedScript(hb_script_t script)
-{
-    switch (script) {
-    case HB_SCRIPT_COMMON: case HB_SCRIPT_INHERITED: case HB_SCRIPT_UNKNOWN: case HB_SCRIPT_LATIN:
-    case HB_SCRIPT_GREEK: case HB_SCRIPT_CYRILLIC: case HB_SCRIPT_HAN: case HB_SCRIPT_HIRAGANA:
-    case HB_SCRIPT_KATAKANA: case HB_SCRIPT_BOPOMOFO: case HB_SCRIPT_HANGUL:
-        return false;
-    default:
-        return true;
-    }
-}
-
 bool ContentParser::shapeWord(const std::vector<int> &text, int from, int to, const Style &style, Character &first,
                               std::vector<Character> &rest)
 {
@@ -1406,7 +1394,7 @@ bool ContentParser::shapeWord(const std::vector<int> &text, int from, int to, co
     bool any = false;
     for (int k = 0; k < n; k++) {
         scripts[k] = hb_unicode_script(unicode, text[from + k]);
-        any |= shapedScript(scripts[k]);
+        any |= FontHandler::shapedScript(scripts[k]);
     }
     if (!any) return false;
     // Digits and punctuation (Common) and marks (Inherited) take the script before them, or
@@ -1438,6 +1426,7 @@ bool ContentParser::shapeWord(const std::vector<int> &text, int from, int to, co
     // characters: the style's, else a card family's (FontHandler::scriptFamily).
     FontHandler &fonts = renderer->fontHandler;
     const char *language = Hyphenator::languageTag(style.language);
+    int orthography = Orthography::find(language);
     int fontClass = style.fontClass >= OutlineFont::SERIF && style.fontClass <= OutlineFont::MONOSPACE
                         ? style.fontClass : OutlineFont::SERIF;
     auto character = [&](int k) -> Character & { return k == 0 ? first : rest[k - 1]; };
@@ -1447,7 +1436,7 @@ bool ContentParser::shapeWord(const std::vector<int> &text, int from, int to, co
         while (b < n && levels[b] == levels[a] && scripts[b] == scripts[a]) b++;
         int runStart = a;
         a = b;
-        if (!shapedScript(scripts[runStart])) continue;
+        if (!FontHandler::shapedScript(scripts[runStart])) continue;
         FontHandler::TextStyle textStyle = character(runStart).style;
         auto has = [&](int k, const FontHandler::TextStyle &candidate) {
             return text[from + k] == 0x00A0 || fonts.hasTextGlyph(text[from + k], candidate);
@@ -1459,16 +1448,20 @@ bool ContentParser::shapeWord(const std::vector<int> &text, int from, int to, co
         };
         // The style's face; else the book's own font for this text, which the reader's font
         // replaced ("Use my font for") but which may be the only one that has its script (a
-        // Hindi book's FreeSerif); else a card family that has it; else the card family that
-        // has the most of it, shaping what it has, the rest left to the fallback font (an
-        // Urdu word's heh goal, which DejaVu Sans lacks, rather than the whole word).
+        // Hindi book's FreeSerif); else, for text in its language's script, the family chosen
+        // for the language (Noto Nastaliq Urdu for Urdu, Naskh for Arabic and Persian); else
+        // a card family that has the script; else the card family of the script that has the
+        // most of it, shaping what it has, the rest left to the fallback font.
         bool partial = false;
         if (!covers(textStyle)) {
             FontHandler::TextStyle named = textStyle;
             named.family = style.namedFamily;
             if (style.namedFamily >= 0 && style.namedFamily != textStyle.family && covers(named)) textStyle = named;
             else {
-                int family = fonts.scriptFamily(text, from + runStart, from + b, fontClass);
+                int family = -1;
+                if (Orthography::writtenIn(orthography, hb_script_to_iso15924_tag(scripts[runStart])))
+                    family = fonts.langFamily(orthography, text, from + runStart, from + b, fontClass);
+                if (family < 0) family = fonts.scriptFamily(text, from + runStart, from + b, fontClass);
                 if (family < 0) {
                     family = fonts.partialFamily(text, from + runStart, from + b, fontClass);
                     partial = true;
