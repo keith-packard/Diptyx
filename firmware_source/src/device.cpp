@@ -201,13 +201,17 @@ void Device::saveSettings() {
 }
 
 void Device::loadSettings() {
+    // Without settings, start with the built-in font, which every device has. The namespace
+    // can be there without them, holding the language or another setting saved on its own.
+    auto defaults = [&] {
+        renderSettings.fontPoints = 16;
+        renderSettings.fontFamily = renderer->fontHandler.familyIndex(FontHandler::BUILTIN_FAMILY);
+    };
     nvs_handle_t nvs;
     esp_err_t err = nvs_open("device", NVS_READONLY, &nvs);
     if (err != ESP_OK) {
         ESP_LOGW("Device", "No settings found in NVS, using defaults");
-        // Start with the built-in font, which every device has.
-        renderSettings.fontPoints = 16;
-        renderSettings.fontFamily = renderer->fontHandler.familyIndex(FontHandler::BUILTIN_FAMILY);
+        defaults();
         return;
     }
 
@@ -215,6 +219,7 @@ void Device::loadSettings() {
     if (nvs_get_blob(nvs, "settings", NULL, &len) != ESP_OK || len == 0) {
         ESP_LOGW("Device", "Settings blob missing, using defaults");
         nvs_close(nvs);
+        defaults();
         return;
     }
 
