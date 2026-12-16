@@ -606,7 +606,6 @@ static void listLibraryNow()
 // pages, part laid out, are not to be trusted), and say so; the next press goes on from the
 // menu. Failures one after another with nothing between them end in an abort, for a core
 // dump and a restart into the menu, rather than a loop.
-static bool memoryNoticeShown = false;   // until Close (Page Left) is pressed
 static void recoverFromShortage(const char *what)
 {
     static int inARow = 0;
@@ -630,7 +629,7 @@ static void recoverFromShortage(const char *what)
         device.clearButtonLatches();
         device.clearQueuedButtons();
         notificationHandler->drawMemoryNotice(bookClosed);
-        memoryNoticeShown = true;
+        device.memoryNoticeShown = true;
         ESP_LOGI(TAG, "memory: recovered, in the %s", device.state == Device::State::Menu ? "menu" : "same mode");
         ESP_LOGI(TAG, "ready");
     } catch (...) {
@@ -1221,7 +1220,7 @@ void main_task(void *param) {
                 }
                 // The book replaces the notice that memory ran out, if it is shown, and so
                 // its wait for Close, which would otherwise take every press in the book.
-                memoryNoticeShown = false;
+                device.memoryNoticeShown = false;
                 try {
                     menuHandler->openBook(found);
                 } catch (...) {
@@ -1704,92 +1703,9 @@ void main_task(void *param) {
         DeferDraws deferring;
         //Now, we check if the buttons are pressed, and act depending on the current state:
         latchesTaken = true;   // from here on, every latched press is acted on (or taken unanswered)
-        // A note being written takes the buttons, its keys, and its saves, unless the device
-        // is asking about USB.
-        if(device.state==Device::State::Notes)
-        {
-            static const gpio_num_t noteButtons[] = {PAGE_LEFT_BUTTON, MIDDLE_BUTTON, ARROW_UP_BUTTON, ARROW_DOWN_BUTTON, PAGE_RIGHT_BUTTON};
-            for(gpio_num_t pin : noteButtons)
-                if(device.buttonFires(pin)) NoteEditor::instance().button(pin);
-            if(NoteEditor::instance().poll()) last_interaction_time = esp_timer_get_time();
-        }
-        // The notice that memory ran out takes no press but Close, above Page Left, which
-        // shows the menu.
-        if(memoryNoticeShown)
-        {
-            // Every button is asked, as the dispatch below asks each, so a press it leaves
-            // unanswered is still taken, and owed "ready".
-            bool close = device.buttonFires(PAGE_LEFT_BUTTON);
-            for(gpio_num_t pin : {PAGE_RIGHT_BUTTON, ARROW_UP_BUTTON, ARROW_DOWN_BUTTON, ARROW_LEFT_BUTTON, ARROW_RIGHT_BUTTON, MIDDLE_BUTTON})
-                device.buttonFires(pin);
-            if(close)
-            {
-                memoryNoticeShown = false;
-                ESP_LOGI(TAG, "memory: notice closed");
-                menuHandler->drawMenu();
-            }
-            continue;
-        }
-        if(device.buttonFires(PAGE_LEFT_BUTTON))
-        {
-            if(device.state==Device::State::Menu)
-            {
-                menuHandler->leftPageAction();
-            }
-            else if(device.state==Device::State::Reading)
-            {
-                reader->leftPageAction();
-            }
-        }
-        if(device.buttonFires(MIDDLE_BUTTON))
-        {
-            if(device.usb_state==Device::usbState::FileTransfer)
-            {
-
-            }
-            else if(device.state==Device::State::Menu)
-            {
-                menuHandler->middleButtonAction();
-            }
-            else if(device.state==Device::State::Reading)
-            {
-                reader->middleButtonAction();
-            }
-        }
-        if(device.buttonFires(ARROW_UP_BUTTON))
-        {
-            if(device.state==Device::State::Menu)
-            {
-                menuHandler->upButtonAction();
-            }
-            else if(device.state==Device::State::Reading)
-            {
-                reader->upButtonAction();
-            }
-        }
-        if(device.buttonFires(ARROW_DOWN_BUTTON))
-        {   
-            ESP_LOGI("MAIN", "Main loop button press");
-            if(device.state==Device::State::Menu)
-            {
-                menuHandler->downButtonAction();
-            }
-            else if(device.state==Device::State::Reading)
-            {
-                reader->downButtonAction();
-            }
-        }
-        if(device.buttonFires(PAGE_RIGHT_BUTTON))
-        {
-            if(device.state==Device::State::Menu)
-            {
-                menuHandler->rightPageAction();
-            }
-            else if(device.state==Device::State::Reading)
-            {
-                reader->rightPageAction();
-            }
-        }
+        bool memoryNotice = device.memoryNoticeShown; // which takes the whole pass, as before
+        if(device.dispatchPresses()) last_interaction_time = esp_timer_get_time();
+        if(memoryNotice) continue;
         }
     //check if we have entered file transfer mode
     if(device.state == Device::State::USB_FileTransfer) {

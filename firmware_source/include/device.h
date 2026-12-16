@@ -351,6 +351,9 @@ public:
     // The interface's language (Translation), by its tag, kept in NVS apart from the other
     // settings, as it is needed before they are read; "" is English.
     static std::string savedLanguage();
+    // Act on the latched presses by the state (src/buttons.cpp); whether a note took input.
+    bool dispatchPresses();
+    bool memoryNoticeShown = false;   // the notice that memory ran out, until Close (Page Left)
     static void saveLanguage(const std::string &tag);
     // Index the card's fonts again, after fonts arrived or went while the device ran, keeping
     // the book and menu fonts by family name. Returns whether the menu font changed.
