@@ -193,7 +193,7 @@ void BookHandler::initFilesystem() {
     } else {
         size_t total, used;
         esp_littlefs_info("bookStorage", &total, &used);
-        ESP_LOGI("FS", "LittleFS mounted. Partition size: total: %d, used: %d", total, used);
+        ESP_LOGI("FS", "LittleFS mounted. Partition size: total: %zu, used: %zu", total, used);
     }
     ensureBooksDir();
 
@@ -943,7 +943,7 @@ void BookHandler::loadBooks()
 
     ESP_LOGI(
         TAG,
-        "Loaded %d books from %s",
+        "Loaded %zu books from %s",
         indexedBooks.size(),
         loadFromSD ? "SD card" : "flash"
     );
@@ -1325,7 +1325,7 @@ void BookHandler::listBooks(bool loaded, bool writeIndexNow)
         if (cluster && !scannedClusters.insert(cluster).second)
         {
             ESP_LOGE(TAG, "Not scanning %s: already scanned (cluster %lu); the filesystem may be damaged",
-                     directoryPath.c_str(), cluster);
+                     directoryPath.c_str(), (unsigned long)cluster);
             return;
         }
 

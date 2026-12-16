@@ -1187,7 +1187,7 @@ void Image::fillPage(int width, int height)
 // light it reflects. Rows alternate direction (serpentine), which breaks up the diagonal
 // patterns a single direction leaves in flat areas.
 void Image::floydSteinbergDither() {
-    ESP_LOGI(TAG, "timestamp 010 %d %d",1,esp_timer_get_time());
+    ESP_LOGI(TAG, "timestamp 010 %d %lld",1,(long long)esp_timer_get_time());
     if (imageData.empty() || imageWidth == 0 || imageHeight == 0) {
         ESP_LOGE(TAG, "No image data available for dithering");
         return;
@@ -1281,7 +1281,7 @@ void Image::floydSteinbergDither() {
         currLine.swap(nextLine);
         std::fill(nextLine.begin(), nextLine.end(), 0);
     }
-    ESP_LOGI(TAG, "timestamp 011 %d %d",1,esp_timer_get_time());
+    ESP_LOGI(TAG, "timestamp 011 %d %lld",1,(long long)esp_timer_get_time());
 }
 
 namespace {

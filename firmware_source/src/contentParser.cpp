@@ -714,7 +714,7 @@ void ContentParser::parseImage(Image& image, Style& style,bool draw)
         image.imageWidth = w; // the size the next page places it at
         image.imageHeight = h;
         this->imageOverflowBuffer = &image;
-        ESP_LOGI(TAG, "Image flows over, dumping it to the next page..",image.imageWidth);
+        ESP_LOGI(TAG, "Image flows over, dumping it to the next page..");
         return;
     }
     if(draw)
