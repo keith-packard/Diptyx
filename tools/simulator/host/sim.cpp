@@ -339,44 +339,8 @@ static void start()
 // One pass of the main loop's handling of presses, in its order: the next press latched and
 // acted on; the action finished, and presses held back the 10 ms the loop then waits; what
 // it owes drawn; and the book paginated while idle. The caller waits between passes.
-// A translator saving the language's .po file sees the change at once: about once a second
-// the file's time is looked at, and when it changes the translation is read again and the
-// menu drawn again. (Text kept from before, such as a menu's item counts, changes as the
-// menus are made again, going into them.)
-static void reloadTranslation()
-{
-    static int64_t checked = 0;
-    static std::string watched;
-    static int64_t watchedTime = 0;
-    int64_t now = esp_timer_get_time();
-    if (now - checked < 1000000) return;
-    checked = now;
-    std::string path;
-    for (const Translation::Language &language : Translation::languages())
-        if (language.tag == Translation::current()) path = language.path;
-    struct stat st;
-    if (path.empty() || hostStat(Paths::map(path.c_str()).c_str(), &st) != 0) {
-        watched.clear();
-        return;
-    }
-    int64_t time = (int64_t)st.st_mtime * 1000003 + st.st_size; // seconds, then the size, which a save in the same second usually changes
-    if (path != watched) {
-        watched = path;
-        watchedTime = time;
-        return;
-    }
-    if (time == watchedTime) return;
-    watchedTime = time;
-    Device &device = Device::getInstance();
-    std::string tag = Translation::current(); // a copy: use() clears the current one first
-    Translation::use(tag);
-    fprintf(stderr, "%s changed: read again\n", path.c_str());
-    if (device.state == Device::State::Menu && device.menuHandler) device.menuHandler->drawMenu();
-}
-
 static void pass()
 {
-    reloadTranslation();
     Device &device = Device::getInstance();
     device.deferDraws = true;
     device.latchQueued();

@@ -24,14 +24,17 @@
 extracted/DerivedBidiClass.txt (with its @missing defaults for unassigned code points), and
 the paired brackets of BidiBrackets.txt.
 
-Usage: bidi-tables.py UCD-DIR [OUTPUT]
+Usage: bidi-tables.py [--unchecked] UCD-DIR [OUTPUT]
 
 UCD-DIR holds the two files, as https://www.unicode.org/Public/18.0.0/ucd/ has them (the
 first in extracted/ there, or beside the other); each is checked against the SHA-256 below,
-so the tables always come from the same data."""
+so the tables always come from the same data. --unchecked takes a distribution's copy of
+another version (Debian's unicode-data, /usr/share/unicode) as it is, naming its version from
+DerivedBidiClass.txt's first line."""
 
 import hashlib
 import os
+import re
 import sys
 
 VERSION = '18.0.0'
@@ -55,12 +58,15 @@ BLOCK = 128          # code points a second-stage block covers
 LIMIT = 0x110000
 
 
+CHECKED = True
+
+
 def read(directory, name):
     for path in (os.path.join(directory, name), os.path.join(directory, 'extracted', name)):
         if os.path.exists(path):
             data = open(path, 'rb').read()
             digest = hashlib.sha256(data).hexdigest()
-            if digest != FILES[name]:
+            if CHECKED and digest != FILES[name]:
                 sys.exit(f'{path}: SHA-256 {digest}, not Unicode {VERSION}\'s {FILES[name]}')
             return data.decode('utf-8').splitlines()
     sys.exit(f'{name} not found in {directory}')
@@ -106,12 +112,21 @@ def brackets(lines):
 
 
 def main():
-    if len(sys.argv) not in (2, 3):
+    global CHECKED, VERSION
+    args = sys.argv[1:]
+    if args[:1] == ['--unchecked']:
+        CHECKED = False
+        args = args[1:]
+    if len(args) not in (1, 2):
         sys.exit(__doc__)
-    directory = sys.argv[1]
-    output = sys.argv[2] if len(sys.argv) == 3 else os.path.join(
+    directory = args[0]
+    output = args[1] if len(args) == 2 else os.path.join(
         os.path.dirname(os.path.abspath(__file__)), '..', 'firmware_source', 'src', 'bidiTables.h')
-    table = classes(read(directory, 'DerivedBidiClass.txt'))
+    derived = read(directory, 'DerivedBidiClass.txt')
+    if not CHECKED:
+        m = re.match(r'# DerivedBidiClass-([0-9.]+)\.txt', derived[0])
+        VERSION = m.group(1) if m else 'unknown'
+    table = classes(derived)
     pairs = brackets(read(directory, 'BidiBrackets.txt'))
 
     blocks, index = [], []
