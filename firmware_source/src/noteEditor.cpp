@@ -123,6 +123,19 @@ static FontHandler::TextStyle textStyle(const Note &note, const NoteStyle &s, ui
     return t;
 }
 
+// A character's face as drawn: its style's, or for a character that face lacks, the one the
+// shared text layer falls back to, as a book's or the menus' text does (TextSetter::chooseFace):
+// the reader's other fonts, then Unifont.
+static FontHandler::TextStyle shownStyle(int c, const FontHandler::TextStyle &style)
+{
+    Renderer &r = *Device::getInstance().renderer;
+    TextCharacter t;
+    t.index = c;
+    t.style = style;
+    r.text.chooseFace(t, r.interfaceContext(style));
+    return t.style;
+}
+
 NoteEditor &NoteEditor::instance()
 {
     static NoteEditor editor;
@@ -286,7 +299,7 @@ void NoteEditor::layoutParagraph(int index, std::vector<Line> &out)
         int width = 0, lastSpace = -1, widthAtSpace = 0, i = start;
         for (; i < n; i++) {
             int c = p.text[i];
-            int advance = fonts.textWidth(c, textStyle(note, p.style, p.marks[i]));
+            int advance = fonts.textWidth(c, shownStyle(c, textStyle(note, p.style, p.marks[i])));
             if (c == ' ') {
                 lastSpace = i;
                 widthAtSpace = width;
@@ -397,7 +410,7 @@ int NoteEditor::xOf(const Line &line, int pos) const
     int indent = line.start == 0 ? pixelsFor(p.style) * p.style.indent / 100 : 0;
     int extra = justify ? TEXT_W - indent - line.width : 0, space = 0;
     for (int i = line.start; i < pos && i < (int)p.text.size(); i++) {
-        x += fonts.textWidth(p.text[i], textStyle(note, p.style, p.marks[i]));
+        x += fonts.textWidth(p.text[i], shownStyle(p.text[i], textStyle(note, p.style, p.marks[i])));
         if (justify && p.text[i] == ' ') {
             x += extra / line.spaces + (space < extra % line.spaces ? 1 : 0);
             space++;
@@ -1484,7 +1497,7 @@ void NoteEditor::show()
             int extra = justify ? TEXT_W - indent - line.width : 0, space = 0;
             int x = lineX(line);
             for (int i = line.start; i < drawn; i++) {
-                FontHandler::TextStyle style = textStyle(note, p.style, p.marks[i]);
+                FontHandler::TextStyle style = shownStyle(p.text[i], textStyle(note, p.style, p.marks[i]));
                 int next = x + fonts.textWidth(p.text[i], style);
                 if (justify && p.text[i] == ' ') {
                     next += extra / line.spaces + (space < extra % line.spaces ? 1 : 0);
