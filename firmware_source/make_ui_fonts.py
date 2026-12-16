@@ -35,7 +35,8 @@ Generate the fonts in src/fonts:
                      --font material=MaterialIcons-Regular.ttf
 
 where each --font names a source font used in ICONS, and --unifont is a directory
-holding unifont and unifont_upper .hex.gz files. Each font is built only when its sources
+holding unifont and unifont_upper .hex files (as released, unifont-VERSION.hex.gz, or
+unifont.hex). Each font is built only when its sources
 are given: --vera for the text fonts, --font for ui-icons.ttf, and --unifont for Unifont. To also build the complete Unifont for
 the SD card's fonts directory (unifont.otb and unifont_upper.otb), add --card DIR.
 
@@ -955,8 +956,20 @@ def build_icons(sources, output):
     prep.program = ttProgram.Program()
     prep.program.fromAssembly(["PUSHW[ ] 511", "SCANCTRL[ ]", "PUSHB[ ] 4", "SCANTYPE[ ]", "PUSHB[ ] 64", "SMD[ ]"])
     font["prep"] = prep
+    stamp(font)
     builder.save(output)
     print(f"{os.path.basename(output)}: {len(ICONS)} icons")
+
+
+def stamp(font):
+    """With SOURCE_DATE_EPOCH set, as for a reproducible build, the font's times are that time
+    rather than now."""
+    epoch = os.environ.get("SOURCE_DATE_EPOCH")
+    if epoch:
+        from fontTools.misc.timeTools import epoch_diff
+        font["head"].created = font["head"].modified = int(epoch) - epoch_diff
+        font.recalcTimestamp = False
+    return font
 
 
 def read_hex(path):
@@ -1041,7 +1054,7 @@ def build_unifont(glyphs, output, family):
     eblc.version = 2.0
     eblc.strikes = [strike]
     font["EBLC"] = eblc
-    font.save(output)
+    stamp(font).save(output)
     print(f"{os.path.basename(output)}: {len(codepoints)} glyphs, {os.path.getsize(output)} bytes")
 
 
@@ -1069,8 +1082,16 @@ def generate(args):
     # The Unifont subset covers what the text and icon fonts do not.
     covered = cmap(os.path.join(FONTS, TEXT_FONTS[0])) | cmap(os.path.join(FONTS, ICON_FONT))
     missing = set(used_codepoints()) - covered
-    base = read_hex(sorted(glob.glob(os.path.join(args.unifont, "unifont-[0-9]*.hex.gz")))[-1])
-    upper = read_hex(sorted(glob.glob(os.path.join(args.unifont, "unifont_upper-[0-9]*.hex.gz")))[-1])
+    # A release's files are versioned and compressed (unifont-18.0.02.hex.gz); a distribution
+    # may install them otherwise (unifont.hex).
+    def hex_file(name):
+        for pattern in (f"{name}-[0-9]*.hex.gz", f"{name}-[0-9]*.hex", f"{name}.hex.gz", f"{name}.hex"):
+            found = sorted(glob.glob(os.path.join(args.unifont, pattern)))
+            if found:
+                return found[-1]
+        sys.exit(f"no {name} .hex file in {args.unifont}")
+    base = read_hex(hex_file("unifont"))
+    upper = read_hex(hex_file("unifont_upper"))
     everything = {**base, **upper}
     wanted = parse_ranges(UNIFONT_RANGES) | missing
     build_unifont({c: bits for c, bits in everything.items() if c in wanted}, os.path.join(FONTS, UNIFONT_BASE), "Unifont")
