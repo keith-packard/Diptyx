@@ -1295,6 +1295,7 @@ ContentParser::FloatResult ContentParser::parseFloatText(const std::vector<int> 
 
 void ContentParser::parseFloatImage(Image &image, Style &style, bool draw)
 {
+    Style given = style; // as it came, for a float that waits for the next page
     if (style.floatPage) {
         // At the top of its page, if nothing is set on it yet; else of the next.
         bool pageEmpty = currentLine == 0 && line.empty() && floats.empty() && pageSpacing <= verticalMargin();
@@ -1323,15 +1324,12 @@ void ContentParser::parseFloatImage(Image &image, Style &style, bool draw)
     bool fits = w > 0 && h > 0 && placeFloat(right, outerW(), outerH(), containerLeft, containerRight, top, x, y);
     bool empty = currentLine == 0 && line.empty() && floats.empty();
     if (!fits && !empty && w > 0 && h > 0) {
-        // As a block image does, it goes to the next page whole.
-        {
-            image.imageWidth = w; // the size the next page places it at
-            image.imageHeight = h;
-            style.width = w;
-            style.height = h;
-            imageOverflowBuffer = &image;
-            return;
-        }
+        // It goes to the top of the next page, whole, and the text after it goes on filling
+        // this one, as CSS pushes a float that does not fit to the next page, where it waits
+        // with the page floats, in order.
+        pageFloats.push_back({image.path(), image.base(), image.zip, given});
+        image.imageWidth = image.imageHeight = 0; // nothing is placed here
+        return;
     }
     if (!fits) {
         y = top;
