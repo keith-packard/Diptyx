@@ -44,6 +44,10 @@ public:
     int left = 0;        // the block's distance from the page's text margins
     int right = 0;
     int rise = 0;        // the baseline's height above the line's (vertical-align)
+    // vertical-align's keywords for an inline picture: baseline, middle, text-top,
+    // text-bottom, and top and bottom (of the line box).
+    enum { ALIGN_BASELINE, ALIGN_MIDDLE, ALIGN_TEXT_TOP, ALIGN_TEXT_BOTTOM, ALIGN_TOP, ALIGN_BOTTOM };
+    int pictureAlign = ALIGN_BASELINE;
     // CSS line-height: a number, inherited as a factor on each element's font size (8 fraction
     // bits, when lineHeightPixels is 0), or a length or percentage, inherited as computed, in
     // pixels; lineHeightPixels is -1 for normal, the font's own line height.

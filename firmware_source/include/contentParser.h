@@ -118,6 +118,7 @@ public:
         std::vector<Character> chars;
         size_t end;                 // its characters before its trailing spaces
         int left, room, baseline, width, align, indent;
+        int ascent = 0, descent = 0; // the line box's above and below its baseline
         bool wrapped;
         int direction;              // its paragraph's (Style::direction)
         int paragraph;              // its paragraph's level, as resolving it alone takes it
@@ -200,6 +201,19 @@ public:
     bool forcedBreak = true;
     // A <wbr> came since the last text: a line may break before the next character.
     bool breakOpportunity = false;
+    // The inline picture parseTextBlock sets as U+FFFC, and whether the line has words on it
+    // (a picture after them is set in the line, CSS's inline <img>).
+    std::shared_ptr<const InlinePicture> pendingPicture;
+    int pendingPictureRise = 0;
+    int pendingStrutAscent = 0, pendingStrutDescent = 0; // its text's face
+    bool lineHasWords() const { return lineHasText; }
+    // Make the image the inline picture to set next, at its CSS size in the column and its
+    // vertical-align; returns false for one with no size.
+    bool setInlinePicture(Image &image, Style &style);
+    void drawInlinePicture(const InlinePicture &picture, int x, int baseline);
+    // The pending picture's line, with it, would reach past the page's foot, below something
+    // set on the page: the line goes on at the next page's top.
+    bool pictureNeedsNextPage() const;
 private:
     int pendingSpace = 0;   // space to leave before the next line
     bool lineStarted = false;
@@ -209,6 +223,9 @@ private:
     int lineHeight = 0;     // the line's height: the most any text needs above the baseline and below
     int lineAscent = 0;     // the most any text needs above the baseline, with half its leading
     int lineDescent = 0;    // the most any text needs below the baseline, with half its leading
+    // The tallest pictures aligned to the line box's top and bottom (vertical-align: top,
+    // bottom), which the line grows to hold once the rest of it is set.
+    int lineTopTall = 0, lineBottomTall = 0;
 
     // Floats on this page, as boxes in panel pixels from its top left, margins included.
     struct FloatBox {

@@ -130,6 +130,7 @@ public:
     int ascender = 0;
     int descender = 0;   // negative, below the baseline
     int lineHeight = 0;
+    int xHeight = 0;     // OS/2's sxHeight, else half an em, as CSS takes it
 
     // A font's kind, as CSS's generic families name them.
     enum Class { SERIF, SANS_SERIF, MONOSPACE };

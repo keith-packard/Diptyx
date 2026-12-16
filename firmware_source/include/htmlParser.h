@@ -191,6 +191,7 @@ public:
     // A float's gathered text is being set in the lines (layoutFloat), where no page start is
     // usable.
     bool settingCapturedFloat = false;
+    bool settingInlinePicture = false; // a page that begins at one has no start in a text node
     void endLayout();
     bool previewStarted = false;
     int currentChapterIndex = 0; //the current chapter

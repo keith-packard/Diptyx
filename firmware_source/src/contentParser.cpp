@@ -178,7 +178,77 @@ ContentParser::Character ContentParser::character(int index, const Style &style,
     c.index = index;
     renderer->text.chooseFace(c, textContext(style));
     renderer->text.finish(c);
+    if (index == 0xFFFC && pendingPicture) {
+        c.picture = pendingPicture;
+        c.advance = pendingPicture->width;
+        c.rise = pendingPictureRise;
+    }
     return c;
+}
+
+bool ContentParser::setInlinePicture(Image &image, Style &style)
+{
+    updateMetrics();
+    imageSize(image, style);
+    if (style.width <= 0 || style.height <= 0) return false;
+    // Counted, and limited while a figure is fitted, as a block picture is (parseImage).
+    images++;
+    imageHeight = style.height;
+    if (imageHeightLimit > 0 && style.height > imageHeightLimit) {
+        style.width = std::max(1, (int)((int64_t)style.width * imageHeightLimit / style.height));
+        style.height = imageHeightLimit;
+    }
+    auto picture = std::make_shared<InlinePicture>();
+    picture->path = image.path();
+    picture->base = image.base();
+    picture->zip = image.zip;
+    picture->width = style.width;
+    picture->height = style.height;
+    // Its foot on the baseline, or as vertical-align sets it against the text's face: its
+    // middle at half the x-height above the baseline, its top at the ascender (text-top),
+    // its foot at the descender (text-bottom); or against the line box (top, bottom), once
+    // the line is complete.
+    bool start = false;
+    Character strut = character(' ', style, start);
+    int ascender, descender, height;
+    renderer->fontHandler.textMetrics(strut.style, ascender, descender, height);
+    int h = style.height;
+    pendingStrutAscent = ascender;
+    pendingStrutDescent = descender;
+    picture->lineAlign = style.pictureAlign == Style::ALIGN_TOP ? 1 : style.pictureAlign == Style::ALIGN_BOTTOM ? 2 : 0;
+    pendingPictureRise = style.pictureAlign == Style::ALIGN_MIDDLE ? renderer->fontHandler.xHeight(strut.style) / 2 - h / 2 :
+                         style.pictureAlign == Style::ALIGN_TEXT_TOP ? ascender - h :
+                         style.pictureAlign == Style::ALIGN_TEXT_BOTTOM ? descender : style.rise;
+    pendingPicture = picture;
+    return true;
+}
+
+bool ContentParser::pictureNeedsNextPage() const
+{
+    if (!pendingPicture) return false;
+    int ascender = pendingStrutAscent, descender = pendingStrutDescent;
+    int h = pendingPicture->height, rise = pendingPictureRise;
+    bool boxAligned = pendingPicture->lineAlign != 0;
+    int above = std::max({line.empty() ? 0 : lineAscent, ascender, boxAligned ? 0 : h + rise});
+    int below = std::max({line.empty() ? 0 : lineDescent, -descender, boxAligned ? 0 : -rise});
+    int tall = std::max({above + below, boxAligned ? h : 0, lineTopTall, lineBottomTall});
+    // Something above it on this page, and its line would reach past the page's foot.
+    bool setAbove = currentLine > 0 || lineTop() > verticalMargin() || !floats.empty();
+    return setAbove && lineTop() + tall > textBottom();
+}
+
+void ContentParser::drawInlinePicture(const InlinePicture &picture, int x, int baseline)
+{
+    Image image(picture.path, picture.base);
+    image.zip = picture.zip;
+    if (!image.takeDithered(picture.width, picture.height, false)) {
+        image.prepare();
+        image.decodeAndScale(picture.width, picture.height);
+        image.floydSteinbergDither();
+        image.keepDithered(picture.width, picture.height, false);
+    }
+    // The page row of the framebuffer's baseline is EPD_WIDTH - baseline (drawImage).
+    renderer->drawImage(image, x, EPD_WIDTH - baseline - picture.height);
 }
 
 int ContentParser::characterWidth(const Character &c) const
@@ -221,6 +291,13 @@ void ContentParser::addCharacter(const Character &c)
     int leading = used - (ascender - descender);
     lineAscent = std::max(lineAscent, ascender + leading / 2);
     lineDescent = std::max(lineDescent, -descender + leading - leading / 2);
+    if (c.picture && c.picture->lineAlign == 1) lineTopTall = std::max(lineTopTall, c.picture->height);
+    else if (c.picture && c.picture->lineAlign == 2) lineBottomTall = std::max(lineBottomTall, c.picture->height);
+    else if (c.picture) {
+        // A picture's height is its own, whatever the line height.
+        lineAscent = std::max(lineAscent, c.picture->height + c.rise);
+        lineDescent = std::max(lineDescent, -c.rise);
+    }
     lineHeight = std::max(0, lineAscent + lineDescent);
     line.push_back(c);
     lineBufferWidth += characterWidth(c);
@@ -236,6 +313,11 @@ void ContentParser::finishLine(bool draw, int align, bool wrapped)
     int width = lineBufferWidth;
     size_t end = line.size();
     while (end > 0 && line[end - 1].index == ' ') width -= characterWidth(line[--end]);
+    // Pictures aligned to the line box's top or bottom: the line grows below its other
+    // content to hold the tallest at its top, and above it for the tallest at its foot.
+    if (lineTopTall > lineAscent + lineDescent) lineDescent = lineTopTall - lineAscent;
+    if (lineBottomTall > lineAscent + lineDescent) lineAscent = lineBottomTall - lineDescent;
+    lineHeight = std::max(0, lineAscent + lineDescent);
     // A line taller or shorter than one of the book font moves the lines after it.
     if (!line.empty()) pageSpacing += lineHeight - fontHeight;
     // A paragraph of direction auto takes it from its first strong letter (rules P2 and P3),
@@ -263,6 +345,8 @@ void ContentParser::finishLine(bool draw, int align, bool wrapped)
         held.left = horizontalMargin() + lineLeft;
         held.room = EPD_HEIGHT - held.left - horizontalMargin() - lineRight;
         held.baseline = EPD_WIDTH-(this->currentLine+1)*fontHeight-pageSpacing + lineDescent;
+        held.ascent = lineAscent;
+        held.descent = lineDescent;
         held.width = width;
         held.align = align;
         held.indent = lineIndent;
@@ -293,6 +377,7 @@ void ContentParser::finishLine(bool draw, int align, bool wrapped)
     lineHeight = 0;
     lineAscent = 0;
     lineDescent = 0;
+    lineTopTall = lineBottomTall = 0;
     lineHasText = false;
     lineOnlyMarker = false;
     lineStarted = false;
@@ -326,6 +411,11 @@ void ContentParser::drawLine(const HeldLine &held, const std::vector<Character> 
     {
         size_t i = paragraph >= 0 ? bidiOrder[k] : k;
         const Character &c = chars[i];
+        if (c.picture) {
+            int rise = c.picture->lineAlign == 1 ? held.ascent - c.picture->height :
+                       c.picture->lineAlign == 2 ? -held.descent : c.rise;
+            drawInlinePicture(*c.picture, x, baseline + rise);
+        }
         // A character at an odd level is drawn mirrored (rule L4): "(" as ")".
         x += renderer->text.draw(x, baseline, c, paragraph >= 0 && (bidiLevels[i] & 1));
         if(c.index == ' ' && spaces)
@@ -1037,6 +1127,7 @@ void ContentParser::placePageFloats(bool draw)
         begun.swap(line);
         for (const Character &c : begun) lineBufferWidth -= characterWidth(c);
         lineHeight = lineAscent = lineDescent = 0;
+        lineTopTall = lineBottomTall = 0;
     }
     // As parseTextBlock sets a word, the line moves down past the floats until the word fits
     // beside them, in a gap of four ems or more.

@@ -304,6 +304,9 @@ void Style::apply(const StyleMap &declarations, bool block)
             whiteSpace = value == "pre" || value == "pre-wrap" ? WHITE_SPACE_PRE : value == "pre-line" ? WHITE_SPACE_PRE_LINE : WHITE_SPACE_NORMAL;
         } else if (property == "vertical-align") {
             int parent = parentPixels ? parentPixels : pixels;
+            pictureAlign = value == "middle" ? ALIGN_MIDDLE : value == "text-top" ? ALIGN_TEXT_TOP :
+                           value == "text-bottom" ? ALIGN_TEXT_BOTTOM : value == "top" ? ALIGN_TOP :
+                           value == "bottom" ? ALIGN_BOTTOM : ALIGN_BASELINE;
             if (value == "super") rise += parent * 2 / 5;
             else if (value == "sub") rise -= parent / 5;
             else if (cssLength(value, pixels, pixels, length)) rise += length;

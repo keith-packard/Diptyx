@@ -1176,6 +1176,15 @@ void FontHandler::textMetrics(const TextStyle &style, int &ascender, int &descen
     lineHeight = face.lineHeight * drawScale;
 }
 
+int FontHandler::xHeight(const TextStyle &style)
+{
+    if (uniFontEnabled) return 8 * fallbackScale(style.pixels);
+    bool realBold, realItalic;
+    int drawScale;
+    OutlineFont &face = textFace(style, realBold, realItalic, drawScale);
+    return face.xHeight * drawScale;
+}
+
 // Monospace text is set in the card's monospace.ttf or monospace.otf, with its
 // monospace-bold, monospace-italic, and monospace-bolditalic faces where present (other
 // styles are synthesized). Without them it is set in the built-in Vera Sans Mono.

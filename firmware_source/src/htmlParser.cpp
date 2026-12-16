@@ -423,6 +423,40 @@ void HtmlParser::layoutImage(const std::string &imagePath, Style style)
   }
   int ownWidth = image.imageWidth, ownHeight = image.imageHeight;
 
+  // An inline picture (CSS's <img>, unless its display is block) is set in its line, as a
+  // character.
+  if (style.display != DISPLAY_BLOCK && style.floatSide == FLOAT_NONE && !image.cover &&
+      contentParser->setInlinePicture(image, style))
+  {
+    if(!known && imageSizes) imageSizes->add(imagePath,ownWidth,ownHeight);
+    struct SettingPicture {
+      HtmlParser *parser;
+      SettingPicture(HtmlParser *p) : parser(p) { parser->settingInlinePicture = true; }
+      ~SettingPicture() { parser->settingInlinePicture = false; parser->contentParser->pendingPicture.reset(); }
+    } settingPicture{this};
+    this->styleHierarchy.push_back(style);
+    // A line breaks before and after it as beside an ideograph (breakBetween).
+    std::vector<int> text{0xFFFC};
+    if (contentParser->pictureNeedsNextPage())
+    {
+      // Its line, and what is begun on it, goes on at the next page's top.
+      contentParser->finishPage();
+      contentParser->textOverflowBuffer = text;
+      contentParser->overflowBase = -1;
+      nextPage(1);
+      emptyTextOverflow();
+    }
+    else contentParser->parseTextBlock(text, false, styleHierarchy.back(), drawPage, -1);
+    if(contentParser->textOverflowBuffer.size())
+    {
+      nextPage(contentParser->textOverflowBuffer.size());
+      emptyTextOverflow();
+    }
+    this->styleHierarchy.pop_back();
+    if(drawingPage()) imagePresentOnPage = true;
+    return;
+  }
+
   this->styleHierarchy.push_back(style);
   // A floated image sits beside the lines, so the line it begins in goes on.
   if (style.floatSide == FLOAT_NONE || image.cover) contentParser->finishBlock(drawPage, styleHierarchy.back().align);
@@ -1419,7 +1453,8 @@ void HtmlParser::nextPage(int remaining)
     start.bidi = contentParser->bidiState();
     start.paragraph = contentParser->paragraphStart();
     start.usable = remaining >= 0 && remaining <= textNodeLength && contentParser->line.empty() &&
-                   contentParser->pageFloats.empty() && !contentParser->hasFloats() && !settingCapturedFloat;
+                   contentParser->pageFloats.empty() && !contentParser->hasFloats() && !settingCapturedFloat &&
+                   !settingInlinePicture;
     pageStarts->push_back(start);
   }
   struct PlaceFloats {

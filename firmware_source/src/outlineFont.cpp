@@ -398,6 +398,10 @@ bool OutlineFont::setPixelSize(int size)
     descender = -((-face->size->metrics.descender + 63) >> 6);
     lineHeight = (face->size->metrics.height + 63) >> 6;
     if (lineHeight < ascender - descender) lineHeight = ascender - descender;
+    TT_OS2 *os2 = (TT_OS2 *)FT_Get_Sfnt_Table(face, FT_SFNT_OS2);
+    if (os2 && os2->version >= 2 && os2->version != 0xFFFF && os2->sxHeight > 0 && face->units_per_EM > 0)
+        xHeight = (os2->sxHeight * size + face->units_per_EM / 2) / face->units_per_EM;
+    else xHeight = (size + 1) / 2;
     return true;
 }
 
