@@ -1332,14 +1332,7 @@ void HtmlParser::fitFigure(const xml::XMLElement &element)
   };
   if (contentParser->pageHasContent())
   {
-    // Below other text: its picture may keep two thirds of its size here, else the figure
-    // begins the next page.
-    if (onePicture)
-    {
-      int fitting = shrinkFigure(element, natural, (natural * 2 + 2) / 3);
-      if (doneParsing) return;
-      if (fitting) { shrink(fitting); return; }
-    }
+    // Below other text: the figure begins the next page, whole, as CSS places it.
     ESP_LOGI(TAG, "figure on page %d: moved to the next page, whole", currentPage + currentChapterStartPageIndex + 1);
     breakPage();
     if (measureFigure(element, 0, images, height) == 0 || doneParsing) return;
