@@ -106,10 +106,12 @@ esp_err_t get(nvs_handle_t handle, const char *key, void *out, size_t n, bool ex
 }
 } // namespace
 
-esp_err_t nvs_open(const char *name, nvs_open_mode_t, nvs_handle_t *handle)
+esp_err_t nvs_open(const char *name, nvs_open_mode_t mode, nvs_handle_t *handle)
 {
     std::lock_guard<std::recursive_mutex> guard(lock);
     load();
+    // As ESP-IDF's: read-only, a namespace nothing was written to is not there.
+    if (mode == NVS_READONLY && !spaces.count(name)) return ESP_ERR_NVS_NOT_FOUND;
     for (size_t i = 0; i < handles.size(); i++)
         if (handles[i] == name) {
             *handle = i + 1;
