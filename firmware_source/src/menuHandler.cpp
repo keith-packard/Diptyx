@@ -824,6 +824,13 @@ void MenuHandler::applyValue(const std::shared_ptr<ValueElement> &valueElement)
             Device::getInstance().notificationHandler->drawNotification(_("Restarting in the language chosen"));
             esp_restart();
         }
+        else
+        {
+            // Chosen again, the language's file is read again, as a translator who has just
+            // changed it wants (text the menus kept from before changes as they are made again).
+            Translation::use(tag);
+            drawMenu();
+        }
     }
     if(valueElement->valueAdress==&(Device::getInstance().deviceSettings.bluetooth))
     {
