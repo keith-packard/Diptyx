@@ -106,6 +106,8 @@ foreach(line ${INI})
         list(APPEND EMBEDDED "${CMAKE_MATCH_1}")
     endif()
 endforeach()
+# The simulator has no web server, so not the web page's icon, which Debian's source lacks.
+list(REMOVE_ITEM EMBEDDED "src/images/favicon.png")
 set(EMBEDDED_ASM "")
 foreach(file ${EMBEDDED})
     get_filename_component(name "${file}" NAME)
