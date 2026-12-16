@@ -338,6 +338,7 @@ void ContentParser::finishLine(bool draw, int align, bool wrapped)
         else if ((c == Bidi::PDF || c == Bidi::PDI) && depth > 0) depth--;
         else if (depth == 0 && (c == Bidi::L || c == Bidi::R || c == Bidi::AL)) lastStrong = c;
     }
+    if (end > 0) widestLine = std::max(widestLine, lineLeft + std::max(0, lineIndent) + width);
     if(draw && end > 0)
     {
         HeldLine held;
@@ -1156,6 +1157,19 @@ void ContentParser::placePageFloats(bool draw)
             pageFloats.push_back(pending); // for a page of its side
             continue;
         }
+        if (pending.box) {
+            // A floated block drawn ahead: its box taken here, its pixels copied in.
+            int x, y;
+            if (!placeBox(pending.boxRight, pending.boxWidth, pending.boxHeight, pending.containerLeft, pending.containerRight, x, y)) {
+                pageFloats.push_back(pending);
+                continue;
+            }
+            if (draw && pending.pixels)
+                renderer->copyRect(pending.pixels->data(), pending.pixelsX, pending.pixelsY, pending.boxWidth, pending.boxHeight, x, y);
+            // A line begun before it, with nothing set on it yet, runs beside it.
+            if (lineStarted && line.empty()) fitLine();
+            continue;
+        }
         Image image(pending.imagePath, pending.basePath);
         image.zip = pending.zip;
         image.prepare();
@@ -1342,6 +1356,56 @@ int ContentParser::floatTop()
         return lineTop();
     }
     return lineTop() + std::max(fontHeight, lineHeight);
+}
+
+int ContentParser::pageMargin() const { return horizontalMargin(); }
+int ContentParser::pageTop() const { return verticalMargin(); }
+
+void ContentParser::beginBox(int top)
+{
+    updateMetrics();
+    currentLine = 0;
+    pageSpacing = top;
+    pendingSpace = 0;
+    floats.clear();
+    topFloats = 0;
+    line.clear();
+    lineBufferWidth = 0;
+    lineIndent = 0;
+    lineHeight = lineAscent = lineDescent = 0;
+    lineTopTall = lineBottomTall = 0;
+    lineStarted = lineHasText = lineOnlyMarker = lineNarrowed = false;
+    lineLeft = blockLeft = 0;
+    lineRight = blockRight = 0;
+    heldLines.clear();
+    textOverflowBuffer.clear();
+    forcedBreak = false;
+    paragraphText.clear();
+    paragraphLength = paragraphDropped = 0;
+    paragraphNode = collectedNode = -1;
+    paragraphBidi = paragraphLeft = paragraphExplicit = false;
+    bidiBefore = bidiAfter = -1;
+    widestLine = 0;
+}
+
+int ContentParser::boxBottom() const
+{
+    int bottom = lineTop() + (line.empty() ? 0 : std::max(fontHeight, lineHeight)) + pendingSpace;
+    for (const FloatBox &f : floats) bottom = std::max(bottom, f.bottom);
+    return bottom;
+}
+
+bool ContentParser::placeBox(bool right, int width, int height, int containerLeft, int containerRight, int &x, int &y)
+{
+    updateMetrics();
+    int top = floatTop();
+    if (placeFloat(right, width, height, containerLeft, containerRight, top, x, y)) return true;
+    if (currentLine > 0 || !line.empty() || !floats.empty()) return false;
+    // At the top of a page with nothing set on it, it is set however tall it is.
+    y = top;
+    x = right ? EPD_HEIGHT - horizontalMargin() - containerRight - width : horizontalMargin() + containerLeft;
+    floats.push_back({right, x, y, width, y + height});
+    return true;
 }
 
 bool ContentParser::placeFloat(bool right, int width, int height, int containerLeft, int containerRight, int top, int &x, int &y)

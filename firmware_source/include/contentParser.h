@@ -213,6 +213,18 @@ public:
     // Make the image the inline picture to set next, at its CSS size in the column and its
     // vertical-align; returns false for one with no size.
     bool setInlinePicture(Image &image, Style &style);
+    // A floated block laid out into a box of its own (HtmlParser::layoutBoxFloat): the
+    // widest line set since widestLine was cleared, from the page's margin; begin laying out
+    // a new block formatting context at top, clear of the page's floats; how far down it
+    // reaches; and place its box beside the lines, returning false when this page has no
+    // room left for it below what is set on it.
+    int widestLine = 0;
+    void beginBox(int top);
+    int boxBottom() const;
+    bool placeBox(bool right, int width, int height, int containerLeft, int containerRight, int &x, int &y);
+    int pageMargin() const;
+    int pageTop() const;
+    void refitLine() { if (lineStarted && line.empty()) fitLine(); }
     // Where a snap-inline float goes: FLOAT_LEFT or FLOAT_RIGHT, or FLOAT_NONE to stay where
     // it is, in the line (inline) or the block's alignment.
     int snapInlineSide(Image &image, const Style &style, bool inLine);
@@ -281,7 +293,19 @@ private:
 public:
     // Page floats (float-reference: page) that begin after something is set on their page
     // wait for the top of the next, while the text goes on filling this one.
-    struct PageFloat { std::string imagePath, basePath; ZipFile *zip; Style style; int defer = 0; };
+    struct PageFloat {
+        std::string imagePath, basePath;
+        ZipFile *zip;
+        Style style;
+        int defer = 0;
+        // A floated block's box (HtmlParser::layoutBoxFloat): its size, side, and column, and
+        // where it was drawn ahead in pixels, a page's framebuffer, when it lands on a page
+        // that is drawn.
+        bool box = false, boxRight = false;
+        int boxWidth = 0, boxHeight = 0, containerLeft = 0, containerRight = 0;
+        std::shared_ptr<std::vector<unsigned char>> pixels{};
+        int pixelsX = 0, pixelsY = 0;
+    };
     // The page being laid out is a left one (the left screen). Chapters begin on left pages,
     // so it alternates from there. A page float with break-before: left (or verso) waits for
     // a left page, and with right (or recto) for a right one.

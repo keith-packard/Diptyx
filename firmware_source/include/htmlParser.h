@@ -194,6 +194,17 @@ public:
     // usable.
     bool settingCapturedFloat = false;
     bool settingInlinePicture = false; // a page that begins at one has no start in a text node
+    // A floated block of more than a picture is laid out into a box of its own: measured in a
+    // column of its width, placed beside the lines, then laid out in its box. While it is,
+    // it is boxFloatElement, which is set as a block between boxLeft and boxRight.
+    const xml::XMLElement *boxFloatElement = nullptr;
+    bool drawingAhead = false; // a box drawn ahead, for a page float on a page drawn later
+    bool pageDrawn(int page) const;
+    int boxLeft = 0, boxRight = 0;
+    bool layoutBoxFloat(const xml::XMLElement &element, const Style &style);
+    void drawBox(const xml::XMLElement &element, int x, int y, int width);
+    bool measureBox(const xml::XMLElement &element, const Style &style, int left, int contentWidth,
+                    int &height, int &widest, int &words);
     void endLayout();
     bool previewStarted = false;
     int currentChapterIndex = 0; //the current chapter

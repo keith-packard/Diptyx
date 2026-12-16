@@ -42,7 +42,7 @@ public:
     };
     // The page layout's version. It is raised when the firmware lays books out differently,
     // so books are paginated again.
-    static const int LAYOUT_VERSION = 41;
+    static const int LAYOUT_VERSION = 42;
 
     struct BookMark {
         int pageIndex = 0;

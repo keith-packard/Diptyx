@@ -85,6 +85,8 @@ Style::Style(const Style *parent)
     listStyle = parent->listStyle;
     left = parent->left;
     right = parent->right;
+    contextLeft = parent->contextLeft;
+    contextRight = parent->contextRight;
     rise = parent->rise;
     lineHeightFactor = parent->lineHeightFactor;
     lineHeightPixels = parent->lineHeightPixels;
@@ -468,8 +470,10 @@ void Style::apply(const StyleMap &declarations, bool block)
     floatBottom = sides[2];
     // Keep at least half the page for text.
     int parentLeft = left, parentRight = right;
-    left = std::max(0, std::min(left + sides[3], EPD_HEIGHT / 4));
-    right = std::max(0, std::min(right + sides[1], EPD_HEIGHT / 4));
+    // Within its formatting context: the page, or a float's box.
+    int context = EPD_HEIGHT - contextLeft - contextRight;
+    left = std::max(contextLeft, std::min(left + sides[3], contextLeft + context / 4));
+    right = std::max(contextRight, std::min(right + sides[1], contextRight + context / 4));
     ownLeft = left - parentLeft;
     ownRight = right - parentRight;
 }

@@ -81,6 +81,9 @@ public:
     int initialSink = 0;
     int clear = CLEAR_NONE;
     int ownPadding[4] = {0, 0, 0, 0}; // its own padding, top, right, bottom, left (shape boxes)
+    // The left and right of the formatting context it is in, from the page's margins: 0 on the
+    // page, a float's box within it (HtmlParser::layoutBoxFloat).
+    int contextLeft = 0, contextRight = 0;
     int ownLeft = 0;     // the block's own left and right margins and padding, which left and
     int ownRight = 0;    // right add to its parent's
     bool autoLeft = false;  // margin-left and margin-right are auto: a block image between
