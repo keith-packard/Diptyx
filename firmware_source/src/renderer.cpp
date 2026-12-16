@@ -9,6 +9,9 @@
 #include <map>
 #include "renderer.h"
 #include "bidi.h"
+#include "translation.h"
+#include "orthography.h"
+#include "lineBreak.h"
 #include <hb.h>
 #include "engravings.h"
 #include "esp_log.h"
@@ -760,147 +763,296 @@ int Renderer::textWidth(const std::string &utf8String, bool bold, int size)
     return uiTextWidth(utf8String, bold, FontHandler::UI_PIXELS*size);
 }
 
-// Characters no interface font has come from Unifont, scaled by whole pixels to about the
-// size.
-static int fallbackScale(int pixels)
+
+// --- Interface text --------------------------------------------------------------------------
+// Menus, notices, and the text over a book are set as a book's text is (TextSetter): each
+// character in a face that has it, words shaped, and the line in the bidirectional
+// algorithm's order. Only the style they start from differs: the menu font, or over a book
+// its font; and the context is the interface's language.
+
+static std::string toUtf8(const std::vector<int> &codes, size_t from, size_t to)
 {
-    return std::max(1, (pixels + 8) / 16);
+    std::string out;
+    for (size_t i = from; i < to; i++) {
+        uint32_t c = codes[i];
+        if (c < 0x80) out += (char)c;
+        else if (c < 0x800) { out += (char)(0xC0 | c >> 6); out += (char)(0x80 | (c & 0x3F)); }
+        else if (c < 0x10000) { out += (char)(0xE0 | c >> 12); out += (char)(0x80 | (c >> 6 & 0x3F)); out += (char)(0x80 | (c & 0x3F)); }
+        else { out += (char)(0xF0 | c >> 18); out += (char)(0x80 | (c >> 12 & 0x3F)); out += (char)(0x80 | (c >> 6 & 0x3F)); out += (char)(0x80 | (c & 0x3F)); }
+    }
+    return out;
 }
 
-static bool rightToLeftOrFormatting(Bidi::Class c)
+FontHandler::TextStyle Renderer::uiStyle(int pixels, bool bold)
 {
-    return c == Bidi::R || c == Bidi::AL || c == Bidi::AN || (c >= Bidi::LRE && c <= Bidi::PDI);
+    FontHandler::TextStyle style;
+    style.family = fontHandler.uiFamily;
+    style.pixels = pixels;
+    style.bold = bold;
+    return style;
 }
 
-bool Renderer::layoutComplexText(const std::vector<int> &text, int pixels, bool bold, std::vector<TextPiece> &pieces)
+FontHandler::TextStyle Renderer::bookTextStyle(bool bold)
 {
-    pieces.clear();
-    int n = (int)text.size();
-    hb_unicode_funcs_t *unicode = hb_unicode_funcs_get_default();
-    std::vector<hb_script_t> scripts(n);
-    std::vector<Bidi::Class> classes(n);
-    bool needed = false;
-    for (int k = 0; k < n; k++) {
-        scripts[k] = hb_unicode_script(unicode, text[k]);
-        classes[k] = Bidi::classOf(text[k]);
-        needed |= FontHandler::shapedScript(scripts[k]) || rightToLeftOrFormatting(classes[k]);
+    // In safe boot, without the book font, it is the menus' text at the book's size.
+    if (!bookTextInBookFont()) return uiStyle(bookPixels(), bold);
+    FontHandler::TextStyle style;
+    style.family = FontHandler::BOOK_FAMILY;
+    style.pixels = bookPixels();
+    style.bold = bold;
+    return style;
+}
+
+TextContext Renderer::interfaceContext(const FontHandler::TextStyle &style)
+{
+    // The interface's language, looked up again only when it changes.
+    static std::string language;
+    static int orthography = -1;
+    if (language != Translation::current()) {
+        language = Translation::current();
+        orthography = Orthography::find(language.c_str());
     }
-    if (!needed) return false;
-    // Digits, punctuation, and marks take the script of the letters before them, or at the
-    // start the first after them, as a book's words do.
-    hb_script_t carried = HB_SCRIPT_COMMON;
-    for (int k = 0; k < n && carried == HB_SCRIPT_COMMON; k++)
-        if (scripts[k] != HB_SCRIPT_COMMON && scripts[k] != HB_SCRIPT_INHERITED) carried = scripts[k];
-    for (int k = 0; k < n; k++) {
-        if (scripts[k] == HB_SCRIPT_COMMON || scripts[k] == HB_SCRIPT_INHERITED) scripts[k] = carried;
-        else carried = scripts[k];
+    TextContext context;
+    context.language = language.c_str();
+    context.orthography = orthography;
+    const FontHandler::fontFamily *family = style.family >= 0 ? fontHandler.familyAt(style.family) : nullptr;
+    context.fontClass = family && family->fontClass >= OutlineFont::SERIF && family->fontClass <= OutlineFont::MONOSPACE
+                            ? family->fontClass : OutlineFont::SANS_SERIF;
+    return context;
+}
+
+// The text's bidirectional classes, and whether any asks for the algorithm.
+static bool textClasses(const std::vector<int> &codes, size_t from, size_t to, std::vector<Bidi::Class> &classes)
+{
+    bool bidi = false;
+    classes.resize(to - from);
+    for (size_t i = from; i < to; i++) {
+        classes[i - from] = Bidi::classOf(codes[i]);
+        bidi |= Bidi::needsResolving(classes[i - from]);
     }
-    std::vector<uint32_t> codes(text.begin(), text.end());
+    return bidi;
+}
+
+void Renderer::setText(const std::vector<int> &codes, const FontHandler::TextStyle &style, std::vector<TextCharacter> &chars)
+{
+    TextContext context = interfaceContext(style);
+    size_t n = codes.size();
+    std::vector<Bidi::Class> classes;
+    if (textClasses(codes, 0, n, classes)) {
+        // A paragraph of its own, its direction its first strong letter's (rules P2, P3).
+        context.base = Bidi::firstStrongLevel(classes.data(), 0, n, 0);
+        context.alwaysResolve = true;
+    }
+    chars.assign(n, TextCharacter());
+    for (size_t k = 0; k < n; k++) {
+        chars[k].index = codes[k];
+        chars[k].style = style;
+        text.chooseFace(chars[k], context);
+        text.finish(chars[k]);
+    }
+    // Words, between spaces and where East Asian text may break, shaped as a book's are.
+    std::vector<TextCharacter> rest;
+    for (size_t a = 0; a < n;) {
+        if (codes[a] == ' ') { a++; continue; }
+        size_t b = a + 1;
+        while (b < n && codes[b] != ' ' && !breakBetween(codes[b - 1], codes[b])) b++;
+        rest.assign(chars.begin() + a + 1, chars.begin() + b);
+        if (text.shapeWord(codes, a, b, context, chars[a], rest)) std::copy(rest.begin(), rest.end(), chars.begin() + a + 1);
+        a = b;
+    }
+}
+
+int Renderer::textLineWidth(const std::vector<TextCharacter> &chars)
+{
+    int width = 0;
+    for (const TextCharacter &c : chars) width += text.width(c);
+    return width;
+}
+
+int Renderer::drawTextLine(int x, int baseline, const std::vector<int> &codes, const std::vector<TextCharacter> &chars, bool color)
+{
+    size_t n = chars.size();
+    std::vector<Bidi::Class> classes;
+    if (!textClasses(codes, 0, n, classes)) {
+        for (const TextCharacter &c : chars) x += text.draw(x, baseline, c, false, color);
+        return x;
+    }
+    std::vector<uint32_t> points(codes.begin(), codes.end());
     std::vector<uint8_t> levels(n);
-    int paragraph = Bidi::resolve(classes.data(), codes.data(), n, -1, levels.data());
+    int paragraph = Bidi::resolve(classes.data(), points.data(), n, -1, levels.data());
     Bidi::lineLevels(classes.data(), 0, n, paragraph, levels.data());
     std::vector<uint32_t> order;
     Bidi::visualOrder(levels.data(), 0, n, order);
-    // Each run of one level and script that is shaped, shaped in the card family that has its
-    // script (as a book's text the reader's font lacks), at the interface's size.
-    std::vector<int> runOf(n, -1);
-    std::vector<TextPiece> runs;
-    for (int a = 0; a < n;) {
-        int b = a + 1;
-        while (b < n && levels[b] == levels[a] && scripts[b] == scripts[a]) b++;
-        if (FontHandler::shapedScript(scripts[a])) {
-            int family = fontHandler.scriptFamily(text, a, b, OutlineFont::SANS_SERIF);
-            if (family < 0) family = fontHandler.partialFamily(text, a, b, OutlineFont::SANS_SERIF);
-            TextPiece run;
-            run.style.family = family;
-            run.style.pixels = pixels;
-            run.style.bold = bold;
-            bool realBold, realItalic;
-            int scale;
-            auto glyphs = std::make_shared<std::vector<OutlineFont::Shaped>>();
-            if (family >= 0) {
-                OutlineFont &face = fontHandler.textFace(run.style, realBold, realItalic, scale);
-                if (scale == 1 && face.isScalable() &&
-                    face.shape(text, 0, n, a, b, scripts[a], levels[a] & 1, nullptr, *glyphs)) {
-                    run.glyphs = std::move(glyphs);
-                    for (int k = a; k < b; k++) runOf[k] = (int)runs.size();
-                    runs.push_back(run);
-                }
-            }
-        }
-        a = b;
+    for (uint32_t i : order) x += text.draw(x, baseline, chars[i], levels[i] & 1, color);
+    return x;
+}
+
+int Renderer::textWidthIn(const std::string &utf8, const FontHandler::TextStyle &style)
+{
+    std::vector<int> codes = utf8ToCodePoints(utf8);
+    std::vector<TextCharacter> chars;
+    setText(codes, style, chars);
+    return textLineWidth(chars);
+}
+
+int Renderer::drawTextIn(int x, int baseline, const std::string &utf8, const FontHandler::TextStyle &style, bool color)
+{
+    std::vector<int> codes = utf8ToCodePoints(utf8);
+    std::vector<TextCharacter> chars;
+    setText(codes, style, chars);
+    return drawTextLine(x, baseline, codes, chars, color);
+}
+
+// Whether text may be cut before codes[i]: not before a mark or a variation selector, nor on
+// either side of a joiner, so a letter keeps its marks.
+static bool cuttable(const std::vector<int> &codes, size_t i)
+{
+    if (i == 0 || i >= codes.size()) return true;
+    int c = codes[i];
+    if (c == 0x200D || codes[i - 1] == 0x200D || (c >= 0xFE00 && c <= 0xFE0F) || (c >= 0xE0100 && c <= 0xE01EF)) return false;
+    switch (hb_unicode_general_category(hb_unicode_funcs_get_default(), c)) {
+    case HB_UNICODE_GENERAL_CATEGORY_NON_SPACING_MARK: case HB_UNICODE_GENERAL_CATEGORY_SPACING_MARK:
+    case HB_UNICODE_GENERAL_CATEGORY_ENCLOSING_MARK:
+        return false;
+    default:
+        return true;
     }
-    // In visual order: a shaped run where its first character comes, the others in their
-    // places, mirrored at odd levels, and the formatting characters and other default
-    // ignorables, which take no room, left out.
-    std::vector<bool> placed(runs.size(), false);
-    for (uint32_t k : order) {
-        if (runOf[k] >= 0) {
-            if (!placed[runOf[k]]) pieces.push_back(runs[runOf[k]]);
-            placed[runOf[k]] = true;
-            continue;
-        }
-        int c = text[k];
-        if (Bidi::removed(classes[k]) || classes[k] == Bidi::LRI || classes[k] == Bidi::RLI ||
-            classes[k] == Bidi::FSI || classes[k] == Bidi::PDI)
-            continue;
-        TextPiece piece;
-        piece.codepoint = levels[k] & 1 ? (int)hb_unicode_mirroring(unicode, c) : c;
-        pieces.push_back(piece);
+}
+
+std::string Renderer::fitText(const std::string &utf8, const FontHandler::TextStyle &style, int width)
+{
+    std::vector<int> codes = utf8ToCodePoints(utf8);
+    std::vector<TextCharacter> chars;
+    setText(codes, style, chars);
+    if (textLineWidth(chars) <= width) return utf8;
+    int ellipsis = textWidthIn("…", style);
+    // The longest beginning that fits with the ellipsis after it, cut where a letter keeps
+    // its marks: first by the characters' widths (a shaped word's on its first character, so
+    // a cut inside one is measured long), then set to be sure.
+    size_t k = 0;
+    int used = 0;
+    while (k < chars.size() && used + text.width(chars[k]) + ellipsis <= width) used += text.width(chars[k++]);
+    for (;; k--) {
+        while (k > 0 && (!cuttable(codes, k) || codes[k - 1] == ' ')) k--;
+        if (k == 0 || textWidthIn(toUtf8(codes, 0, k) + "…", style) <= width) break;
     }
-    return true;
+    return toUtf8(codes, 0, k) + "…";
+}
+
+std::vector<std::string> Renderer::wrapText(const std::string &utf8, const FontHandler::TextStyle &style, int width)
+{
+    std::vector<int> codes = utf8ToCodePoints(utf8);
+    size_t n = codes.size();
+    std::vector<TextCharacter> chars;
+    // The width of codes[from, to), less the spaces it ends with.
+    auto measure = [&](size_t from, size_t to) {
+        while (to > from && codes[to - 1] == ' ') to--;
+        std::vector<int> part(codes.begin() + from, codes.begin() + to);
+        setText(part, style, chars);
+        return textLineWidth(chars);
+    };
+    // Where a line may break before codes[i]: after spaces, and where East Asian text may
+    // (2); as a last resort, between the clusters of a script written without spaces (1).
+    auto opportunity = [&](size_t i) {
+        if (i == 0 || i >= n) return 0;
+        if ((codes[i - 1] == ' ' && codes[i] != ' ') || breakBetween(codes[i - 1], codes[i])) return 2;
+        return TextSetter::clusterBoundary(codes[i - 1], codes[i]) ? 1 : 0;
+    };
+    std::vector<std::string> lines;
+    size_t start = 0;
+    while (start < n) {
+        while (start < n && codes[start] == ' ') start++;
+        if (start >= n) break;
+        if (measure(start, n) <= width) {
+            lines.push_back(toUtf8(codes, start, n));
+            break;
+        }
+        size_t word = 0, cluster = 0;
+        for (size_t i = start + 1; i < n; i++) {
+            int kind = opportunity(i);
+            if (!kind) continue;
+            if (measure(start, i) > width) break;
+            (kind == 2 ? word : cluster) = i;
+        }
+        size_t end = word ? word : cluster;
+        if (!end) {
+            // Not even the first word fits: it is shortened.
+            end = start + 1;
+            while (end < n && opportunity(end) != 2) end++;
+            lines.push_back(fitText(toUtf8(codes, start, end), style, width));
+        } else {
+            size_t last = end;
+            while (last > start && codes[last - 1] == ' ') last--;
+            lines.push_back(toUtf8(codes, start, last));
+        }
+        start = end;
+    }
+    return lines;
 }
 
 int Renderer::uiTextWidth(const std::string &utf8String, bool bold, int pixels)
 {
-    std::vector<int> text = utf8ToCodePoints(utf8String);
-    std::vector<TextPiece> pieces;
-    if (layoutComplexText(text, pixels, bold, pieces)) {
-        int width = 0;
-        for (const TextPiece &piece : pieces) {
-            if (piece.glyphs) { width += shapedWidth(*piece.glyphs, piece.style); continue; }
-            bool realBold;
-            const OutlineFont::Glyph *glyph = fontHandler.uiGlyph(piece.codepoint, bold, pixels, realBold);
-            width += glyph ? glyph->advance + (bold && !realBold) : fontHandler.fallbackWidth(piece.codepoint) * fallbackScale(pixels);
-        }
-        return width;
-    }
-    int width = 0;
-    for(int codepoint : text)
-    {
-        bool realBold;
-        const OutlineFont::Glyph *glyph = fontHandler.uiGlyph(codepoint, bold, pixels, realBold);
-        width += glyph ? glyph->advance + (bold && !realBold) : fontHandler.fallbackWidth(codepoint)*fallbackScale(pixels);
-    }
-    return width;
+    return textWidthIn(utf8String, uiStyle(pixels, bold));
 }
 
 int Renderer::drawUiCharacter(int x, int baseline, int codepoint, int pixels, bool bold, bool color)
 {
-    bool realBold;
-    const OutlineFont::Glyph *glyph = fontHandler.uiGlyph(codepoint, bold, pixels, realBold, true);
-    if(glyph)
-    {
-        bool overstrike = bold && !realBold;
-        for(int r=0;r<glyph->rows;r++)
-            for(int c=0;c<glyph->width;c++)
-            {
-                int level = glyph->level(r, c);
-                if (!level) continue;
-                for(int pass=0;pass<=overstrike;pass++)
-                {
-                    if (glyph->depth == 2) inkLevel(x + glyph->left + c + pass, baseline + glyph->top - 1 - r, level, color);
-                    else drawPixel(x + glyph->left + c + pass, baseline + glyph->top - 1 - r, color);
-                }
-            }
-        return glyph->advance + overstrike;
+    return drawTextIn(x, baseline, toUtf8({codepoint}, 0, 1), uiStyle(pixels, bold), color) - x;
+}
+
+void Renderer::drawUiText(int x, int baseline, const std::string &utf8String, int pixels, bool bold, bool color)
+{
+    drawTextIn(x, baseline, utf8String, uiStyle(pixels, bold), color);
+}
+
+int Renderer::uiPixels()
+{
+    return std::max(8, Device::getInstance().deviceSettings.menuPixels);
+}
+
+int Renderer::bookPixels()
+{
+    return bookTextSize > 0 ? bookTextSize : std::max(8, fontHandler.currentFont.pixels);
+}
+
+std::string Renderer::fitUiText(std::string text, bool bold, int pixels, int width)
+{
+    return fitText(text, uiStyle(pixels, bold), width);
+}
+
+std::vector<std::string> Renderer::wrapUiText(const std::string &text, bool bold, int pixels, int width)
+{
+    return wrapText(text, uiStyle(pixels, bold), width);
+}
+
+bool Renderer::bookTextInBookFont()
+{
+    return !fontHandler.uniFontEnabled && fontHandler.outline.isOpen();
+}
+
+void Renderer::bookTextMetrics(int &ascender, int &descender, int &lineHeight)
+{
+    fontHandler.uiLineMetrics(bookPixels(), ascender, descender, lineHeight);
+    if (bookTextInBookFont()) {
+        ascender = fontHandler.outline.ascender;
+        descender = fontHandler.outline.descender;
+        lineHeight = fontHandler.outline.lineHeight;
     }
-    const OutlineFont::Glyph &fallback = fontHandler.fallbackGlyph(codepoint);
-    int scale = fallbackScale(pixels);
-    for(int r=0;r<fallback.rows;r++)
-        for(int c=0;c<fallback.width;c++)
-            if(fallback.pixel(r,c)) drawRectangle(x + (fallback.left + c)*scale, baseline + (fallback.top - 1 - r)*scale, scale, scale, color);
-    return fontHandler.fallbackWidth(codepoint)*scale;
+}
+
+int Renderer::bookTextWidth(const std::string &utf8String, bool bold)
+{
+    return textWidthIn(utf8String, bookTextStyle(bold));
+}
+
+void Renderer::drawBookText(int x, int baseline, const std::string &utf8String, bool bold, bool color)
+{
+    drawTextIn(x, baseline, utf8String, bookTextStyle(bold), color);
+}
+
+std::string Renderer::fitBookText(std::string text, bool bold, int width)
+{
+    return fitText(text, bookTextStyle(bold), width);
 }
 
 int Renderer::faceTextWidth(OutlineFont &face, const std::string &utf8String)
@@ -941,175 +1093,6 @@ void Renderer::drawNamePicture(const FontHandler::NamePicture &picture, int x, i
         }
 }
 
-void Renderer::drawUiText(int x, int baseline, const std::string &utf8String, int pixels, bool bold, bool color)
-{
-    std::vector<int> text = utf8ToCodePoints(utf8String);
-    std::vector<TextPiece> pieces;
-    if (layoutComplexText(text, pixels, bold, pieces)) {
-        for (const TextPiece &piece : pieces)
-            x += piece.glyphs ? drawShapedGlyphs(x, baseline, *piece.glyphs, piece.style, color)
-                              : drawUiCharacter(x, baseline, piece.codepoint, pixels, bold, color);
-        return;
-    }
-    for(int codepoint : text) x += drawUiCharacter(x, baseline, codepoint, pixels, bold, color);
-}
-
-int Renderer::uiPixels()
-{
-    return std::max(8, Device::getInstance().deviceSettings.menuPixels);
-}
-
-int Renderer::bookPixels()
-{
-    return bookTextSize > 0 ? bookTextSize : std::max(8, fontHandler.currentFont.pixels);
-}
-
-std::string Renderer::fitUiText(std::string text, bool bold, int pixels, int width)
-{
-    if (uiTextWidth(text, bold, pixels) <= width) return text;
-    while (!text.empty() && uiTextWidth(text + "…", bold, pixels) > width) {
-        // Drop the last whole UTF-8 character: its continuation bytes, then its lead byte.
-        while (!text.empty() && (text.back() & 0xC0) == 0x80) text.pop_back();
-        if (!text.empty()) text.pop_back();
-    }
-    return text + "…";
-}
-
-std::vector<std::string> Renderer::wrapUiText(const std::string &text, bool bold, int pixels, int width)
-{
-    std::vector<std::string> lines;
-    std::string line;
-    size_t start = 0;
-    while (start <= text.size()) {
-        size_t end = text.find(' ', start);
-        if (end == std::string::npos) end = text.size();
-        std::string word = text.substr(start, end - start);
-        std::string candidate = line.empty() ? word : line + " " + word;
-        if (!line.empty() && uiTextWidth(candidate, bold, pixels) > width) {
-            lines.push_back(line);
-            line = word;
-        }
-        else line = candidate;
-        start = end + 1;
-    }
-    if (!line.empty()) lines.push_back(line);
-    for (auto &l : lines) l = fitUiText(l, bold, pixels, width); // a word wider than the line
-    return lines;
-}
-
-bool Renderer::bookTextInBookFont()
-{
-    return !fontHandler.uniFontEnabled && fontHandler.outline.isOpen();
-}
-
-void Renderer::bookTextMetrics(int &ascender, int &descender, int &lineHeight)
-{
-    fontHandler.uiLineMetrics(bookPixels(), ascender, descender, lineHeight);
-    if (bookTextInBookFont()) {
-        ascender = fontHandler.outline.ascender;
-        descender = fontHandler.outline.descender;
-        lineHeight = fontHandler.outline.lineHeight;
-    }
-}
-
-// Returns the book font's glyph for a character, or nullptr to use the interface fonts.
-// overstrike says whether bold must be synthesized.
-static const OutlineFont::Glyph *bookTextGlyph(Renderer *renderer, int codepoint, bool bold, bool &overstrike)
-{
-    overstrike = false;
-    if (!renderer->bookTextInBookFont()) return nullptr;
-    bool realBold, realItalic;
-    OutlineFont *face = &renderer->fontHandler.outlineFace(bold, false, realBold, realItalic);
-    if (renderer->bookTextSize > 0 && renderer->bookTextSize != renderer->fontHandler.currentFont.pixels) {
-        int scale;
-        FontHandler::TextStyle sized;
-        sized.pixels = renderer->bookTextSize;
-        sized.bold = bold;
-        OutlineFont &smaller = renderer->fontHandler.textFace(sized, realBold, realItalic, scale);
-        if (scale == 1) face = &smaller;
-    }
-    if (!face->hasGlyph(codepoint)) return nullptr;
-    overstrike = bold && !realBold;
-    return &face->glyph(codepoint);
-}
-
-// A code point of book text: its width, in the book font, else the interface fonts.
-static int bookCharacterWidth(Renderer *renderer, int codepoint, bool bold)
-{
-    bool overstrike;
-    const OutlineFont::Glyph *glyph = bookTextGlyph(renderer, codepoint, bold, overstrike);
-    if (glyph) return glyph->advance + overstrike;
-    bool realBold;
-    const OutlineFont::Glyph *ui = renderer->fontHandler.uiGlyph(codepoint, bold, renderer->bookPixels(), realBold);
-    return ui ? ui->advance + (bold && !realBold)
-              : renderer->fontHandler.fallbackWidth(codepoint) * renderer->fontHandler.fallbackScale(renderer->bookPixels());
-}
-
-int Renderer::bookTextWidth(const std::string &utf8String, bool bold)
-{
-    std::vector<int> text = utf8ToCodePoints(utf8String);
-    std::vector<TextPiece> pieces;
-    if (layoutComplexText(text, bookPixels(), bold, pieces)) {
-        int width = 0;
-        for (const TextPiece &piece : pieces)
-            width += piece.glyphs ? shapedWidth(*piece.glyphs, piece.style) : bookCharacterWidth(this, piece.codepoint, bold);
-        return width;
-    }
-    int width = 0;
-    for (int codepoint : text) {
-        bool overstrike;
-        const OutlineFont::Glyph *glyph = bookTextGlyph(this, codepoint, bold, overstrike);
-        if (glyph) width += glyph->advance + overstrike;
-        else {
-            bool realBold;
-            const OutlineFont::Glyph *ui = fontHandler.uiGlyph(codepoint, bold, bookPixels(), realBold);
-            width += ui ? ui->advance + (bold && !realBold) : fontHandler.fallbackWidth(codepoint) * fallbackScale(bookPixels());
-        }
-    }
-    return width;
-}
-
-void Renderer::drawBookText(int x, int baseline, const std::string &utf8String, bool bold, bool color)
-{
-    std::vector<int> text = utf8ToCodePoints(utf8String);
-    std::vector<TextPiece> pieces;
-    std::vector<int> order;
-    if (layoutComplexText(text, bookPixels(), bold, pieces)) {
-        // Shaped runs drawn as they are; the other characters as below, in visual order.
-        for (const TextPiece &piece : pieces) {
-            if (piece.glyphs) { x += drawShapedGlyphs(x, baseline, *piece.glyphs, piece.style, color); continue; }
-            order.assign(1, piece.codepoint);
-            drawBookCharacters(x, baseline, order, bold, color);
-        }
-        return;
-    }
-    drawBookCharacters(x, baseline, text, bold, color);
-}
-
-void Renderer::drawBookCharacters(int &x, int baseline, const std::vector<int> &text, bool bold, bool color)
-{
-    for (int codepoint : text) {
-        bool overstrike;
-        const OutlineFont::Glyph *glyph = bookTextGlyph(this, codepoint, bold, overstrike);
-        if (!glyph) { x += drawUiCharacter(x, baseline, codepoint, bookPixels(), bold, color); continue; }
-        for (int r = 0; r < glyph->rows; r++)
-            for (int c = 0; c < glyph->width; c++)
-                if (glyph->pixel(r, c))
-                    for (int pass = 0; pass <= overstrike; pass++) drawPixel(x + glyph->left + c + pass, baseline + glyph->top - 1 - r, color);
-        x += glyph->advance + overstrike;
-    }
-}
-
-std::string Renderer::fitBookText(std::string text, bool bold, int width)
-{
-    if (bookTextWidth(text, bold) <= width) return text;
-    while (!text.empty() && bookTextWidth(text + "…", bold) > width) {
-        while (!text.empty() && (text.back() & 0xC0) == 0x80) text.pop_back();
-        if (!text.empty()) text.pop_back();
-    }
-    return text + "…";
-}
-
 // Text in the status line. Over a book, it is set as the book's body text is, in the same
 // face (Unifont, in safe boot), a little smaller than the text, as a printed book sets its
 // folios; its height, which pagination counts on before any chapter is read, is the reader's
@@ -1131,26 +1114,21 @@ struct StatusText {
         }
         else renderer->fontHandler.uiLineMetrics(pixels, ascender, descender, lineHeight);
     }
-    // Italics, over a book only (the interface font has none).
-    int width(const std::string &text, bool italic = false)
+    // Italics, over a book only (the menus' text is upright).
+    FontHandler::TextStyle shaped(bool italic)
     {
-        if (!book) return renderer->uiTextWidth(text, false, pixels);
+        if (!book) return renderer->uiStyle(pixels, false);
         FontHandler::TextStyle shape = style;
         shape.italic = italic;
-        int width = 0;
-        for (int codepoint : utf8ToCodePoints(text)) width += renderer->fontHandler.textWidth(codepoint, shape);
-        return width;
+        return shape;
+    }
+    int width(const std::string &text, bool italic = false)
+    {
+        return renderer->textWidthIn(text, shaped(italic));
     }
     int draw(int x, int baseline, const std::string &text, bool color = true, bool italic = false)
     {
-        if (!book) {
-            renderer->drawUiText(x, baseline, text, pixels, false, color);
-            return x + width(text);
-        }
-        FontHandler::TextStyle shape = style;
-        shape.italic = italic;
-        for (int codepoint : utf8ToCodePoints(text)) x += renderer->drawTextCharacter(x, baseline, codepoint, shape, color);
-        return x;
+        return renderer->drawTextIn(x, baseline, text, shaped(italic), color);
     }
     // Draw the text outlined in white, to stand out over an image; returns where it ends.
     int drawOutlined(int x, int baseline, const std::string &text, bool italic = false)
@@ -1164,16 +1142,12 @@ struct StatusText {
     // Returns the height of the digits, which the battery matches.
     int digitHeight()
     {
-        if (book) {
-            if (!renderer->fontHandler.hasTextGlyph('0', style)) return ascender * 3 / 4;
-            bool realBold, realItalic;
-            int scale;
-            OutlineFont &face = renderer->fontHandler.textFace(style, realBold, realItalic, scale);
-            return face.glyph('0').top * scale;
-        }
-        bool realBold;
-        const OutlineFont::Glyph *glyph = renderer->fontHandler.uiGlyph('0', false, pixels, realBold);
-        return glyph ? glyph->top : ascender * 3 / 4;
+        FontHandler::TextStyle digits = shaped(false);
+        if (!renderer->fontHandler.hasTextGlyph('0', digits)) return ascender * 3 / 4;
+        bool realBold, realItalic;
+        int scale;
+        OutlineFont &face = renderer->fontHandler.textFace(digits, realBold, realItalic, scale);
+        return face.glyph('0').top * scale;
     }
     int height() { return std::max(GLYPH_HEIGHT, ascender - descender + 2); }
 };

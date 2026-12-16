@@ -99,6 +99,8 @@ public:
     // nearest each size. An empty or unknown name restores Vera Sans (or the files
     // overriding it).
     void setUiFamily(const std::string &family);
+    // The interface's family (the menu font), the default of its text's style.
+    int uiFamily = -1;
     // This returns the interface text font's line metrics at a pixel size. The descender is
     // negative.
     void uiLineMetrics(int pixels, int &ascender, int &descender, int &lineHeight);

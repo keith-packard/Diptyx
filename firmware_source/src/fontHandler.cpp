@@ -458,6 +458,10 @@ void FontHandler::setUiFamily(const std::string &family)
             bold = fam.stylePaths[1];
         }
     uiBoldSynthetic = !regular.empty() && bold.empty();
+    uiFamily = -1;
+    for (int i = 0; i < (int)families.size(); i++)
+        if (families[i].name == family) uiFamily = i;
+    if (uiFamily < 0) uiFamily = familyIndex(""); // Vera Sans
     uiFonts[0].familyPath = regular;
     uiFonts[1].familyPath = bold.empty() ? regular : bold;
     for (int i = 0; i < 2; i++) {
@@ -469,10 +473,10 @@ void FontHandler::setUiFamily(const std::string &family)
 
 void FontHandler::uiLineMetrics(int pixels, int &ascender, int &descender, int &lineHeight)
 {
-    OutlineFont *text = uiFont(uiFonts[0], pixels);
-    ascender = text->ascender;
-    descender = text->descender;
-    lineHeight = text->lineHeight;
+    TextStyle style;
+    style.family = uiFamily >= 0 ? uiFamily : familyIndex("");
+    style.pixels = pixels;
+    textMetrics(style, ascender, descender, lineHeight);
 }
 
 const OutlineFont::Glyph *FontHandler::uiGlyph(int index, bool bold, int pixels, bool &realBold, bool gray)

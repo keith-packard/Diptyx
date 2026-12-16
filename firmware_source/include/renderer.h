@@ -61,18 +61,23 @@ public:
     void drawInset(const Engraving *engraving);
     // Returns the width in pixels of interface text drawn with drawString.
     int textWidth(const std::string &utf8String, bool bold = false, int size = 1);
-    // Interface text holding right-to-left letters or a script that is shaped (a title in
-    // Arabic, an author in Devanagari), laid out as one paragraph, its direction from its
-    // first strong letter, in visual order: each piece a run shaped in a family that has its
-    // script (glyphs and style), or a code point, mirrored at an odd level. Text needing
-    // neither is drawn a code point at a time, as before.
-    struct TextPiece {
-        int codepoint = -1;
-        std::shared_ptr<const std::vector<OutlineFont::Shaped>> glyphs;
-        FontHandler::TextStyle style;
-    };
-    // False, with nothing laid out, for text needing neither.
-    bool layoutComplexText(const std::vector<int> &text, int pixels, bool bold, std::vector<TextPiece> &pieces);
+    // Interface text, set as books set theirs (TextSetter) from a style: the menus' (uiStyle,
+    // the menu font) or, over a book, its font's (bookTextStyle), in the interface's
+    // language. setText makes a line's characters, shaped; drawTextLine draws them in the
+    // bidirectional algorithm's order and returns where it ended.
+    FontHandler::TextStyle uiStyle(int pixels, bool bold);
+    FontHandler::TextStyle bookTextStyle(bool bold);
+    TextContext interfaceContext(const FontHandler::TextStyle &style);
+    void setText(const std::vector<int> &codes, const FontHandler::TextStyle &style, std::vector<TextCharacter> &chars);
+    int textLineWidth(const std::vector<TextCharacter> &chars);
+    int drawTextLine(int x, int baseline, const std::vector<int> &codes, const std::vector<TextCharacter> &chars, bool color = true);
+    int textWidthIn(const std::string &utf8, const FontHandler::TextStyle &style);
+    int drawTextIn(int x, int baseline, const std::string &utf8, const FontHandler::TextStyle &style, bool color = true);
+    // Fit text to a width: shortened with an ellipsis, cut where a letter keeps its marks; or
+    // broken into lines where a book's lines may break (spaces, East Asian text, and as a last
+    // resort the clusters of scripts without spaces).
+    std::string fitText(const std::string &utf8, const FontHandler::TextStyle &style, int width);
+    std::vector<std::string> wrapText(const std::string &utf8, const FontHandler::TextStyle &style, int width);
     // Text put into a label of the interface (a title, a name), set apart as an isolate (FSI
     // and PDI), so it keeps its own direction and the label its order: "Arabic title –
     // Tamil title" reads left to right, each title in its own direction.
@@ -102,8 +107,6 @@ public:
     void bookTextMetrics(int &ascender, int &descender, int &lineHeight);
     int bookTextWidth(const std::string &utf8String, bool bold);
     void drawBookText(int x, int baseline, const std::string &utf8String, bool bold, bool color = true);
-    // Book text's characters in the order given, from x, which they move on.
-    void drawBookCharacters(int &x, int baseline, const std::vector<int> &text, bool bold, bool color);
     std::string fitBookText(std::string text, bool bold, int width);
     // Fit text to a width, either shortened with an ellipsis or broken into lines at spaces.
     std::string fitUiText(std::string text, bool bold, int pixels, int width);
