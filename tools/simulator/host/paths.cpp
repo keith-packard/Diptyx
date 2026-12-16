@@ -169,6 +169,10 @@ int __wrap_rename(const char *from, const char *to) { return __real_rename(map(f
 int __wrap_access(const char *path, int mode) { return __real_access(map(path).c_str(), mode); }
 int __wrap_rmdir(const char *path) { return __real_rmdir(map(path).c_str()); }
 #ifndef _WIN32
+FILE *__real_fopen64(const char *, const char *);
+int __real_stat64(const char *, struct stat64 *);
+FILE *__wrap_fopen64(const char *path, const char *mode) { return __real_fopen64(map(path).c_str(), mode); }
+int __wrap_stat64(const char *path, struct stat64 *st) { return __real_stat64(map(path).c_str(), st); }
 int __wrap_truncate(const char *path, off_t length) { return __real_truncate(map(path).c_str(), length); }
 int __wrap_statvfs(const char *path, struct statvfs *st) { return __real_statvfs(map(path).c_str(), st); }
 #endif

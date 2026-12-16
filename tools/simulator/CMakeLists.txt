@@ -183,7 +183,9 @@ if(WIN32)
     # mkdir and stat are mapped by windows/compat.h; the rest by the linker, as on Linux.
     set(WRAPPED fopen open opendir remove unlink rename access rmdir)
 else()
-    set(WRAPPED fopen open opendir stat lstat mkdir remove unlink rename access rmdir truncate statvfs)
+    # miniz reads books through its large-file branch, fopen64 and stat64.
+    set_source_files_properties("${FW}/lib/miniz-2.2.0/miniz_custom.c" PROPERTIES COMPILE_DEFINITIONS _LARGEFILE64_SOURCE)
+    set(WRAPPED fopen fopen64 open opendir stat stat64 lstat mkdir remove unlink rename access rmdir truncate statvfs)
 endif()
 foreach(call ${WRAPPED})
     target_link_options(diptyx-simulator PRIVATE "-Wl,--wrap=${call}")
