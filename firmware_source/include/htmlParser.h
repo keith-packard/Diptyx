@@ -188,6 +188,9 @@ public:
     // for its end (ContentParser::holdingLines): the parser reads on to there, gathering
     // the text without laying it out.
     bool finishingParagraph = false;
+    // A float's gathered text is being set in the lines (layoutFloat), where no page start is
+    // usable.
+    bool settingCapturedFloat = false;
     void endLayout();
     bool previewStarted = false;
     int currentChapterIndex = 0; //the current chapter

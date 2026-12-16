@@ -496,7 +496,14 @@ void HtmlParser::layoutFloat()
     if (result == ContentParser::FLOAT_PLACED) return;
   }
   // Otherwise it is set as it would be without float: a block, its image first and its text
-  // (a caption, say) after it, or text in the lines, in the element's own style.
+  // (a caption, say) after it, or text in the lines, in the element's own style. Its text is
+  // its text nodes joined, so a page beginning in it has no start in one of them that a
+  // preview could begin at: such a page is drawn by laying out its chapter.
+  struct SettingFloat {
+    bool &flag;
+    SettingFloat(bool &f) : flag(f) { flag = true; }
+    ~SettingFloat() { flag = false; }
+  } settingFloat{settingCapturedFloat};
   if (captured.block)
   {
     contentParser->addSpace(captured.flow.marginTop);
@@ -1408,7 +1415,7 @@ void HtmlParser::nextPage(int remaining)
     start.bidi = contentParser->bidiState();
     start.paragraph = contentParser->paragraphStart();
     start.usable = remaining >= 0 && remaining <= textNodeLength && contentParser->line.empty() &&
-                   contentParser->pageFloats.empty() && !contentParser->hasFloats();
+                   contentParser->pageFloats.empty() && !contentParser->hasFloats() && !settingCapturedFloat;
     pageStarts->push_back(start);
   }
   struct PlaceFloats {
