@@ -27,8 +27,9 @@
 The collections are those the fonts page and the Diptyx's own web page offer, from the
 repository's font-collections branch: book fonts, reading fonts, the world's writing systems,
 Chinese, Japanese, and Korean, historic scripts, the full Unifont, hyphenation for 81
-languages, the interface's reviewed translations, and Microsoft's core fonts for the web. Each
-zip holds the card's own folders (fonts/, hyphenation/, locale/, and their licenses/), and its
+languages, the interface's reviewed translations, sample books, and Microsoft's core fonts for
+the web. Each
+zip holds the card's own folders (fonts/, hyphenation/, locale/, Samples/, and the licenses/), and its
 files go there, checked against the
 SHA-256 the collections' list gives. They are the collections' own builds, hinted for the
 panels, never a font of the same name this computer has, which may be another build. --source
