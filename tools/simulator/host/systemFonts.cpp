@@ -35,6 +35,10 @@
 #include <dirent.h>
 #include <map>
 #include <sys/stat.h>
+#ifdef __linux__
+#include <fontconfig/fontconfig.h>
+#include <vector>
+#endif
 
 namespace SystemFonts {
 static std::map<std::string, std::string> byName;
@@ -81,15 +85,20 @@ void scan()
 {
     byName.clear();
 #if defined(__linux__)
-    FILE *list = popen("fc-list --format '%{file}\\n' 2>/dev/null", "r");
-    if (!list) return;
-    char line[4096];
+    // Every font file fontconfig knows, from its cache, which it brings up to date for fonts
+    // added since.
     std::vector<std::string> paths;
-    while (fgets(line, sizeof line, list)) {
-        line[strcspn(line, "\r\n")] = 0;
-        if (*line) paths.push_back(line);
+    FcPattern *pattern = FcPatternCreate();
+    FcObjectSet *objects = FcObjectSetBuild(FC_FILE, nullptr);
+    FcFontSet *fonts = pattern && objects ? FcFontList(nullptr, pattern, objects) : nullptr;
+    for (int i = 0; fonts && i < fonts->nfont; i++) {
+        FcChar8 *file = nullptr;
+        if (FcPatternGetString(fonts->fonts[i], FC_FILE, 0, &file) == FcResultMatch && file && *file)
+            paths.push_back(reinterpret_cast<const char *>(file));
     }
-    pclose(list);
+    if (fonts) FcFontSetDestroy(fonts);
+    if (objects) FcObjectSetDestroy(objects);
+    if (pattern) FcPatternDestroy(pattern);
     // The first of a name, in a fixed order, so the same font is taken each start.
     std::sort(paths.begin(), paths.end());
     for (const auto &path : paths) add(path);
