@@ -471,6 +471,9 @@ void HtmlParser::layoutFloat()
     style.marginTop = captured.style.marginTop;
     style.marginBottom = captured.style.marginBottom;
     style.floatPage = captured.style.floatPage;
+    style.floatDefer = captured.style.floatDefer;
+    style.snapLength = captured.style.snapLength;
+    style.snapEdge = captured.style.snapEdge;
     style.breakSide = captured.style.breakSide;
     if (style.shapeOutside.empty()) style.shapeOutside = captured.style.shapeOutside;
     if (style.shapeMargin.empty()) style.shapeMargin = captured.style.shapeMargin;

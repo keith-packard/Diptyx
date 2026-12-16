@@ -31,7 +31,8 @@ ContentParser::~ContentParser()
 int ContentParser::linesUsed() const
 {
     int extra = line.empty() ? 0 : std::max(0, lineHeight - fontHeight);
-    return currentLine + (pageSpacing + extra + fontHeight - 1) / fontHeight;
+    // Floats at the page's foot keep their height from the lines.
+    return currentLine + (pageSpacing + extra + footReserved + fontHeight - 1) / fontHeight;
 }
 
 // The space at each side of the text and above and below it. The margins are set in
@@ -590,6 +591,7 @@ void ContentParser::finishPage(bool draw)
 {
     currentLine = 0;
     pageSpacing = 0;
+    topFloats = footReserved = 0;
     forcedBreak = false;
     floats.clear();
     // A line begun at the foot of the page goes on at the top of the next, clear of this
@@ -675,6 +677,7 @@ void ContentParser::parseImage(Image& image, Style& style,bool draw)
 {
     updateMetrics();
     if(!image.cached) image.prepare();
+    if (style.floatSide == FLOAT_SNAP && !image.cover) style.floatSide = snapSide(image, style);
     if (style.floatSide != FLOAT_NONE && !image.cover) {
         parseFloatImage(image, style, draw);
         return;
@@ -699,7 +702,7 @@ void ContentParser::parseImage(Image& image, Style& style,bool draw)
     if (image.cover && style.width >= EPD_HEIGHT && currentLine == 0) y = 0;
     // An image that would reach the status line goes to the next page whole, as CSS places
     // it, unless it begins this one, where imageSize has already made it fit.
-    int bottom = EPD_WIDTH - renderer->statusHeight();
+    int bottom = textBottom();
 
     int w = style.width;
     int h = style.height;
@@ -743,7 +746,7 @@ void ContentParser::parseOverflowedImage(Style style,bool draw)
     Image& image = *(this->imageOverflowBuffer);
     int w = image.imageWidth;
     int h = image.imageHeight;
-    if (style.floatSide != FLOAT_NONE && !image.cover) {
+    if (sideFloat(style.floatSide) && !image.cover) {
         // It begins the new page, at its side.
         updateMetrics();
         int x, y, outerW = w + style.ownLeft + style.ownRight, outerH = h + style.marginTop + style.marginBottom;
@@ -1052,6 +1055,12 @@ void ContentParser::placePageFloats(bool draw)
         for (const Character &c : begun) addCharacter(c);
     };
     for (PageFloat &pending : waiting) {
+        // One deferred (float-defer) waits its pages out.
+        if (pending.defer > 0) {
+            pending.defer--;
+            pageFloats.push_back(pending);
+            continue;
+        }
         if (!pageFloatSideFits(pending.style)) {
             pageFloats.push_back(pending); // for a page of its side
             continue;
@@ -1085,9 +1094,107 @@ int ContentParser::floatsOpen() const
     return next;
 }
 
+int ContentParser::blockTop() const
+{
+    int used = lineTop() + (line.empty() ? 0 : std::max(fontHeight, lineHeight));
+    for (const FloatBox &f : floats) used = std::max(used, f.bottom);
+    return used;
+}
+
+// CSS Page Floats' snap-block(): a float only when where it would be set in the text lies
+// within the distance of the page's top or foot, the nearer where both are allowed. One that
+// does not fit where it is reached would be set at the next page's top, so it floats there,
+// and the text after it goes on filling this page.
+int ContentParser::snapSide(Image &image, const Style &style)
+{
+    Style probe = style;
+    imageSize(image, probe);
+    int outerH = probe.height + style.marginTop + style.marginBottom;
+    int distance = 0;
+    if (!cssLength(style.snapLength.empty() ? "2em" : style.snapLength, style.pixels, EPD_WIDTH, distance)) distance = 2 * style.pixels;
+    int top = topFloats ? topFloats : verticalMargin();
+    int used = blockTop();
+    bool empty = currentLine == 0 && line.empty() && floats.empty() && lineTop() <= top;
+    bool fits = empty || used + outerH <= textBottom();
+    int fromTop = fits ? used - top : 0;
+    int fromFoot = fits ? textBottom() - (used + outerH) : INT_MAX;
+    bool start = style.snapEdge != 2, end = style.snapEdge != 1;
+    if (start && fromTop <= distance && (!end || fromTop <= fromFoot)) return FLOAT_TOP;
+    if (end && fromFoot <= distance) return FLOAT_BOTTOM;
+    return FLOAT_NONE;
+}
+
+// Move what is set on the page from row from on down by rows, and with it the floats beside
+// the lines, the lines held for their paragraph's end, and where the next line goes.
+void ContentParser::moveDown(int from, int rows, bool draw)
+{
+    pageSpacing += rows;
+    for (FloatBox &f : floats) {
+        f.top += rows;
+        f.bottom += rows;
+        for (auto &point : f.shape) point.second += rows;
+    }
+    for (HeldLine &held : heldLines) held.baseline -= rows;
+    if (draw) renderer->moveRowsDown(from, textBottom() - rows, rows);
+}
+
+// A page float at the page's top or foot (CSS Page Floats' float: top, bottom, block-start,
+// block-end, and snap-block, the nearer of the two from where it is reached): on this page if
+// what is set on it still fits with it, a top one below the top floats before it and what was
+// set moving down below it, a foot one above the foot floats before it; else at the next
+// page's, waiting with the other page floats. It spans its box's width (its CSS width, else
+// its picture's), and no text runs beside it.
+void ContentParser::parseBlockFloat(Image &image, Style &style, bool draw, const Style &given)
+{
+    updateMetrics();
+    if (style.floatDefer > 0) {
+        // Waiting with the page floats takes it to the next page; it waits the rest out there.
+        PageFloat later{image.path(), image.base(), image.zip, given, style.floatDefer - 1};
+        later.style.floatDefer = 0;
+        pageFloats.push_back(later);
+        image.imageWidth = image.imageHeight = 0;
+        return;
+    }
+    imageSize(image, style);
+    int w = style.width, h = style.height;
+    if (w <= 0 || h <= 0) return;
+    int outerH = h + style.marginTop + style.marginBottom;
+    int top = topFloats ? topFloats : verticalMargin();
+    int used = blockTop();
+    bool empty = currentLine == 0 && line.empty() && floats.empty() && lineTop() <= top;
+    int side = style.floatSide;
+    if (!empty && used + outerH > textBottom()) {
+        pageFloats.push_back({image.path(), image.base(), image.zip, given});
+        image.imageWidth = image.imageHeight = 0; // nothing is placed here
+        return;
+    }
+    int y;
+    if (side == FLOAT_TOP) {
+        y = top;
+        moveDown(top, outerH, draw && !empty);
+        topFloats = top + outerH;
+    } else {
+        footReserved += outerH;
+        y = textBottom();
+    }
+    style.width = w;
+    style.height = h;
+    if (draw) {
+        if (!image.takeDithered(w, h, false)) {
+            image.decodeAndScale(w, h);
+            image.floydSteinbergDither();
+            image.keepDithered(w, h, false);
+        }
+        renderer->drawImage(image, imageLeft(style, w), y + style.marginTop);
+    } else {
+        image.imageWidth = w;
+        image.imageHeight = h;
+    }
+}
+
 int ContentParser::textBottom() const
 {
-    return EPD_WIDTH - renderer->statusHeight();
+    return EPD_WIDTH - renderer->statusHeight() - footReserved;
 }
 
 void ContentParser::fitLine()
@@ -1212,6 +1319,8 @@ void ContentParser::clearFloats(int sides)
 
 ContentParser::FloatResult ContentParser::parseFloatText(const std::vector<int> &text, const Style &style, bool draw, const Style *around)
 {
+    // Text floats beside the lines; to the page's top or foot only a picture floats.
+    if (!sideFloat(style.floatSide)) return FLOAT_UNSUITED;
     updateMetrics();
     size_t from = 0, to = text.size();
     while (from < to && (text[from] == ' ' || text[from] == '\n')) from++;
@@ -1306,6 +1415,10 @@ ContentParser::FloatResult ContentParser::parseFloatText(const std::vector<int> 
 void ContentParser::parseFloatImage(Image &image, Style &style, bool draw)
 {
     Style given = style; // as it came, for a float that waits for the next page
+    if (!sideFloat(style.floatSide)) {
+        parseBlockFloat(image, style, draw, given);
+        return;
+    }
     if (style.floatPage) {
         // At the top of its page, if nothing is set on it yet; else of the next.
         bool pageEmpty = currentLine == 0 && line.empty() && floats.empty() && pageSpacing <= verticalMargin();

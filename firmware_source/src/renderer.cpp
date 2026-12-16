@@ -1337,6 +1337,15 @@ void Renderer::drawPixel(int x, int y, bool ink)
     }
 }
 
+void Renderer::moveRowsDown(int from, int to, int rows)
+{
+    // Page row p is the framebuffer's row EPD_WIDTH - p (drawImage).
+    for (int p = to - 1; p >= from; p--)
+        for (int x = 0; x < EPD_HEIGHT; x++) drawLevel(x, EPD_WIDTH - (p + rows), levelAt(x, EPD_WIDTH - p));
+    for (int p = from; p < from + rows && p < to + rows; p++)
+        for (int x = 0; x < EPD_HEIGHT; x++) drawLevel(x, EPD_WIDTH - p, 0);
+}
+
 int Renderer::levelAt(int x, int y) const
 {
     if (x < 0 || x >= EPD_HEIGHT || y < 0 || y >= EPD_WIDTH) return 0;

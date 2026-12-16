@@ -229,7 +229,17 @@ private:
     int blockLeft = 0, blockRight = 0; // the line's block margins, before floats narrow it
     bool lineNarrowed = false;          // a float narrows the line
     int lineTop() const { return currentLine * fontHeight + pageSpacing; }
+    // Where a block placed now would begin: below the line begun and the floats.
+    int blockTop() const;
     int textBottom() const;
+    // Page floats at the page's top and foot (float: top, bottom): the bottom of the band the
+    // top ones take (0 with none), and the height the foot ones keep from the text.
+    int topFloats = 0, footReserved = 0;
+    void parseBlockFloat(Image &image, Style &style, bool draw, const Style &given);
+    // Where a snap-block float goes: FLOAT_TOP or FLOAT_BOTTOM, or FLOAT_NONE to stay in the
+    // text's flow.
+    int snapSide(Image &image, const Style &style);
+    void moveDown(int from, int rows, bool draw);
     // Set the line's margins from its block's and the floats beside it.
     void fitLine();
     int floatsOpen() const;
@@ -244,7 +254,7 @@ private:
 public:
     // Page floats (float-reference: page) that begin after something is set on their page
     // wait for the top of the next, while the text goes on filling this one.
-    struct PageFloat { std::string imagePath, basePath; ZipFile *zip; Style style; };
+    struct PageFloat { std::string imagePath, basePath; ZipFile *zip; Style style; int defer = 0; };
     // The page being laid out is a left one (the left screen). Chapters begin on left pages,
     // so it alternates from there. A page float with break-before: left (or verso) waits for
     // a left page, and with right (or recto) for a right one.
