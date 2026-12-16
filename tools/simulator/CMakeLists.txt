@@ -27,10 +27,25 @@ project(diptyx-simulator C CXX ASM)
 
 set(FW "${CMAKE_CURRENT_SOURCE_DIR}/../../firmware_source" CACHE PATH "The firmware's source folder")
 option(SANITIZE "Build with AddressSanitizer and UBSan" OFF)
-find_package(PkgConfig REQUIRED)
-pkg_check_modules(SDL3 IMPORTED_TARGET sdl3)
-pkg_check_modules(CJSON IMPORTED_TARGET libcjson)
-pkg_check_modules(CURL REQUIRED IMPORTED_TARGET libcurl)
+if(WIN32)
+    # SDL3's MinGW release (SDL3-devel-*-mingw), its x86_64-w64-mingw32 folder; HTTP is
+    # WinHTTP's, and cJSON is built from source.
+    set(SDL3_MINGW "" CACHE PATH "SDL3's MinGW release, its x86_64-w64-mingw32 folder")
+    if(SDL3_MINGW)
+        add_library(SDL3::SDL3 SHARED IMPORTED)
+        set_target_properties(SDL3::SDL3 PROPERTIES IMPORTED_IMPLIB "${SDL3_MINGW}/lib/libSDL3.dll.a"
+            IMPORTED_LOCATION "${SDL3_MINGW}/bin/SDL3.dll" INTERFACE_INCLUDE_DIRECTORIES "${SDL3_MINGW}/include")
+        set(SDL3_FOUND TRUE)
+    endif()
+else()
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(SDL3 IMPORTED_TARGET sdl3)
+    pkg_check_modules(CJSON IMPORTED_TARGET libcjson)
+    pkg_check_modules(CURL REQUIRED IMPORTED_TARGET libcurl)
+    if(SDL3_FOUND)
+        add_library(SDL3::SDL3 ALIAS PkgConfig::SDL3)
+    endif()
+endif()
 
 if(EXISTS "${FW}/components/freetype/freetype")
     set(FREETYPE "${FW}/components/freetype/freetype")
@@ -55,6 +70,14 @@ target_include_directories(sim-settings INTERFACE
 target_compile_definitions(sim-settings INTERFACE __LINUX__ DIPTYX_SIMULATOR NO_SIMD CFF_CONFIG_OPTION_OLD_ENGINE
     T1_CONFIG_OPTION_OLD_ENGINE "FT_CONFIG_MODULES_H=\"diptyx_ftmodule.h\"")
 target_compile_options(sim-settings INTERFACE -g ${OPT} $<$<COMPILE_LANGUAGE:CXX>:-Wno-deprecated-declarations>)
+if(WIN32)
+    # MinGW's gaps in POSIX (windows/compat.h), read first everywhere, and the headers it
+    # wants of expat and TJpgDec.
+    target_include_directories(sim-settings BEFORE INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/windows")
+    target_compile_options(sim-settings INTERFACE
+        "$<$<COMPILE_LANGUAGE:C,CXX>:SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/windows/compat.h>")
+    target_compile_definitions(sim-settings INTERFACE WIN32_LEAN_AND_MEAN NOMINMAX _USE_MATH_DEFINES _CRT_RAND_S)
+endif()
 target_link_options(sim-settings INTERFACE ${OPT})
 
 set(FREETYPE_SOURCES base/ftbase.c base/ftinit.c base/ftsystem.c base/ftdebug.c base/ftbitmap.c
@@ -86,7 +109,11 @@ foreach(file ${EMBEDDED})
     string(APPEND EMBEDDED_ASM "\t.section .rodata\n\t.global ${symbol}_start\n\t.global ${symbol}_end\n"
         "${symbol}_start:\n\t.incbin \"${FW}/${file}\"\n${symbol}_end:\n\t.byte 0\n")
 endforeach()
-string(APPEND EMBEDDED_ASM "\t.section .note.GNU-stack,\"\",@progbits\n")
+if(WIN32)
+    string(REPLACE ".section .rodata" ".section .rdata,\"dr\"" EMBEDDED_ASM "${EMBEDDED_ASM}")
+else()
+    string(APPEND EMBEDDED_ASM "\t.section .note.GNU-stack,\"\",@progbits\n")
+endif()
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/embedded.S" CONTENT "${EMBEDDED_ASM}")
 
 # The firmware's interface, books, notes, and settings; the hardware, radio, USB, and the
@@ -108,7 +135,14 @@ add_executable(diptyx-simulator ${HOST_SOURCES} "${CMAKE_CURRENT_BINARY_DIR}/emb
     "${FW}/lib/miniz-2.2.0/miniz_custom.c" "${FW}/lib/JPEGDEC-master/src/JPEGDEC.cpp"
     "${FW}/lib/png/PNGdec/src/PNGdec.cpp" ${PNG_ZLIB} "${FW}/lib/tjpgd3/src/tjpgd.c"
     "${FW}/lib/stb_image/src/stb_image.c")
-target_link_libraries(diptyx-simulator PRIVATE sim-freetype sim-harfbuzz sim-settings PkgConfig::CURL pthread)
+target_link_libraries(diptyx-simulator PRIVATE sim-freetype sim-harfbuzz sim-settings)
+if(WIN32)
+    # Everything but SDL3 linked in, so SDL3.dll is the only file beside the program.
+    target_link_libraries(diptyx-simulator PRIVATE winhttp ws2_32 iphlpapi -static)
+    target_link_options(diptyx-simulator PRIVATE -mconsole)
+else()
+    target_link_libraries(diptyx-simulator PRIVATE PkgConfig::CURL pthread)
+endif()
 # The version shown on the splash and in the menu, from git as the firmware takes it.
 execute_process(COMMAND git -C "${FW}" describe --tags --dirty OUTPUT_VARIABLE SIM_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
 # As the firmware forms it (its CMakeLists.txt): v1.2.0+keithp5-21-gabc is 1.2.0+keithp5+21.gabc.
@@ -119,8 +153,21 @@ if(NOT SIM_VERSION)
     set(SIM_VERSION "unknown")
 endif()
 target_compile_definitions(diptyx-simulator PRIVATE "SIM_VERSION=\"${SIM_VERSION}\"")
+# The manual and the firmware's other assets, from its data/ folder unless --assets names one.
+set(SIM_ASSETS "${FW}/data" CACHE PATH "The folder /assets is, by default")
+get_filename_component(SIM_ASSETS "${SIM_ASSETS}" ABSOLUTE)
+target_compile_definitions(diptyx-simulator PRIVATE "SIM_ASSETS=\"${SIM_ASSETS}\"")
+# zlib's copy in PNGdec is old-style C, which is its own; its warnings are not ours to fix.
+set_source_files_properties(${PNG_ZLIB} PROPERTIES COMPILE_OPTIONS "-Wno-old-style-definition")
+if(WIN32)
+    # JPEGDEC's source reads its header by its own folder, past windows/JPEGDEC.h.
+    set_source_files_properties("${FW}/lib/JPEGDEC-master/src/JPEGDEC.cpp" PROPERTIES COMPILE_OPTIONS "-U_M_X64")
+    # miniz opens files with fopen_s on MinGW-w64, which is imported from the C runtime by
+    # its import table, past the linker's --wrap; its MinGW branch otherwise uses fopen.
+    set_source_files_properties("${FW}/lib/miniz-2.2.0/miniz_custom.c" PROPERTIES COMPILE_OPTIONS "-U__MINGW64__")
+endif()
 if(SDL3_FOUND)
-    target_link_libraries(diptyx-simulator PRIVATE PkgConfig::SDL3)
+    target_link_libraries(diptyx-simulator PRIVATE SDL3::SDL3)
     target_compile_definitions(diptyx-simulator PRIVATE HAVE_SDL3)
 endif()
 if(CJSON_FOUND)
@@ -132,6 +179,12 @@ else()
 endif()
 target_compile_options(diptyx-simulator PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-include;${FW}/include/ZipFile.h>")
 # Paths under /sdcard, /littlefs, and /assets are the host's folders (host/paths.cpp).
-foreach(call fopen open opendir stat lstat mkdir remove unlink rename access rmdir truncate statvfs)
+if(WIN32)
+    # mkdir and stat are mapped by windows/compat.h; the rest by the linker, as on Linux.
+    set(WRAPPED fopen open opendir remove unlink rename access rmdir)
+else()
+    set(WRAPPED fopen open opendir stat lstat mkdir remove unlink rename access rmdir truncate statvfs)
+endif()
+foreach(call ${WRAPPED})
     target_link_options(diptyx-simulator PRIVATE "-Wl,--wrap=${call}")
 endforeach()

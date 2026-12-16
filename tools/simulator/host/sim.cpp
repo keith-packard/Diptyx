@@ -25,11 +25,16 @@
 // own dispatch (Device::dispatchPresses).
 //
 // Usage: diptyx-simulator [--card DIR] [--state DIR] [--assets DIR] [--headless] [-v]
-//   --card    the folder standing in for the card (default ./card)
-//   --state   where settings and /littlefs are kept (default ./state)
-//   --assets  the firmware's data/ folder, with the manual
+//   --card    the folder standing in for the card (default: ~/.local/share/diptyx/card on
+//             Linux, %APPDATA%\Diptyx\card on Windows; Paths::useDefaults)
+//   --state   where settings and /littlefs are kept (default: ~/.config/diptyx on Linux,
+//             %APPDATA%\Diptyx\settings on Windows)
+//   --assets  the folder /assets is, with the manual (default: the firmware's data/ folder)
 //   --headless no window: commands on standard input, one a line: press NAME (pageleft,
-//              pageright, up, down, left, right, middle), shot FILE.png, quit
+//              pageright, up, down, left, right, middle; each after the one before's
+//              double-press window), jump forward, jump back (a chapter in a book, a
+//              page of a list), back, open PATH (a book on the card), sleep MS,
+//              shot FILE.png, quit
 #include "paths.h"
 #include "sim.h"
 
@@ -44,6 +49,7 @@
 #include "renderer.h"
 #include "translation.h"
 
+#include <algorithm>
 #include <atomic>
 #include <climits>
 #include <cstring>
@@ -53,6 +59,9 @@
 #include <sys/stat.h>
 #include <thread>
 #include <unistd.h>
+#ifdef _WIN32
+#include <process.h>
+#endif
 
 int64_t last_interaction_time = 0;
 
@@ -66,7 +75,11 @@ static std::mutex pagesLock;
 void restart()
 {
     fflush(nullptr);
+#ifdef _WIN32
+    _execv(arguments[0], arguments);
+#else
     execv("/proc/self/exe", arguments);
+#endif
     _exit(1);
 }
 
@@ -121,6 +134,7 @@ static const struct { const char *name; gpio_num_t pin; } BUTTONS[] = {
 static std::mutex commandsLock;
 static std::deque<std::string> commands;
 static std::atomic<bool> quitting{false};
+static bool headlessPresses = false; // scripted presses are spaced as a hand's
 
 void simCommand(const std::string &command)
 {
@@ -141,6 +155,14 @@ static void run(const std::string &command)
 {
     Device &device = Device::getInstance();
     if (command.rfind("press ", 0) == 0) {
+        // A scripted press comes after the double-press window (the page buttons' half
+        // second) of the one before, as a hand's would: two at once are a double press,
+        // which jumps a page.
+        static int64_t lastPress = 0;
+        int64_t window = std::max(device.deviceSettings.doubleTapMs, device.deviceSettings.doubleTapJoystickMs) * 1000LL + 50000;
+        int64_t wait = lastPress + window - esp_timer_get_time();
+        if (headlessPresses && wait > 0) usleep(wait);
+        lastPress = esp_timer_get_time();
         for (const auto &button : BUTTONS)
             if (command.substr(6) == button.name) {
                 device.queueButton(button.pin, true);
@@ -151,6 +173,34 @@ static void run(const std::string &command)
         if (!Sim::savePng(command.substr(5))) fprintf(stderr, "could not write %s\n", command.c_str() + 5);
         else printf("shot %s\n", command.c_str() + 5);
         fflush(stdout);
+    } else if (command == "jump forward" || command == "jump back") {
+        // Page Down and Page Up: a chapter in a book, a page of a menu or list, as a double
+        // press does on the device.
+        bool forward = command == "jump forward";
+        bool reading = device.state == Device::State::Reading && device.reader && device.reader->state == Reader::State::Reading;
+        gpio_num_t pin = reading ? (forward ? PAGE_RIGHT_BUTTON : PAGE_LEFT_BUTTON) : (forward ? ARROW_DOWN_BUTTON : ARROW_UP_BUTTON);
+        device.queueButton(pin, true, true);
+    } else if (command.rfind("open ", 0) == 0) {
+        // A book by its path on the card, as the device's console opens one: the one being
+        // read saved, then opened as the library's Center opens it.
+        std::string path = command.substr(5);
+        if (path.rfind("/sdcard/", 0) != 0) path = "/sdcard" + std::string(path[0] == '/' ? "" : "/") + path;
+        Book *found = nullptr;
+        for (Book *book : device.bookHandler->bookList)
+            if (book->path == path) found = book;
+        if (!found) fprintf(stderr, "no such book: %s\n", path.c_str());
+        else {
+            if (device.state == Device::State::Reading && device.reader->book) {
+                device.bookHandler->saveBook(device.reader->book);
+                device.state = Device::State::Menu;
+            }
+            device.menuHandler->openBook(found);
+        }
+    } else if (command == "back") {
+        // Escape, as a keyboard's: from a book to its menu, otherwise up a level.
+        device.queueButton(device.state == Device::State::Reading ? MIDDLE_BUTTON : PAGE_LEFT_BUTTON, true);
+    } else if (command.rfind("sleep ", 0) == 0) {
+        usleep(atoi(command.c_str() + 6) * 1000);
     } else if (command == "quit") {
         quitting = true;
     } else if (!command.empty()) {
@@ -185,6 +235,10 @@ static void start()
     device.applyMenuFont();
     menus->updateMenuSize();
     device.saveSettings();
+    // Double presses are off: a keyboard's presses come close together, and Page Up and Page
+    // Down jump as a double press does (run, "jump").
+    device.deviceSettings.doubleTapMs = 0;
+    device.deviceSettings.doubleTapJoystickMs = 0;
     device.loadFont();
     books->listBooks();
     menus->updateSettingsValues();
@@ -268,13 +322,14 @@ int main(int argc, char **argv)
             return 2;
         }
     }
-    mkdir(Paths::state.c_str(), 0775);
-    mkdir((Paths::state + "/books").c_str(), 0775);
+    Paths::useDefaults();
+    if (Sim::verbose) fprintf(stderr, "card: %s\nsettings: %s\n", Paths::card.c_str(), Paths::state.c_str());
 #ifndef HAVE_SDL3
     headless = true;
 #endif
     start();
     if (headless) {
+        headlessPresses = true;
         std::thread([] {
             std::string line;
             while (std::getline(std::cin, line)) simCommand(line);

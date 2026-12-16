@@ -29,13 +29,12 @@
 #include <sys/stat.h>
 
 extern "C" DIR *__real_opendir(const char *);
-extern "C" int __real_stat(const char *, struct stat *);
 
 bool SDCard::readDirectory(const std::string &path, uint32_t &cluster, std::vector<DirectoryEntry> &entries)
 {
     std::string folder = Paths::map(path.c_str());
     struct stat st;
-    if (__real_stat(folder.c_str(), &st) != 0) return false;
+    if (hostStat(folder.c_str(), &st) != 0) return false;
     cluster = (uint32_t)st.st_ino;
     DIR *dir = __real_opendir(folder.c_str());
     if (!dir) return false;
@@ -43,7 +42,7 @@ bool SDCard::readDirectory(const std::string &path, uint32_t &cluster, std::vect
     while (struct dirent *entry = readdir(dir)) {
         std::string name = entry->d_name;
         if (name == "." || name == "..") continue;
-        if (__real_stat((folder + "/" + name).c_str(), &st) != 0) continue;
+        if (hostStat((folder + "/" + name).c_str(), &st) != 0) continue;
         entries.push_back({name, S_ISDIR(st.st_mode), (uint64_t)st.st_size, st.st_mtime});
     }
     closedir(dir);

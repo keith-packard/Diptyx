@@ -38,7 +38,11 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <sys/statvfs.h>
+#endif
 #include <unistd.h>
 
 // The buttons read released (high: they pull to ground when pressed), USB power absent, and
@@ -87,11 +91,19 @@ void esp_restart(void)
 
 esp_err_t esp_vfs_fat_info(const char *, uint64_t *total, uint64_t *free)
 {
+#ifdef _WIN32
+    ULARGE_INTEGER available, size;
+    if (!GetDiskFreeSpaceExA(Paths::card.c_str(), &available, &size, nullptr)) return ESP_FAIL;
+    *total = size.QuadPart;
+    *free = available.QuadPart;
+    return ESP_OK;
+#else
     struct statvfs st;
     if (statvfs(Paths::card.c_str(), &st) != 0) return ESP_FAIL;
     *total = (uint64_t)st.f_blocks * st.f_frsize;
     *free = (uint64_t)st.f_bavail * st.f_frsize;
     return ESP_OK;
+#endif
 }
 
 extern "C" void host_log(char level, const char *tag, const char *fmt, ...)

@@ -26,16 +26,67 @@
 
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
 #include <string>
 #include <sys/stat.h>
+#ifndef _WIN32
 #include <sys/statvfs.h>
+#endif
 #include <unistd.h>
+#ifdef _WIN32
+#include <direct.h>
+#endif
 
 namespace Paths {
-std::string card = "card", state = "state", assets = "assets";
+std::string card, state, assets = SIM_ASSETS;
+
+// A folder and those above it, as mkdir -p makes them.
+static void makeFolders(const std::string &path)
+{
+    for (size_t at = 1; at <= path.size(); at++)
+        if (at == path.size() || path[at] == '/' || path[at] == '\\') {
+            std::string part = path.substr(0, at);
+#ifdef _WIN32
+            _mkdir(part.c_str());
+#else
+            ::mkdir(part.c_str(), 0775);
+#endif
+        }
+}
+
+// Where the simulator keeps its card and its settings unless told: the system's places for
+// a user's data and settings.
+//   Linux and the like (XDG): the card in $XDG_DATA_HOME/diptyx/card (~/.local/share), the
+//                             settings in $XDG_CONFIG_HOME/diptyx (~/.config)
+//   Windows:                  %APPDATA%\Diptyx\card and %APPDATA%\Diptyx\settings
+//   macOS:                    ~/Library/Application Support/Diptyx/card and .../settings
+void useDefaults()
+{
+    auto env = [](const char *name) { const char *v = getenv(name); return std::string(v && *v ? v : ""); };
+    std::string data, config;
+#if defined(_WIN32)
+    data = config = env("APPDATA") + "\\Diptyx";
+    if (card.empty()) card = data + "\\card";
+    if (state.empty()) state = config + "\\settings";
+#elif defined(__APPLE__)
+    data = config = env("HOME") + "/Library/Application Support/Diptyx";
+    if (card.empty()) card = data + "/card";
+    if (state.empty()) state = config + "/settings";
+#else
+    data = env("XDG_DATA_HOME");
+    if (data.empty()) data = env("HOME") + "/.local/share";
+    config = env("XDG_CONFIG_HOME");
+    if (config.empty()) config = env("HOME") + "/.config";
+    if (card.empty()) card = data + "/diptyx/card";
+    if (state.empty()) state = config + "/diptyx";
+#endif
+    makeFolders(card);
+    makeFolders(state);
+    makeFolders(state + "/books");
+}
 
 std::string map(const char *path)
 {
@@ -59,17 +110,32 @@ FILE *__real_fopen(const char *, const char *);
 int __real_open(const char *, int, ...);
 DIR *__real_opendir(const char *);
 int __real_stat(const char *, struct stat *);
+#ifndef _WIN32
 int __real_lstat(const char *, struct stat *);
 int __real_mkdir(const char *, mode_t);
+#endif
 int __real_remove(const char *);
 int __real_unlink(const char *);
 int __real_rename(const char *, const char *);
 int __real_access(const char *, int);
 int __real_rmdir(const char *);
+#ifndef _WIN32
 int __real_truncate(const char *, off_t);
 int __real_statvfs(const char *, struct statvfs *);
+#endif
 
-FILE *__wrap_fopen(const char *path, const char *mode) { return __real_fopen(map(path).c_str(), mode); }
+// Every file is opened as binary: the firmware never wants Windows' text mode, which turns
+// line ends and stops at a Ctrl-Z.
+FILE *__wrap_fopen(const char *path, const char *mode)
+{
+#ifdef _WIN32
+    std::string binary = mode;
+    if (binary.find('b') == std::string::npos) binary += 'b';
+    return __real_fopen(map(path).c_str(), binary.c_str());
+#else
+    return __real_fopen(map(path).c_str(), mode);
+#endif
+}
 int __wrap_open(const char *path, int flags, ...)
 {
     mode_t mode = 0;
@@ -79,17 +145,41 @@ int __wrap_open(const char *path, int flags, ...)
         mode = va_arg(ap, int);
         va_end(ap);
     }
+#ifdef _WIN32
+    flags |= O_BINARY;
+#endif
     return __real_open(map(path).c_str(), flags, mode);
 }
 DIR *__wrap_opendir(const char *path) { return __real_opendir(map(path).c_str()); }
+#ifndef _WIN32
 int __wrap_stat(const char *path, struct stat *st) { return __real_stat(map(path).c_str(), st); }
+#endif
+#ifdef _WIN32
+#undef mkdir
+#undef stat
+int sim_mkdir(const char *path, int) { return _mkdir(map(path).c_str()); }
+int sim_stat(const char *path, struct stat *st) { return stat(map(path).c_str(), st); }
+#else
 int __wrap_lstat(const char *path, struct stat *st) { return __real_lstat(map(path).c_str(), st); }
 int __wrap_mkdir(const char *path, mode_t mode) { return __real_mkdir(map(path).c_str(), mode); }
+#endif
 int __wrap_remove(const char *path) { return __real_remove(map(path).c_str()); }
 int __wrap_unlink(const char *path) { return __real_unlink(map(path).c_str()); }
 int __wrap_rename(const char *from, const char *to) { return __real_rename(map(from).c_str(), map(to).c_str()); }
 int __wrap_access(const char *path, int mode) { return __real_access(map(path).c_str(), mode); }
 int __wrap_rmdir(const char *path) { return __real_rmdir(map(path).c_str()); }
+#ifndef _WIN32
 int __wrap_truncate(const char *path, off_t length) { return __real_truncate(map(path).c_str(), length); }
 int __wrap_statvfs(const char *path, struct statvfs *st) { return __real_statvfs(map(path).c_str(), st); }
+#endif
+}
+
+// A host path's details, unmapped (host/card.cpp).
+int hostStat(const char *path, struct stat *st)
+{
+#ifdef _WIN32
+    return stat(path, st);
+#else
+    return __real_stat(path, st);
+#endif
 }

@@ -26,4 +26,8 @@
 namespace Paths {
 extern std::string card, state, assets;
 std::string map(const char *path);
+// Fill in the card and settings folders not given, by the system's conventions, and make them.
+void useDefaults();
 }
+struct stat;
+int hostStat(const char *path, struct stat *st);

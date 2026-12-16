@@ -20,9 +20,10 @@
  * DEALINGS IN THE SOFTWARE.
  */
 // The simulator's window (SDL3): the two pages side by side as the panels show them, and the
-// keyboard for the buttons, as a page-turn remote's keys press them on the device:
-//   Left, Page Up: Page Left     Right, Page Down: Page Right
-//   Up, Down: the joystick       Enter, Space: Center      Escape, Backspace: back (Page Left)
+// keyboard for the buttons:
+//   Left, Right: the page buttons       Up, Down: the joystick      Enter, Space: Center
+//   Page Up, Page Down: a chapter in a book, a page of a menu or list
+//   Escape, Backspace: back, from a book to its menu or up a level
 //   F12: a picture of the pages, diptyx-N.png in the current folder
 #ifdef HAVE_SDL3
 #include "sim.h"
@@ -39,14 +40,18 @@ bool simQuitting();
 static const int BORDER = 24, PAGE_W = 480, PAGE_H = 648;
 static const int WIDTH = 2 * PAGE_W + 3 * BORDER, HEIGHT = PAGE_H + 2 * BORDER;
 
-static const char *buttonFor(SDL_Keycode key)
+// A key's command (host/sim.cpp's run), as a Bluetooth keyboard's keys press the buttons.
+static const char *commandFor(SDL_Keycode key)
 {
     switch (key) {
-    case SDLK_LEFT: case SDLK_PAGEUP: case SDLK_ESCAPE: case SDLK_BACKSPACE: return "pageleft";
-    case SDLK_RIGHT: case SDLK_PAGEDOWN: return "pageright";
-    case SDLK_UP: return "up";
-    case SDLK_DOWN: return "down";
-    case SDLK_RETURN: case SDLK_KP_ENTER: case SDLK_SPACE: return "middle";
+    case SDLK_LEFT: return "press pageleft";
+    case SDLK_RIGHT: return "press pageright";
+    case SDLK_UP: return "press up";
+    case SDLK_DOWN: return "press down";
+    case SDLK_RETURN: case SDLK_KP_ENTER: case SDLK_SPACE: return "press middle";
+    case SDLK_PAGEDOWN: return "jump forward";
+    case SDLK_PAGEUP: return "jump back";
+    case SDLK_ESCAPE: case SDLK_BACKSPACE: return "back";
     default: return nullptr;
     }
 }
@@ -78,8 +83,8 @@ int windowLoop(double scale)
                 if (event.key.key == SDLK_F12) {
                     std::string name = "diptyx-" + std::to_string(++shots) + ".png";
                     simCommand("shot " + name);
-                } else if (const char *button = buttonFor(event.key.key)) {
-                    simCommand(std::string("press ") + button);
+                } else if (const char *command = commandFor(event.key.key)) {
+                    simCommand(command);
                 }
             }
         }

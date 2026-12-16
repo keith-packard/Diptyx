@@ -22,19 +22,25 @@
 // The simulator's networking. The computer is on its network already, so Wi-Fi reads as
 // joined, and the network libraries fetch their catalogs and books through libcurl. The
 // web server, Calibre's connection, and Bluetooth are not here yet: they read as stopped.
+// On Windows, HTTP is WinHTTP's (host/winhttp.cpp), and the address Winsock's.
 #include "bluetooth.h"
 #include "calibre.h"
 #include "http.h"
 #include "webServer.h"
 #include "wifi.h"
 
+#include <cstring>
+#include <strings.h>
+#include <unistd.h>
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
 #include <curl/curl.h>
 #include <ifaddrs.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
-#include <strings.h>
-#include <unistd.h>
-#include <cstring>
+#endif
 
 namespace Wifi {
 static std::string failureText, given, access;
@@ -51,6 +57,30 @@ int signalLevel(int rssi) { return rssi > -55 ? 3 : rssi > -65 ? 2 : rssi > -75 
 // The computer's first IPv4 address that is not its loopback.
 std::string address()
 {
+#ifdef _WIN32
+    // The first IPv4 address the computer's name resolves to.
+    static bool started = false;
+    if (!started) {
+        WSADATA data;
+        started = WSAStartup(MAKEWORD(2, 2), &data) == 0;
+    }
+    char name[256] = "";
+    std::string found = "127.0.0.1";
+    struct addrinfo hints = {}, *list = nullptr;
+    hints.ai_family = AF_INET;
+    if (gethostname(name, sizeof name) == 0 && getaddrinfo(name, nullptr, &hints, &list) == 0) {
+        for (struct addrinfo *a = list; a; a = a->ai_next) {
+            char text[INET_ADDRSTRLEN];
+            inet_ntop(AF_INET, &reinterpret_cast<struct sockaddr_in *>(a->ai_addr)->sin_addr, text, sizeof text);
+            if (strncmp(text, "127.", 4) != 0) {
+                found = text;
+                break;
+            }
+        }
+        freeaddrinfo(list);
+    }
+    return found;
+#else
     struct ifaddrs *list = nullptr;
     std::string found = "127.0.0.1";
     if (getifaddrs(&list) == 0) {
@@ -64,6 +94,7 @@ std::string address()
         freeifaddrs(list);
     }
     return found;
+#endif
 }
 bool setClock(int, std::string &server) { server = "the computer"; return true; }
 void restoreClock() {}
@@ -81,7 +112,12 @@ Result joinKnown(std::string &network, int) { network = "the computer's network"
 bool mdnsAcquire() { return true; }
 void mdnsRelease() {}
 bool mdnsPoll() { return false; }
-std::string hostname() { char name[64] = "diptyx"; gethostname(name, sizeof name); return name; }
+std::string hostname()
+{
+    char name[64] = "diptyx";
+    gethostname(name, sizeof name);
+    return name;
+}
 std::string deviceName() { return given; }
 void setDeviceName(const std::string &name) { given = name; }
 std::string accessPassword() { return access; }
@@ -145,6 +181,7 @@ void scan(int) {}
 void console(const char *) {}
 } // namespace Bluetooth
 
+#ifndef _WIN32
 namespace Http {
 namespace {
 struct Transfer {
@@ -228,7 +265,10 @@ Response get(const std::string &url, const std::function<bool(const char *, size
     curl_easy_cleanup(curl);
     return response;
 }
+} // namespace Http
+#endif
 
+namespace Http {
 // Read whole, then handed to the reader as it asks: the feeds and descriptions are small.
 Response getPulled(const std::string &url, const std::function<bool(const Read &read, const Response &response)> &pull,
                    int timeoutMs, const Progress &progress, const Credentials *credentials)
