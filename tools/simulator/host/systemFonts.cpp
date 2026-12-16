@@ -99,6 +99,8 @@ void scan()
     if (fonts) FcFontSetDestroy(fonts);
     if (objects) FcObjectSetDestroy(objects);
     if (pattern) FcPatternDestroy(pattern);
+    // Used once, at the start: its configuration and caches are let go of now.
+    FcFini();
     // The first of a name, in a fixed order, so the same font is taken each start.
     std::sort(paths.begin(), paths.end());
     for (const auto &path : paths) add(path);
