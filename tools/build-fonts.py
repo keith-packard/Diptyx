@@ -59,6 +59,8 @@ DEBS = {
                "32dfad16433ca969f37b8ed0cda053b8493c50bab3310d973d2d89724902f45e"),
     "vera": ("https://deb.debian.org/debian/pool/main/t/ttf-bitstream-vera/ttf-bitstream-vera_1.10-11_all.deb",
              "83b93d840399322bb190bb2207f529648aaba4e90dc5c6629217584805c48473"),
+    "noto": (f"{DEBIAN}/fonts-noto/fonts-noto-core_20201225-6_all.deb",
+             "377bbf625c0db815703ada0a4efc79e20af87104488c0368f529e2d05919b9ff"),
 }
 
 # GitHub sources at fixed commits: (repository/commit, folder, license file).
@@ -93,6 +95,14 @@ def tuned(folder, files):
 
 
 STYLES = ("Regular", "Bold", "Italic", "BoldItalic")
+NOTO = "/usr/share/fonts/truetype/noto"
+
+
+def noto(*families):
+    """Noto families from Debian's fonts-noto-core, Regular and Bold (these scripts have no
+    italics)."""
+    return deb("noto", NOTO, [f"{family}-{style}.ttf" for family in families for style in ("Regular", "Bold")], "noto")
+
 
 
 URW = "/usr/share/fonts/opentype/urw-base35"
@@ -168,6 +178,43 @@ COLLECTIONS = [
             ("Bitstream Vera Serif",
              deb("vera", "/usr/share/fonts/truetype/ttf-bitstream-vera",
                  ["VeraSe.ttf", "VeraSeBd.ttf"], "bitstream-vera")),
+        ],
+    },
+    {
+        "id": "world",
+        "title": "Writing systems",
+        # Noto's families set only their own scripts, so the firmware uses them for text its
+        # fonts lack rather than listing them in its font picker.
+        "classes": {"Noto Serif*": "serif", "Noto Naskh Arabic": "serif", "Noto Nastaliq Urdu": "serif",
+                    "Noto Sans*": "sans-serif"},
+        "description": "Noto fonts for books in Arabic, Persian, Urdu (in Nastaliq, as it is "
+                       "printed), Hebrew, the scripts of India and Sri Lanka, Thai, Lao, Khmer, "
+                       "Burmese, Tibetan, Ethiopic, Georgian, and Armenian, serif and sans serif, "
+                       "used for text the book's font lacks.",
+        "families": [
+            ("Noto Naskh Arabic and Noto Sans Arabic (Arabic, Persian)", noto("NotoNaskhArabic", "NotoSansArabic")),
+            # CSS Fonts 4: "It is important not to fall back to a naskh style for languages
+            # such as Urdu and Kashmiri." The firmware uses it for text in those languages.
+            ("Noto Nastaliq Urdu (Urdu, Kashmiri)", noto("NotoNastaliqUrdu")),
+            ("Noto Serif Hebrew and Noto Sans Hebrew", noto("NotoSerifHebrew", "NotoSansHebrew")),
+            ("Noto Serif and Sans Devanagari (Hindi, Marathi, Nepali, Sanskrit)", noto("NotoSerifDevanagari", "NotoSansDevanagari")),
+            ("Noto Serif and Sans Bengali (Bengali, Assamese)", noto("NotoSerifBengali", "NotoSansBengali")),
+            ("Noto Serif and Sans Gurmukhi (Punjabi)", noto("NotoSerifGurmukhi", "NotoSansGurmukhi")),
+            ("Noto Serif and Sans Gujarati", noto("NotoSerifGujarati", "NotoSansGujarati")),
+            ("Noto Sans Oriya (Odia)", noto("NotoSansOriya")),
+            ("Noto Serif and Sans Tamil", noto("NotoSerifTamil", "NotoSansTamil")),
+            ("Noto Serif and Sans Telugu", noto("NotoSerifTelugu", "NotoSansTelugu")),
+            ("Noto Serif and Sans Kannada", noto("NotoSerifKannada", "NotoSansKannada")),
+            ("Noto Serif and Sans Malayalam", noto("NotoSerifMalayalam", "NotoSansMalayalam")),
+            ("Noto Serif and Sans Sinhala", noto("NotoSerifSinhala", "NotoSansSinhala")),
+            ("Noto Serif and Sans Thai", noto("NotoSerifThai", "NotoSansThai")),
+            ("Noto Serif and Sans Lao", noto("NotoSerifLao", "NotoSansLao")),
+            ("Noto Serif and Sans Khmer", noto("NotoSerifKhmer", "NotoSansKhmer")),
+            ("Noto Serif and Sans Myanmar (Burmese)", noto("NotoSerifMyanmar", "NotoSansMyanmar")),
+            ("Noto Serif Tibetan", noto("NotoSerifTibetan")),
+            ("Noto Serif and Sans Ethiopic (Amharic, Tigrinya)", noto("NotoSerifEthiopic", "NotoSansEthiopic")),
+            ("Noto Serif and Sans Georgian", noto("NotoSerifGeorgian", "NotoSansGeorgian")),
+            ("Noto Serif and Sans Armenian", noto("NotoSerifArmenian", "NotoSansArmenian")),
         ],
     },
     {

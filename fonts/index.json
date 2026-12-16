@@ -185,6 +185,203 @@
    ]
   },
   {
+   "id": "world",
+   "title": "Writing systems",
+   "description": "Noto fonts for books in Arabic, Persian, Urdu (in Nastaliq, as it is printed), Hebrew, the scripts of India and Sri Lanka, Thai, Lao, Khmer, Burmese, Tibetan, Ethiopic, Georgian, and Armenian, serif and sans serif, used for text the book's font lacks.",
+   "file": "world.zip",
+   "size": 5791713,
+   "sha256": "69946bc56901b2d170ebf6e24a115ea9f8058bdefef55c7a026ee8d6fd1bcbab",
+   "classes": {
+    "file": "world.classes",
+    "text": "# The families' kinds, for those whose fonts do not say: a family name, a tab, and\n# serif, sans-serif, monospace, cursive, fantasy, or symbol.\nNoto Naskh Arabic\tserif\nNoto Nastaliq Urdu\tserif\nNoto Sans*\tsans-serif\nNoto Serif*\tserif\n"
+   },
+   "families": [
+    {
+     "title": "Noto Naskh Arabic and Noto Sans Arabic (Arabic, Persian)",
+     "files": [
+      "NotoNaskhArabic-Regular.ttf",
+      "NotoNaskhArabic-Bold.ttf",
+      "NotoSansArabic-Regular.ttf",
+      "NotoSansArabic-Bold.ttf"
+     ]
+    },
+    {
+     "title": "Noto Nastaliq Urdu (Urdu, Kashmiri)",
+     "files": [
+      "NotoNastaliqUrdu-Regular.ttf",
+      "NotoNastaliqUrdu-Bold.ttf"
+     ]
+    },
+    {
+     "title": "Noto Serif Hebrew and Noto Sans Hebrew",
+     "files": [
+      "NotoSerifHebrew-Regular.ttf",
+      "NotoSerifHebrew-Bold.ttf",
+      "NotoSansHebrew-Regular.ttf",
+      "NotoSansHebrew-Bold.ttf"
+     ]
+    },
+    {
+     "title": "Noto Serif and Sans Devanagari (Hindi, Marathi, Nepali, Sanskrit)",
+     "files": [
+      "NotoSerifDevanagari-Regular.ttf",
+      "NotoSerifDevanagari-Bold.ttf",
+      "NotoSansDevanagari-Regular.ttf",
+      "NotoSansDevanagari-Bold.ttf"
+     ]
+    },
+    {
+     "title": "Noto Serif and Sans Bengali (Bengali, Assamese)",
+     "files": [
+      "NotoSerifBengali-Regular.ttf",
+      "NotoSerifBengali-Bold.ttf",
+      "NotoSansBengali-Regular.ttf",
+      "NotoSansBengali-Bold.ttf"
+     ]
+    },
+    {
+     "title": "Noto Serif and Sans Gurmukhi (Punjabi)",
+     "files": [
+      "NotoSerifGurmukhi-Regular.ttf",
+      "NotoSerifGurmukhi-Bold.ttf",
+      "NotoSansGurmukhi-Regular.ttf",
+      "NotoSansGurmukhi-Bold.ttf"
+     ]
+    },
+    {
+     "title": "Noto Serif and Sans Gujarati",
+     "files": [
+      "NotoSerifGujarati-Regular.ttf",
+      "NotoSerifGujarati-Bold.ttf",
+      "NotoSansGujarati-Regular.ttf",
+      "NotoSansGujarati-Bold.ttf"
+     ]
+    },
+    {
+     "title": "Noto Sans Oriya (Odia)",
+     "files": [
+      "NotoSansOriya-Regular.ttf",
+      "NotoSansOriya-Bold.ttf"
+     ]
+    },
+    {
+     "title": "Noto Serif and Sans Tamil",
+     "files": [
+      "NotoSerifTamil-Regular.ttf",
+      "NotoSerifTamil-Bold.ttf",
+      "NotoSansTamil-Regular.ttf",
+      "NotoSansTamil-Bold.ttf"
+     ]
+    },
+    {
+     "title": "Noto Serif and Sans Telugu",
+     "files": [
+      "NotoSerifTelugu-Regular.ttf",
+      "NotoSerifTelugu-Bold.ttf",
+      "NotoSansTelugu-Regular.ttf",
+      "NotoSansTelugu-Bold.ttf"
+     ]
+    },
+    {
+     "title": "Noto Serif and Sans Kannada",
+     "files": [
+      "NotoSerifKannada-Regular.ttf",
+      "NotoSerifKannada-Bold.ttf",
+      "NotoSansKannada-Regular.ttf",
+      "NotoSansKannada-Bold.ttf"
+     ]
+    },
+    {
+     "title": "Noto Serif and Sans Malayalam",
+     "files": [
+      "NotoSerifMalayalam-Regular.ttf",
+      "NotoSerifMalayalam-Bold.ttf",
+      "NotoSansMalayalam-Regular.ttf",
+      "NotoSansMalayalam-Bold.ttf"
+     ]
+    },
+    {
+     "title": "Noto Serif and Sans Sinhala",
+     "files": [
+      "NotoSerifSinhala-Regular.ttf",
+      "NotoSerifSinhala-Bold.ttf",
+      "NotoSansSinhala-Regular.ttf",
+      "NotoSansSinhala-Bold.ttf"
+     ]
+    },
+    {
+     "title": "Noto Serif and Sans Thai",
+     "files": [
+      "NotoSerifThai-Regular.ttf",
+      "NotoSerifThai-Bold.ttf",
+      "NotoSansThai-Regular.ttf",
+      "NotoSansThai-Bold.ttf"
+     ]
+    },
+    {
+     "title": "Noto Serif and Sans Lao",
+     "files": [
+      "NotoSerifLao-Regular.ttf",
+      "NotoSerifLao-Bold.ttf",
+      "NotoSansLao-Regular.ttf",
+      "NotoSansLao-Bold.ttf"
+     ]
+    },
+    {
+     "title": "Noto Serif and Sans Khmer",
+     "files": [
+      "NotoSerifKhmer-Regular.ttf",
+      "NotoSerifKhmer-Bold.ttf",
+      "NotoSansKhmer-Regular.ttf",
+      "NotoSansKhmer-Bold.ttf"
+     ]
+    },
+    {
+     "title": "Noto Serif and Sans Myanmar (Burmese)",
+     "files": [
+      "NotoSerifMyanmar-Regular.ttf",
+      "NotoSerifMyanmar-Bold.ttf",
+      "NotoSansMyanmar-Regular.ttf",
+      "NotoSansMyanmar-Bold.ttf"
+     ]
+    },
+    {
+     "title": "Noto Serif Tibetan",
+     "files": [
+      "NotoSerifTibetan-Regular.ttf",
+      "NotoSerifTibetan-Bold.ttf"
+     ]
+    },
+    {
+     "title": "Noto Serif and Sans Ethiopic (Amharic, Tigrinya)",
+     "files": [
+      "NotoSerifEthiopic-Regular.ttf",
+      "NotoSerifEthiopic-Bold.ttf",
+      "NotoSansEthiopic-Regular.ttf",
+      "NotoSansEthiopic-Bold.ttf"
+     ]
+    },
+    {
+     "title": "Noto Serif and Sans Georgian",
+     "files": [
+      "NotoSerifGeorgian-Regular.ttf",
+      "NotoSerifGeorgian-Bold.ttf",
+      "NotoSansGeorgian-Regular.ttf",
+      "NotoSansGeorgian-Bold.ttf"
+     ]
+    },
+    {
+     "title": "Noto Serif and Sans Armenian",
+     "files": [
+      "NotoSerifArmenian-Regular.ttf",
+      "NotoSerifArmenian-Bold.ttf",
+      "NotoSansArmenian-Regular.ttf",
+      "NotoSansArmenian-Bold.ttf"
+     ]
+    }
+   ]
+  },
+  {
    "id": "unifont",
    "title": "Every alphabet (Unifont)",
    "description": "GNU Unifont 18.0.02 in full, a bitmap font covering nearly all of Unicode, used for characters a book's font lacks.",
