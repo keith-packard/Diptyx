@@ -51,7 +51,7 @@ echo "locale/diptyx.pot: $(grep -c '^msgid ' locale/diptyx.pot) texts"
 for po in locale/*.po; do
     [ -e "$po" ] || continue
     case "$po" in
-    */en-XA.po) "$top/tools/pseudo-locale" locale/diptyx.pot "$po" ;;   # made, not translated
+    */en-XA.po|*/ar-XB.po) "$top/tools/pseudo-locale" locale/diptyx.pot "$po" ;;   # made, not translated
     *) msgmerge --quiet --update --backup=none --no-wrap --previous "$po" locale/diptyx.pot ;;
     esac
     msgfmt -c -o /dev/null --statistics "$po" 2>&1 | sed "s|^|$po: |"

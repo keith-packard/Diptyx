@@ -19,12 +19,17 @@
 # FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
 # OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 # DEALINGS IN THE SOFTWARE.
-"""Write a pseudo-locale (en-XA, as Android names it) from the translation template: each
-text accented, bracketed, and about 40% longer, its placeholders (%s, %1$s, %%) kept. It
-is for testing, not reading: it shows text that is not marked for translation (it stays
-plain), and labels that will not fit a longer language.
+"""Write a pseudo-locale, as Android names them, from the translation template, for testing,
+not reading. en-XA: each text accented, bracketed, and about 40% longer, its placeholders
+(%s, %1$s, %%) kept; it shows text not marked for translation (it stays plain), and labels
+that will not fit a longer language. ar-XB: each text in English, reversed between RLO and
+PDF so it reads right to left, its placeholders kept as they are, and the interface's
+direction right to left; it shows the mirrored interface without a translation.
 
-Usage: pseudo-locale diptyx.pot en-XA.po"""
+Usage: pseudo-locale diptyx.pot en-XA.po
+       pseudo-locale diptyx.pot ar-XB.po"""
+
+import os
 
 import re
 import subprocess
@@ -48,24 +53,47 @@ def pseudo(text):
     return '[' + ''.join(out) + ' ' + '~' * max(1, (letters * 2) // 5) + ']'
 
 
+def mirrored(text):
+    """The text's runs between placeholders each reversed for display (RLO ... PDF)."""
+    if not text:
+        return text
+    out, at = [], 0
+    def run(part):
+        return '\u202e' + part + '\u202c' if part.strip() else part
+    for m in PLACEHOLDER.finditer(text):
+        out.append(run(text[at:m.start()]))
+        out.append(m.group(0))
+        at = m.end()
+    out.append(run(text[at:]))
+    # A right-to-left mark first, a strong letter, so the text's paragraph is right to left
+    # as a translation's would be (rules P2 and P3 pass over the overridden English).
+    return '\u200f' + ''.join(out)
+
+
 def main():
     if len(sys.argv) != 3:
         sys.exit(__doc__)
     # msgen copies each msgid into its msgstr (both plural forms), one line each.
     po = subprocess.run(['msgen', '--no-wrap', sys.argv[1]], check=True, capture_output=True, text=True).stdout
+    tag = os.path.basename(sys.argv[2]).rsplit('.', 1)[0]
+    rtl = tag == 'ar-XB'
     lines, header = [], True
     for line in po.split('\n'):
         m = re.match(r'(msgstr(?:\[\d+\])?) "(.*)"$', line)
         if m and not header:
-            line = f'{m.group(1)} "{pseudo(m.group(2))}"'
+            if rtl and m.group(2) == 'default:LTR':
+                line = f'{m.group(1)} "default:RTL"'
+            else:
+                line = f'{m.group(1)} "{mirrored(m.group(2)) if rtl else pseudo(m.group(2))}"'
         if m and header:
             header = False
         lines.append(line)
     text = '\n'.join(lines)
-    text = text.replace('"Language: \\n"', '"Language: en-XA\\n"')
+    text = text.replace('"Language: \\n"', f'"Language: {tag}\\n"')
     text = text.replace('"Content-Type: text/plain; charset=CHARSET\\n"', '"Content-Type: text/plain; charset=UTF-8\\n"')
     text = text.replace('"Plural-Forms: nplurals=INTEGER; plural=EXPRESSION;\\n"', '"Plural-Forms: nplurals=2; plural=(n != 1);\\n"')
-    text = re.sub(r'(msgstr ""\n(?:".*"\n)*)', lambda m: m.group(1) + '"X-Language-Name: [Þšéûðö]\\n"\n', text, count=1)
+    name = '\u202ePseudo-RTL\u202c' if rtl else '[Þšéûðö]'
+    text = re.sub(r'(msgstr ""\n(?:".*"\n)*)', lambda m: m.group(1) + f'"X-Language-Name: {name}\\n"\n', text, count=1)
     text = re.sub(r'^#, fuzzy\n(?=msgid ""\n)', '', text, flags=re.M)
     text = text.replace('# SOME DESCRIPTIVE TITLE.', '# A pseudo-locale for testing, made by tools/pseudo-locale; do not translate.')
     open(sys.argv[2], 'w').write(text)
