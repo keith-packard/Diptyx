@@ -62,6 +62,7 @@
 #include <unistd.h>
 #ifdef _WIN32
 #include <process.h>
+#include <windows.h>
 #endif
 
 int64_t last_interaction_time = 0;
@@ -305,8 +306,28 @@ static void settle()
 int windowLoop(double scale);
 #endif
 
+#ifdef _WIN32
+// A window program has no console. Started from a command prompt, it writes to the prompt's
+// and reads commands from it (--headless); a stream already redirected, to a file or a pipe,
+// stays as it is.
+static void attachConsole()
+{
+    if (!AttachConsole(ATTACH_PARENT_PROCESS)) return;
+    auto unset = [](DWORD which) {
+        HANDLE h = GetStdHandle(which);
+        return h == nullptr || h == INVALID_HANDLE_VALUE || GetFileType(h) == FILE_TYPE_UNKNOWN;
+    };
+    if (unset(STD_OUTPUT_HANDLE)) freopen("CONOUT$", "w", stdout);
+    if (unset(STD_ERROR_HANDLE)) freopen("CONOUT$", "w", stderr);
+    if (unset(STD_INPUT_HANDLE)) freopen("CONIN$", "r", stdin);
+}
+#endif
+
 int main(int argc, char **argv)
 {
+#ifdef _WIN32
+    attachConsole();
+#endif
     Sim::arguments = argv;
     bool headless = false;
     double scale = 1.0;

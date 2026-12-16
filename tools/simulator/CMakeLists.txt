@@ -139,7 +139,9 @@ target_link_libraries(diptyx-simulator PRIVATE sim-freetype sim-harfbuzz sim-set
 if(WIN32)
     # Everything but SDL3 linked in, so SDL3.dll is the only file beside the program.
     target_link_libraries(diptyx-simulator PRIVATE winhttp ws2_32 iphlpapi -static)
-    target_link_options(diptyx-simulator PRIVATE -mconsole)
+    # A window program, so Windows opens no console for it; run from a command prompt, it
+    # writes to that prompt's console (host/sim.cpp, attachConsole).
+    set_target_properties(diptyx-simulator PROPERTIES WIN32_EXECUTABLE TRUE)
 else()
     target_link_libraries(diptyx-simulator PRIVATE PkgConfig::CURL pthread)
 endif()
