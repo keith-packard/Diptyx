@@ -1231,7 +1231,9 @@ void FontHandler::indexFonts() {
 
         std::string ext = fname.size() > 4 ? fname.substr(fname.size() - 4) : "";
         for (char &c : ext) c = tolower(c);
-        if (ext == ".ttf" || ext == ".otf" || ext == ".otb" || ext == ".pfb" || ext == ".pfa") outlineFiles.push_back(fname);
+        if (ext == ".ttf" || ext == ".otf" || ext == ".otb" || ext == ".pfb" || ext == ".pfa" || ext == ".ttc" ||
+            ext == ".otc")
+            outlineFiles.push_back(fname);
         else if (fname.size() > 8 && strcasecmp(fname.c_str() + fname.size() - 8, ".classes") == 0) classFiles.push_back(fname);
         else if (fname.size() > 5 && fname.substr(fname.size() - 5) == ".yaff")
             ESP_LOGW(TAG, "%s: YAFF fonts are no longer read; convert them with convert_yaff_fonts.py", fname.c_str());
@@ -1430,6 +1432,8 @@ static std::map<std::string, FontIndexEntry> readFontIndex()
 static void writeFontIndex(const std::map<std::string, FontIndexEntry> &index)
 {
     std::string path = fontIndexPath(), temp = path + ".tmp";
+    // On a new card the fonts are indexed before anything has made the book data's folder.
+    mkdir(path.substr(0, path.rfind('/')).c_str(), 0775);
     FILE *f = fopen(temp.c_str(), "w");
     auto unwind_f = Memory::onUnwind([&] { if (f) fclose(f); });
     if (!f) return;
@@ -1462,25 +1466,49 @@ void FontHandler::indexOutlineFonts(const std::vector<std::string> &fileNames,
     int64_t r1 = esp_timer_get_time(), statUs = 0;
     int described = 0;   // font files opened, being new, changed, or not in a current index
     int done = 0;
-    for (const auto &fileName : fileNames) {
+    // A collection's faces, each as FILE#N: as many as the index has for the file unchanged,
+    // else as many as it holds, read from it.
+    auto fileTimes = [&](const std::string &name, long &size, long long &mtime) {
+        auto found = listed.find(name);
+        if (found != listed.end()) {
+            size = found->second.first;
+            mtime = found->second.second;
+            return true;
+        }
+        struct stat st;
+        if (stat(("/sdcard/fonts/" + name).c_str(), &st) != 0) return false;
+        size = st.st_size;
+        mtime = st.st_mtime;
+        return true;
+    };
+    std::vector<std::string> faceNames;
+    for (const auto &name : fileNames) {
+        std::string ext = name.size() > 4 ? name.substr(name.size() - 4) : "";
+        for (char &c : ext) c = tolower(c);
+        if (ext != ".ttc" && ext != ".otc") {
+            faceNames.push_back(name);
+            continue;
+        }
+        long size;
+        long long mtime;
+        if (!fileTimes(name, size, mtime)) continue;
+        int count = 0;
+        auto first = cached.find(name + "#0");
+        if (first != cached.end() && first->second.size == size && first->second.mtime == mtime)
+            while (cached.count(name + "#" + std::to_string(count))) count++;
+        else count = OutlineFont::faceCount("/sdcard/fonts/" + name);
+        for (int k = 0; k < count; k++) faceNames.push_back(name + "#" + std::to_string(k));
+    }
+    for (const auto &fileName : faceNames) {
         // Fonts are the first tenth of the boot splash's progress.
         if (Device::getInstance().notificationHandler)
-            Device::getInstance().notificationHandler->drawSplashProgress(10 * done++ / std::max<size_t>(1, fileNames.size()));
+            Device::getInstance().notificationHandler->drawSplashProgress(10 * done++ / std::max<size_t>(1, faceNames.size()));
         Face face;
         face.path = "/sdcard/fonts/" + fileName;
         long size;
         long long mtime;
         int64_t s0 = esp_timer_get_time();
-        auto found = listed.find(fileName);
-        if (found != listed.end()) {
-            size = found->second.first;
-            mtime = found->second.second;
-        } else {
-            struct stat st;
-            if (stat(face.path.c_str(), &st) != 0) continue;
-            size = st.st_size;
-            mtime = st.st_mtime;
-        }
+        if (!fileTimes(fileName.substr(0, fileName.find('#')), size, mtime)) continue;
         statUs += esp_timer_get_time() - s0;
         fontFiles[face.path] = {size, mtime};
         FontIndexEntry entry;

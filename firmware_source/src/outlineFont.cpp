@@ -109,11 +109,34 @@ OutlineFont::~OutlineFont()
     close();
 }
 
+// A face of a font collection (.ttc, .otc) is named by its file and its index: FILE#N.
+static std::string faceFile(const std::string &path, int &index)
+{
+    index = 0;
+    size_t hash = path.rfind('#');
+    if (hash == std::string::npos || hash + 1 >= path.size()) return path;
+    for (size_t i = hash + 1; i < path.size(); i++)
+        if (!isdigit((unsigned char)path[i])) return path;
+    index = atoi(path.c_str() + hash + 1);
+    return path.substr(0, hash);
+}
+
+int OutlineFont::faceCount(const std::string &path)
+{
+    FT_Face probe;
+    if (!library() || FT_New_Face(library(), path.c_str(), -1, &probe) != 0) return 0;
+    int count = probe->num_faces;
+    FT_Done_Face(probe);
+    return count;
+}
+
 bool OutlineFont::openFile(const std::string &path)
 {
     close();
     if (!library()) return false;
-    if (FT_New_Face(library(), path.c_str(), 0, &face) == 0) {
+    int index;
+    std::string file = faceFile(path, index);
+    if (FT_New_Face(library(), file.c_str(), index, &face) == 0) {
         size = face->size;
         return true;
     }
@@ -212,13 +235,15 @@ bool OutlineFont::openStream(const std::string &path)
 {
     close();
     if (!library()) return false;
+    int index;
+    std::string file = faceFile(path, index);
     struct stat st;
-    if (stat(path.c_str(), &st) != 0) {
+    if (stat(file.c_str(), &st) != 0) {
         ESP_LOGE(TAG, "Could not open %s", path.c_str());
         return false;
     }
     StreamSource *source = new StreamSource();
-    source->path = path;
+    source->path = file;
     source->rec.size = st.st_size;
     source->rec.descriptor.pointer = source;
     source->rec.read = streamRead;
@@ -226,7 +251,7 @@ bool OutlineFont::openStream(const std::string &path)
     FT_Open_Args args = {};
     args.flags = FT_OPEN_STREAM;
     args.stream = &source->rec;
-    if (FT_Open_Face(library(), &args, 0, &face) != 0) {
+    if (FT_Open_Face(library(), &args, index, &face) != 0) {
         ESP_LOGE(TAG, "Could not open %s", path.c_str());
         face = nullptr;
         delete source;
@@ -854,7 +879,9 @@ bool OutlineFont::describe(const std::string &path, std::string &family, std::st
                            int *kind, int *weight, uint32_t *ranges, uint32_t *langs)
 {
     FT_Face probe;
-    if (!library() || FT_New_Face(library(), path.c_str(), 0, &probe) != 0) return false;
+    int index;
+    std::string file = faceFile(path, index);
+    if (!library() || FT_New_Face(library(), file.c_str(), index, &probe) != 0) return false;
     family = probe->family_name ? probe->family_name : "";
     style = probe->style_name ? probe->style_name : "";
     // Bold and italic come from the style bits, then the weight and the style's name, since

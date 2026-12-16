@@ -149,6 +149,9 @@ public:
     // for, are the four words of OS/2's ulUnicodeRange, the Unicode blocks it declares it
     // covers (all zero when it has no OS/2 table). langs, when asked for, is the set of
     // languages (Orthography) whose letters its character map has, a bit each.
+    // How many faces a font file holds: a collection's (.ttc, .otc) several, others one; 0
+    // if it cannot be read. A face of a collection is opened as FILE#N, N from 0.
+    static int faceCount(const std::string &path);
     static bool describe(const std::string &path, std::string &family, std::string &style,
                          bool &bold, bool &italic, bool &setsText, std::vector<int> &strikes, int &fontClass,
                          int *kind = nullptr, int *weight = nullptr, uint32_t *ranges = nullptr,
