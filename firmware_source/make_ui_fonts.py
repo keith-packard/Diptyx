@@ -1085,14 +1085,18 @@ def generate(args):
     # A release's files are versioned and compressed (unifont-18.0.02.hex.gz); a distribution
     # may install them otherwise (unifont.hex).
     def hex_file(name):
-        for pattern in (f"{name}-[0-9]*.hex.gz", f"{name}-[0-9]*.hex", f"{name}.hex.gz", f"{name}.hex"):
+        patterns = [f"{name}-[0-9]*.hex.gz", f"{name}-[0-9]*.hex", f"{name}.hex.gz", f"{name}.hex"]
+        # Debian keeps the planes above the first in unifont_all.hex, with the first again.
+        if name == "unifont_upper":
+            patterns += ["unifont_all.hex.gz", "unifont_all.hex"]
+        for pattern in patterns:
             found = sorted(glob.glob(os.path.join(args.unifont, pattern)))
             if found:
                 return found[-1]
         sys.exit(f"no {name} .hex file in {args.unifont}")
     base = read_hex(hex_file("unifont"))
     upper = read_hex(hex_file("unifont_upper"))
-    everything = {**base, **upper}
+    everything = {**upper, **base}  # the first plane from unifont.hex, if the upper file repeats it
     wanted = parse_ranges(UNIFONT_RANGES) | missing
     build_unifont({c: bits for c, bits in everything.items() if c in wanted}, os.path.join(FONTS, UNIFONT_BASE), "Unifont")
     if args.card:
