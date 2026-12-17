@@ -1,16 +1,25 @@
-diptyx (1.2.0+keithp5+git20261216.1+dfsg-1) UNRELEASED; urgency=medium
+diptyx (1.2.0+keithp6+dfsg-1) unstable; urgency=medium
 
-  * Snapshot of the harfbuzz branch, for testing the simulator's package.
+  * New upstream release.
+  * Repack also without bidiTables.h and langTables.h, generated from the
+    Unicode Character Database and CLDR, which are not in the tree, and
+    with the sample book's EPUB unpacked into its source files, from
+    which the build makes it.
   * New binary package diptyx-simulator: the firmware's interface and book
     layout built for the computer, with its manual, man page, and desktop
-    entry. The interface fonts, DejaVu Serif's italics, and the built-in
-    English hyphenation that the dfsg tree leaves out are made at build
-    time from Debian's DejaVu, Material Icons, Unifont, and TeX Live.
+    entry. The interface fonts, DejaVu Serif's italics, the built-in
+    English hyphenation, and the bidirectional and language tables that
+    the dfsg tree leaves out are made at build time from Debian's DejaVu,
+    Material Icons, Unifont, TeX Live, unicode-data, and unicode-cldr-core.
+  * New binary package diptyx-simulator-data: the simulator's card, with
+    the sample book and the reviewed translations.
   * diptyx: suggest diptyx-simulator; no longer recommend font packages,
     as diptyx install now installs only the project's own collections,
     each checked against its published checksum.
+  * debian/tests: list the collections from the copy diptyx carries, as
+    the --offline option is gone.
 
- -- Keith Packard <keithp@keithp.com>  Wed, 16 Dec 2026 00:45:26 -0800
+ -- Keith Packard <keithp@keithp.com>  Thu, 17 Dec 2026 15:47:06 -0800
 
 diptyx (1.2.0+keithp5+dfsg2-1) unstable; urgency=medium
 

@@ -64,7 +64,7 @@ SAMPLE = Alice's Adventures in Wonderland - Lewis Carroll.epub
 execute_after_dh_auto_install:
 	dh_auto_install --buildsystem=cmake+ninja --builddirectory=$(SIMULATOR) --destdir=debian/tmp
 	mkdir -p $(CARD)/Samples $(CARD)/locale
-	python3 tools/samples/alice.py tools/samples/alice-first-edition-layout.epub "$(CARD)/Samples/$(SAMPLE)"
+	python3 tools/samples/alice.py tools/samples/alice-first-edition-layout "$(CARD)/Samples/$(SAMPLE)"
 	set -e; for po in $(FW)/locale/*.po; do \
 		tag=$$(basename $$po .po); \
 		case $$tag in en-XA|ar-XB) continue;; esac; \
@@ -72,6 +72,12 @@ execute_after_dh_auto_install:
 		grep -q '^msgid "[^"]' $(CARD)/locale/$$tag.po || rm $(CARD)/locale/$$tag.po; \
 	done
 	rmdir --ignore-fail-on-non-empty $(CARD)/locale
+
+# strip-nondeterminism sorts an EPUB's members by name, which puts META-INF ahead of the
+# mimetype that EPUB requires first. The EPUBs are reproducible already: the manual's are
+# installed as the tree has them, and alice.py writes fixed times.
+override_dh_strip_nondeterminism:
+	dh_strip_nondeterminism -X.epub
 
 execute_after_dh_auto_clean:
 	$(MAKE) -C host clean

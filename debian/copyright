@@ -31,6 +31,7 @@ Files-Excluded:
  firmware_source/src/fonts/ui-icons.ttf
  firmware_source/src/bidiTables.h
  firmware_source/src/langTables.h
+ tools/samples/alice-first-edition-layout.epub
  firmware_source/src/fonts/unifont-ui.otb
  firmware_source/src/hyphenation
  firmware_source/src/images/favicon.png
@@ -74,7 +75,7 @@ Files: firmware_source/components/esp-dsp/applications/azure_board_apps/graphics
 Copyright: 2018-2025 Espressif Systems (Shanghai) CO LTD
 License: CC0-1.0
 
-Files: tools/samples/alice-first-edition-layout.epub
+Files: tools/samples/alice-first-edition-layout/*
 Copyright: Lewis Carroll's text and John Tenniel's illustrations are in the public domain
  Standard Ebooks' edition of them, and Keith Packard's changes to it, are dedicated to the
  public domain
