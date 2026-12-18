@@ -118,7 +118,8 @@ endforeach()
 if(WIN32)
     string(REPLACE ".section .rodata" ".section .rdata,\"dr\"" EMBEDDED_ASM "${EMBEDDED_ASM}")
 else()
-    string(APPEND EMBEDDED_ASM "\t.section .note.GNU-stack,\"\",@progbits\n")
+    # %progbits, as @ begins a comment in 32-bit ARM's assembly; every ELF target takes it.
+    string(APPEND EMBEDDED_ASM "\t.section .note.GNU-stack,\"\",%progbits\n")
     # Built with -fcf-protection, the program is marked for control-flow protection only if
     # every object is, this one too: cet.h adds its note.
     string(PREPEND EMBEDDED_ASM "#if defined(__CET__)\n#include <cet.h>\n#endif\n")
