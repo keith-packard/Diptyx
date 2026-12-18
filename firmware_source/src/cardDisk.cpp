@@ -230,6 +230,18 @@ void CardDisk::bench(const std::string &folder, const std::vector<std::string> &
         if (fd >= 0) close(fd);
     }
     report(print, "open", (int)sample.size(), from, before);
+    // Every name's stat through the layer (its folder cache) against FatFS's own, below it.
+    int differ = 0, checked = 0;
+    for (const std::string &name : names) {
+        struct stat a, b;
+        int ra = stat((dir + "/" + name).c_str(), &a), rb = stat(("/fat" + folder + "/" + name).c_str(), &b);
+        checked++;
+        if (ra != rb || (ra == 0 && (a.st_size != b.st_size || a.st_mode != b.st_mode || a.st_mtime != b.st_mtime))) {
+            if (differ++ < 5) print("card bench: differs: " + name);
+        }
+    }
+    print("card bench: stat checked against FatFS: " + std::to_string(checked) + " names, " +
+          std::to_string(differ) + " differ");
 
     // A large file: reads walking backward from its end, as a ZIP's central directory and
     // members are read, and a font's tables; then a stretch read through from the start.

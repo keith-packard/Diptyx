@@ -23,6 +23,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <list>
 #include <mutex>
 #include <string>
@@ -108,10 +109,43 @@ public:
     // the hook is called with the layer locked, so it must not use the card.
     using ChangeHook = void (*)(const std::string &path, bool removed);
     ChangeHook changed = nullptr;
+    // A change, with the layer locked: the folders cached for it are dropped, and the hook told.
     void notify(const std::string &path, bool removed)
     {
+        forget(path);
         if (changed) changed(path, removed);
     }
+    // A change made below the layer (a folder made or removed, a file's time set), told as one
+    // made through it, the layer locked for it.
+    void changedBelow(const std::string &path, bool removed)
+    {
+        std::lock_guard<std::mutex> guard(lock);
+        notify(path, removed);
+    }
+
+    // The folder cache. Finding a name, FatFS reads its folder from the start, every time,
+    // from the card: in the fonts folder (859 entries) a stat took 58 ms and 107 sector reads.
+    // So a folder's entries are listed once, sizes, times, and kinds with them, and later stats
+    // of names in it (found or not) are answered from the list, until a change through the
+    // layer in that folder drops it. A file open through the layer is stat'ed afresh, as its
+    // folder's entry may lag what has been written to it. Folders are kept within a budget of
+    // bytes, the one used least recently dropped first.
+    struct Listed {
+        std::string name;
+        struct stat st;
+    };
+    // Lists a folder (the layer's path, such as "/fonts") whole, or returns false.
+    using Lister = std::function<bool(const std::string &path, std::vector<Listed> &out)>;
+    void cacheFolders(Lister list, size_t budget)
+    {
+        std::lock_guard<std::mutex> guard(lock);
+        lister = std::move(list);
+        folderBudget = budget;
+        folders.clear();
+        folderBytes = 0;
+    }
+    // Stats answered from the cache, and folders listed for it, since the layer was made.
+    uint32_t folderHits = 0, folderLists = 0;
 
 private:
     struct Node {
@@ -136,6 +170,17 @@ private:
     std::vector<Handle> handles;
     std::mutex lock;
     uint32_t clock = 0;
+    struct Folder {
+        std::string key;              // its path, without case
+        std::vector<Listed> entries;  // by name without case (Listed::name holds the key)
+        size_t bytes = 0;
+        uint32_t used = 0;
+    };
+    Lister lister;
+    std::list<Folder> folders;
+    size_t folderBytes = 0, folderBudget = 0;
+    Folder *folderOf(const std::string &path);
+    void forget(const std::string &path);
 
     static std::string keyOf(const char *path);
     Node *find(const std::string &key);

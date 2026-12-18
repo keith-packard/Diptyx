@@ -22,6 +22,7 @@
 
 #include "cardFs.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cerrno>
 #include <new>
@@ -331,11 +332,85 @@ int SharedFiles::fcntl(int fd, int cmd, int arg)
     return -1;
 }
 
+// A folder's listing, from the cache or listed now and kept, or null when it cannot be (no
+// lister, the folder cannot be listed, or its listing is larger than the whole budget).
+SharedFiles::Folder *SharedFiles::folderOf(const std::string &path)
+{
+    std::string key = keyOf(path.empty() ? "/" : path.c_str());
+    for (Folder &f : folders)
+        if (f.key == key) {
+            f.used = ++clock;
+            return &f;
+        }
+    if (!lister) return nullptr;
+    Folder f;
+    f.key = key;
+    if (!lister(path.empty() ? "/" : path, f.entries)) return nullptr;
+    folderLists++;
+    f.bytes = sizeof(Folder) + key.size();
+    for (Listed &e : f.entries) {
+        e.name = keyOf(e.name.c_str());
+        f.bytes += sizeof(Listed) + e.name.size();
+    }
+    if (f.bytes > folderBudget) return nullptr;
+    std::sort(f.entries.begin(), f.entries.end(), [](const Listed &a, const Listed &b) { return a.name < b.name; });
+    while (folderBytes + f.bytes > folderBudget && !folders.empty()) {
+        auto oldest = std::min_element(folders.begin(), folders.end(),
+                                       [](const Folder &a, const Folder &b) { return a.used < b.used; });
+        folderBytes -= oldest->bytes;
+        folders.erase(oldest);
+    }
+    f.used = ++clock;
+    folderBytes += f.bytes;
+    folders.push_front(std::move(f));
+    return &folders.front();
+}
+
+// Drop what a change at path makes stale: its folder's listing, and, if it is a folder, its
+// own and those below it.
+void SharedFiles::forget(const std::string &path)
+{
+    if (folders.empty()) return;
+    std::string key = keyOf(path.c_str());
+    while (key.size() > 1 && key.back() == '/') key.pop_back();
+    size_t slash = key.rfind('/');
+    std::string parent = slash == 0 || slash == std::string::npos ? "/" : key.substr(0, slash);
+    for (auto f = folders.begin(); f != folders.end();) {
+        bool stale = f->key == parent || f->key == key ||
+                     (f->key.size() > key.size() && f->key.compare(0, key.size(), key) == 0 && f->key[key.size()] == '/');
+        if (stale) {
+            folderBytes -= f->bytes;
+            f = folders.erase(f);
+        } else {
+            ++f;
+        }
+    }
+}
+
 int SharedFiles::stat(const char *path, struct stat *st)
 {
     std::lock_guard<std::mutex> guard(lock);
+    std::string key = keyOf(path);
+    Node *node = find(key);
+    // A file not open through the layer, named in ASCII letters (FatFS folds the case of
+    // others its own way), is found in its folder's listing; one open is stat'ed afresh.
+    size_t slash = key.rfind('/');
+    if (!node && lister && slash != std::string::npos && slash + 1 < key.size() &&
+        std::all_of(key.begin(), key.end(), [](char c) { return (unsigned char)c < 0x80; })) {
+        if (Folder *f = folderOf(std::string(path, slash))) {
+            folderHits++;
+            std::string name = key.substr(slash + 1);
+            auto it = std::lower_bound(f->entries.begin(), f->entries.end(), name,
+                                       [](const Listed &e, const std::string &n) { return e.name < n; });
+            if (it != f->entries.end() && it->name == name) {
+                *st = it->st;
+                return 0;
+            }
+            errno = ENOENT;
+            return -1;
+        }
+    }
     if (::stat((base + path).c_str(), st) != 0) return -1;
-    Node *node = find(keyOf(path));
     struct stat open;
     if (node && node->real >= 0 && ::fstat(node->real, &open) == 0) st->st_size = open.st_size;
     return 0;
@@ -594,18 +669,56 @@ static int vMkdir(void *ctx, const char *name, mode_t mode)
 {
     Timed t(cMkdir);
     if (::mkdir(below(name).c_str(), mode) != 0) return -1;
-    static_cast<SharedFiles *>(ctx)->notify(name, false);
+    static_cast<SharedFiles *>(ctx)->changedBelow(name, false);
     return 0;
 }
 static int vRmdir(void *ctx, const char *name)
 {
     Timed t(cRmdir);
     if (::rmdir(below(name).c_str()) != 0) return -1;
-    static_cast<SharedFiles *>(ctx)->notify(name, true);
+    static_cast<SharedFiles *>(ctx)->changedBelow(name, true);
     return 0;
 }
 static int vAccess(void *, const char *path, int amode) { Timed t(cAccess); return ::access(below(path).c_str(), amode); }
-static int vUtime(void *, const char *path, const struct utimbuf *times) { Timed t(cUtime); return ::utime(below(path).c_str(), times); }
+static int vUtime(void *ctx, const char *path, const struct utimbuf *times)
+{
+    Timed t(cUtime);
+    if (::utime(below(path).c_str(), times) != 0) return -1;
+    static_cast<SharedFiles *>(ctx)->changedBelow(path, false);   // its time, in its folder's listing
+    return 0;
+}
+
+// A folder listed for the cache by FatFS directly: f_readdir gives each entry's size, time,
+// and attributes as it reads the folder, made into what the VFS's stat makes of them.
+static int fatDrive = -1;
+static bool listFolder(const std::string &path, std::vector<SharedFiles::Listed> &out)
+{
+    if (fatDrive < 0) return false;
+    std::string at = std::to_string(fatDrive) + ":" + path;
+    FF_DIR dir;
+    if (f_opendir(&dir, at.c_str()) != FR_OK) return false;
+    FILINFO info;
+    FRESULT res;
+    while ((res = f_readdir(&dir, &info)) == FR_OK && info.fname[0]) {
+        SharedFiles::Listed e;
+        e.name = info.fname;
+        memset(&e.st, 0, sizeof e.st);
+        e.st.st_size = info.fsize;
+        e.st.st_mode = S_IRWXU | S_IRWXG | S_IRWXO | ((info.fattrib & AM_DIR) ? S_IFDIR : S_IFREG);
+        struct tm tm = {};
+        tm.tm_mday = info.fdate & 0x1f;
+        tm.tm_mon = ((info.fdate >> 5) & 0xf) - 1;
+        tm.tm_year = (info.fdate >> 9) + 80;
+        tm.tm_sec = (info.ftime & 0x1f) * 2;
+        tm.tm_min = (info.ftime >> 5) & 0x3f;
+        tm.tm_hour = info.ftime >> 11;
+        tm.tm_isdst = -1;
+        e.st.st_mtime = mktime(&tm);
+        out.push_back(std::move(e));
+    }
+    f_closedir(&dir);
+    return res == FR_OK;
+}
 
 static const esp_vfs_dir_ops_t dirOps = {
     .stat_p = vStat,
@@ -665,6 +778,8 @@ bool CardFs::mount(const char *at, int pool, int maxOpens)
 void CardFs::unmount()
 {
     closeAll();
+    // A computer may change anything before the card comes back.
+    if (files) files->cacheFolders(nullptr, 0);
     if (!mountedAt.empty()) esp_vfs_unregister(mountedAt.c_str());
     mountedAt.clear();
 }
@@ -689,9 +804,14 @@ void CardFs::onChange(void (*hook)(const std::string &path, bool removed))
 
 static int drive = -1;
 
+// The folder cache's budget: the fonts folder's listing takes about 75 KB.
+static constexpr size_t FOLDER_CACHE_BYTES = 256 * 1024;
+
 void CardFs::setDrive(int number)
 {
     drive = number;
+    fatDrive = number;
+    if (files) files->cacheFolders(listFolder, FOLDER_CACHE_BYTES);
 }
 
 namespace {
