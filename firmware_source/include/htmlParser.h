@@ -69,10 +69,14 @@ private:
     Style firstLetterStyle;
     // Set the first letter of text, with the punctuation before it, in firstLetterStyle,
     // removing them from text.
-    void layoutFirstLetter(std::vector<int> &text, bool newLine, bool draw);
+    // base is the text's place in its paragraph's text (ContentParser::collectText), moved
+    // past the letter.
+    void layoutFirstLetter(std::vector<int> &text, bool newLine, bool draw, int &base);
     void layoutFloat();
     // Lay out an image of the chapter, at the size and place its style gives it.
     void layoutImage(const std::string &imagePath, Style style);
+    // Make a shape-outside url() a path within the book, for the content parser to read.
+    void resolveShapeUrl(Style &style);
     // Hand the font handler the book's fonts that the style sheet has gained (@font-face).
     void registerFontFaces();
     size_t fontFacesRegistered = 0;
@@ -99,7 +103,7 @@ private:
       int currentPage, pageReturn, currentElementIndex, textNodeIndex, textNodeLength;
       bool nodeLeadingSpace, isNewLine, afterBreak, preStart, precedingWhiteSpace, imagePresentOnPage;
       bool doneParsing, reachedStop, breakPending, rightPageForced, previewStarted, previewFirstLetter;
-      int preColumn, rightPageElement, rightPageOffset;
+      int preColumn, rightPageElement, rightPageOffset, rightPageBidi, rightPageParagraph;
       const xml::XMLElement *firstLetterBlock;
       Style firstLetterStyle;
       FloatCapture floatCapture;
@@ -171,11 +175,54 @@ public:
     int rightPageElement = -1;
     int rightPageOffset = 0;
     bool rightPageForced = false; // and whether it began at a forced break, keeping the space above it
+    int rightPageBidi = 0;        // and the bidirectional state there (ContentParser::bidiState)
+    int rightPageParagraph = -1;  // and the text node its paragraph began in (ContentParser::paragraphStart)
     // A preview lays out one page as the target page, beginning at a text node and a
     // character in it and skipping the chapter before them. Set these before parse().
     int previewElement = -1;
     int previewOffset = 0;
     bool previewForcedBreak = false;
+    int previewBidi = 0; // the bidirectional state where the preview begins (ContentParser::bidiState)
+    // The text node its paragraph began in, whose text from there is decoded and gathered
+    // rather than skipped, or -1 (ContentParser::paragraphStart).
+    int previewParagraph = -1;
+    // The pages wanted are laid out, but lines of a paragraph that goes on past them wait
+    // for its end (ContentParser::holdingLines): the parser reads on to there, gathering
+    // the text without laying it out.
+    bool finishingParagraph = false;
+    // A float's gathered text is being set in the lines (layoutFloat), where no page start is
+    // usable.
+    bool settingCapturedFloat = false;
+    bool settingInlinePicture = false; // a page that begins at one has no start in a text node
+    // A floated block of more than a picture is laid out into a box of its own: measured in a
+    // column of its width, placed beside the lines, then laid out in its box. While it is,
+    // it is boxFloatElement, which is set as a block between boxLeft and boxRight.
+    const xml::XMLElement *boxFloatElement = nullptr;
+    bool drawingAhead = false; // a box drawn ahead, for a page float on a page drawn later
+    // The side the chapter's first page is on (0 left, 1 right: chapters begin on the next
+    // page), whether its layout depended on its pages' sides, and whether only targetPage is
+    // drawn (a spread whose pages are two chapters').
+    int startSide = 0;
+    bool usedSide = false;
+    bool singlePage = false;
+    bool leftSide() const { return (currentPage + startSide) % 2 == 0; }
+    int pageReached() const { return currentPage; } // the last page laid out, within the chapter
+    bool pageDrawn(int page) const;
+    int boxLeft = 0, boxRight = 0;
+    bool layoutBoxFloat(const xml::XMLElement &element, const Style &style);
+    void drawBox(const xml::XMLElement &element, int x, int y, int width);
+    bool measureBox(const xml::XMLElement &element, const Style &style, int left, int contentWidth,
+                    int &height, int &widest, int &words, int *baseline = nullptr);
+    bool layoutInlineBlock(const xml::XMLElement &element);
+    // An inline block too tall for a page is set as a block in the flow instead, which pages
+    // may break, at the width and place it would take in its line: this style.
+    Style inlineBlockAsBlock;
+    // The inline block being set so: a page that begins in it has no usable start, as the
+    // layout of a page from its start skips it.
+    const xml::XMLElement *blockifiedInlineBlock = nullptr;
+    // Set the pending inline picture (or block) in the line, in style.
+    void setInlineCharacter(const Style &style);
+    void endLayout();
     bool previewStarted = false;
     int currentChapterIndex = 0; //the current chapter
     int currentChapterStartPageIndex = 0; //at what page does the chapter start

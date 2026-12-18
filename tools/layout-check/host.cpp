@@ -96,31 +96,89 @@ void *__libc_memalign(size_t, size_t);
 void __libc_free(void *);
 }
 static bool counting = false;
+static size_t usable(void *p);
 static void *note(void *p)
 {
-    if (p && counting) counted((long)malloc_usable_size(p));
+    if (p && counting) counted((long)usable(p));
     return p;
 }
-extern "C" void *malloc(size_t size) { return note(__libc_malloc(size)); }
-extern "C" void *calloc(size_t n, size_t size) { return note(__libc_calloc(n, size)); }
-extern "C" void *memalign(size_t align, size_t size) { return note(__libc_memalign(align, size)); }
-extern "C" void *aligned_alloc(size_t align, size_t size) { return note(__libc_memalign(align, size)); }
+#if defined(HAVE_TLSF)
+#include "tlsfHeap.h"
+#endif
+// The usable size of a block, glibc's or the TLSF heap's.
+static size_t usable(void *p)
+{
+#if defined(HAVE_TLSF)
+    if (tlsfHeapOwns(p)) return tlsfHeapUsable(p);
+#endif
+    return malloc_usable_size(p);
+}
+static void *take(size_t size, size_t align)
+{
+#if defined(HAVE_TLSF)
+    // The device's heap failing is counted; the walk goes on in glibc's.
+    if (void *p = tlsfHeapTake(size, align)) return p;
+#endif
+    return align > 8 ? __libc_memalign(align, size) : __libc_malloc(size);
+}
+extern "C" void *malloc(size_t size) { return note(take(size, 0)); }
+extern "C" void *calloc(size_t n, size_t size)
+{
+    void *p = take(n * size, 0);
+    if (p) memset(p, 0, n * size);
+    return note(p);
+}
+extern "C" void *memalign(size_t align, size_t size) { return note(take(size, align)); }
+extern "C" void *aligned_alloc(size_t align, size_t size) { return note(take(size, align)); }
 extern "C" int posix_memalign(void **p, size_t align, size_t size)
 {
-    *p = note(__libc_memalign(align, size));
+    *p = note(take(size, align));
     return *p ? 0 : 12; // ENOMEM
 }
 extern "C" void free(void *p)
 {
-    if (p && counting) counted(-(long)malloc_usable_size(p));
+    if (!p) return;
+    if (counting) counted(-(long)usable(p));
+#if defined(HAVE_TLSF)
+    if (tlsfHeapOwns(p)) {
+        tlsfHeapRelease(p);
+        return;
+    }
+#endif
     __libc_free(p);
 }
 extern "C" void *realloc(void *p, size_t size)
 {
-    if (p && counting) counted(-(long)malloc_usable_size(p));
-    return note(__libc_realloc(p, size));
+    if (!p) return malloc(size);
+    if (!size) { free(p); return nullptr; }
+    size_t old = usable(p);
+    void *q = malloc(size);
+    if (!q) return nullptr;
+    memcpy(q, p, old < size ? old : size);
+    free(p);
+    return q;
 }
 void hostCountHeap() { counting = true; }
+#endif
+
+#if defined(HAVE_TLSF) && !defined(__SANITIZE_ADDRESS__)
+bool hostTlsfStart(size_t bytes) { return tlsfHeapStart(bytes); }
+void hostTlsfBook(int book) { tlsfHeapMark(book); }
+void hostTlsfInfo(size_t &free, size_t &largest, long &failures) { tlsfHeapInfo(free, largest, failures); }
+void hostTlsfDump(const char *path) { tlsfHeapDump(path); }
+void *hostInternalMalloc(size_t size) { return __libc_malloc(size); }
+#elif !defined(__SANITIZE_ADDRESS__)
+bool hostTlsfStart(size_t) { return false; }
+void hostTlsfBook(int) {}
+void hostTlsfInfo(size_t &free, size_t &largest, long &failures) { free = largest = 0; failures = 0; }
+void hostTlsfDump(const char *) {}
+void *hostInternalMalloc(size_t size) { return __libc_malloc(size); }
+#else
+bool hostTlsfStart(size_t) { return false; }
+void hostTlsfBook(int) {}
+void hostTlsfInfo(size_t &free, size_t &largest, long &failures) { free = largest = 0; failures = 0; }
+void hostTlsfDump(const char *) {}
+void *hostInternalMalloc(size_t size) { return malloc(size); }
 #endif
 
 // The free memory the firmware sees is what is left of the emulated PSRAM once the bytes

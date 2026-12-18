@@ -3,6 +3,9 @@
 #include "lineBreak.h"
 #include "contentParser.h"
 #include "hyphenator.h"
+#include "bidi.h"
+#include "orthography.h"
+#include <hb.h>
 #include "esp_log.h"
 #include <stdio.h>
 #include <math.h>
@@ -28,7 +31,8 @@ ContentParser::~ContentParser()
 int ContentParser::linesUsed() const
 {
     int extra = line.empty() ? 0 : std::max(0, lineHeight - fontHeight);
-    return currentLine + (pageSpacing + extra + fontHeight - 1) / fontHeight;
+    // Floats at the page's foot keep their height from the lines.
+    return currentLine + (pageSpacing + extra + footReserved + fontHeight - 1) / fontHeight;
 }
 
 // The space at each side of the text and above and below it. The margins are set in
@@ -75,6 +79,7 @@ void ContentParser::startLine(const Style &style, bool firstLine)
 {
     if (lineStarted) return;
     lineStarted = true;
+    lineDirection = style.paragraphDirection;
     applySpace();
     blockLeft = style.left;
     blockRight = style.right;
@@ -87,12 +92,12 @@ void ContentParser::startLine(const Style &style, bool firstLine)
     if (!firstLine) return;
     if (paragraphIndent >= 0 && style.paragraph)
     {
-        // The reader's indent replaces the book's on the first line of a left-aligned or
-        // justified paragraph.
+        // The reader's indent replaces the book's on the first line of a paragraph aligned at
+        // its start (the left, or in right-to-left text the right), or justified.
         FontHandler::TextStyle em;
         em.pixels = style.pixels;
         // Nor beside a float at its start, such as a drop cap, which begins the line.
-        if ((style.align == LEFT_ALIGN || style.align == JUSTIFIED) && !firstAfterHeading && lineLeft == blockLeft)
+        if ((style.align == style.startAlign() || style.align == JUSTIFIED) && !firstAfterHeading && lineLeft == blockLeft)
             lineIndent = spacingOf(paragraphIndent, renderer->fontHandler.textWidth('M', em));
     }
     else lineIndent = style.indent;
@@ -159,6 +164,14 @@ ContentParser::Character ContentParser::character(int index, const Style &style,
     c.style.italic = style.italic;
     c.style.family = family;
     c.rise = style.rise;
+    // Letter-spacing in whole pixels, a fraction carried from character to character within a
+    // word (begun afresh at each, so a page laid out from its start sets it alike).
+    if (style.letterSpacing == 0 || wordStart) spacingCarry = 0;
+    if (style.letterSpacing != 0) {
+        int total = spacingCarry + style.letterSpacing;
+        c.spacing = total / 64;
+        spacingCarry = total - c.spacing * 64;
+    }
     if (style.lineHeightPixels == 0) c.lineHeight = spacingRounded(style.lineHeightFactor, style.pixels);
     else c.lineHeight = style.lineHeightPixels;
     bool space = index == ' ' || index == 0x00A0;
@@ -171,25 +184,137 @@ ContentParser::Character ContentParser::character(int index, const Style &style,
     }
     wordStart = space;
     c.index = index;
-    // A soft hyphen is a place a word may break, not drawn unless a line ends there, when a
-    // hyphen is set in its place.
-    if (index == 0x00AD) c.advance = 0;
-    c.width = measure(c);
+    renderer->text.chooseFace(c, textContext(style));
+    renderer->text.finish(c);
+    if (index == 0xFFFC && pendingPicture) {
+        c.picture = pendingPicture;
+        c.advance = pendingPicture->width;
+        c.rise = pendingPictureRise;
+    }
     return c;
+}
+
+bool ContentParser::setInlinePicture(Image &image, Style &style)
+{
+    updateMetrics();
+    imageSize(image, style);
+    if (style.width <= 0 || style.height <= 0) return false;
+    // Counted, and limited while a figure is fitted, as a block picture is (parseImage).
+    images++;
+    imageHeight = style.height;
+    if (imageHeightLimit > 0 && style.height > imageHeightLimit) {
+        style.width = std::max(1, (int)((int64_t)style.width * imageHeightLimit / style.height));
+        style.height = imageHeightLimit;
+    }
+    auto picture = std::make_shared<InlinePicture>();
+    picture->path = image.path();
+    picture->base = image.base();
+    picture->zip = image.zip;
+    picture->width = style.width;
+    picture->height = style.height;
+    // Its foot on the baseline, or as vertical-align sets it against the text's face: its
+    // middle at half the x-height above the baseline, its top at the ascender (text-top),
+    // its foot at the descender (text-bottom); or against the line box (top, bottom), once
+    // the line is complete.
+    bool start = false;
+    Character strut = character(' ', style, start);
+    int ascender, descender, height;
+    renderer->fontHandler.textMetrics(strut.style, ascender, descender, height);
+    int h = style.height;
+    pendingStrutAscent = ascender;
+    pendingStrutDescent = descender;
+    picture->lineAlign = style.pictureAlign == Style::ALIGN_TOP ? 1 : style.pictureAlign == Style::ALIGN_BOTTOM ? 2 : 0;
+    pendingPictureRise = style.pictureAlign == Style::ALIGN_MIDDLE ? renderer->fontHandler.xHeight(strut.style) / 2 - h / 2 :
+                         style.pictureAlign == Style::ALIGN_TEXT_TOP ? ascender - h :
+                         style.pictureAlign == Style::ALIGN_TEXT_BOTTOM ? descender : style.rise;
+    pendingPicture = picture;
+    return true;
+}
+
+bool ContentParser::pictureNeedsNextPage() const
+{
+    if (!pendingPicture) return false;
+    int ascender = pendingStrutAscent, descender = pendingStrutDescent;
+    int h = pendingPicture->height, rise = pendingPictureRise;
+    bool boxAligned = pendingPicture->lineAlign != 0;
+    int above = std::max({line.empty() ? 0 : lineAscent, ascender, boxAligned ? 0 : h + rise});
+    int below = std::max({line.empty() ? 0 : lineDescent, -descender, boxAligned ? 0 : -rise});
+    int tall = std::max({above + below, boxAligned ? h : 0, lineTopTall, lineBottomTall});
+    // Something above it on this page, and its line would reach past the page's foot.
+    bool setAbove = currentLine > 0 || lineTop() > verticalMargin() || !floats.empty();
+    return setAbove && lineTop() + tall > textBottom();
+}
+
+void ContentParser::setInlineBox(int width, int height, int baseline, std::shared_ptr<std::vector<unsigned char>> pixels,
+                                 int sourceX, int sourceY, const Style &style)
+{
+    updateMetrics();
+    auto picture = std::make_shared<InlinePicture>();
+    picture->width = width;
+    picture->height = height;
+    picture->pixels = pixels;
+    picture->sourceX = sourceX;
+    picture->sourceY = sourceY;
+    bool start = false;
+    Character strut = character(' ', style, start);
+    int ascender, descender, lineHeight;
+    renderer->fontHandler.textMetrics(strut.style, ascender, descender, lineHeight);
+    pendingStrutAscent = ascender;
+    pendingStrutDescent = descender;
+    // Its baseline on the line's, or as vertical-align sets it, as a picture's foot is.
+    int below = height - baseline;
+    picture->lineAlign = style.pictureAlign == Style::ALIGN_TOP ? 1 : style.pictureAlign == Style::ALIGN_BOTTOM ? 2 : 0;
+    pendingPictureRise = style.pictureAlign == Style::ALIGN_MIDDLE ? renderer->fontHandler.xHeight(strut.style) / 2 - height / 2 :
+                         style.pictureAlign == Style::ALIGN_TEXT_TOP ? ascender - height :
+                         style.pictureAlign == Style::ALIGN_TEXT_BOTTOM ? descender : style.rise - below;
+    pendingPicture = picture;
+}
+
+void ContentParser::drawInlinePicture(const InlinePicture &picture, int x, int baseline)
+{
+    if (picture.pixels) {
+        renderer->copyRect(picture.pixels->data(), picture.sourceX, picture.sourceY, picture.width, picture.height, x,
+                           EPD_WIDTH - baseline - picture.height);
+        return;
+    }
+    if (picture.path.empty()) return;
+    Image image(picture.path, picture.base);
+    image.zip = picture.zip;
+    if (!image.takeDithered(picture.width, picture.height, false)) {
+        image.prepare();
+        image.decodeAndScale(picture.width, picture.height);
+        image.floydSteinbergDither();
+        image.keepDithered(picture.width, picture.height, false);
+    }
+    // The page row of the framebuffer's baseline is EPD_WIDTH - baseline (drawImage).
+    renderer->drawImage(image, x, EPD_WIDTH - baseline - picture.height);
 }
 
 int ContentParser::characterWidth(const Character &c) const
 {
-    if (c.advance >= 0) return c.advance;
-    return c.width >= 0 ? c.width : measure(c);
+    return renderer->text.width(c);
 }
 
-int ContentParser::measure(const Character &c) const
+const TextContext &ContentParser::textContext(const Style &style) const
 {
-    ProfileSpan span(PROFILE_MEASURE);
-    if (c.index == 0x00AD) return 0; // a soft hyphen
-    if (c.index == 0x2003) return c.style.pixels; // an em space
-    return renderer->fontHandler.textWidth(c.index == 0x00A0 ? ' ' : c.index, c.style);
+    if (style.language == lastContextLanguage && style.namedFamily == lastContextNamed &&
+        style.fontClass == lastContextClass && lineDirection == lastContextDirection && bidiParagraph == lastContextParagraph)
+        return lastContext;
+    lastContextLanguage = style.language;
+    lastContextNamed = style.namedFamily;
+    lastContextClass = style.fontClass;
+    lastContextDirection = lineDirection;
+    lastContextParagraph = bidiParagraph;
+    TextContext &context = lastContext;
+    context = TextContext();
+    context.namedFamily = style.namedFamily;
+    context.language = Hyphenator::languageTag(style.language);
+    context.orthography = Orthography::find(context.language);
+    context.fontClass = style.fontClass >= OutlineFont::SERIF && style.fontClass <= OutlineFont::MONOSPACE
+                            ? style.fontClass : OutlineFont::SERIF;
+    context.alwaysResolve = lineDirection != DIRECTION_LTR;
+    context.base = lineDirection == DIRECTION_RTL ? 1 : lineDirection == DIRECTION_AUTO ? bidiParagraph : 0;
+    return context;
 }
 
 void ContentParser::addCharacter(const Character &c)
@@ -205,12 +330,20 @@ void ContentParser::addCharacter(const Character &c)
     int leading = used - (ascender - descender);
     lineAscent = std::max(lineAscent, ascender + leading / 2);
     lineDescent = std::max(lineDescent, -descender + leading - leading / 2);
+    if (c.picture && c.picture->lineAlign == 1) lineTopTall = std::max(lineTopTall, c.picture->height);
+    else if (c.picture && c.picture->lineAlign == 2) lineBottomTall = std::max(lineBottomTall, c.picture->height);
+    else if (c.picture) {
+        // A picture's height is its own, whatever the line height.
+        lineAscent = std::max(lineAscent, c.picture->height + c.rise);
+        lineDescent = std::max(lineDescent, -c.rise);
+    }
     lineHeight = std::max(0, lineAscent + lineDescent);
     line.push_back(c);
     lineBufferWidth += characterWidth(c);
     if (c.index != ' ') lineHasText = true;
     lineOnlyMarker = false;
 }
+
 
 void ContentParser::finishLine(bool draw, int align, bool wrapped)
 {
@@ -219,38 +352,68 @@ void ContentParser::finishLine(bool draw, int align, bool wrapped)
     int width = lineBufferWidth;
     size_t end = line.size();
     while (end > 0 && line[end - 1].index == ' ') width -= characterWidth(line[--end]);
+    // No letter-spacing ends a line (CSS Text).
+    if (end > 0) width -= line[end - 1].spacing;
+    // Pictures aligned to the line box's top or bottom: the line grows below its other
+    // content to hold the tallest at its top, and above it for the tallest at its foot.
+    if (lineTopTall > lineAscent + lineDescent) lineDescent = lineTopTall - lineAscent;
+    if (lineBottomTall > lineAscent + lineDescent) lineAscent = lineBottomTall - lineDescent;
+    lineHeight = std::max(0, lineAscent + lineDescent);
     // A line taller or shorter than one of the book font moves the lines after it.
     if (!line.empty()) pageSpacing += lineHeight - fontHeight;
+    // A paragraph of direction auto takes it from its first strong letter (rules P2 and P3),
+    // whichever line that is on, and keeps it; one with none on its first lines sets them
+    // left to right, as P3 would were there none at all. (Resolved whole, the paragraph
+    // takes it from its first strong letter wherever it is.)
+    if (lineDirection == DIRECTION_AUTO && bidiParagraph < 0 && end > 0) {
+        bidiClasses.resize(end);
+        for (size_t i = 0; i < end; i++) bidiClasses[i] = Bidi::classOf(line[i].index);
+        bidiParagraph = Bidi::firstStrongLevel(reinterpret_cast<const Bidi::Class *>(bidiClasses.data()), 0, end, -1);
+    }
+    // The line's last strong letter outside embeddings and isolates begins the next line's
+    // resolution, for a paragraph resolved a line at a time.
+    int lastStrong = bidiBefore, depth = 0;
+    for (size_t i = 0; i < end; i++) {
+        Bidi::Class c = Bidi::classOf(line[i].index);
+        if ((c >= Bidi::LRE && c <= Bidi::RLO) || (c >= Bidi::LRI && c <= Bidi::FSI)) depth++;
+        else if ((c == Bidi::PDF || c == Bidi::PDI) && depth > 0) depth--;
+        else if (depth == 0 && (c == Bidi::L || c == Bidi::R || c == Bidi::AL)) lastStrong = c;
+    }
+    if (end > 0) {
+        widestLine = std::max(widestLine, lineLeft + std::max(0, lineIndent) + width);
+        lastBaselineRow = (currentLine + 1) * fontHeight + pageSpacing - lineDescent;
+    }
     if(draw && end > 0)
     {
-        int left = horizontalMargin() + lineLeft;
-        int room = EPD_HEIGHT - left - horizontalMargin() - lineRight;
-        int yPos = EPD_WIDTH-(this->currentLine+1)*fontHeight-pageSpacing;
-        int baseline = yPos + lineDescent;
-        int x = std::max(horizontalMargin(), left + lineIndent);
-        if(align==RIGHT_ALIGN) x = left + room - width;
-        if(align==CENTERED) x = left + (room - width) / 2;
-        // A justified line's spaces share the room left, the first ones a pixel more.
-        int spaces = 0, extra = 0;
-        if(align==JUSTIFIED && wrapped)
+        HeldLine held;
+        held.end = end;
+        held.left = horizontalMargin() + lineLeft;
+        held.room = EPD_HEIGHT - held.left - horizontalMargin() - lineRight;
+        held.baseline = EPD_WIDTH-(this->currentLine+1)*fontHeight-pageSpacing + lineDescent;
+        held.ascent = lineAscent;
+        held.descent = lineDescent;
+        held.width = width;
+        held.align = align;
+        held.indent = lineIndent;
+        held.wrapped = wrapped;
+        held.direction = lineDirection;
+        held.paragraph = lineDirection == DIRECTION_RTL ? 1 : lineDirection == DIRECTION_AUTO ? std::max(bidiParagraph, 0) : 0;
+        held.before = bidiBefore;
+        held.after = bidiAfter;
+        held.framebuffer = renderer->framebuffer;
+        // A line of a paragraph that needs the algorithm waits for its paragraph's end. The
+        // lines of a left-to-right paragraph before its first right-to-left letter, Arabic
+        // number, or formatting character need not: resolved whole, none of them can be
+        // anything but left to right, as nothing before them is.
+        if (paragraphLength > 0 && paragraphFits() && (lineDirection != DIRECTION_LTR || paragraphBidi))
         {
-            for(size_t i = 0; i < end; i++) spaces += line[i].index == ' ';
-            extra = std::max(0, room - width);
-            if(extra > room / 3) spaces = 0; // too loose: leave it ragged
+            held.chars = std::move(line);
+            heldLines.push_back(std::move(held));
         }
-        int spacesSeen = 0;
-        for(size_t i = 0; i < end; i++)
-        {
-            const Character &c = line[i];
-            if(c.advance >= 0) x += c.advance;
-            else x += renderer->drawTextCharacter(x, baseline + c.rise, c.index, c.style);
-            if(c.index == ' ' && spaces)
-            {
-                x += extra / spaces + (spacesSeen < extra % spaces);
-                spacesSeen++;
-            }
-        }
+        else drawLine(held, line, bidiLine(held, line));
     }
+    bidiBefore = lastStrong;
+    bidiAfter = -1;
     this->currentLine++;
     line.clear();
     line.reserve(100);
@@ -259,9 +422,249 @@ void ContentParser::finishLine(bool draw, int align, bool wrapped)
     lineHeight = 0;
     lineAscent = 0;
     lineDescent = 0;
+    lineTopTall = lineBottomTall = 0;
     lineHasText = false;
     lineOnlyMarker = false;
     lineStarted = false;
+}
+
+// Draw a line, in visual order when paragraph is 0 or more (bidiOrder, with bidiLevels for
+// mirroring): from the right in a right-to-left paragraph, its first line's indent there,
+// and its last line, justified, against it.
+void ContentParser::drawLine(const HeldLine &held, const std::vector<Character> &chars, int paragraph)
+{
+    unsigned char *framebuffer = renderer->framebuffer;
+    renderer->framebuffer = held.framebuffer;
+    int align = held.align;
+    size_t end = held.end;
+    int left = held.left, room = held.room, width = held.width, baseline = held.baseline;
+    bool rtl = paragraph == 1;
+    if(rtl && align == LEFT_ALIGN && held.direction == DIRECTION_AUTO) align = RIGHT_ALIGN;
+    int x = std::max(horizontalMargin(), left + (rtl ? 0 : held.indent));
+    if(align==RIGHT_ALIGN || (rtl && align==JUSTIFIED && !held.wrapped)) x = left + room - width;
+    if(align==CENTERED) x = left + (room - width) / 2;
+    // A justified line's spaces share the room left, the first ones a pixel more.
+    int spaces = 0, extra = 0;
+    if(align==JUSTIFIED && held.wrapped)
+    {
+        for(size_t i = 0; i < end; i++) spaces += chars[i].index == ' ';
+        extra = std::max(0, room - width);
+        if(extra > room / 3) spaces = 0; // too loose: leave it ragged
+    }
+    int spacesSeen = 0;
+    for(size_t k = 0; k < end; k++)
+    {
+        size_t i = paragraph >= 0 ? bidiOrder[k] : k;
+        const Character &c = chars[i];
+        if (c.picture) {
+            int rise = c.picture->lineAlign == 1 ? held.ascent - c.picture->height :
+                       c.picture->lineAlign == 2 ? -held.descent : c.rise;
+            drawInlinePicture(*c.picture, x, baseline + rise);
+        }
+        // A character at an odd level is drawn mirrored (rule L4): "(" as ")".
+        x += renderer->text.draw(x, baseline, c, paragraph >= 0 && (bidiLevels[i] & 1));
+        if(c.index == ' ' && spaces)
+        {
+            x += extra / spaces + (spacesSeen < extra % spaces);
+            spacesSeen++;
+        }
+    }
+    renderer->framebuffer = framebuffer;
+}
+
+int ContentParser::collectText(int node, const std::vector<int> &text, bool skipped)
+{
+    if (paragraphLength == 0) paragraphNode = node;
+    collectedNode = node;
+    // Past the limit, only the node's own text is kept, for a preformatted line break in it
+    // that begins another paragraph.
+    if (!paragraphFits()) {
+        paragraphDropped += paragraphText.size();
+        paragraphText.clear();
+    }
+    int base = paragraphLength;
+    paragraphText.insert(paragraphText.end(), text.begin(), text.end());
+    paragraphLength += text.size();
+    noteParagraphText(paragraphText.data() + paragraphText.size() - text.size(), text.size());
+    // Lines held for a paragraph that turns out too long are drawn each on its own.
+    if (!paragraphFits()) releaseHeldLines(false);
+    if (skipped)
+        for (size_t i = text.size(); i-- > 0;)
+            if (text[i] == '\n') {
+                base -= endBidiParagraph(false, base + i + 1);
+                break;
+            }
+    return base;
+}
+
+int ContentParser::endBidiParagraph(bool block, int keepFrom)
+{
+    releaseHeldLines(paragraphFits());
+    bidiBefore = -1;
+    if (block) bidiParagraph = -1;
+    int moved = 0;
+    if (keepFrom >= paragraphDropped && keepFrom <= paragraphLength) {
+        paragraphText.erase(paragraphText.begin(), paragraphText.begin() + (keepFrom - paragraphDropped));
+        paragraphLength -= keepFrom;
+        moved = keepFrom;
+        paragraphNode = collectedNode;
+    } else {
+        paragraphText.clear();
+        paragraphLength = 0;
+    }
+    paragraphDropped = 0;
+    paragraphBidi = paragraphLeft = paragraphExplicit = false;
+    noteParagraphText(paragraphText.data(), paragraphText.size());
+    return moved;
+}
+
+void ContentParser::noteParagraphText(const uint32_t *text, size_t n)
+{
+    for (size_t i = 0; i < n; i++) {
+        Bidi::Class c = Bidi::classOf(text[i]);
+        paragraphBidi |= Bidi::needsResolving(c);
+        paragraphLeft |= c == Bidi::L;
+        paragraphExplicit |= c >= Bidi::LRE && c <= Bidi::PDI;
+    }
+}
+
+void ContentParser::releaseHeldLines(bool whole)
+{
+    if (heldLines.empty()) return;
+    ProfileSpan span(PROFILE_BIDI);
+    // A right-to-left paragraph whose strong letters are all right to left, without explicit
+    // formatting, resolves a line at a time as it does whole: its neutrals lie between right-
+    // to-left letters, numbers (which rule N1 counts as such), or the paragraph's own
+    // direction, and its numbers are at level 2 either way. It is spared resolving whole.
+    if (whole && heldLines.front().direction != DIRECTION_LTR && !paragraphLeft && !paragraphExplicit) whole = false;
+    if (whole) {
+        // The paragraph resolved whole, at its direction's level, or for auto its first
+        // strong letter's (rules P2 and P3).
+        size_t n = paragraphText.size();
+        bidiClasses.resize(n);
+        for (size_t i = 0; i < n; i++) bidiClasses[i] = Bidi::classOf(paragraphText[i]);
+        std::vector<uint8_t> levels(n);
+        int direction = heldLines.front().direction;
+        int base = direction == DIRECTION_RTL ? 1 : direction == DIRECTION_AUTO ? -1 : 0;
+        int paragraph = Bidi::resolve(reinterpret_cast<const Bidi::Class *>(bidiClasses.data()), paragraphText.data(), n,
+                                      base, levels.data());
+        for (const HeldLine &held : heldLines) {
+            bidiLineFromParagraph(held.chars, held.end, paragraph, levels);
+            drawLine(held, held.chars, paragraph);
+        }
+    } else
+        for (const HeldLine &held : heldLines) drawLine(held, held.chars, bidiLine(held, held.chars));
+    heldLines.clear();
+}
+
+void ContentParser::bidiLineFromParagraph(const std::vector<Character> &chars, size_t end, int paragraph,
+                                          const std::vector<uint8_t> &levels)
+{
+    // Each character takes its level in the paragraph. A run of characters the layout added
+    // (a list marker, a tab) is resolved alone, at the paragraph's level, as a marker is
+    // outside the paragraph's text.
+    bidiClasses.resize(end);
+    bidiLevels.resize(end);
+    for (size_t i = 0; i < end; i++) bidiClasses[i] = Bidi::classOf(chars[i].index);
+    for (size_t i = 0; i < end;) {
+        int at = chars[i].bidiIndex - paragraphDropped;
+        if (chars[i].bidiIndex >= 0 && at >= 0 && at < (int)levels.size()) {
+            bidiLevels[i] = levels[at];
+#ifdef __LINUX__
+            // On the host (tools/layout-check), each character must be the one its place
+            // names, or of its class (a letter in another case), or a hyphen that a line
+            // break added after it.
+            bool hyphen = i > 0 && chars[i].bidiIndex == chars[i - 1].bidiIndex;
+            if (!hyphen && Bidi::classOf(paragraphText[at]) != bidiClasses[i]) {
+                fprintf(stderr, "bidi: character U+%04X at %d is U+%04X in its paragraph's text\n", chars[i].index,
+                        chars[i].bidiIndex, paragraphText[at]);
+                abort();
+            }
+#endif
+            i++;
+            continue;
+        }
+#ifdef __LINUX__
+        if (chars[i].bidiIndex >= 0) {
+            fprintf(stderr, "bidi: character U+%04X at %d is outside its paragraph's text\n", chars[i].index, chars[i].bidiIndex);
+            abort();
+        }
+#endif
+        size_t from = i;
+        while (i < end && chars[i].bidiIndex < 0) i++;
+        bidiText.resize(i - from);
+        for (size_t k = from; k < i; k++) bidiText[k - from] = chars[k].index;
+        Bidi::resolve(reinterpret_cast<const Bidi::Class *>(bidiClasses.data()) + from, bidiText.data(), i - from, paragraph,
+                      bidiLevels.data() + from);
+    }
+    const Bidi::Class *classes = reinterpret_cast<const Bidi::Class *>(bidiClasses.data());
+    Bidi::lineLevels(classes, 0, end, paragraph, bidiLevels.data());
+    Bidi::visualOrder(bidiLevels.data(), 0, end, bidiOrder);
+}
+
+// A line resolved on its own, at its paragraph's level, between the strong letters around
+// it, each set off by a space as a line break is: before it, the last of the paragraph's
+// earlier lines (bidiBefore); after it, the first of the next word (bidiAfter). Without
+// one, the paragraph's direction stands in, as sos and eos do. Brackets, embeddings, and
+// isolates spanning lines resolve as though each line closed them.
+int ContentParser::bidiLine(const HeldLine &held, const std::vector<Character> &chars)
+{
+    size_t end = held.end;
+    int paragraph = held.paragraph;
+    bool needed = paragraph == 1 || held.before == Bidi::R || held.before == Bidi::AL;
+    for (size_t i = 0; i < end && !needed; i++) needed = Bidi::needsResolving(Bidi::classOf(chars[i].index));
+    if (!needed) return -1;
+    size_t before = held.before >= 0 ? 2 : 0, after = held.after >= 0 ? 2 : 0;
+    size_t n = before + end + after;
+    bidiText.resize(n);
+    bidiClasses.resize(n);
+    bidiLevels.resize(n);
+    if (before) {
+        bidiText[0] = 0;
+        bidiClasses[0] = held.before;
+        bidiText[1] = ' ';
+        bidiClasses[1] = Bidi::WS;
+    }
+    for (size_t i = 0; i < end; i++) {
+        bidiText[before + i] = chars[i].index;
+        bidiClasses[before + i] = Bidi::classOf(chars[i].index);
+    }
+    if (after) {
+        bidiText[before + end] = ' ';
+        bidiClasses[before + end] = Bidi::WS;
+        bidiText[before + end + 1] = 0;
+        bidiClasses[before + end + 1] = held.after;
+    }
+    const Bidi::Class *classes = reinterpret_cast<const Bidi::Class *>(bidiClasses.data());
+    Bidi::resolve(classes, bidiText.data(), n, paragraph, bidiLevels.data());
+    Bidi::lineLevels(classes, before, before + end, paragraph, bidiLevels.data());
+    Bidi::visualOrder(bidiLevels.data(), before, before + end, bidiOrder);
+    if (before) {
+        bidiLevels.erase(bidiLevels.begin(), bidiLevels.begin() + before);
+        for (uint32_t &i : bidiOrder) i -= before;
+    }
+    return paragraph;
+}
+
+int ContentParser::bidiState() const
+{
+    return (bidiParagraph + 1) | (bidiBefore < 0 ? 0 : bidiBefore == Bidi::L ? 1 : bidiBefore == Bidi::R ? 2 : 3) << 2;
+}
+
+void ContentParser::setBidiState(int state)
+{
+    bidiParagraph = (state & 3) - 1;
+    static const int before[4] = {-1, Bidi::L, Bidi::R, Bidi::AL};
+    bidiBefore = before[(state >> 2) & 3];
+}
+
+void ContentParser::followedBy(const Character *chars, size_t n)
+{
+    for (size_t i = 0; i < n && bidiAfter < 0; i++) {
+        Bidi::Class c = Bidi::classOf(chars[i].index);
+        if (c == Bidi::L) bidiAfter = Bidi::L;
+        else if (c == Bidi::R || c == Bidi::AL || c == Bidi::EN || c == Bidi::AN) bidiAfter = Bidi::R;
+    }
 }
 
 void ContentParser::finishBlock(bool draw, int align)
@@ -269,6 +672,7 @@ void ContentParser::finishBlock(bool draw, int align)
     if(lineOnlyMarker) return; // a list item's marker begins the line of the block in it
     if(!line.empty()) finishLine(draw, align);
     lineStarted = false;
+    endBidiParagraph(true);
 }
 
 int ContentParser::lineRoom(const Style &style) const
@@ -286,10 +690,10 @@ void ContentParser::tabTo(int x, const Style &style, bool fresh)
     addCharacter(tab);
 }
 
-void ContentParser::parseMarker(const std::vector<int> &marker, const Style &style)
+void ContentParser::parseMarker(const std::vector<int> &marker, const Style &style, bool draw)
 {
     updateMetrics();
-    finishBlock(true, style.align);
+    finishBlock(draw, style.align);
     startLine(style, false);
     bool wordStart = true;
     std::vector<Character> characters;
@@ -322,6 +726,7 @@ void ContentParser::finishPage(bool draw)
 {
     currentLine = 0;
     pageSpacing = 0;
+    topFloats = footReserved = 0;
     forcedBreak = false;
     floats.clear();
     // A line begun at the foot of the page goes on at the top of the next, clear of this
@@ -407,13 +812,16 @@ void ContentParser::parseImage(Image& image, Style& style,bool draw)
 {
     updateMetrics();
     if(!image.cached) image.prepare();
+    if (style.floatSide == FLOAT_SNAP && !image.cover) style.floatSide = snapSide(image, style);
     if (style.floatSide != FLOAT_NONE && !image.cover) {
         parseFloatImage(image, style, draw);
         return;
     }
     applySpace();
     // A block image is set below the floats, as a block that makes its own layout is.
+    int aboveFloats = lineTop();
     if (!image.cover) clearFloats(CLEAR_BOTH);
+    bool belowFloats = lineTop() > aboveFloats;
     ESP_LOGI(TAG, "Image height: %d",image.imageHeight);
     ESP_LOGI(TAG, "Image width: %d",image.imageWidth);
     imageSize(image, style);
@@ -427,19 +835,9 @@ void ContentParser::parseImage(Image& image, Style& style,bool draw)
     int y= (currentLine*fontHeight)+pageSpacing;
     // A cover fills its page, margins and all: this one if nothing is on it yet, or the next.
     if (image.cover && style.width >= EPD_HEIGHT && currentLine == 0) y = 0;
-    // An image that would reach the status line shrinks to fit the rest of the page if it
-    // keeps two thirds of its size, so a figure after a chapter's heading stays with it
-    // rather than leaving the heading alone on its page; CSS has no property for this, but
-    // a reader's pages are small. Otherwise it goes to the next page, unless it begins
-    // this one, where imageSize has already made it fit.
-    int bottom = EPD_WIDTH - renderer->statusHeight();
-    if (!image.cover && currentLine > 0 && y + style.height > bottom) {
-        int room = bottom - y;
-        if (room * 3 >= style.height * 2) {
-            style.width = std::max(1, (int)((int64_t)style.width * room / style.height));
-            style.height = room;
-        }
-    }
+    // An image that would reach the status line goes to the next page whole, as CSS places
+    // it, unless it begins this one, where imageSize has already made it fit.
+    int bottom = textBottom();
 
     int w = style.width;
     int h = style.height;
@@ -448,7 +846,8 @@ void ContentParser::parseImage(Image& image, Style& style,bool draw)
     ESP_LOGI(TAG, "Final image height: %d",h);
     ESP_LOGI(TAG, "Final image width: %d",w);
 
-    bool overflows = !image.cover && currentLine > 0 && y + h > bottom;
+    // Below lines, or below floats (a page float that took the page's top), it can move on.
+    bool overflows = !image.cover && (currentLine > 0 || belowFloats) && y + h > bottom;
     if (image.cover && y != 0) overflows = true;
     currentLine += h/fontHeight+1;
     if(overflows)
@@ -456,7 +855,7 @@ void ContentParser::parseImage(Image& image, Style& style,bool draw)
         image.imageWidth = w; // the size the next page places it at
         image.imageHeight = h;
         this->imageOverflowBuffer = &image;
-        ESP_LOGI(TAG, "Image flows over, dumping it to the next page..",image.imageWidth);
+        ESP_LOGI(TAG, "Image flows over, dumping it to the next page..");
         return;
     }
     if(draw)
@@ -482,7 +881,7 @@ void ContentParser::parseOverflowedImage(Style style,bool draw)
     Image& image = *(this->imageOverflowBuffer);
     int w = image.imageWidth;
     int h = image.imageHeight;
-    if (style.floatSide != FLOAT_NONE && !image.cover) {
+    if (sideFloat(style.floatSide) && !image.cover) {
         // It begins the new page, at its side.
         updateMetrics();
         int x, y, outerW = w + style.ownLeft + style.ownRight, outerH = h + style.marginTop + style.marginBottom;
@@ -508,6 +907,13 @@ void ContentParser::parseOverflowedImage(Style style,bool draw)
     }
     int x = imageLeft(style, w);
 
+    // Below the page floats that took the new page's top, as on the page it left; should they
+    // leave it too little room, it goes on to the next page.
+    if (!image.cover) {
+        int aboveFloats = lineTop();
+        clearFloats(CLEAR_BOTH);
+        if (lineTop() > aboveFloats && lineTop() + h > textBottom()) return;
+    }
     int y= image.cover && w >= EPD_HEIGHT ? 0 : (currentLine*fontHeight)+pageSpacing;
     currentLine += h/fontHeight+1;
     if(draw)
@@ -527,7 +933,7 @@ void ContentParser::parseOverflowedImage(Style style,bool draw)
 // Set a text node's characters in lines, breaking them at spaces (or within a word too
 // long for a line), and at line breaks in preformatted text. When the page fills, the
 // rest goes to textOverflowBuffer for the next page.
-void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLine, const Style &style, bool draw)
+void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLine, const Style &style, bool draw, int base)
 {
     updateMetrics();
     if(this->currentLine<0) this->currentLine=0;
@@ -540,6 +946,7 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
         {
             this->finishPage();
             flushToOVerflowBuffer(textBlock,0);
+            overflowBase = base;
         }
         else textOverflowBuffer.clear();
         return;
@@ -548,6 +955,10 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
     int lineWidth = EPD_HEIGHT - 2 * horizontalMargin() - lineLeft - lineRight;
     bool wordStart = line.empty() || line.back().index == ' ';
     int textBlockIndex = 0;
+    // Where a phrase too long for a line, in a script written without spaces, was cut to
+    // begin another word; and a <wbr> before this text, which lets the line break before it.
+    int clusterBreak = breakOpportunity ? 0 : -1;
+    breakOpportunity = false;
     // The block's characters share its style, so its family is worked out once, and each
     // word's characters are made and measured once, when its width is found, then added.
     int family = renderer->fontHandler.runFamily(style.fontClass, style.namedFamily, style.bodyClass,
@@ -561,6 +972,9 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
         if(index == '\n') // a preformatted line break
         {
             finishLine(draw, style.align);
+            // The text after it begins the next paragraph.
+            int moved = endBidiParagraph(false, base < 0 ? -1 : base + textBlockIndex + 1);
+            if(base >= 0) base -= moved;
             textBlockIndex++;
             // A full page ends here only with text left to carry to the next one, since
             // only that tells the HTML parser the page ended. Otherwise what follows
@@ -569,6 +983,7 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
             {
                 this->finishPage();
                 flushToOVerflowBuffer(textBlock,textBlockIndex);
+                overflowBase = base < 0 ? -1 : base + textBlockIndex;
                 return;
             }
             startLine(style, false);
@@ -586,7 +1001,8 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
         // A word starts after a space, at a line's start, and where East Asian text may
         // break between two characters.
         int previous = textBlockIndex > 0 ? textBlock[textBlockIndex - 1] : (line.empty() ? ' ' : line.back().index);
-        bool startsWord = index != ' ' && (wordStart || line.empty() || breakBetween(previous, index));
+        bool startsWord = index != ' ' && (wordStart || line.empty() || breakBetween(previous, index) ||
+                                           textBlockIndex == clusterBreak);
         bool capitalize = wordStart;
         Character c;
         if(!startsWord && textBlockIndex >= wordFrom && textBlockIndex < wordFrom + (int)word.size())
@@ -606,11 +1022,29 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
             bool nextWordStart = capitalize;
             word.clear();
             wordFrom = textBlockIndex + 1;
+            int lastCluster = -1, widthAtCluster = 0;
             for(int i = textBlockIndex + 1; i < textBlockSize && textBlock[i] != ' ' && textBlock[i] != '\n' &&
                     !breakBetween(textBlock[i - 1], textBlock[i]); i++)
             {
-                word.push_back(character(textBlock[i], style, nextWordStart, family));
+                if(TextSetter::clusterBoundary(textBlock[i - 1], textBlock[i])) { lastCluster = i; widthAtCluster = wordWidth; }
+                Character next = character(textBlock[i], style, nextWordStart, family);
+                // Thai, Lao, Khmer, and Burmese phrases (UAX #14's SA) are broken by a
+                // dictionary, which this has not: one wider than a line ends at the last
+                // cluster that fits it, and the rest begins another word.
+                if(lastCluster > textBlockIndex && wordWidth + characterWidth(next) > lineWidth)
+                {
+                    word.resize(lastCluster - wordFrom);
+                    wordWidth = widthAtCluster;
+                    clusterBreak = lastCluster;
+                    break;
+                }
+                word.push_back(next);
                 wordWidth += characterWidth(word.back());
+            }
+            if(renderer->text.shapeWord(textBlock, textBlockIndex, wordFrom + (int)word.size(), textContext(style), c, word))
+            {
+                wordWidth = width = characterWidth(c);
+                for(const Character &w : word) wordWidth += characterWidth(w);
             }
         }
         // Punctuation closing a word that ended a line hangs into the margin rather than
@@ -625,14 +1059,7 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
             // Not even this word fits beside the floats, so the line moves down to where the
             // first of them beside it ends, or its shape turns, as CSS sets lines past floats.
             // A shaped float opens up where its outline next turns, below the line's top.
-            int top = lineTop(), next = INT_MAX;
-            for(const FloatBox &f : floats)
-            {
-                if(f.top >= top + fontHeight || f.bottom <= top) continue;
-                next = std::min(next, f.bottom);
-                for(const auto &point : f.shape)
-                    if(point.second > top) next = std::min(next, point.second + 1);
-            }
+            int top = lineTop(), next = floatsOpen();
             if(next != INT_MAX && next > top)
             {
                 pageSpacing += next - top;
@@ -640,12 +1067,14 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
                 lineWidth = EPD_HEIGHT - 2 * horizontalMargin() - lineLeft - lineRight;
                 if(linesUsed() >= maxLines)
                 {
+                    // The line, begun with nothing set on it, goes on at the next page's top
+                    // as it began, a paragraph's first line keeping its indent, as a line
+                    // begun on a full page does.
                     line.clear();
-                    lineBufferWidth = 0;
-                    lineIndent = 0;
-                    lineStarted = false;
+                    lineBufferWidth = lineIndent;
                     this->finishPage();
                     flushToOVerflowBuffer(textBlock, textBlockIndex);
+                    overflowBase = base < 0 ? -1 : base + textBlockIndex;
                     return;
                 }
                 continue;
@@ -655,14 +1084,23 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
         {
             // A word that does not fit may be hyphenated: its first part and a hyphen end this
             // line, and the rest begins the next as a word of its own.
-            int split = startsWord ? hyphenation(c, word, lineWidth - lineBufferWidth, style, family) : 0;
+            int split = startsWord && !c.shaped ? hyphenation(c, word, lineWidth - lineBufferWidth, style, family) : 0;
             if(split > 0)
             {
                 wordCount++;
+                c.bidiIndex = base < 0 ? -1 : base + textBlockIndex;
                 addCharacter(c);
-                for(int k = 0; k < split - 1; k++) addCharacter(word[k]);
+                for(int k = 0; k < split - 1; k++)
+                {
+                    word[k].bidiIndex = base < 0 ? -1 : base + wordFrom + k;
+                    addCharacter(word[k]);
+                }
                 bool hyphenStart = false;
-                addCharacter(character('-', style, hyphenStart, family));
+                Character hyphen = character('-', style, hyphenStart, family);
+                // It goes with the letter before it.
+                hyphen.bidiIndex = base < 0 ? -1 : base + wordFrom + split - 2;
+                addCharacter(hyphen);
+                followedBy(word.data() + split - 1, word.size() - (split - 1));
                 finishLine(draw, style.align, true);
                 textBlockIndex += split;
                 wordStart = false;
@@ -670,6 +1108,7 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
                 {
                     this->finishPage();
                     flushToOVerflowBuffer(textBlock,textBlockIndex);
+                overflowBase = base < 0 ? -1 : base + textBlockIndex;
                     return;
                 }
                 startLine(style, false);
@@ -691,6 +1130,9 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
                     line.resize(start);
                 }
             }
+            followedBy(carried.data(), carried.size());
+            followedBy(&c, 1);
+            if(startsWord) followedBy(word.data(), word.size());
             finishLine(draw, style.align, true);
             if(linesUsed()>=maxLines)
             {
@@ -698,6 +1140,7 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
                 this->finishPage();
                 for(const Character &c : carried) addCharacter(c);
                 flushToOVerflowBuffer(textBlock,textBlockIndex);
+                overflowBase = base < 0 ? -1 : base + textBlockIndex;
                 return;
             }
             startLine(style, false);
@@ -708,6 +1151,7 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
             for(const Character &c : carried) addCharacter(c);
         }
         if(startsWord) wordCount++;
+        c.bidiIndex = base < 0 ? -1 : base + textBlockIndex;
         addCharacter(c);
         wordStart = capitalize;
         textBlockIndex++;
@@ -720,9 +1164,56 @@ void ContentParser::placePageFloats(bool draw)
     std::vector<PageFloat> waiting;
     waiting.swap(pageFloats);
     updateMetrics();
+    // Page floats take the page's top, above what has begun its first line: the start of a
+    // word carried over from the page before (an opening quote before an italic word), which
+    // is set again beside them.
+    std::vector<Character> begun;
+    if (currentLine == 0 && !line.empty()) {
+        begun.swap(line);
+        for (const Character &c : begun) lineBufferWidth -= characterWidth(c);
+        lineHeight = lineAscent = lineDescent = 0;
+        lineTopTall = lineBottomTall = 0;
+    }
+    // As parseTextBlock sets a word, the line moves down past the floats until the word fits
+    // beside them, in a gap of four ems or more.
+    auto setBegun = [&] {
+        if (begun.empty()) return;
+        int width = lineBufferWidth;
+        for (const Character &c : begun) width += characterWidth(c);
+        for (fitLine(); lineNarrowed;) {
+            int room = EPD_HEIGHT - 2 * horizontalMargin() - lineLeft - lineRight;
+            if (width <= room && room >= 4 * begun.front().style.pixels) break;
+            int top = lineTop(), next = floatsOpen();
+            if (next == INT_MAX || next <= top) break;
+            pageSpacing += next - top;
+            fitLine();
+        }
+        for (const Character &c : begun) addCharacter(c);
+    };
     for (PageFloat &pending : waiting) {
-        if (!pageFloatSideFits(pending.style)) {
-            pageFloats.push_back(pending); // for a page of its side
+        // One deferred (float-defer) waits its pages out.
+        if (pending.defer > 0) {
+            pending.defer--;
+            pageFloats.push_back(pending);
+            continue;
+        }
+        // Once one waits on for want of room, those after it wait behind it, in order.
+        if (earlierWaiting()) {
+            pageFloats.push_back(pending);
+            continue;
+        }
+        if (pending.box) {
+            // A floated block drawn ahead: its box taken here, its pixels copied in.
+            int x, y;
+            if (!placeBox(pending.boxRight, pending.boxWidth, pending.boxHeight, pending.containerLeft, pending.containerRight, x, y)) {
+                pending.byDefer = false;
+                pageFloats.push_back(pending);
+                continue;
+            }
+            if (draw && pending.pixels)
+                renderer->copyRect(pending.pixels->data(), pending.pixelsX, pending.pixelsY, pending.boxWidth, pending.boxHeight, x, y);
+            // A line begun before it, with nothing set on it yet, runs beside it.
+            if (lineStarted && line.empty()) fitLine();
             continue;
         }
         Image image(pending.imagePath, pending.basePath);
@@ -734,14 +1225,161 @@ void ContentParser::placePageFloats(bool draw)
         // One too tall to share a page with the floats before it waits again.
         if (imageOverflowBuffer == &image) {
             imageOverflowBuffer = nullptr;
+            pending.byDefer = false;
             pageFloats.push_back(pending);
         }
+    }
+    setBegun();
+}
+
+// Where the floats beside the line now begun end, or their shapes turn, below its top: as CSS
+// sets lines past floats, a line with no room beside them moves down to there.
+int ContentParser::floatsOpen() const
+{
+    int top = lineTop(), next = INT_MAX;
+    for (const FloatBox &f : floats) {
+        if (f.top >= top + fontHeight || f.bottom <= top) continue;
+        next = std::min(next, f.bottom);
+        for (const auto &point : f.shape)
+            if (point.second > top) next = std::min(next, point.second + 1);
+    }
+    return next;
+}
+
+int ContentParser::blockTop() const
+{
+    int used = lineTop() + (line.empty() ? 0 : std::max(fontHeight, lineHeight));
+    for (const FloatBox &f : floats) used = std::max(used, f.bottom);
+    return used;
+}
+
+// CSS Page Floats' snap-block(): a float only when where it would be set in the text lies
+// within the distance of the page's top or foot, the nearer where both are allowed. One that
+// does not fit where it is reached would be set at the next page's top, so it floats there,
+// and the text after it goes on filling this page.
+int ContentParser::snapSide(Image &image, const Style &style)
+{
+    Style probe = style;
+    imageSize(image, probe);
+    int outerH = probe.height + style.marginTop + style.marginBottom;
+    int distance = 0;
+    if (!cssLength(style.snapLength.empty() ? "2em" : style.snapLength, style.pixels, EPD_WIDTH, distance)) distance = 2 * style.pixels;
+    int top = topFloats ? topFloats : verticalMargin();
+    int used = blockTop();
+    bool empty = currentLine == 0 && line.empty() && floats.empty() && lineTop() <= top;
+    bool fits = empty || used + outerH <= textBottom();
+    int fromTop = fits ? used - top : 0;
+    int fromFoot = fits ? textBottom() - (used + outerH) : INT_MAX;
+    bool start = style.snapEdge != 2, end = style.snapEdge != 1;
+    if (start && fromTop <= distance && (!end || fromTop <= fromFoot)) return FLOAT_TOP;
+    if (end && fromFoot <= distance) return FLOAT_BOTTOM;
+    return FLOAT_NONE;
+}
+
+// CSS Page Floats' snap-inline(): a float only when where it would be set (in its line, or as
+// its block's alignment places it) lies within the distance of the column's left or right,
+// the nearer where both are allowed.
+int ContentParser::snapInlineSide(Image &image, const Style &style, bool inLine)
+{
+    Style probe = style;
+    probe.floatSide = FLOAT_NONE;
+    imageSize(image, probe);
+    int w = probe.width;
+    int columnLeft = horizontalMargin() + blockLeft, columnRight = EPD_HEIGHT - horizontalMargin() - blockRight;
+    int x = inLine ? columnLeft + lineIndent + lineBufferWidth : imageLeft(probe, w);
+    int distance = 0;
+    if (!cssLength(style.snapLength.empty() ? "2em" : style.snapLength, style.pixels, columnRight - columnLeft, distance)) distance = 2 * style.pixels;
+    int fromLeft = x - columnLeft, fromRight = columnRight - (x + w);
+    bool left = style.snapEdge != 2, right = style.snapEdge != 1;
+    if (left && fromLeft <= distance && (!right || fromLeft <= fromRight)) return FLOAT_LEFT;
+    if (right && fromRight <= distance) return FLOAT_RIGHT;
+    return FLOAT_NONE;
+}
+
+// Move what is set on the page from row from on down by rows, and with it the floats beside
+// the lines, the lines held for their paragraph's end, and where the next line goes.
+void ContentParser::moveDown(int from, int rows, bool draw)
+{
+    pageSpacing += rows;
+    for (FloatBox &f : floats) {
+        f.top += rows;
+        f.bottom += rows;
+        for (auto &point : f.shape) point.second += rows;
+    }
+    for (HeldLine &held : heldLines) held.baseline -= rows;
+    if (draw) renderer->moveRowsDown(from, textBottom() - rows, rows);
+}
+
+// A page float at the page's top or foot (CSS Page Floats' float: top, bottom, block-start,
+// block-end, and snap-block, the nearer of the two from where it is reached): on this page if
+// what is set on it still fits with it, a top one below the top floats before it and what was
+// set moving down below it, a foot one above the foot floats before it; else at the next
+// page's, waiting with the other page floats. It spans its box's width (its CSS width, else
+// its picture's), and no text runs beside it.
+void ContentParser::parseBlockFloat(Image &image, Style &style, bool draw, const Style &given)
+{
+    updateMetrics();
+    int defer = style.floatDefer;
+    if (defer < 0) {
+        // Counted from the chapter's last page, as its count last found it: set here when that
+        // page is this one or past (or not yet known), else waiting for it.
+        usedLast = true;
+        defer = lastPage >= 0 ? std::max(0, lastPage + 1 + defer - pageIndex) : 0;
+    }
+    if (defer > 0) {
+        // Waiting with the page floats takes it to the next page; it waits the rest out there.
+        PageFloat later{image.path(), image.base(), image.zip, given, defer - 1};
+        later.style.floatDefer = 0;
+        later.byDefer = true;
+        pageFloats.push_back(later);
+        image.imageWidth = image.imageHeight = 0;
+        return;
+    }
+    imageSize(image, style);
+    int w = style.width, h = style.height;
+    if (w <= 0 || h <= 0) return;
+    int top = topFloats ? topFloats : verticalMargin();
+    // float-offset pushes it from the page's top or foot toward the middle, the space between
+    // kept empty.
+    int offset = 0;
+    if (!style.floatOffset.empty() && cssLength(style.floatOffset, style.pixels, textBottom() - verticalMargin(), offset))
+        offset = std::max(0, offset);
+    int outerH = h + style.marginTop + style.marginBottom + offset;
+    int used = blockTop();
+    bool empty = currentLine == 0 && line.empty() && floats.empty() && lineTop() <= top;
+    int side = style.floatSide;
+    if (!empty && used + outerH > textBottom()) {
+        pageFloats.push_back({image.path(), image.base(), image.zip, given});
+        image.imageWidth = image.imageHeight = 0; // nothing is placed here
+        return;
+    }
+    int y;
+    if (side == FLOAT_TOP) {
+        y = top + offset;
+        moveDown(top, outerH, draw && !empty);
+        topFloats = top + outerH;
+    } else {
+        footReserved += outerH;
+        y = textBottom();
+    }
+    style.width = w;
+    style.height = h;
+    if (draw) {
+        if (!image.takeDithered(w, h, false)) {
+            image.decodeAndScale(w, h);
+            image.floydSteinbergDither();
+            image.keepDithered(w, h, false);
+        }
+        renderer->drawImage(image, imageLeft(style, w), y + style.marginTop);
+    } else {
+        image.imageWidth = w;
+        image.imageHeight = h;
     }
 }
 
 int ContentParser::textBottom() const
 {
-    return EPD_WIDTH - renderer->statusHeight();
+    return EPD_WIDTH - renderer->statusHeight() - footReserved;
 }
 
 void ContentParser::fitLine()
@@ -773,6 +1411,60 @@ int ContentParser::floatTop()
         return lineTop();
     }
     return lineTop() + std::max(fontHeight, lineHeight);
+}
+
+int ContentParser::pageMargin() const { return horizontalMargin(); }
+int ContentParser::pageTop() const { return verticalMargin(); }
+
+void ContentParser::beginBox(int top)
+{
+    updateMetrics();
+    currentLine = 0;
+    pageSpacing = top;
+    pendingSpace = 0;
+    floats.clear();
+    topFloats = 0;
+    line.clear();
+    lineBufferWidth = 0;
+    lineIndent = 0;
+    lineHeight = lineAscent = lineDescent = 0;
+    lineTopTall = lineBottomTall = 0;
+    lineStarted = lineHasText = lineOnlyMarker = lineNarrowed = false;
+    lineLeft = blockLeft = 0;
+    lineRight = blockRight = 0;
+    heldLines.clear();
+    textOverflowBuffer.clear();
+    forcedBreak = false;
+    paragraphText.clear();
+    paragraphLength = paragraphDropped = 0;
+    paragraphNode = collectedNode = -1;
+    paragraphBidi = paragraphLeft = paragraphExplicit = false;
+    bidiBefore = bidiAfter = -1;
+    widestLine = 0;
+    lastBaselineRow = -1;
+    // A box keeps its own margins at its top, which a page drops (CSS: a new formatting
+    // context's margins do not collapse with its container's).
+    forcedBreak = true;
+}
+
+int ContentParser::boxBottom() const
+{
+    int bottom = lineTop() + (line.empty() ? 0 : std::max(fontHeight, lineHeight)) + pendingSpace;
+    for (const FloatBox &f : floats) bottom = std::max(bottom, f.bottom);
+    return bottom;
+}
+
+bool ContentParser::placeBox(bool right, int width, int height, int containerLeft, int containerRight, int &x, int &y)
+{
+    updateMetrics();
+    int top = floatTop();
+    if (placeFloat(right, width, height, containerLeft, containerRight, top, x, y)) return true;
+    if (currentLine > 0 || !line.empty() || !floats.empty()) return false;
+    // At the top of a page with nothing set on it, it is set however tall it is.
+    y = top;
+    x = right ? EPD_HEIGHT - horizontalMargin() - containerRight - width : horizontalMargin() + containerLeft;
+    floats.push_back({right, x, y, width, y + height});
+    return true;
 }
 
 bool ContentParser::placeFloat(bool right, int width, int height, int containerLeft, int containerRight, int top, int &x, int &y)
@@ -822,34 +1514,278 @@ bool ContentParser::shapeReach(const FloatBox &box, int top, int bottom, int &x)
     return found;
 }
 
-// CSS's polygon(), with an optional fill rule first, of points as lengths or percentages of
-// the float's margin box. Other shapes (circle(), inset(), url()) are not read, and the float
-// keeps its box.
+// The words of a CSS function's arguments, split at spaces and commas.
+static std::vector<std::string> shapeWords(const std::string &args)
+{
+    std::vector<std::string> words;
+    std::string word;
+    for (char c : args) {
+        if (c == ' ' || c == '\t' || c == ',') {
+            if (!word.empty()) words.push_back(word);
+            word.clear();
+        } else word += c;
+    }
+    if (!word.empty()) words.push_back(word);
+    return words;
+}
+
+// A shape's center, from the words after "at": keywords (left, center, right, top, bottom)
+// or lengths and percentages of the box, the horizontal one first. Returns false when one
+// cannot be read.
+static bool shapeCenter(const std::vector<std::string> &words, size_t from, int em, int w, int h, int &cx, int &cy)
+{
+    cx = w / 2;
+    cy = h / 2;
+    bool xSet = false, ySet = false;
+    for (size_t i = from; i < words.size(); i++) {
+        const std::string &word = words[i];
+        if (word == "left") { cx = 0; xSet = true; }
+        else if (word == "right") { cx = w; xSet = true; }
+        else if (word == "top") { cy = 0; ySet = true; }
+        else if (word == "bottom") { cy = h; ySet = true; }
+        else if (word == "center") continue;
+        else if (!xSet) { if (!cssLength(word, em, w, cx)) return false; xSet = true; }
+        else if (!ySet) { if (!cssLength(word, em, h, cy)) return false; ySet = true; }
+        else return false;
+    }
+    return true;
+}
+
+// One radius of circle() or ellipse(): a length, a percentage of base, closest-side (the
+// default), or farthest-side, from a center at c in a box of size size.
+static bool shapeRadius(const std::string &word, int em, int base, int c, int size, int &r)
+{
+    if (word == "closest-side") r = std::min(c, size - c);
+    else if (word == "farthest-side") r = std::max(c, size - c);
+    else return cssLength(word, em, base, r);
+    return true;
+}
+
+// The last pictures' shapes, by picture, size, threshold, and side: a page is laid out
+// more than once (counted, drawn, previewed), and each would decode the picture again.
+struct PictureShape {
+    std::string path;
+    int w, h, threshold;
+    bool right;
+    std::vector<std::pair<int, int>> profile; // band tops and the edge's x, from the box's corner
+};
+static std::vector<PictureShape> pictureShapes;
+
+bool ContentParser::pictureShape(const std::string &path, int x0, int y0, int w, int h, int threshold, bool right,
+                                 std::vector<std::pair<int, int>> &points)
+{
+    if (path.empty()) return false;
+    const PictureShape *found = nullptr;
+    for (const PictureShape &s : pictureShapes)
+        if (s.path == path && s.w == w && s.h == h && s.threshold == threshold && s.right == right) found = &s;
+    if (!found) {
+        Image image(path, shapeBase);
+        image.zip = shapeZip;
+        image.alphaOnly = true;
+        image.prepare();
+        if (image.imageWidth <= 0 || image.imageHeight <= 0) return false;
+        PictureShape shape{path, w, h, threshold, right, {}};
+        // A picture with no alpha (a JPEG, an opaque PNG) is opaque throughout: its box.
+        if (image.format == ImageFormat::PNG) {
+            image.decodeAndScale(w, h);
+            if ((int)image.imageData.size() < w * h) return false;
+        }
+        const int band = 4;
+        for (int top = 0; top < h; top += band) {
+            int edge = right ? w : 0;
+            bool any = false;
+            for (int y = top; y < std::min(h, top + band); y++)
+                for (int x = 0; x < w; x++) {
+                    bool opaque = image.format != ImageFormat::PNG || image.imageData[(size_t)y * w + x] > threshold;
+                    if (!opaque) continue;
+                    any = true;
+                    if (right) edge = std::min(edge, x);
+                    else edge = std::max(edge, x + 1);
+                }
+            // A band with nothing opaque reaches no farther than the box's outer side.
+            if (!any) edge = right ? w : 0;
+            shape.profile.push_back({top, edge});
+        }
+        if (pictureShapes.size() >= 8) pictureShapes.erase(pictureShapes.begin());
+        pictureShapes.push_back(std::move(shape));
+        found = &pictureShapes.back();
+    }
+    // A staircase down the profile, closed along the box's outer side.
+    points.clear();
+    int outer = right ? x0 + w : x0;
+    points.push_back({outer, y0});
+    for (size_t i = 0; i < found->profile.size(); i++) {
+        int top = found->profile[i].first;
+        int bottom = i + 1 < found->profile.size() ? found->profile[i + 1].first : h;
+        points.push_back({x0 + found->profile[i].second, y0 + top});
+        points.push_back({x0 + found->profile[i].second, y0 + bottom});
+    }
+    points.push_back({outer, y0 + h});
+    return true;
+}
+
+// A rounded corner's points, a quarter of an ellipse of radii rx and ry about (cx, cy), from
+// angle start (in quarter turns, y down) on, after the corner before it.
+static void shapeCorner(std::vector<std::pair<int, int>> &points, int cx, int cy, int rx, int ry, int start)
+{
+    for (int i = 0; i <= 8; i++) {
+        double angle = M_PI / 2 * (start + i / 8.0);
+        points.push_back({cx + (int)lround(rx * cos(angle)), cy + (int)lround(ry * sin(angle))});
+    }
+}
+
+// CSS's basic shapes for shape-outside, in the float's reference box (margin-box, the
+// default, or border-box, padding-box, or content-box; borders are not drawn, so the border
+// box is the padding box): polygon(), with an optional fill rule first, of points as lengths
+// or percentages; circle() and ellipse(), with radii and a center, which the float follows as
+// polygons of 48 points; inset(), with one to four offsets as margins take them and its
+// corners rounded as border-radius gives them; or the reference box alone. Text runs up to
+// the shape rather than the box. url() (a picture's outline) leaves the float its box.
 void ContentParser::shapeFloat(const Style &style, FloatBox &box)
 {
-    const std::string &value = style.shapeOutside;
-    size_t open = value.find("polygon(");
-    size_t close = value.rfind(')');
-    if (open == std::string::npos || close == std::string::npos || close < open) return;
-    std::string list = value.substr(open + 8, close - open - 8);
-    std::vector<std::pair<int, int>> points;
-    size_t start = 0;
-    while (start <= list.size()) {
-        size_t comma = list.find(',', start);
-        std::string point = trim(list.substr(start, comma == std::string::npos ? std::string::npos : comma - start));
-        start = comma == std::string::npos ? list.size() + 1 : comma + 1;
-        if (point == "nonzero" || point == "evenodd" || point.empty()) continue;
-        size_t space = point.find_first_of(" \t");
-        if (space == std::string::npos) return;
-        int px, py;
-        if (!cssLength(trim(point.substr(0, space)), style.pixels, box.width, px) ||
-            !cssLength(trim(point.substr(space)), style.pixels, box.bottom - box.top, py)) return;
-        points.push_back({box.x + px, box.top + py});
+    std::string value = trim(style.shapeOutside);
+    if (value.compare(0, 4, "url(") == 0) {
+        // A picture's shape: where it is opaque, sized to the float's content box.
+        size_t close = value.find(')');
+        if (close == std::string::npos) return;
+        int inTop = style.marginTop, inBottom = style.marginBottom, inLeft = style.ownLeft, inRight = style.ownRight;
+        int x0 = box.x + std::max(0, inLeft), y0 = box.top + std::max(0, inTop);
+        int w = box.width - std::max(0, inLeft) - std::max(0, inRight);
+        int h = box.bottom - box.top - std::max(0, inTop) - std::max(0, inBottom);
+        std::vector<std::pair<int, int>> points;
+        if (w <= 0 || h <= 0 || !pictureShape(value.substr(4, close - 4), x0, y0, w, h, style.shapeThreshold, box.right, points)) return;
+        box.shape = std::move(points);
+        int margin;
+        if (!style.shapeMargin.empty() && cssLength(style.shapeMargin, style.pixels, box.width, margin)) box.shapeMargin = std::max(0, margin);
+        return;
     }
+    size_t open = value.find('(');
+    size_t close = value.rfind(')');
+    std::string name, rest, list;
+    if (open == std::string::npos) {
+        rest = value;
+        name = "inset";
+        list = "0";
+    } else {
+        if (close == std::string::npos || close < open) return;
+        name = trim(value.substr(0, open));
+        rest = trim(value.substr(close + 1));
+        list = value.substr(open + 1, close - open - 1);
+    }
+    // The reference box, within the margin box the float takes.
+    int inTop = 0, inRight = 0, inBottom = 0, inLeft = 0;
+    int marginTop = style.marginTop - style.ownPadding[0], marginRight = style.ownRight - style.ownPadding[1];
+    int marginBottom = style.marginBottom - style.ownPadding[2], marginLeft = style.ownLeft - style.ownPadding[3];
+    if (rest == "border-box" || rest == "padding-box" || rest == "content-box") {
+        inTop = marginTop; inRight = marginRight; inBottom = marginBottom; inLeft = marginLeft;
+        if (rest == "content-box") {
+            inTop += style.ownPadding[0]; inRight += style.ownPadding[1];
+            inBottom += style.ownPadding[2]; inLeft += style.ownPadding[3];
+        }
+    } else if (!rest.empty() && rest != "margin-box") return;
+    int x0 = box.x + std::max(0, inLeft), y0 = box.top + std::max(0, inTop);
+    int w = box.width - std::max(0, inLeft) - std::max(0, inRight);
+    int h = box.bottom - box.top - std::max(0, inTop) - std::max(0, inBottom);
+    if (w <= 0 || h <= 0) return;
+    int em = style.pixels;
+    std::vector<std::pair<int, int>> points;
+    if (name == "polygon") {
+        size_t start = 0;
+        while (start <= list.size()) {
+            size_t comma = list.find(',', start);
+            std::string point = trim(list.substr(start, comma == std::string::npos ? std::string::npos : comma - start));
+            start = comma == std::string::npos ? list.size() + 1 : comma + 1;
+            if (point == "nonzero" || point == "evenodd" || point.empty()) continue;
+            size_t space = point.find_first_of(" \t");
+            if (space == std::string::npos) return;
+            int px, py;
+            if (!cssLength(trim(point.substr(0, space)), em, w, px) ||
+                !cssLength(trim(point.substr(space)), em, h, py)) return;
+            points.push_back({x0 + px, y0 + py});
+        }
+    } else if (name == "circle" || name == "ellipse") {
+        std::vector<std::string> words = shapeWords(list);
+        size_t at = std::find(words.begin(), words.end(), "at") - words.begin();
+        int cx, cy;
+        if (!shapeCenter(words, at + 1, em, w, h, cx, cy)) return;
+        int rx, ry;
+        if (name == "circle") {
+            if (at > 1) return;
+            std::string radius = at == 1 ? words[0] : "closest-side";
+            // A circle's percentage is of the box's diagonal over the square root of two.
+            int base = (int)lround(sqrt(((double)w * w + (double)h * h) / 2));
+            if (radius == "closest-side") rx = std::min({cx, w - cx, cy, h - cy});
+            else if (radius == "farthest-side") rx = std::max({cx, w - cx, cy, h - cy});
+            else if (!cssLength(radius, em, base, rx)) return;
+            ry = rx;
+        } else {
+            if (at != 0 && at != 2) return;
+            if (!shapeRadius(at == 2 ? words[0] : "closest-side", em, w, cx, w, rx) ||
+                !shapeRadius(at == 2 ? words[1] : "closest-side", em, h, cy, h, ry)) return;
+        }
+        if (rx <= 0 || ry <= 0) return;
+        for (int i = 0; i < 48; i++) {
+            double angle = 2 * M_PI * i / 48;
+            points.push_back({x0 + cx + (int)lround(rx * cos(angle)), y0 + cy + (int)lround(ry * sin(angle))});
+        }
+    } else if (name == "inset") {
+        std::vector<std::string> words = shapeWords(list);
+        size_t round = std::find(words.begin(), words.end(), "round") - words.begin();
+        if (round == 0 || round > 4) return;
+        int offsets[4];
+        for (size_t i = 0; i < round; i++)
+            if (!cssLength(words[i], em, i % 2 ? w : h, offsets[i])) return;
+        int top = offsets[0], right = round > 1 ? offsets[1] : top;
+        int bottom = round > 2 ? offsets[2] : top, left = round > 3 ? offsets[3] : right;
+        if (left + right >= w || top + bottom >= h) return;
+        int l = x0 + left, r = x0 + w - right, t = y0 + top, b = y0 + h - bottom;
+        // Its corners' radii as border-radius gives them: one to four horizontal radii, then
+        // after "/" one to four vertical ones (the horizontal ones again without), top left,
+        // top right, bottom right, bottom left; percentages of the inset rectangle's width and
+        // height; scaled down together should two on a side overlap.
+        double radius[2][4] = {{0, 0, 0, 0}, {0, 0, 0, 0}};
+        if (round < words.size()) {
+            std::vector<std::string> sets[2];
+            int which = 0;
+            for (size_t i = round + 1; i < words.size(); i++) {
+                if (words[i] == "/") { which = 1; continue; }
+                size_t slash = words[i].find('/');
+                if (slash != std::string::npos) {
+                    if (slash > 0) sets[which].push_back(words[i].substr(0, slash));
+                    which = 1;
+                    if (slash + 1 < words[i].size()) sets[1].push_back(words[i].substr(slash + 1));
+                } else sets[which].push_back(words[i]);
+            }
+            if (sets[1].empty()) sets[1] = sets[0];
+            for (int axis = 0; axis < 2; axis++) {
+                std::vector<std::string> &set = sets[axis];
+                if (set.empty() || set.size() > 4) return;
+                int n = set.size(), values[4];
+                for (int i = 0; i < n; i++)
+                    if (!cssLength(set[i], em, axis ? b - t : r - l, values[i])) return;
+                int corner[4] = {values[0], n > 1 ? values[1] : values[0], n > 2 ? values[2] : values[0],
+                                 n > 3 ? values[3] : (n > 1 ? values[1] : values[0])};
+                for (int i = 0; i < 4; i++) radius[axis][i] = std::max(0, corner[i]);
+            }
+            double scale = 1;
+            auto fit = [&](double a, double c, double side) { if (a + c > side && a + c > 0) scale = std::min(scale, side / (a + c)); };
+            fit(radius[0][0], radius[0][1], r - l);
+            fit(radius[0][3], radius[0][2], r - l);
+            fit(radius[1][0], radius[1][3], b - t);
+            fit(radius[1][1], radius[1][2], b - t);
+            for (auto &axis : radius) for (double &v : axis) v *= scale;
+        }
+        auto rx = [&](int i) { return (int)lround(radius[0][i]); };
+        auto ry = [&](int i) { return (int)lround(radius[1][i]); };
+        shapeCorner(points, l + rx(0), t + ry(0), rx(0), ry(0), 2);
+        shapeCorner(points, r - rx(1), t + ry(1), rx(1), ry(1), 3);
+        shapeCorner(points, r - rx(2), b - ry(2), rx(2), ry(2), 0);
+        shapeCorner(points, l + rx(3), b - ry(3), rx(3), ry(3), 1);
+    } else return;
     if (points.size() < 3) return;
     box.shape = std::move(points);
     int margin;
-    if (!style.shapeMargin.empty() && cssLength(style.shapeMargin, style.pixels, box.width, margin)) box.shapeMargin = std::max(0, margin);
+    if (!style.shapeMargin.empty() && cssLength(style.shapeMargin, em, box.width, margin)) box.shapeMargin = std::max(0, margin);
 }
 
 void ContentParser::clearFloats(int sides)
@@ -866,6 +1802,8 @@ void ContentParser::clearFloats(int sides)
 
 ContentParser::FloatResult ContentParser::parseFloatText(const std::vector<int> &text, const Style &style, bool draw, const Style *around)
 {
+    // Text floats beside the lines; to the page's top or foot only a picture floats.
+    if (!sideFloat(style.floatSide)) return FLOAT_UNSUITED;
     updateMetrics();
     size_t from = 0, to = text.size();
     while (from < to && (text[from] == ' ' || text[from] == '\n')) from++;
@@ -919,7 +1857,7 @@ ContentParser::FloatResult ContentParser::parseFloatText(const std::vector<int> 
         int below = 0;
         for (Character &c : characters) {
             c.style.pixels = pixels;
-            c.width = measure(c);
+            c.width = renderer->text.measure(c);
             width += characterWidth(c);
             bool realBold, realItalic;
             int scale;
@@ -959,10 +1897,23 @@ ContentParser::FloatResult ContentParser::parseFloatText(const std::vector<int> 
 
 void ContentParser::parseFloatImage(Image &image, Style &style, bool draw)
 {
+    Style given = style; // as it came, for a float that waits for the next page
+    if (earlierWaiting()) {
+        // A float before it waits for a later page: it waits behind it.
+        pageFloats.push_back({image.path(), image.base(), image.zip, given});
+        image.imageWidth = image.imageHeight = 0;
+        return;
+    }
+    if (!sideFloat(style.floatSide)) {
+        parseBlockFloat(image, style, draw, given);
+        return;
+    }
     if (style.floatPage) {
-        // At the top of its page, if nothing is set on it yet; else of the next.
+        // At the top of its page, if nothing is set on it yet; else of the next, whichever
+        // side that is: break-before applies to blocks in the flow (CSS Fragmentation), so a
+        // float's asks for no side.
         bool pageEmpty = currentLine == 0 && line.empty() && floats.empty() && pageSpacing <= verticalMargin();
-        if (!pageEmpty || !pageFloatSideFits(style)) {
+        if (!pageEmpty) {
             pageFloats.push_back({image.path(), image.base(), image.zip, style});
             image.imageWidth = image.imageHeight = 0; // nothing is placed here
             return;
@@ -975,32 +1926,40 @@ void ContentParser::parseFloatImage(Image &image, Style &style, bool draw)
     bool right = style.floatSide == FLOAT_RIGHT;
     int top = floatTop();
     int x, y;
-    auto outerW = [&] { return w + style.ownLeft + style.ownRight; };
+    // The float is its figure's width, if wider than the picture, which sits in it by its
+    // own margins.
+    auto boxW = [&] { return std::max(w, style.floatBoxWidth); };
+    auto inset = [&] {
+        int spare = boxW() - w;
+        return style.autoLeft && style.autoRight ? spare / 2 : style.autoLeft ? spare : 0;
+    };
+    auto outerW = [&] { return boxW() + style.ownLeft + style.ownRight; };
     auto outerH = [&] { return h + style.marginTop + style.marginBottom; };
     bool fits = w > 0 && h > 0 && placeFloat(right, outerW(), outerH(), containerLeft, containerRight, top, x, y);
-    bool empty = currentLine == 0 && line.empty() && floats.empty();
+    // Empty of text and floats, page floats at its top and foot included: on a page holding
+    // only a page float, one that does not fit below it waits for the next page rather than
+    // being set over the page's foot.
+    bool empty = currentLine == 0 && line.empty() && floats.empty() && !topFloats && !footReserved;
     if (!fits && !empty && w > 0 && h > 0) {
-        // As a block image does, it shrinks to fit the rest of the page if it keeps two
-        // thirds of its size.
-        int room = textBottom() - top - style.marginTop - style.marginBottom;
-        if (room * 3 >= h * 2) {
-            w = std::max(1, (int)((int64_t)w * room / h));
-            h = room;
-            fits = placeFloat(right, outerW(), outerH(), containerLeft, containerRight, top, x, y);
-        }
-        if (!fits) {
-            image.imageWidth = w; // the size the next page places it at
-            image.imageHeight = h;
-            style.width = w;
-            style.height = h;
-            imageOverflowBuffer = &image;
-            return;
-        }
+        // It goes to the top of the next page, whole, and the text after it goes on filling
+        // this one, as CSS pushes a float that does not fit to the next page, where it waits
+        // with the page floats, in order.
+        pageFloats.push_back({image.path(), image.base(), image.zip, given});
+        image.imageWidth = image.imageHeight = 0; // nothing is placed here
+        return;
     }
     if (!fits) {
         y = top;
         x = right ? EPD_HEIGHT - horizontalMargin() - containerRight - outerW() : horizontalMargin() + containerLeft;
         floats.push_back({right, x, y, outerW(), y + outerH()});
+    }
+    // float-offset pushes it from its side toward the other, within the column; the text
+    // flows around it where it lands.
+    int offset = 0, column = EPD_HEIGHT - 2 * horizontalMargin() - containerLeft - containerRight;
+    if (!style.floatOffset.empty() && cssLength(style.floatOffset, style.pixels, column, offset)) {
+        offset = std::clamp(offset, 0, std::max(0, column - outerW()));
+        x += right ? -offset : offset;
+        floats.back().x = x;
     }
     shapeFloat(style, floats.back());
     style.width = w;
@@ -1011,7 +1970,7 @@ void ContentParser::parseFloatImage(Image &image, Style &style, bool draw)
             image.floydSteinbergDither();
             image.keepDithered(w, h, false);
         }
-        renderer->drawImage(image, x + style.ownLeft, y + style.marginTop);
+        renderer->drawImage(image, x + style.ownLeft + inset(), y + style.marginTop);
     } else {
         image.imageWidth = w;
         image.imageHeight = h;

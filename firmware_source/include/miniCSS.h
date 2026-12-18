@@ -23,6 +23,10 @@ StyleMap parse_declarations(const std::string &block);
 class StyleSheet {
 public:
     StyleSheet();
+    // Parse the reader's defaults, kept as long as the firmware runs and copied into every
+    // sheet, now: at startup, so they lie at the heap's bottom rather than wherever the heap
+    // had room when the first book was laid out.
+    static void prepareDefaults();
     // Read css, whose @font-face URLs are relative to the file at base.
     void parse(const std::string &css, const std::string &base = "");
     // A FontFace is a font the book supplies (@font-face). It records the family as CSS

@@ -39,10 +39,11 @@ public:
         int layout = 0;       // the LAYOUT_VERSION the book was paginated with
         int fontUsage = 1;    // the text set in the reader's font (FontHandler::Usage)
         int hyphenation = 0;  // the hyphenation setting (Hyphenate)
+        int chapterStart = 0; // where chapters begin (ChapterStart)
     };
     // The page layout's version. It is raised when the firmware lays books out differently,
     // so books are paginated again.
-    static const int LAYOUT_VERSION = 26;
+    static const int LAYOUT_VERSION = 50;
 
     struct BookMark {
         int pageIndex = 0;
@@ -131,6 +132,15 @@ public:
     // once every count is real. A record stores an estimate negated.
     std::vector<bool> chapterEstimated;
     bool pagesEstimated() const { return !chapterEstimated.empty(); }
+    // The side each counted chapter began on when its layout depended on its pages' sides
+    // (break-before: left or right, a page float for one side, its spine's page-spread): 0
+    // left, 1 right; -1 when it did not, or is not counted. A chapter whose side changes as
+    // the counts before it change is counted again. Empty when none did.
+    std::vector<int> chapterSides;
+    // The last page of each counted chapter whose layout deferred a page float from its last
+    // page (float-defer: last), which laying it out needs before it ends; -1 otherwise. Empty
+    // when none did.
+    std::vector<int> chapterLastPages;
     // Where each page of each counted chapter begins: its first text node, the characters of
     // it on the page before, and whether a forced break began it. A page is drawn from its
     // start, rather than by laying out its chapter from the beginning. Saved with the book's
@@ -144,6 +154,8 @@ public:
         bool usable = false;
         bool firstLetter = false;   // a block's ::first-letter is still to be set
         bool leadingSpace = false;  // the text node began with a space joining it to the text before
+        int bidi = 0;               // the bidirectional paragraph's state (ContentParser::bidiState)
+        int paragraph = -1;         // the text node its paragraph began in (ContentParser::paragraphStart)
     };
     std::vector<std::vector<PageStart>> pageStarts;
     // The page within its chapter of each entry of the table of contents, found while the

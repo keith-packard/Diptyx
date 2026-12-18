@@ -3,6 +3,14 @@
 #include "esp_log.h"
 #include "device.h"
 #include <algorithm>
+#include "translation.h"
+
+// The in-book menu's words, after their icons in menuElements, for xgettext; each is
+// translated as it is drawn.
+[[maybe_unused]] static const char *const MENU_WORDS[] = {
+    NC_("in-book menu", "Contents"), NC_("in-book menu", "Go to"), NC_("in-book menu", "Add"),
+    NC_("in-book menu", "Remove"), NC_("in-book menu", "Settings"),
+};
 
 BookMarkMenuHandler::BookMarkMenuHandler(Book *book, Renderer *renderer,FileParser *fileParser,unsigned char* leftPageFrameBuffer,unsigned char* rightPageFrameBuffer)
 {
@@ -46,9 +54,11 @@ void BookMarkMenuHandler::moveVertical(int direction, gpio_num_t pin)
 std::string BookMarkMenuHandler::label(int index, bool brief) const
 {
     const std::string &full = menuElements[index].text;
-    if (!brief) return full;
+    size_t space = full.find(' ');
+    if (!brief) return space == std::string::npos ? full
+                                                  : full.substr(0, space + 1) + C_("in-book menu", full.substr(space + 1));
     if (menuElements[index].ID == MenuElementID::AddMark) return bookMarkOnPage ? "\uE000−" : "\uE000+";
-    return full.substr(0, full.find(' '));
+    return full.substr(0, space);
 }
 
 void BookMarkMenuHandler::drawMenu()
@@ -63,7 +73,7 @@ void BookMarkMenuHandler::drawMenu()
     for(auto &element : menuElements)
         if(element.ID==MenuElementID::AddMark) element.text = bookMarkOnPage ? "\uE000 Remove" : "\uE000 Add";
     int menuElementWidth = 0; // the widest action, which sizes the lists
-    for(const auto &element : menuElements) menuElementWidth = std::max(menuElementWidth, renderer->bookTextWidth(element.text, true) + 2 * pad);
+    for(const auto &element : menuElements) menuElementWidth = std::max(menuElementWidth, renderer->bookTextWidth(label(&element - menuElements.data(), false), true) + 2 * pad);
     menuElementWidth = std::min(menuElementWidth, EPD_HEIGHT * 2 / 3);
     int menuElementHeight = lineHeight + 2 * pad;
 
@@ -72,8 +82,8 @@ void BookMarkMenuHandler::drawMenu()
     // book font, when they all fit; else the icons alone (\uE000+ and \uE000− for adding and removing
     // a bookmark), at the book's size or, with a font too large even for them, the largest
     // size of the interface font at which they fit.
-    renderer->drawRectangle(0,0,EPD_HEIGHT,menuElementHeight+2,false);
-    renderer->drawRectangle(0,menuElementHeight+1,EPD_HEIGHT,1,true);
+    renderer->drawUiRectangle(0,0,EPD_HEIGHT,menuElementHeight+2,false);
+    renderer->drawUiRectangle(0,menuElementHeight+1,EPD_HEIGHT,1,true);
     int n = static_cast<int>(menuElements.size());
     int pixels = renderer->bookPixels();
     // The words are measured with the wider of Add and Remove, so a page's bookmark never
@@ -107,8 +117,8 @@ void BookMarkMenuHandler::drawMenu()
         int cell = width(i) + spare / n + (i < spare % n ? 1 : 0);
         if (i == n - 1) cell = EPD_HEIGHT - left;
         bool selected = i == currentMenuElementIndex;
-        if (i > 0) renderer->drawRectangle(left - 1, pad, 1, menuElementHeight - 2 * pad, true);
-        if (selected) renderer->drawRectangle(left, 0, cell, menuElementHeight + 1, true);
+        if (i > 0) renderer->drawUiRectangle(left - 1, pad, 1, menuElementHeight - 2 * pad, true);
+        if (selected) renderer->drawUiRectangle(left, 0, cell, menuElementHeight + 1, true);
         int x = left + (cell - textWidth) / 2;
         if (brief) renderer->drawUiText(x, pad - descender, label(i, true), iconPixels, true, !selected);
         else renderer->drawBookText(x, pad - descender, label(i, false), true, !selected);
@@ -146,7 +156,7 @@ void BookMarkMenuHandler::drawMenu()
         subElementHeight = (rows + 1) * lineHeight;
         int listLeft = EPD_HEIGHT / 2 - listWidth / 2;
 
-        renderer->drawRectangle(listLeft - 4, menuElementHeight, listWidth + 8, subElementHeight - 2, false);
+        renderer->drawUiRectangle(listLeft - 4, menuElementHeight, listWidth + 8, subElementHeight - 2, false);
         renderer->drawPaddedBox(listLeft - 2, menuElementHeight + 1, listWidth + 4, subElementHeight - 3, 1, true);
 
         // Row r from the top, in the page's coordinates, which run upward from the bar.
@@ -159,12 +169,14 @@ void BookMarkMenuHandler::drawMenu()
             bool isSelected = item == selected;
             std::string itemString;
             if(menuElements[currentMenuElementIndex].ID==MenuElementID::GotoChapter) itemString = fileParser->getTOCItemTitle(item);
-            if(menuElements[currentMenuElementIndex].ID==MenuElementID::GotoMark) itemString = "Page: " + std::to_string(book->bookMarks[item].pageIndex+1) + "-" + std::to_string(book->bookMarks[item].pageIndex+2);
+            // TRANSLATORS: a bookmark in the in-book menu's list: the pages of the spread it marks.
+            if(menuElements[currentMenuElementIndex].ID==MenuElementID::GotoMark) itemString = Translation::format(_("Page: %s-%s"), {std::to_string(book->bookMarks[item].pageIndex+1),
+                                                                     std::to_string(book->bookMarks[item].pageIndex+2)});
             itemString = renderer->fitBookText(itemString, false, listWidth - 2 * pad);
 
             // Items are left-aligned, with the selection across the list.
             int y = rowY(i + above);
-            if (isSelected) renderer->drawRectangle(listLeft + 1, y, listWidth - 2, lineHeight, true);
+            if (isSelected) renderer->drawUiRectangle(listLeft + 1, y, listWidth - 2, lineHeight, true);
             renderer->drawBookText(listLeft + pad, y - descender, itemString, false, !isSelected);
         }
     }

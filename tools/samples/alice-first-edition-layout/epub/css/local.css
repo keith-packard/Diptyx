@@ -1,0 +1,492 @@
+@charset "utf-8";
+@namespace epub "http://www.idpf.org/2007/ops";
+
+.epub-type-contains-word-z3998-poem p,
+.epub-type-contains-word-z3998-song p,
+.epub-type-contains-word-z3998-verse p{
+	text-align: left;
+	text-indent: 0;
+}
+
+.epub-type-contains-word-z3998-poem p + p,
+.epub-type-contains-word-z3998-song p + p{
+	margin-top: 1em;
+}
+
+.epub-type-contains-word-z3998-poem p > span,
+.epub-type-contains-word-z3998-song p > span,
+.epub-type-contains-word-z3998-verse p > span{
+	display: block;
+	padding-left: 1em;
+	text-indent: -1em;
+}
+
+.epub-type-contains-word-z3998-poem p > span + br,
+.epub-type-contains-word-z3998-song p > span + br,
+.epub-type-contains-word-z3998-verse p > span + br{
+	display: none;
+}
+
+p span.i1{
+	padding-left: 2em;
+	text-indent: -1em;
+}
+
+p span.i2{
+	padding-left: 3em;
+	text-indent: -1em;
+}
+
+p span.i3{
+	padding-left: 4em;
+	text-indent: -1em;
+}
+
+p span.i4{
+	padding-left: 5em;
+	text-indent: -1em;
+}
+
+p span.i5{
+	padding-left: 6em;
+	text-indent: -1em;
+}
+
+p span.i6{
+	padding-left: 7em;
+	text-indent: -1em;
+}
+
+/* The address to Alice's foot is italic in 1866 (set with the other verse below). */
+
+#chapter-3 .epub-type-contains-word-z3998-poem{
+	text-align: center;
+}
+
+#chapter-3 .epub-type-contains-word-z3998-poem p{
+	display: inline-block;
+}
+
+figure{
+	break-inside: avoid;	
+	page-break-inside: avoid;
+	margin-top: 1em;
+	margin-right: 2.5em;
+	margin-bottom: 1em;
+	margin-left: 2.5em;
+}
+
+figure img{
+	display: block;
+	margin-top: auto;
+	margin-right: auto;
+	margin-bottom: auto;
+	margin-left: auto;
+	max-height: 100%;
+	max-height: 100vh;
+	max-width: 100%;
+}
+
+figure.full-page{
+	break-after: page;	
+	page-break-after: always;
+	break-before: page;	
+	page-break-before: always;
+}
+
+figure.half-page img{
+	max-width: 50%;
+}
+
+/* All epigraphs */
+.epub-type-contains-word-epigraph{
+	font-style: italic;
+	hyphens: none;
+	adobe-text-layout: optimizeSpeed; /* For Nook */
+	adobe-hyphenate: none;
+	-webkit-hyphens: none;
+	-moz-hyphens: none;
+	-epub-hyphens: none;
+}
+
+.epub-type-contains-word-epigraph em{
+	font-style: normal;
+}
+/* End all epigraphs */
+
+/* Full-page epigraphs */
+section.epub-type-contains-word-epigraph{
+	text-align: center;
+}
+
+section.epub-type-contains-word-epigraph > *{
+	display: inline-block;
+	margin-top: auto;
+	margin-right: auto;
+	margin-bottom: auto;
+	margin-left: auto;
+	margin-top: 3em;
+	max-width: 80%;
+	text-align: left;
+}
+
+@supports(display: flex) and (min-height: calc(98vh - 3em)){
+	section.epub-type-contains-word-epigraph{
+		align-items: center;
+		box-sizing: border-box;
+		display: flex;
+		flex-direction: column;
+		justify-content: center;
+		min-height: calc(98vh - 3em);
+		padding-top: 3em;
+	}
+
+	section.epub-type-contains-word-epigraph > *{
+		margin-top: 0;
+	margin-right: 0;
+	margin-bottom: 0;
+	margin-left: 0;
+	}
+}
+/* End full-page epigraphs */
+/* Tenniel's cuts placed as the first edition (Macmillan, 1866) places them: most of the
+   half-page ones beside the text, on its side, and two with the text running into the
+   notch the drawing leaves. */
+#illustration-4,
+#illustration-28,
+#illustration-30{
+	float: right;
+	width: 45%;
+	margin-top: 0.25em;
+	margin-right: 0;
+	margin-bottom: 0.5em;
+	margin-left: 1em;
+}
+
+#illustration-3,
+#illustration-12,
+#illustration-13,
+#illustration-22,
+#illustration-32,
+#illustration-36,
+#illustration-38{
+	float: left;
+	width: 45%;
+	margin-top: 0.25em;
+	margin-right: 1em;
+	margin-bottom: 0.5em;
+	margin-left: 0;
+}
+
+/* Chapter one opens as 1866 opens it (Macmillan's 1867 printing, archive.org
+   alicesadventu00carr, page 1): the White Rabbit heads the page, centered at half the
+   text's width, the heading two lines below him rather than a quarter of the way down.
+   His figure comes before the heading in the markup, as no float raises it there. */
+#illustration-2{
+	width: 50%;
+	margin-top: 0;
+	margin-right: auto;
+	margin-bottom: 2em;
+	margin-left: auto;
+}
+
+#illustration-2 + hgroup.has-h2{
+	margin-top: 0;
+}
+
+/* Chapter two opens as 1866 opens it: Alice, grown tall, stands down the left of the page
+   from the heading to the foot, the heading and the first lines beside her. Her figure
+   comes before the heading in the markup so the heading can sit beside it, and the
+   chapter's drop is padding on the section, so it lowers figure and heading alike. Her
+   height is what is left of the page below the drop (24vh + 66vh, short of the page with its
+   margins and page number). */
+#chapter-2{
+	padding-top: 24vh;
+}
+
+#illustration-5 + hgroup.has-h2{
+	margin-top: 0;
+}
+
+#illustration-5{
+	float: left;
+	width: auto;
+	margin-top: 0;
+	margin-right: 1em;
+	margin-bottom: 0.5em;
+	margin-left: 0;
+}
+
+#illustration-5 img{
+	width: auto;
+	max-height: 66vh;
+}
+
+/* The Cheshire Cat heads a page, the text running in under the branch beside Alice;
+   float-reference is from CSS Page Floats. */
+#illustration-23{
+	float: left;
+	float-reference: page;
+	width: 100%;
+	margin: 0;
+	shape-outside: polygon(0 0, 100% 0, 100% 43.2%, 43.4% 43.2%, 43.4% 100%, 0 100%);
+	shape-margin: 0.5em;
+}
+
+/* The Cat fading away heads the next page, as 1866 sets it, the text running on past it
+   rather than stopping where it is reached. */
+#illustration-24{
+	float: top;
+	width: 80%;
+	margin: 0 auto 1em auto;
+}
+
+#illustration-24 img{
+	max-width: 100%;
+}
+
+/* The King of Hearts points from the left, the text beside him above the Queen. */
+#illustration-41{
+	float: left;
+	width: 100%;
+	margin: 0;
+	shape-outside: polygon(0 0, 53% 0, 53% 69%, 100% 69%, 100% 100%, 0 100%);
+	shape-margin: 0.5em;
+}
+
+#illustration-2 img, #illustration-3 img, #illustration-4 img, #illustration-5 img,
+#illustration-12 img, #illustration-13 img, #illustration-22 img, #illustration-23 img,
+#illustration-28 img, #illustration-30 img, #illustration-32 img, #illustration-36 img,
+#illustration-38 img, #illustration-41 img{
+	max-width: 100%;
+}
+
+/* The title, the opening poem, the contents, and the story each begin on a right-hand page,
+   the page before blank if need be, as the printed book begins them, the frontispiece
+   facing the title; the other chapters begin on the next page, either side. */
+#titlepage,
+#epigraph,
+#contents,
+#chapter-1{
+	break-before: recto;
+}
+
+/* The contents, as the printed book sets them: each chapter by its number and title. */
+#contents h2{
+	text-align: center;
+	margin-bottom: 1.5em;
+	font-size: 1.1em;
+	font-variant: normal;
+	font-weight: normal;
+	text-transform: uppercase;
+}
+
+/* Every entry in small capitals, numbers and titles alike. */
+#contents li{
+	font-variant: small-caps;
+	text-transform: lowercase;
+}
+
+#contents ol{
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+
+#contents li{
+	margin: 0 0 0.5em 2em;
+	text-indent: -2em;
+}
+
+#contents .number{
+	font-variant: small-caps;
+}
+
+/* Each chapter begins as the first edition begins it, with its first word in capitals, the
+   first of them a size larger: "ALICE was beginning". */
+span.first-word{
+	font-variant: small-caps;
+}
+
+/* Chapter one's first word is in full capitals in 1866 ("ALICE"); the others are in small
+   capitals ("THEY", "IT"). */
+#chapter-1 span.first-word{
+	font-variant: normal;
+	text-transform: uppercase;
+}
+
+/* The opening paragraph is indented as every other is, but for chapter one's, whose larger
+   initial stands at the margin. */
+p.first{
+	text-indent: 1em;
+}
+
+#chapter-1 p.first{
+	text-indent: 0;
+}
+
+/* Only chapter one's initial is larger in 1866; the others are a plain capital. */
+#chapter-1 p.first::first-letter{
+	font-size: 1.3em;
+}
+
+/* The 1866 face and density. */
+body{
+	font-family: "Old Standard TT", "Times New Roman", serif;
+	line-height: 1.44;
+}
+
+/* Chapter headings as 1866 sets them: "CHAPTER I." in capitals a little larger than the
+   text's (1.1 times, measured on the scan), the title in small capitals with a period, both
+   roman and letterspaced, begun a quarter of the way down the text (24vh; the scan's
+   chapters IV and VI to XII average 0.26 of the text block), the text two lines below the
+   title. */
+hgroup.has-h2{
+	margin-top: 24vh;
+	margin-bottom: 1.5em;
+}
+
+hgroup h2{
+	font-variant: normal;
+	font-weight: normal;
+	font-size: 1.1em;
+	letter-spacing: 0.1em;
+	text-transform: uppercase;
+}
+
+hgroup h2 + p{
+	font-size: 1em;
+	font-weight: normal;
+	font-variant: small-caps;
+	letter-spacing: 0.1em;
+	text-transform: lowercase;
+	margin-top: 1em;
+}
+
+/* Chapters three and five have their picture above the heading; kept short enough that the
+   heading still fits beneath it. */
+#illustration-9 img,
+#illustration-15 img{
+	max-height: 50vh;
+}
+/* Chapters three and five have their picture above the heading. */
+figure + hgroup,
+figure + hgroup.has-h2{
+	margin-top: 1em;
+}
+
+/* Rows of asterisks dividing sections, and ending chapter one. */
+div.asterism{
+	margin-top: 1em;
+	margin-bottom: 1em;
+	text-align: center;
+	break-inside: avoid;
+	page-break-inside: avoid;
+}
+
+div.asterism p{
+	margin: 0;
+	text-indent: 0;
+	text-align: center;
+}
+
+/* The sister's dream begins a new page, sunk under a short double rule. */
+div.coda{
+	break-before: page;
+	page-break-before: always;
+	margin-top: 4em;
+	margin-bottom: 3em;
+	text-align: center;
+}
+
+div.coda img{
+	display: inline;
+	width: 20%;
+}
+
+p.the-end{
+	margin-top: 2em;
+	text-align: center;
+	text-indent: 0;
+	text-transform: uppercase;
+}
+
+/* The prefatory poem is roman in 1866. */
+section.epub-type-contains-word-epigraph,
+section.epub-type-contains-word-epigraph blockquote{
+	font-style: normal;
+}
+
+/* All verse but the Mouse's tail is italic in 1866. */
+blockquote.epub-type-contains-word-z3998-poem,
+blockquote.epub-type-contains-word-z3998-song,
+blockquote.epub-type-contains-word-z3998-verse{
+	font-style: italic;
+}
+
+/* "Chorus." centered in small capitals, its note on a line of its own, the howls centered. */
+p.chorus,
+p.chorus-note{
+	text-align: center;
+	text-indent: 0;
+}
+
+p.chorus{
+	font-style: normal;
+	font-variant: small-caps;
+	margin-top: 1em;
+}
+
+#chapter-6 blockquote.epub-type-contains-word-z3998-verse{
+	text-align: center;
+}
+
+/* The Lobster Quadrille: turnovers hang deep, the chorus indented. */
+blockquote.quadrille{
+	margin-left: 0.5em;
+	margin-right: 0;
+}
+
+blockquote.quadrille p > span{
+	padding-left: 3em;
+	text-indent: -3em;
+}
+
+blockquote.quadrille p > span.i1{
+	padding-left: 4em;
+	text-indent: -3em;
+}
+
+/* Signs, labels, and the King and Queen's entrance are in full capitals in 1866. */
+b{
+	font-variant: normal;
+	text-transform: uppercase;
+}
+
+span.caps{
+	text-transform: uppercase;
+}
+
+/* The Mouse's tail, set solid in roman, shrinking in five steps; each line's left edge
+   (an inline text-indent, in percent of the column, since our reader caps a block's left
+   padding at a quarter of the panel) is measured from the 1866 page. */
+blockquote.tail{
+	font-style: normal;
+	margin: 0.5em 0 1em 0;
+	line-height: 1.1;
+}
+
+blockquote.tail p{
+	text-align: left;
+	text-indent: 0;
+}
+
+blockquote.tail p > span{
+	padding-left: 0;
+}
+
+blockquote.tail span.t1{ font-size: 0.95em; }
+blockquote.tail span.t2{ font-size: 0.74em; }
+blockquote.tail span.t3{ font-size: 0.57em; }
+blockquote.tail span.t4{ font-size: 0.45em; }
+blockquote.tail span.t5{ font-size: 0.38em; }

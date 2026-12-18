@@ -160,7 +160,7 @@ uint8_t searchSRGB(int linear)
 
 // Every linear value's sRGB value, 32 KB in PSRAM, made once: the search took eight steps
 // for each pixel a resize wrote. Null if it cannot be allocated, when each is searched.
-const uint8_t *srgbTable()
+const uint8_t *srgbValues()
 {
     static uint8_t *table;
     static bool tried;
@@ -185,7 +185,7 @@ uint8_t toSRGB(int linear)
 {
     if (linear <= 0) return 0;
     if (linear >= LINEAR_MAX) return 255;
-    const uint8_t *table = srgbTable();
+    const uint8_t *table = srgbValues();
     return table ? table[linear] : searchSRGB(linear);
 }
 
@@ -232,6 +232,11 @@ private:
 };
 
 } // namespace
+
+const uint8_t *srgbTable()
+{
+    return srgbValues();
+}
 
 // Resizes a gray picture as its rows arrive, in order, into target, targetW by targetH bytes
 // of sRGB gray, without holding the source: each row is filtered to the target's width, then
@@ -327,6 +332,7 @@ struct PNGContext {
     uint8_t* row;         // a row at the source's width
     int paletteSize;      // entries of paletteGray made, from the first row, or 0
     uint8_t paletteGray[256]; // each palette entry's pixel as pngPixel gives it
+    bool alphaOnly = false;   // each pixel's alpha rather than its gray over white
 };
 
 static PNGContext* s_pngCtx = nullptr;
@@ -364,7 +370,7 @@ static unsigned pngSample(const uint8_t* row, int i, int bits)
 // alphas, gray and color samples scaled to 8 bits, alpha channels, and the single
 // transparent value tRNS gives gray and color images, as a browser composites them over a
 // white page. Line art is often drawn this way, in one color whose alpha is the drawing.
-static uint8_t pngPixel(const PNGDRAW* d, const PNGContext* ctx, int x)
+static uint8_t pngPixel(const PNGDRAW* d, const PNGContext* ctx, int x, bool wantAlpha = false)
 {
     const uint8_t* row = d->pPixels;
     int bits = d->iBpp;
@@ -407,6 +413,7 @@ static uint8_t pngPixel(const PNGDRAW* d, const PNGContext* ctx, int x)
     default:
         return 255;
     }
+    if (wantAlpha) return alpha;
     return (gray * alpha + 255 * (255 - alpha) + 127) / 255;
 }
 
@@ -426,7 +433,9 @@ void pngLineCallbackBody(PNGDRAW* pDraw)
     // looked up (a pixel of each made once, through pngPixel), and 8-bit gray or color
     // without transparency.
     const uint8_t* pixels = pDraw->pPixels;
-    if (pDraw->iPixelType == PNG_PIXEL_INDEXED) {
+    if (ctx->alphaOnly)
+        for (int x = 0; x < ctx->srcW; x++) ctx->row[x] = pngPixel(pDraw, ctx, x, true);
+    else if (pDraw->iPixelType == PNG_PIXEL_INDEXED) {
         int entries = 1 << std::min(pDraw->iBpp, 8);
         if (ctx->paletteSize != entries) {
             PNGDRAW one = *pDraw;
@@ -1025,7 +1034,7 @@ void Image::decodePNGAndScale(int targetW, int targetH)
             const stbi_uc *p = pixels + (size_t)y * width * 2;
             for (int x = 0; x < width; x++) {
                 unsigned v = p[2 * x], a = p[2 * x + 1];
-                gray[x] = (v * a + 255 * (255 - a) + 127) / 255;
+                gray[x] = alphaOnly ? a : (v * a + 255 * (255 - a) + 127) / 255;
             }
             resampler.add(gray.get());
         }
@@ -1052,7 +1061,8 @@ void Image::decodePNGAndScale(int targetW, int targetH)
         .transparent = 0,
         .row      = nullptr,
         .paletteSize = 0,
-        .paletteGray = {}
+        .paletteGray = {},
+        .alphaOnly = alphaOnly
     };
     FastVector<uint8_t> row(imageWidth);
     ctx.row = row.data();
@@ -1187,7 +1197,7 @@ void Image::fillPage(int width, int height)
 // light it reflects. Rows alternate direction (serpentine), which breaks up the diagonal
 // patterns a single direction leaves in flat areas.
 void Image::floydSteinbergDither() {
-    ESP_LOGI(TAG, "timestamp 010 %d %d",1,esp_timer_get_time());
+    ESP_LOGI(TAG, "timestamp 010 %d %lld",1,(long long)esp_timer_get_time());
     if (imageData.empty() || imageWidth == 0 || imageHeight == 0) {
         ESP_LOGE(TAG, "No image data available for dithering");
         return;
@@ -1281,7 +1291,7 @@ void Image::floydSteinbergDither() {
         currLine.swap(nextLine);
         std::fill(nextLine.begin(), nextLine.end(), 0);
     }
-    ESP_LOGI(TAG, "timestamp 011 %d %d",1,esp_timer_get_time());
+    ESP_LOGI(TAG, "timestamp 011 %d %lld",1,(long long)esp_timer_get_time());
 }
 
 namespace {

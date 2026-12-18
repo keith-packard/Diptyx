@@ -43,10 +43,10 @@ sup { vertical-align: super; font-size: smaller }
 blockquote, figure { margin-top: 1em; margin-bottom: 1em; margin-left: 1.5em; margin-right: 1.5em }
 figure, h1, h2, h3, h4, h5, h6 { break-inside: avoid }
 ul, ol, dl { margin-top: 1em; margin-bottom: 1em }
-ul, ol { padding-left: 1.5em }
+ul, ol { padding-inline-start: 1.5em }
 ol { list-style-type: decimal }
 li ul, li ol, li dl, ul ul, ol ol, ul ol, ol ul { margin-top: 0; margin-bottom: 0 }
-dd { margin-left: 1.5em }
+dd { margin-inline-start: 1.5em }
 )";
 
 enum { ORIGIN_READER, ORIGIN_BOOK, ORIGIN_ATTRIBUTE };
@@ -163,6 +163,11 @@ StyleSheet::StyleSheet()
     *this = defaults;
 }
 
+void StyleSheet::prepareDefaults()
+{
+    StyleSheet sheet;
+}
+
 void StyleSheet::parse(const std::string &css, const std::string &base)
 {
     parse(css, ORIGIN_BOOK, base);
@@ -200,6 +205,28 @@ void StyleSheet::addFontFace(const StyleMap &declarations, const std::string &ba
     writable().fontFaces.push_back(face);
 }
 
+// A shape-outside url() is relative to the style sheet it is written in, which its
+// declaration does not record, so it is made relative to the book here: marked with U+001F
+// before the path within the book, which the layout reads as resolved.
+static StyleMap withSheetUrls(StyleMap declarations, const std::string &base)
+{
+    for (const char *property : {"shape-outside", "-webkit-shape-outside"}) {
+        auto found = declarations.find(property);
+        if (found == declarations.end()) continue;
+        std::string &value = found->second;
+        size_t url = value.find("url(");
+        size_t end = url == std::string::npos ? url : value.find(')', url);
+        if (end == std::string::npos) continue;
+        std::string path = unquoted(value.substr(url + 4, end - url - 4));
+        bool scheme = !path.empty() && isalpha((unsigned char)path[0]) && path.find(':') != std::string::npos &&
+                      path.find(':') < path.find('/');
+        if (path.empty() || path[0] == '/' || scheme) continue;
+        std::string dir = base.substr(0, base.find_last_of('/') + 1);
+        value = value.substr(0, url) + "url(\x1f" + dir + path + ")" + value.substr(end + 1);
+    }
+    return declarations;
+}
+
 void StyleSheet::parse(const std::string &rawCss, int origin, const std::string &base)
 {
     std::string css = withoutComments(rawCss);
@@ -225,7 +252,7 @@ void StyleSheet::parse(const std::string &rawCss, int origin, const std::string 
             else if (query.compare(0, 10, "@font-face") == 0)
                 addFontFace(parse_declarations(body), base);
         } else {
-            addRule(prelude, parse_declarations(body), origin);
+            addRule(prelude, withSheetUrls(parse_declarations(body), base), origin);
         }
         pos = close + 1;
     }

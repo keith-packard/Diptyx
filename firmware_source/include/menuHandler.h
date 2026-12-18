@@ -107,6 +107,10 @@ class MenuHandler
         std::shared_ptr<ValueElement> fontSelectBox; 
         std::shared_ptr<ValueElement> fontSizeBox; 
         std::shared_ptr<ValueElement> menuFontBox; 
+        // The interface's language: the card's translations (Translation::languages), by
+        // index, English first.
+        std::shared_ptr<ValueElement> languageBox;
+        int languageChoice = 0;
         std::shared_ptr<ValueElement> menuSizeBox; 
         int fillSizePicker(ValueElement &picker, int family, int pixels);
         void updateMenuSize();

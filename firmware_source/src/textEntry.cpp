@@ -31,11 +31,16 @@
 
 static const int MARGIN = 16;  // pixels around the keys and the text
 
+#include "translation.h"
+
 TextEntry::TextEntry(Renderer *renderer, unsigned char *leftPage, unsigned char *rightPage,
                      std::string title, std::string prompt, std::string initial)
     : renderer(renderer), leftPage(leftPage), rightPage(rightPage), title(std::move(title)), prompt(std::move(prompt)),
       typed(std::move(initial)), keyboard(renderer)
 {
+    // Text its caller marked only (N_) is translated here; translated text is left as it is.
+    this->title = Translation::text(this->title);
+    this->prompt = Translation::text(this->prompt);
     cursor = typed.size();
     // Text to start from, such as a saved password, is usually used as it is: start on Done.
     if (!typed.empty()) keyboard.selectLast();

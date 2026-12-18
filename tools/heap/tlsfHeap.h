@@ -1,0 +1,53 @@
+/*
+ * SPDX-License-Identifier: MIT
+ *
+ * Copyright © 2026 Keith Packard
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of this
+ * software and associated documentation files (the "Software"), to deal in the Software
+ * without restriction, including without limitation the rights to use, copy, modify, merge,
+ * publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+ * to whom the Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all copies or
+ * substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+ * PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+ * FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+ * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+ * DEALINGS IN THE SOFTWARE.
+ */
+
+// ESP-IDF's heap allocator (TLSF) for the computer's builds of the firmware (layout-check and
+// the simulator, --tlsf): a region the size of the device's PSRAM, from which every
+// allocation is made as the device makes it, so its free space breaks up as the device's
+// does. Each block in use records the mark (a book's number) it was allocated under and its
+// call stack, so a dump shows what is left where.
+
+#pragma once
+#include <stddef.h>
+
+bool tlsfHeapStart(size_t bytes);
+bool tlsfHeapActive();
+// A block from the heap, or null: not started, full (counted as a failure), or asked for
+// while the heap records a block.
+void *tlsfHeapTake(size_t size, size_t align);
+bool tlsfHeapOwns(const void *p);
+size_t tlsfHeapUsable(void *p);
+void tlsfHeapRelease(void *p);
+// Mark the blocks allocated from now on (heap dumps show each block's mark), and start
+// counting tlsfHeapStats afresh.
+void tlsfHeapMark(int mark);
+struct TlsfHeapStats {
+    long taken = 0, released = 0;   // allocations and frees
+    size_t bytesTaken = 0;          // bytes allocated
+    size_t peakInUse = 0;           // the most in use at once
+    size_t lowLargest = ~size_t(0); // the smallest largest free block seen (sampled)
+};
+TlsfHeapStats tlsfHeapStats();
+void tlsfHeapInfo(size_t &free, size_t &largest, long &failures);
+// Each block, used or free, in address order: offset, size, used or free, and for one in use
+// its mark and call stack as module+offset, for addr2line.
+void tlsfHeapDump(const char *path);

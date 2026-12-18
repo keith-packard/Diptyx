@@ -12,6 +12,12 @@ Copyright © 2026 Diptyx
 
 This means you are free to use, copy, modify, merge, publish, distribute, sublicense, and sell copies of the original work, subject to the conditions of the MIT License.
 
+## Sample book
+
+`tools/samples` holds a sample book, our edition of *Alice's Adventures in Wonderland*:
+its text and illustrations are in the public domain, and its edition is dedicated to the
+public domain under CC0 1.0, not the MIT License. See `tools/samples/README.md`.
+
 ## Third-party software
 
 This firmware makes use of third-party libraries, frameworks, and other software components. These components are not necessarily covered by the MIT License above. They remain subject to their respective licenses and copyright notices.

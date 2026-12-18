@@ -36,6 +36,9 @@ extern const int TIME_ZONE_COUNT;
 // language's patterns unless the book's CSS says hyphens: none; as the book's CSS says, which
 // by CSS's default breaks words only at the soft hyphens a book holds; or never.
 enum Hyphenate { HYPHENATE_ALWAYS, HYPHENATE_BOOK, HYPHENATE_OFF };
+// Where a chapter that does not say begins: on the next page, either screen, as CSS breaks a
+// page; or on a new spread, its left screen, as the device always did.
+enum ChapterStart { CHAPTERS_NEXT_PAGE, CHAPTERS_NEW_SPREAD };
 
 class Device {
 public:
@@ -52,6 +55,7 @@ public:
         int paragraphIndent = -1; // first-line indent of each paragraph in em, or negative to follow the book
         int fontUsage = 1; // the text set in the reader's font, rather than the book's (FontHandler::Usage)
         int hyphenation = 0; // HYPHENATE_ALWAYS, HYPHENATE_BOOK (the book's hyphens), or HYPHENATE_OFF
+        int chapterStart = CHAPTERS_NEXT_PAGE; // where a chapter that does not say begins (ChapterStart)
     };
 
     struct DeviceSettings {
@@ -154,6 +158,9 @@ public:
     // Returns the event's number.
     uint32_t queueButton(gpio_num_t pin, bool down, bool jump = false, int64_t time = 0);
     uint32_t queueKey(uint16_t page, uint16_t usage, uint8_t modifiers, bool down);
+    // A character typed, as the soft keyboard types one, from another task: a keyboard on the
+    // computer the simulator runs on, typing in its own layout.
+    uint32_t queueText(uint32_t character);
     // The main loop's choice of where a key goes: to what takes keys, or to a button, which it
     // latches (latchPress), returning true. Set once, at startup.
     bool (*keyDispatcher)(const ButtonEvent &event) = nullptr;
@@ -328,6 +335,11 @@ public:
             if (buttonLatchedStates[i]) return true;
         return false;
     }
+    // Set by the console task when it hands the main loop a request ("screen", "open PATH",
+    // "set", and the like), and cleared as the main loop serves them: work done between
+    // presses gives way to it as to a press. A chapter counted in the background once held
+    // "screen" unanswered for its whole 59 s on the device.
+    volatile bool consoleAsked = false;
     bool buttonDown[7] = {false};     // each button's level as the input task last took it
     int64_t buttonEdgeAt[7] = {0};    // when it last changed, to ignore contact bounce
 
@@ -348,6 +360,16 @@ public:
     void loadFont();
     // Set interface text in the menuFont setting's family.
     void applyMenuFont();
+    // The interface's language (Translation), by its tag, kept in NVS apart from the other
+    // settings, as it is needed before they are read; "" is English.
+    static std::string savedLanguage();
+    // Act on the latched presses by the state (src/buttons.cpp); whether a note took input.
+    bool dispatchPresses();
+    // The button that goes back, for a keyboard's Escape: from a book to its menu, the
+    // middle; in the menus, the left page button, or the right where they are mirrored.
+    gpio_num_t backButton();
+    bool memoryNoticeShown = false;   // the notice that memory ran out, until Close (Page Left)
+    static void saveLanguage(const std::string &tag);
     // Index the card's fonts again, after fonts arrived or went while the device ran, keeping
     // the book and menu fonts by family name. Returns whether the menu font changed.
     bool rescanFonts();
@@ -364,3 +386,6 @@ private:
     // Private constructor
     Device() = default;
 };
+
+// Where a key goes, taken by the main loop in its place among the presses (buttons.cpp).
+bool dispatchKey(const Device::ButtonEvent &event);

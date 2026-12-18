@@ -36,6 +36,10 @@ namespace Bluetooth {
         bool down;
     };
     static const uint8_t CTRL = 0x11, SHIFT = 0x22, ALT = 0x44, GUI = 0x88;  // left and right
+    // Gestures on a remote that reports itself as a touch screen (page-turn remotes made for
+    // phones), handed on as usages of a page of our own, as keys are.
+    static const uint16_t GESTURE_PAGE = 0xFF00;
+    enum Gesture : uint16_t { SWIPE_LEFT = 1, SWIPE_RIGHT, SWIPE_UP, SWIPE_DOWN, TAP };
     // The device's buttons, as keys of a keyboard or remote stand for them.
     // PageUp and PageDown, the keys of those names, turn pages in books and jump a page in
     // menus and lists.
@@ -70,6 +74,8 @@ namespace Bluetooth {
     bool running();
     // Whether a keyboard is connected and ready: a device whose reports hold keyboard keys.
     bool keyboardConnected();
+    // Whether the connected device is a media remote, its track keys turning pages.
+    bool mediaRemote();
     // Whether the connected device's latest reports hold this keyboard-page key down: what a
     // held key's repeat checks, so a release lost on the way stops it anyway.
     bool keyHeld(uint16_t page, uint16_t usage);

@@ -67,5 +67,14 @@ extern HostState host;
 
 // Begin counting heap use (host.allocated and host.peak).
 void hostCountHeap();
+// layout-check --tlsf: the firmware's heap is ESP-IDF's own allocator (TLSF) over a region
+// of the PSRAM's size, as on the device, so its free space breaks up as the device's does.
+// Each book's number marks what is allocated while it is read; the walk reports the free
+// space and its largest block after each, and hostTlsfDump writes the blocks still in use,
+// in address order, with where each was allocated.
+bool hostTlsfStart(size_t bytes);
+void hostTlsfBook(int book);
+void hostTlsfInfo(size_t &free, size_t &largest, long &failures);
+void hostTlsfDump(const char *path);
 // Return the host path for a path the firmware uses.
 std::string hostPath(const char *path);

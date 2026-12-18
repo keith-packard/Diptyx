@@ -1,0 +1,249 @@
+<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" dir="ltr" prefix="rdf: http://www.w3.org/1999/02/22-rdf-syntax-ns#" unique-identifier="uid" version="3.0" xml:lang="en-US">
+	<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+		<meta property="schema:version">22e95777836f210049106f953983af7fc13cf40a-4.1.1-epub/compatible</meta>
+		<dc:identifier id="uid">https://standardebooks.org/ebooks/lewis-carroll/alices-adventures-in-wonderland/john-tenniel</dc:identifier>
+		<dc:date>2014-05-25T00:00:00Z</dc:date>
+		<meta property="dcterms:modified">2026-11-30T05:39:20Z</meta>
+		<dc:rights>The source text and artwork in this ebook are believed to be in the United States public domain; that is, they are believed to be free of copyright restrictions in the United States. They may still be copyrighted in other countries, so users located outside of the United States must check their local laws before using this ebook. The creators of, and contributors to, this ebook dedicate their contributions to the worldwide public domain via the terms in the [CC0 1.0 Universal Public Domain Dedication](https://creativecommons.org/publicdomain/zero/1.0/).</dc:rights>
+		<meta property="rdf:type">http://schema.org/Book</meta>
+		<dc:publisher id="publisher">Standard Ebooks</dc:publisher>
+		<meta property="file-as" refines="#publisher">Standard Ebooks</meta>
+		<link href="https://standardebooks.org/" refines="#publisher" rel="schema:url"/>
+		<meta property="role" refines="#publisher" scheme="marc:relators">bkd</meta>
+		<meta property="role" refines="#publisher" scheme="marc:relators">mdc</meta>
+		<meta property="role" refines="#publisher" scheme="marc:relators">pbl</meta>
+		<dc:contributor id="type-designer">The League of Moveable Type</dc:contributor>
+		<meta property="file-as" refines="#type-designer">League of Moveable Type, The</meta>
+		<link href="https://www.theleagueofmoveabletype.com/" refines="#type-designer" rel="schema:url"/>
+		<meta property="role" refines="#type-designer" scheme="marc:relators">tyd</meta>
+		<meta id="conformance-statement" property="dcterms:conformsTo">EPUB Accessibility 1.1 - WCAG 2.2 Level AA</meta>
+		<meta property="a11y:certifiedBy" refines="#conformance-statement">Standard Ebooks</meta>
+		<meta property="schema:accessMode">textual</meta>
+		<meta property="schema:accessMode">visual</meta>
+		<meta property="schema:accessModeSufficient">textual</meta>
+		<meta property="schema:accessibilityFeature">alternativeText</meta>
+		<meta property="schema:accessibilityFeature">displayTransformability</meta>
+		<meta property="schema:accessibilityFeature">readingOrder</meta>
+		<meta property="schema:accessibilityFeature">structuralNavigation</meta>
+		<meta property="schema:accessibilityFeature">tableOfContents</meta>
+		<meta property="schema:accessibilityFeature">unlocked</meta>
+		<meta property="schema:accessibilityHazard">none</meta>
+		<meta property="schema:accessibilitySummary">This publication conforms to WCAG 2.2 Level AA.</meta>
+		<link href="onix.xml" media-type="application/xml" properties="onix" rel="record"/>
+		<dc:title id="title">Alice’s Adventures in Wonderland</dc:title>
+		<meta property="title-type" refines="#title">main</meta>
+		<meta property="file-as" refines="#title">Alice’s Adventures in Wonderland</meta>
+		<dc:title id="title-short">Alice in Wonderland</dc:title>
+		<meta property="file-as" refines="#title-short">Alice in Wonderland</meta>
+		<meta property="title-type" refines="#title-short">short</meta>
+		<dc:subject id="subject-1">Fantasy</dc:subject>
+		<meta property="authority" refines="#subject-1">LCSH</meta>
+		<meta property="term" refines="#subject-1">sh85047157</meta>
+		<meta property="schema:genre">Children’s</meta>
+		<meta property="schema:genre">Fiction</meta>
+		<meta id="collection-1" property="belongs-to-collection">The Guardian’s Best 100 Novels in English (2015)</meta>
+		<meta property="collection-type" refines="#collection-1">set</meta>
+		<meta property="group-position" refines="#collection-1">18</meta>
+		<meta id="collection-2" property="belongs-to-collection">The BBC’s 100 Greatest British Novels (2015)</meta>
+		<meta property="collection-type" refines="#collection-2">set</meta>
+		<meta property="group-position" refines="#collection-2">40</meta>
+		<meta id="collection-3" property="belongs-to-collection">The Guardian’s 100 Greatest Novels of All Time (2003)</meta>
+		<meta property="collection-type" refines="#collection-3">set</meta>
+		<meta property="group-position" refines="#collection-3">24</meta>
+		<meta property="schema:abstract">A young girl follows a white rabbit into a strange land of poetry, humor, and whimsy.</meta>
+		<dc:description>
+			&lt;p&gt;Everyone’s familiar with &lt;a href="https://standardebooks.org/ebooks/lewis-carroll"&gt;Lewis Carroll’s&lt;/a&gt; famous children’s classic and the huge influence it’s had on modern culture. The Mad Hatter, the Duchess, the Cheshire Cat, the White Rabbit, the Caterpillar—all of these strange and familiar creatures appear in &lt;i&gt;Alice&lt;/i&gt;, and the nonsensical style, memorable poems, and colorful set pieces are just as influential.&lt;/p&gt;
+			&lt;p&gt;The book was originally written as gift to Alice Liddel, the daughter of one of Carroll’s friends. Carroll had told the story to Alice during a rainy-day boat trip up a river. It stuck in his mind, and a few years later the completed manuscript was published in 1865. More than 150 years later, it’s just as popular as it ever was.&lt;/p&gt;
+		</dc:description>
+		<dc:language>en-GB</dc:language>
+		<dc:source>https://www.gutenberg.org/ebooks/11</dc:source>
+		<dc:source>https://archive.org/details/adventuresalices00carrrich</dc:source>
+		<meta property="schema:wordCount">26738</meta>
+		<meta property="schema:educationalLevel">78.99</meta>
+		<link href="https://en.wikipedia.org/wiki/Alice%27s_Adventures_in_Wonderland" rel="schema:sameAs"/>
+		<meta id="vcs-repository" property="schema:workExample">schema:workExample</meta>
+		<meta property="rdf:type" refines="#vcs-repository">http://schema.org/SoftwareSourceCode</meta>
+		<link href="https://github.com/standardebooks/lewis-carroll_alices-adventures-in-wonderland_john-tenniel" refines="#vcs-repository" rel="schema:codeRepository"/>
+		<dc:creator id="author">Lewis Carroll</dc:creator>
+		<meta property="file-as" refines="#author">Carroll, Lewis</meta>
+		<meta property="schema:alternateName" refines="#author">Charles Lutwidge Dodgson</meta>
+		<link href="https://en.wikipedia.org/wiki/Lewis_Carroll" refines="#author" rel="schema:sameAs"/>
+		<link href="https://id.loc.gov/authorities/names/n79056546.html" refines="#author" rel="schema:sameAs"/>
+		<meta property="role" refines="#author" scheme="marc:relators">aut</meta>
+		<dc:contributor id="artist">Ivan Ivanovich Shishkin</dc:contributor>
+		<meta property="file-as" refines="#artist">Shishkin, Ivan Ivanovich</meta>
+		<meta property="alternate-script" refines="#artist">Ива́н Ива́нович Ши́шкин</meta>
+		<link href="https://en.wikipedia.org/wiki/Ivan_Shishkin" refines="#artist" rel="schema:sameAs"/>
+		<link href="https://id.loc.gov/authorities/names/n82119235.html" refines="#artist" rel="schema:sameAs"/>
+		<meta property="role" refines="#artist" scheme="marc:relators">art</meta>
+		<dc:contributor id="illustrator">John Tenniel</dc:contributor>
+		<meta property="file-as" refines="#illustrator">Tenniel, John</meta>
+		<link href="https://en.wikipedia.org/wiki/John_Tenniel" refines="#illustrator" rel="schema:sameAs"/>
+		<link href="https://id.loc.gov/authorities/names/n79058883.html" refines="#illustrator" rel="schema:sameAs"/>
+		<meta property="display-seq" refines="#illustrator">1</meta>
+		<meta property="role" refines="#illustrator" scheme="marc:relators">ill</meta>
+		<dc:contributor id="transcriber-1">Arthur DiBianca</dc:contributor>
+		<meta property="file-as" refines="#transcriber-1">DiBianca, Arthur</meta>
+		<meta property="role" refines="#transcriber-1" scheme="marc:relators">trc</meta>
+		<dc:contributor id="transcriber-2">David Widger</dc:contributor>
+		<meta property="file-as" refines="#transcriber-2">Widger, David</meta>
+		<link href="https://id.loc.gov/authorities/names/no2011017869.html" refines="#transcriber-2" rel="schema:sameAs"/>
+		<link href="https://www.gutenberg.net.au/widger/home.html" refines="#transcriber-2" rel="schema:url"/>
+		<meta property="role" refines="#transcriber-2" scheme="marc:relators">trc</meta>
+		<dc:contributor id="producer-1">Alex Cabal</dc:contributor>
+		<meta property="file-as" refines="#producer-1">Cabal, Alex</meta>
+		<link href="https://alexcabal.com/" refines="#producer-1" rel="schema:url"/>
+		<meta property="role" refines="#producer-1" scheme="marc:relators">bkp</meta>
+		<meta property="role" refines="#producer-1" scheme="marc:relators">blw</meta>
+		<meta property="role" refines="#producer-1" scheme="marc:relators">cov</meta>
+		<meta property="role" refines="#producer-1" scheme="marc:relators">mrk</meta>
+		<meta property="role" refines="#producer-1" scheme="marc:relators">pfr</meta>
+		<meta property="role" refines="#producer-1" scheme="marc:relators">tyg</meta>
+		<meta property="role" refines="#producer-1" scheme="marc:relators">wat</meta>
+		<meta name="cover" content="cover.jpg"/>
+	</metadata>
+	<manifest>
+		<item href="css/core.css" id="core.css" media-type="text/css"/>
+		<item href="css/local.css" id="local.css" media-type="text/css"/>
+		<item href="css/se.css" id="se.css" media-type="text/css"/>
+		<item href="images/cover.jpg" id="cover.jpg" media-type="image/jpeg" properties="cover-image"/>
+		<item href="images/rule-double.png" id="rule-double.png" media-type="image/png"/>
+		<item href="images/illustration-1.png" id="illustration-1.png" media-type="image/png"/>
+		<item href="images/illustration-1-2x.png" id="illustration-1-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-2.png" id="illustration-2.png" media-type="image/png"/>
+		<item href="images/illustration-2-2x.png" id="illustration-2-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-3.png" id="illustration-3.png" media-type="image/png"/>
+		<item href="images/illustration-3-2x.png" id="illustration-3-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-4.png" id="illustration-4.png" media-type="image/png"/>
+		<item href="images/illustration-4-2x.png" id="illustration-4-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-5.png" id="illustration-5.png" media-type="image/png"/>
+		<item href="images/illustration-5-2x.png" id="illustration-5-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-6.png" id="illustration-6.png" media-type="image/png"/>
+		<item href="images/illustration-6-2x.png" id="illustration-6-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-7.png" id="illustration-7.png" media-type="image/png"/>
+		<item href="images/illustration-7-2x.png" id="illustration-7-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-8.png" id="illustration-8.png" media-type="image/png"/>
+		<item href="images/illustration-8-2x.png" id="illustration-8-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-9.png" id="illustration-9.png" media-type="image/png"/>
+		<item href="images/illustration-9-2x.png" id="illustration-9-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-10.png" id="illustration-10.png" media-type="image/png"/>
+		<item href="images/illustration-10-2x.png" id="illustration-10-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-11.png" id="illustration-11.png" media-type="image/png"/>
+		<item href="images/illustration-11-2x.png" id="illustration-11-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-12.png" id="illustration-12.png" media-type="image/png"/>
+		<item href="images/illustration-12-2x.png" id="illustration-12-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-13.png" id="illustration-13.png" media-type="image/png"/>
+		<item href="images/illustration-13-2x.png" id="illustration-13-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-14.png" id="illustration-14.png" media-type="image/png"/>
+		<item href="images/illustration-14-2x.png" id="illustration-14-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-15.png" id="illustration-15.png" media-type="image/png"/>
+		<item href="images/illustration-15-2x.png" id="illustration-15-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-16.png" id="illustration-16.png" media-type="image/png"/>
+		<item href="images/illustration-16-2x.png" id="illustration-16-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-17.png" id="illustration-17.png" media-type="image/png"/>
+		<item href="images/illustration-17-2x.png" id="illustration-17-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-18.png" id="illustration-18.png" media-type="image/png"/>
+		<item href="images/illustration-18-2x.png" id="illustration-18-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-19.png" id="illustration-19.png" media-type="image/png"/>
+		<item href="images/illustration-19-2x.png" id="illustration-19-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-20.png" id="illustration-20.png" media-type="image/png"/>
+		<item href="images/illustration-20-2x.png" id="illustration-20-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-21.png" id="illustration-21.png" media-type="image/png"/>
+		<item href="images/illustration-21-2x.png" id="illustration-21-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-22.png" id="illustration-22.png" media-type="image/png"/>
+		<item href="images/illustration-22-2x.png" id="illustration-22-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-23.png" id="illustration-23.png" media-type="image/png"/>
+		<item href="images/illustration-23-2x.png" id="illustration-23-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-24.png" id="illustration-24.png" media-type="image/png"/>
+		<item href="images/illustration-24-2x.png" id="illustration-24-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-25.png" id="illustration-25.png" media-type="image/png"/>
+		<item href="images/illustration-25-2x.png" id="illustration-25-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-26.png" id="illustration-26.png" media-type="image/png"/>
+		<item href="images/illustration-26-2x.png" id="illustration-26-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-27.png" id="illustration-27.png" media-type="image/png"/>
+		<item href="images/illustration-27-2x.png" id="illustration-27-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-28.png" id="illustration-28.png" media-type="image/png"/>
+		<item href="images/illustration-28-2x.png" id="illustration-28-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-29.png" id="illustration-29.png" media-type="image/png"/>
+		<item href="images/illustration-29-2x.png" id="illustration-29-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-30.png" id="illustration-30.png" media-type="image/png"/>
+		<item href="images/illustration-30-2x.png" id="illustration-30-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-31.png" id="illustration-31.png" media-type="image/png"/>
+		<item href="images/illustration-31-2x.png" id="illustration-31-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-32.png" id="illustration-32.png" media-type="image/png"/>
+		<item href="images/illustration-32-2x.png" id="illustration-32-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-33.png" id="illustration-33.png" media-type="image/png"/>
+		<item href="images/illustration-33-2x.png" id="illustration-33-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-34.png" id="illustration-34.png" media-type="image/png"/>
+		<item href="images/illustration-34-2x.png" id="illustration-34-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-35.png" id="illustration-35.png" media-type="image/png"/>
+		<item href="images/illustration-35-2x.png" id="illustration-35-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-36.png" id="illustration-36.png" media-type="image/png"/>
+		<item href="images/illustration-36-2x.png" id="illustration-36-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-37.png" id="illustration-37.png" media-type="image/png"/>
+		<item href="images/illustration-37-2x.png" id="illustration-37-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-38.png" id="illustration-38.png" media-type="image/png"/>
+		<item href="images/illustration-38-2x.png" id="illustration-38-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-39.png" id="illustration-39.png" media-type="image/png"/>
+		<item href="images/illustration-39-2x.png" id="illustration-39-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-40.png" id="illustration-40.png" media-type="image/png"/>
+		<item href="images/illustration-40-2x.png" id="illustration-40-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-41.png" id="illustration-41.png" media-type="image/png"/>
+		<item href="images/illustration-41-2x.png" id="illustration-41-2x-2x.png" media-type="image/png"/>
+		<item href="images/illustration-42.png" id="illustration-42.png" media-type="image/png"/>
+		<item href="images/illustration-42-2x.png" id="illustration-42-2x-2x.png" media-type="image/png"/>
+		<item href="images/logo.png" id="logo.png" media-type="image/png"/>
+		<item href="images/logo-2x.png" id="logo-2x-2x.png" media-type="image/png"/>
+		<item href="images/titlepage.png" id="titlepage.png" media-type="image/png"/>
+		<item href="images/titlepage-2x.png" id="titlepage-2x-2x.png" media-type="image/png"/>
+		<item href="text/chapter-1.xhtml" id="chapter-1.xhtml" media-type="application/xhtml+xml"/>
+		<item href="text/chapter-2.xhtml" id="chapter-2.xhtml" media-type="application/xhtml+xml"/>
+		<item href="text/chapter-3.xhtml" id="chapter-3.xhtml" media-type="application/xhtml+xml"/>
+		<item href="text/chapter-4.xhtml" id="chapter-4.xhtml" media-type="application/xhtml+xml"/>
+		<item href="text/chapter-5.xhtml" id="chapter-5.xhtml" media-type="application/xhtml+xml"/>
+		<item href="text/chapter-6.xhtml" id="chapter-6.xhtml" media-type="application/xhtml+xml"/>
+		<item href="text/chapter-7.xhtml" id="chapter-7.xhtml" media-type="application/xhtml+xml"/>
+		<item href="text/chapter-8.xhtml" id="chapter-8.xhtml" media-type="application/xhtml+xml"/>
+		<item href="text/chapter-9.xhtml" id="chapter-9.xhtml" media-type="application/xhtml+xml"/>
+		<item href="text/chapter-10.xhtml" id="chapter-10.xhtml" media-type="application/xhtml+xml"/>
+		<item href="text/chapter-11.xhtml" id="chapter-11.xhtml" media-type="application/xhtml+xml"/>
+		<item href="text/chapter-12.xhtml" id="chapter-12.xhtml" media-type="application/xhtml+xml"/>
+		<item href="text/colophon.xhtml" id="colophon.xhtml" media-type="application/xhtml+xml"/>
+		<item href="text/epigraph.xhtml" id="epigraph.xhtml" media-type="application/xhtml+xml"/>
+		<item href="text/frontispiece.xhtml" id="frontispiece.xhtml" media-type="application/xhtml+xml"/>
+		<item href="text/imprint.xhtml" id="imprint.xhtml" media-type="application/xhtml+xml"/>
+		<item href="text/loi.xhtml" id="loi.xhtml" media-type="application/xhtml+xml"/>
+		<item href="text/titlepage.xhtml" id="titlepage.xhtml" media-type="application/xhtml+xml"/>
+		<item href="text/uncopyright.xhtml" id="uncopyright.xhtml" media-type="application/xhtml+xml"/>
+		<item href="toc.xhtml" id="toc.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+		<item href="text/contents.xhtml" id="contents.xhtml" media-type="application/xhtml+xml"/>
+		<item href="toc.ncx" id="ncx" media-type="application/x-dtbncx+xml"/>
+	</manifest>
+	<spine toc="ncx">
+		<itemref idref="frontispiece.xhtml"/>
+		<itemref idref="titlepage.xhtml"/>
+		<itemref idref="epigraph.xhtml"/>
+		<itemref idref="contents.xhtml"/>
+		<itemref idref="chapter-1.xhtml"/>
+		<itemref idref="chapter-2.xhtml"/>
+		<itemref idref="chapter-3.xhtml"/>
+		<itemref idref="chapter-4.xhtml"/>
+		<itemref idref="chapter-5.xhtml"/>
+		<itemref idref="chapter-6.xhtml"/>
+		<itemref idref="chapter-7.xhtml"/>
+		<itemref idref="chapter-8.xhtml"/>
+		<itemref idref="chapter-9.xhtml"/>
+		<itemref idref="chapter-10.xhtml"/>
+		<itemref idref="chapter-11.xhtml"/>
+		<itemref idref="chapter-12.xhtml"/>
+		<itemref idref="loi.xhtml"/>
+		<itemref idref="imprint.xhtml"/>
+		<itemref idref="colophon.xhtml"/>
+		<itemref idref="uncopyright.xhtml"/>
+	</spine>
+	<guide>
+		<reference href="text/titlepage.xhtml" title="Titlepage" type="title-page"/>
+		<reference href="text/loi.xhtml" title="List of Illustrations" type="loi"/>
+	</guide>
+</package>

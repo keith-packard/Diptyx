@@ -148,4 +148,4 @@ def restart():
     print("restarting the Diptyx", flush=True)
     restart_into_flash()
     if not wait_for(firmware_running, 30):
-        sys.exit("the Diptyx is still in its ROM bootloader: turn it off and on again")
+        sys.exit("the Diptyx is still in its ROM bootloader: hold both page buttons down for about ten seconds, without the center, to start it")

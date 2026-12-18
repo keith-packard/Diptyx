@@ -22,6 +22,10 @@ public:
     // estimate; it returns whether the chapter was counted.
     virtual void beginIndexing() { indexChapters(); }
     virtual bool countChapter(int chapter, bool abandonOnInput) { return true; }
+    // Whether countChapter records the chapter's pages' starts (Book::pageStarts), which the
+    // reader lays chapters out for once all are counted. Formats that count all at once do
+    // not, and nothing is left to do for them in the background.
+    virtual bool recordsPageStarts() const { return false; }
     // Find the reading position's spread in its chapter, laying it out only as far as the
     // position, so the book opens before the chapter is counted (Book::locatedPage).
     virtual void locatePosition(int chapter) { countChapter(chapter, false); }
@@ -60,10 +64,14 @@ public:
     std::vector <int> pageRightElement {-1,-1,-1};
     std::vector <int> pageRightOffset {0,0,0};
     std::vector <bool> pageRightForced {false,false,false}; // the right page began at a forced break
+    std::vector <int> pageRightBidi {0,0,0}; // and its bidirectional state (ContentParser::bidiState)
+    std::vector <int> pageRightParagraph {-1,-1,-1}; // and the text node its paragraph began in
+    std::vector <int> pageRightChapter {-1,-1,-1};   // and its chapter, when not the left page's
 
     // Lay out one page of a chapter into buffer with the current settings, beginning at a
-    // text node and a character in it. Returns false when the parser cannot (plain text).
-    virtual bool renderPreview(int chapter, int element, int offset, bool forced, unsigned char *buffer) { return false; }
+    // text node and a character in it, in the bidirectional state there, its paragraph begun
+    // in text node paragraph. Returns false when the parser cannot (plain text).
+    virtual bool renderPreview(int chapter, int element, int offset, bool forced, int bidi, int paragraph, unsigned char *buffer) { return false; }
 
     // std::string &get_path();
     // std::string &get_title();

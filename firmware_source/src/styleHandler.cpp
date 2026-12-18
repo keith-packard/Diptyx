@@ -49,6 +49,13 @@ bool cssLength(const std::string &value, int emPixels, int base, int &pixels)
 
 int Style::bookLanguage = -1;
 
+void Style::resolveAlign()
+{
+    if (textAlign == START_ALIGN) align = startAlign();
+    else if (textAlign == END_ALIGN) align = direction == DIRECTION_RTL ? LEFT_ALIGN : RIGHT_ALIGN;
+    else align = textAlign;
+}
+
 Style::Style()
 {
     pixels = Device::getInstance().renderer->fontHandler.currentFont.pixels;
@@ -71,11 +78,17 @@ Style::Style(const Style *parent)
     smallCaps = parent->smallCaps;
     transform = parent->transform;
     whiteSpace = parent->whiteSpace;
+    textAlign = parent->textAlign;
+    direction = parent->direction;
+    paragraphDirection = parent->paragraphDirection;
     align = parent->align;
     indent = parent->indent;
     listStyle = parent->listStyle;
     left = parent->left;
     right = parent->right;
+    letterSpacing = parent->letterSpacing;
+    contextLeft = parent->contextLeft;
+    contextRight = parent->contextRight;
     rise = parent->rise;
     lineHeightFactor = parent->lineHeightFactor;
     lineHeightPixels = parent->lineHeightPixels;
@@ -241,6 +254,9 @@ void Style::apply(const StyleMap &declarations, bool block)
     if (containerWidth > 0) lineWidth = std::min(lineWidth, containerWidth);
 
     std::string margin[4], padding[4];
+    // The logical sides (margin-inline-start, and so on), set on the physical sides by the
+    // direction once it is known; the reader's style sheet gives lists' indents this way.
+    std::string marginStart, marginEnd, paddingStart, paddingEnd;
     for (const auto &[property, rawValue] : declarations)
     {
         std::string value = lower(trim(rawValue));
@@ -259,10 +275,15 @@ void Style::apply(const StyleMap &declarations, bool block)
             transform = value == "uppercase" ? TRANSFORM_UPPERCASE : value == "lowercase" ? TRANSFORM_LOWERCASE :
                         value == "capitalize" ? TRANSFORM_CAPITALIZE : TRANSFORM_NONE;
         } else if (property == "text-align") {
-            if (value == "left" || value == "start") align = LEFT_ALIGN;
-            else if (value == "center") align = CENTERED;
-            else if (value == "right" || value == "end") align = RIGHT_ALIGN;
-            else if (value == "justify") align = JUSTIFIED;
+            if (value == "left") textAlign = LEFT_ALIGN;
+            else if (value == "start") textAlign = START_ALIGN;
+            else if (value == "center") textAlign = CENTERED;
+            else if (value == "right") textAlign = RIGHT_ALIGN;
+            else if (value == "end") textAlign = END_ALIGN;
+            else if (value == "justify") textAlign = JUSTIFIED;
+        } else if (property == "direction") {
+            if (value == "rtl") direction = DIRECTION_RTL;
+            else if (value == "ltr") direction = DIRECTION_LTR;
         } else if (property == "text-indent") {
             if (cssLength(value, pixels, lineWidth, length)) indent = length;
         } else if (property == "line-height") {
@@ -287,6 +308,9 @@ void Style::apply(const StyleMap &declarations, bool block)
             whiteSpace = value == "pre" || value == "pre-wrap" ? WHITE_SPACE_PRE : value == "pre-line" ? WHITE_SPACE_PRE_LINE : WHITE_SPACE_NORMAL;
         } else if (property == "vertical-align") {
             int parent = parentPixels ? parentPixels : pixels;
+            pictureAlign = value == "middle" ? ALIGN_MIDDLE : value == "text-top" ? ALIGN_TEXT_TOP :
+                           value == "text-bottom" ? ALIGN_TEXT_BOTTOM : value == "top" ? ALIGN_TOP :
+                           value == "bottom" ? ALIGN_BOTTOM : ALIGN_BASELINE;
             if (value == "super") rise += parent * 2 / 5;
             else if (value == "sub") rise -= parent / 5;
             else if (cssLength(value, pixels, pixels, length)) rise += length;
@@ -302,12 +326,52 @@ void Style::apply(const StyleMap &declarations, bool block)
         } else if (property == "break-inside" || property == "page-break-inside") {
             keepTogether = value == "avoid" || value == "avoid-page";
         } else if (property == "display") {
-            display = value == "none" ? DISPLAY_NONE : value == "inline" || value == "inline-block" ? DISPLAY_INLINE :
+            display = value == "none" ? DISPLAY_NONE : value == "inline" ? DISPLAY_INLINE : value == "inline-block" ? DISPLAY_INLINE_BLOCK :
                       value == "block" || value == "list-item" || value == "table" || value == "table-row" ||
                       value == "table-cell" ? DISPLAY_BLOCK : display;
         } else if (property == "float") {
             floatSide = value == "left" || value == "inline-start" ? FLOAT_LEFT :
-                        value == "right" || value == "inline-end" ? FLOAT_RIGHT : FLOAT_NONE;
+                        value == "right" || value == "inline-end" ? FLOAT_RIGHT :
+                        value == "top" || value == "block-start" ? FLOAT_TOP :
+                        value == "bottom" || value == "block-end" ? FLOAT_BOTTOM :
+                        value == "snap-block" || value.rfind("snap-block(", 0) == 0 ? FLOAT_SNAP :
+                        value == "snap-inline" || value.rfind("snap-inline(", 0) == 0 ? FLOAT_SNAP_INLINE : FLOAT_NONE;
+            // snap-block is snap-block(2em, near), and snap-inline snap-inline(2em, near).
+            snapLength = "2em";
+            snapEdge = 0;
+            size_t open = value.find('(');
+            if ((floatSide == FLOAT_SNAP || floatSide == FLOAT_SNAP_INLINE) && open != std::string::npos) {
+                std::string args = value.substr(open + 1, value.rfind(')') - open - 1);
+                size_t comma = args.find(',');
+                auto trim = [](std::string s) {
+                    s.erase(0, s.find_first_not_of(" \t"));
+                    s.erase(s.find_last_not_of(" \t") + 1);
+                    return s;
+                };
+                snapLength = trim(args.substr(0, comma));
+                std::string edge = comma == std::string::npos ? "" : trim(args.substr(comma + 1));
+                snapEdge = edge == "start" || edge == "left" ? 1 : edge == "end" || edge == "right" ? 2 : 0;
+            }
+        } else if (property == "shape-image-threshold") {
+            char *end = nullptr;
+            double v = strtod(value.c_str(), &end);
+            if (end && *end == '%') v /= 100;
+            if (end != value.c_str()) shapeThreshold = (int)lround(std::clamp(v, 0.0, 1.0) * 255);
+        } else if (property == "letter-spacing") {
+            // Kept in 64ths of a pixel: a book's 0.045em is less than a pixel, and rounding
+            // each character's to one would spread its text half as wide again.
+            char *end = nullptr;
+            double amount = strtod(value.c_str(), &end);
+            std::string unit = end ? std::string(end) : "";
+            if (value == "normal") letterSpacing = 0;
+            else if (end != value.c_str() && (unit == "em" || unit == "rem")) letterSpacing = (int)lround(amount * pixels * 64);
+            else if (end != value.c_str() && (unit == "px" || amount == 0)) letterSpacing = (int)lround(amount * 64);
+            else if (cssLength(value, pixels, pixels, length)) letterSpacing = length * 64;
+        } else if (property == "float-offset") {
+            floatOffset = value;
+        } else if (property == "float-defer") {
+            // A page float set later: so many pages on, or on the page it is reached on.
+            floatDefer = value == "none" ? 0 : value == "last" ? -1 : atoi(value.c_str());
         } else if (property == "initial-letter" || property == "-webkit-initial-letter") {
             // normal | <number> [<integer> | drop | raise]
             initialLetter = initialSink = 0;
@@ -361,6 +425,14 @@ void Style::apply(const StyleMap &declarations, bool block)
             padding[2] = value;
         } else if (property == "padding-left") {
             padding[3] = value;
+        } else if (property == "margin-inline-start") {
+            marginStart = value;
+        } else if (property == "margin-inline-end") {
+            marginEnd = value;
+        } else if (property == "padding-inline-start") {
+            paddingStart = value;
+        } else if (property == "padding-inline-end") {
+            paddingEnd = value;
         } else if (property == "width" || property == "max-width") {
             int length;
             if (cssLength(value, pixels, lineWidth, length) && length > 0) {
@@ -379,6 +451,15 @@ void Style::apply(const StyleMap &declarations, bool block)
 
     // An initial letter is set at the start of its lines, which run beside it.
     if (initialLetter && floatSide == FLOAT_NONE) floatSide = FLOAT_LEFT;
+    resolveAlign();
+    // The logical sides on the physical ones: start is the right in right-to-left text. The
+    // cascade does not record which origin each value came from, so a physical value given
+    // for the same side wins (a book's padding-left: 0 over the reader's list indent).
+    int startSide = direction == DIRECTION_RTL ? 1 : 3, endSide = 4 - startSide;
+    if (!marginStart.empty() && margin[startSide].empty()) margin[startSide] = marginStart;
+    if (!marginEnd.empty() && margin[endSide].empty()) margin[endSide] = marginEnd;
+    if (!paddingStart.empty() && padding[startSide].empty()) padding[startSide] = paddingStart;
+    if (!paddingEnd.empty() && padding[endSide].empty()) padding[endSide] = paddingEnd;
     if (!block) return;
     if (widthSet) contentWidth = width;
     autoLeft = margin[3] == "auto";
@@ -390,7 +471,10 @@ void Style::apply(const StyleMap &declarations, bool block)
     {
         int length;
         if (!margin[side].empty() && cssLength(margin[side], pixels, lineWidth, length)) sides[side] += length;
-        if (!padding[side].empty() && cssLength(padding[side], pixels, lineWidth, length)) sides[side] += length;
+        if (!padding[side].empty() && cssLength(padding[side], pixels, lineWidth, length)) {
+            sides[side] += length;
+            ownPadding[side] = std::max(0, length);
+        }
     }
     marginTop = std::max(0, sides[0]);
     marginBottom = std::max(0, sides[2]);
@@ -398,8 +482,10 @@ void Style::apply(const StyleMap &declarations, bool block)
     floatBottom = sides[2];
     // Keep at least half the page for text.
     int parentLeft = left, parentRight = right;
-    left = std::max(0, std::min(left + sides[3], EPD_HEIGHT / 4));
-    right = std::max(0, std::min(right + sides[1], EPD_HEIGHT / 4));
+    // Within its formatting context: the page, or a float's box.
+    int context = EPD_HEIGHT - contextLeft - contextRight;
+    left = std::max(contextLeft, std::min(left + sides[3], contextLeft + context / 4));
+    right = std::max(contextRight, std::min(right + sides[1], contextRight + context / 4));
     ownLeft = left - parentLeft;
     ownRight = right - parentRight;
 }

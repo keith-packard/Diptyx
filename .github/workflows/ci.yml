@@ -1,12 +1,14 @@
-# Check each push and pull request: the firmware builds, and the host tool's tests pass and
-# its man page formats cleanly. The device tests need the device, so they stay local
-# (tools/release-test, tools/ninep-test, in the notes).
+# Check each push to keithp, the release branch, and each pull request into it: the firmware
+# builds, and the host tool's tests pass and its man page formats cleanly. Work branches are
+# checked locally before they reach keithp. The device tests need the device, so they stay
+# local (tools/release-test, tools/ninep-test, in the notes).
 name: CI
 
 on:
   push:
-    branches: ['**']
+    branches: [keithp]
   pull_request:
+    branches: [keithp]
 
 jobs:
   firmware:

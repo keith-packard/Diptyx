@@ -21,6 +21,7 @@
  */
 
 #include "allocation.h"
+#include "translation.h"
 #include "webServer.h"
 #include <ctype.h>
 #include <dirent.h>
@@ -305,10 +306,12 @@ static bool fontsChanged = false;
 static std::string activity;
 static bool activityChanged = false;
 
+// What the server did to a file, shown on the device: a template (_("Sending %s")) and its path.
 static void noteActivity(const char *what, const std::string &path)
 {
+    std::string text = Translation::format(what, {path.substr(path.find_last_of('/') + 1)});
     std::lock_guard<std::mutex> guard(lock);
-    activity = std::string(what) + " " + path.substr(path.find_last_of('/') + 1);
+    activity = text;
     activityChanged = true;
 }
 
@@ -639,7 +642,7 @@ static esp_err_t getFile(httpd_req_t *req)
     char *buffer = (char *)Memory::allocate(CHUNK, MALLOC_CAP_SPIRAM);
     if (!buffer) { Memory::released(file, fclose); return fail(req, "500 Internal Server Error", "Out of memory"); }
     httpd_resp_set_type(req, "application/octet-stream");
-    noteActivity("Sending", path);
+    noteActivity(_("Sending %s"), path);
     // The file is saved under its own name, given in UTF-8, percent-encoded (RFC 6266).
     std::string disposition = "attachment; filename*=UTF-8''";
     for (unsigned char c : path.substr(path.find_last_of('/') + 1)) {
@@ -656,7 +659,7 @@ static esp_err_t getFile(httpd_req_t *req)
     Memory::released(file, fclose);
     free(buffer);
     if (result == ESP_OK) result = httpd_resp_send_chunk(req, nullptr, 0);
-    noteActivity(result == ESP_OK ? "Sent" : "Could not send", path);
+    noteActivity(result == ESP_OK ? _("Sent %s") : _("Could not send %s"), path);
     return result;
 }
 
@@ -670,7 +673,7 @@ static esp_err_t putFile(httpd_req_t *req)
     if (path == ROOT) return fail(req, "400 Bad Request", "No file name given");
     if (isProtected(path)) return fail(req, "409 Conflict", "That book is open on the Diptyx");
     std::string partial = path + ".part";
-    noteActivity("Receiving", path);
+    noteActivity(_("Receiving %s"), path);
     FILE *file = fopen(partial.c_str(), "wb");
     auto unwind_file = Memory::onUnwind([&] { if (file) fclose(file); });
     if (!file) return fail(req, "500 Internal Server Error", std::string("Cannot create the file: ") + strerror(errno));
@@ -690,7 +693,7 @@ static esp_err_t putFile(httpd_req_t *req)
     if (!ok) {
         remove(partial.c_str());
         ESP_LOGW(TAG, "Upload of %s failed", path.c_str());
-        noteActivity("Could not receive", path);
+        noteActivity(_("Could not receive %s"), path);
         return fail(req, "500 Internal Server Error", "The upload did not complete; the card may be full");
     }
     struct stat st;
@@ -701,7 +704,7 @@ static esp_err_t putFile(httpd_req_t *req)
         return fail(req, "500 Internal Server Error", std::string("Cannot rename the file: ") + strerror(errno));
     }
     ESP_LOGI(TAG, "Received %s (%u bytes)%s", path.c_str(), (unsigned)req->content_len, replaced ? ", replacing it" : "");
-    noteActivity("Received", path);
+    noteActivity(_("Received %s"), path);
     recordChange(path, false);
     return httpd_resp_sendstr(req, "OK");
 }
@@ -720,7 +723,7 @@ static esp_err_t deleteFile(httpd_req_t *req)
     }
     else if (remove(path.c_str()) != 0) return fail(req, "500 Internal Server Error", std::string("Cannot delete the file: ") + strerror(errno));
     ESP_LOGI(TAG, "Deleted %s", path.c_str());
-    noteActivity("Deleted", path);
+    noteActivity(_("Deleted %s"), path);
     recordChange(path, true);
     return httpd_resp_sendstr(req, "OK");
 }

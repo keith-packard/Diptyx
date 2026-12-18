@@ -13,6 +13,7 @@
 #include <functional>
 #include "bookHandler.h"
 #include "engravings.h"
+#include "translation.h"
 
 // Menu layout at the menu text size, in pixels.
 struct MenuMetrics {
@@ -61,9 +62,16 @@ public:
     void renderElement();
     virtual void renderIcon(int y,bool Highlight);
 
+    // In English, as written (N_), which the console and settings go by; drawn translated.
     std::string elementName;
     std::string elementDescription;
     std::string elementExtraDescription;
+    // Whether its name is interface text to translate, or data (a book's title, a folder's
+    // or font's name) shown as it is.
+    virtual bool translated() const { return true; }
+    std::string shownName() const { return translated() ? Translation::text(elementName) : elementName; }
+    std::string shownDescription() const { return Translation::text(elementDescription); }
+    std::string shownExtra() const { return Translation::text(elementExtraDescription); }
     bool onRight = false; // last drawn on the right page, in a menu spread across both
 
 protected:
@@ -91,7 +99,8 @@ public:
     virtual UIElementType getType() const = 0;
     virtual void renderIcon(int y, int centerX, bool Highlight);
     virtual int getElementWidth() const { return 0; }
-    std::string elementName;
+    std::string elementName; // English, as written (N_); drawn translated
+    std::string shownName() const { return Translation::text(elementName); }
 
 protected:
     std::weak_ptr<UIElement> parent; // weak to avoid cyclic ownership
@@ -110,6 +119,14 @@ class MenuElement : public UIElement {
     void renderElement(unsigned char *rightPage = nullptr);
     void renderIcon(int y,bool Highlight) override;
     int textLines() const override;
+    // The spreads the menu's items take, laid out as renderElement lays them.
+    int spreadsNeeded();
+    int columnEnd(int first, const MenuMetrics &m);
+    // A line under the title at the text size, or none: a letter range's first and last
+    // entries ("Allan – Christie"), too long for the title's size. It makes the title band a
+    // line taller on both pages.
+    std::string subtitle;
+    int titleBand(const MenuMetrics &m) const;
     UIElementType getType() const override { return UIElementType::Menu; }
     bool leads() const override { return true; }
 
@@ -178,6 +195,7 @@ class ValueElement : public UIElement {
     // and down, rather than stepping through them in place with left and right.
     bool picker = false;
     void renderPicker();
+    std::string shownValue(int i) const { return Translation::text(valueDescriptions[i]); }
     int textLines() const override;
     int pickerX = 0, pickerY = 0, pickerWidth = 0, pickerHeight = 0; // the list's area, for partial updates
     int valueWidth() const; // pixels: the widest value, as drawn while selected
@@ -192,6 +210,7 @@ class ValueElement : public UIElement {
 class BookElement : public UIElement {
 
 public:
+    bool translated() const override { return false; }
     BookElement(Renderer* renderer, Book* book)
         : UIElement(
             renderer,
@@ -223,33 +242,61 @@ public:
 // Returns the books in title order, ignoring case. Each sorts by the title the book gives
 // for sorting, or else by its title without a leading "The", "A", or "An".
 std::vector<Book*> sortedByTitle(std::vector<Book*> books);
+// The title a book sorts by: the book's own sort title, else its title without a leading
+// article.
+const char *sortTitle(const Book *book);
+
+// A run of a sorted list, [first, end), and its label: the shortest prefixes of its first and
+// last keys that tell them from the keys either side ("A–C", "Sa–Sm", "D").
+struct LetterRange {
+    int first = 0, end = 0;
+    std::string label;
+};
+// Cuts a list sorted by keys into at most groups runs of about equal size, each cut where the
+// keys' first letters change if one is near, else their first two, then three.
+std::vector<LetterRange> letterRanges(const std::vector<std::string> &keys, int groups);
+
+// A range of the library's list when it is too long for one spread, named by its letters,
+// which are data, not looked up.
+class LetterGroupElement : public MenuElement {
+public:
+    using MenuElement::MenuElement;
+    bool translated() const override { return false; }
+};
 
 class FolderElement : public MenuElement {
 public:
+    // A folder is named by its books' author or folder, as they are, except the names the
+    // reader gives: books at the card's top, and those naming no author.
+    bool translated() const override { return elementName == "Root" || elementName == "unknown author"; }
     FolderElement(Renderer* renderer, Folder* folder)
     : MenuElement(renderer,
                   folder ? folder->name : "Favorites",
-                  folder ? "Books: " + std::to_string(folder->bookList.size()) : "Books: 0"),
+                  Translation::format(_("Books: %s"), {std::to_string(folder ? folder->bookList.size() : 0)})),
       folder(folder)
     {
         inset = ENGRAVING_LIBRARY_INSET;
     }
 
+    // The folder's books, made once: the folder given is the library's sorted copy, which is
+    // gone once the library menu is made, so it is let go of here.
     void initChildren() {
+        if (!folder) return;
         children.clear();
         for (Book* book : sortedByTitle(folder->bookList)) {
             auto bookElement = std::make_shared<BookElement>(renderer, book);
             addChild(bookElement);
         }
+        folder = nullptr;
     }
 
-    
     UIElementType getType() const override { return UIElementType::Folder; }
     Folder* folder;
 };
 
 class FavoritesFolderElement : public FolderElement {
 public:
+    bool translated() const override { return true; }
     FavoritesFolderElement(Renderer* renderer)
         : FolderElement(renderer, nullptr)
     {}
@@ -300,6 +347,7 @@ private:
 // set its name. The first of a group carries the group's heading above it, not selectable.
 class FontEntryElement : public ActionElement {
 public:
+    bool translated() const override { return false; }
     FontEntryElement(Renderer *renderer, int family, std::string name, std::string heading, ActionCallback choose)
         : ActionElement(renderer, std::move(name), "", std::move(choose)), family(family), heading(std::move(heading)) {}
     int family;

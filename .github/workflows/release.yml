@@ -1,11 +1,13 @@
-# Publish a GitHub release for each release tag (v1.2.0+keithp4 and so on): its section of
-# firmware_release/README.md as the notes, and the two firmware images as assets. The
-# images are committed with the release (RELEASING.md), so nothing is built here.
+# Publish a GitHub release for each of our release tags (v1.2.0+keithp6 and so on), once the
+# tag is on keithp: its section of firmware_release/README.md as the notes, and the two
+# firmware images as assets. The images are committed with the release (RELEASING.md), so
+# nothing is built for them. Then build the simulator's Windows installer from the tag and
+# the font-collections branch and attach it; the release stands without it if that fails.
 name: Release
 
 on:
   push:
-    tags: ['v*']
+    tags: ['v*+keithp*']
 
 permissions:
   contents: write
@@ -15,6 +17,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check that the tag is on keithp
+        run: |
+          git fetch --no-tags origin keithp
+          git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD || {
+              echo "$GITHUB_REF_NAME is not on keithp: push keithp with the tag (git push --atomic)"
+              exit 1
+          }
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -31,3 +42,53 @@ jobs:
               firmware_release/README.md > notes.md
           [ -s notes.md ] || { echo "no notes for $version in firmware_release/README.md"; exit 1; }
           gh release create "$tag" --title "Diptyx firmware $version" --notes-file notes.md "$full" "$patch"
+
+  windows:
+    needs: release
+    runs-on: ubuntu-latest
+    # Debian's MinGW and NSIS, as the installer is built and tested with locally.
+    container: debian:testing
+    env:
+      # ESP-IDF 5.5.5's cJSON, the firmware's own, and SDL3's MinGW release.
+      CJSON_COMMIT: b2890c8d76bbb64e710585ebc0a917196b9c67e7
+      CJSON_SHA256: c3866048d822428ab289d20842c75a39c92c26e967fed2f0706f6f15e6894082
+      SDL3_VERSION: 3.4.22
+      SDL3_SHA256: ae41d22d9ce52214e9d691415caaa1205d9e3eedd0a903a87b0202dba73975c0
+    steps:
+      - name: Install the tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git gh cmake ninja-build \
+              python3 nsis g++-mingw-w64-x86-64-posix gcc-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0              # the installer's version comes from git describe
+          path: diptyx
+      - uses: actions/checkout@v4
+        with:
+          ref: font-collections
+          path: font-collections
+      - name: Fetch cJSON and SDL3
+        run: |
+          curl -fsSL -o cjson.tar.gz "https://github.com/DaveGamble/cJSON/archive/$CJSON_COMMIT.tar.gz"
+          curl -fsSL -o sdl3.tar.gz \
+              "https://github.com/libsdl-org/SDL/releases/download/release-$SDL3_VERSION/SDL3-devel-$SDL3_VERSION-mingw.tar.gz"
+          printf '%s  cjson.tar.gz\n%s  sdl3.tar.gz\n' "$CJSON_SHA256" "$SDL3_SHA256" | sha256sum -c
+          tar -xzf cjson.tar.gz
+          tar -xzf sdl3.tar.gz
+      - name: Build the installer
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE/diptyx"
+          cmake -S diptyx/tools/simulator -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_TOOLCHAIN_FILE="$PWD/diptyx/tools/simulator/mingw-w64.cmake" \
+              -DSDL3_MINGW="$PWD/SDL3-$SDL3_VERSION/x86_64-w64-mingw32" \
+              -DIDF_JSON="$PWD/cJSON-$CJSON_COMMIT" \
+              -DCOLLECTIONS="$PWD/font-collections/fonts"
+          ninja -C build installer
+      - name: Attach it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          installer="build/diptyx-simulator-${GITHUB_REF_NAME#v}-setup.exe"
+          [ -f "$installer" ] || { echo "missing $installer"; ls build/*.exe; exit 1; }
+          gh release upload "$GITHUB_REF_NAME" "$installer" --repo "$GITHUB_REPOSITORY"
