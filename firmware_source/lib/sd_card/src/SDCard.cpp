@@ -93,10 +93,10 @@ SDCard::SDCard(const char *mount_point,
 
 SDCard::~SDCard()
 {
-    // Unmount partition and release SDMMC
+    // Unmount partition and release SDMMC; the unmount shuts the host down too, so a second
+    // sdmmc_host_deinit only logs an error, which ESP-IDF 6 does.
     CardFs::unmount();
     esp_vfs_fat_sdcard_unmount(CardFs::UNDER, m_card);
-    sdmmc_host_deinit();
     ESP_LOGI(TAG, "Card unmounted");
     mountedSuccesfully = false;
 }
