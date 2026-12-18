@@ -308,7 +308,7 @@ void Reader::showPage()
     );
     book->currentPageElementIndex = fileParser->pageElementIndex[1]; //store what chapter and html element the current page is at
     book->currentPageChapterIndex = fileParser->pageChapterIndex[1];
-    ESP_LOGI(TAG, "image present array: %d %d %d",
+    ESP_LOGD(TAG, "image present array: %d %d %d",
          static_cast<int>(fileParser->pageImagePresent[0]),
          static_cast<int>(fileParser->pageImagePresent[1]),
          static_cast<int>(fileParser->pageImagePresent[2]));
@@ -388,7 +388,7 @@ void Reader::showNext()
 
 
     if(!fileParser->blockPageOverlay()) renderer->drawBattery(rightPageFrameBufferNext,Device::getInstance().getBatteryPercentage());
-    ESP_LOGI(TAG, "image present array: %d %d %d",
+    ESP_LOGD(TAG, "image present array: %d %d %d",
          static_cast<int>(fileParser->pageImagePresent[0]),
          static_cast<int>(fileParser->pageImagePresent[1]),
          static_cast<int>(fileParser->pageImagePresent[2]));
@@ -433,7 +433,7 @@ void Reader::showNext()
     );
     book->currentPageElementIndex = fileParser->pageElementIndex[1]; //store what chapter and html element the current page is at
     book->currentPageChapterIndex = fileParser->pageChapterIndex[1];
-    ESP_LOGI(TAG, "image present array: %d %d %d",
+    ESP_LOGD(TAG, "image present array: %d %d %d",
          static_cast<int>(fileParser->pageImagePresent[0]),
          static_cast<int>(fileParser->pageImagePresent[1]),
          static_cast<int>(fileParser->pageImagePresent[2]));
@@ -454,7 +454,7 @@ void Reader::showPrevious()
         }
         book->currentPage -= 2;
         if(!fileParser->blockPageOverlay()) renderer->drawBattery(rightPageFrameBufferPrevious,Device::getInstance().getBatteryPercentage());
-        ESP_LOGI(TAG, "image present array: %d %d %d",
+        ESP_LOGD(TAG, "image present array: %d %d %d",
          static_cast<int>(fileParser->pageImagePresent[0]),
          static_cast<int>(fileParser->pageImagePresent[1]),
          static_cast<int>(fileParser->pageImagePresent[2]));
@@ -501,7 +501,7 @@ void Reader::showPrevious()
         );
         book->currentPageElementIndex = fileParser->pageElementIndex[1]; //store what chapter and html element the current page is at
         book->currentPageChapterIndex = fileParser->pageChapterIndex[1];
-        ESP_LOGI(TAG, "image present array: %d %d %d",
+        ESP_LOGD(TAG, "image present array: %d %d %d",
          static_cast<int>(fileParser->pageImagePresent[0]),
          static_cast<int>(fileParser->pageImagePresent[1]),
          static_cast<int>(fileParser->pageImagePresent[2]));

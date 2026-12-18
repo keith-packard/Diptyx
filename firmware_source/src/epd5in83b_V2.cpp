@@ -92,7 +92,7 @@ Epd::Epd() {
 // panels are taken to be stuck, and the device restarts after blinking `blinks` times.
 static void waitIdle(gpio_num_t first, gpio_num_t second, int blinks)
 {
-    ESP_LOGI(TAG, "%s", second == GPIO_NUM_NC ? "e-Paper busy..." : "e-Papers busy...");
+    ESP_LOGD(TAG, "%s", second == GPIO_NUM_NC ? "e-Paper busy..." : "e-Papers busy...");
     int idleTimer = 0;
     while (!(EpdIf::DigitalRead(first) == 1 && (second == GPIO_NUM_NC || EpdIf::DigitalRead(second) == 1))) {
         EpdIf::DelayMs(20);
@@ -103,7 +103,7 @@ static void waitIdle(gpio_num_t first, gpio_num_t second, int blinks)
         }
     }
     if (second != GPIO_NUM_NC) EpdIf::DelayMs(20);
-    ESP_LOGI(TAG, "%s", second == GPIO_NUM_NC ? "e-Paper ready." : "e-Papers ready.");
+    ESP_LOGD(TAG, "%s", second == GPIO_NUM_NC ? "e-Paper ready." : "e-Papers ready.");
 }
 
 // Start recording a display job, after the one before has been done, so what the update
@@ -191,7 +191,7 @@ void Epd::finishDrafts()
     const unsigned char *left = draftedAny[1] ? draftPage[1] : nullptr;
     const unsigned char *right = draftedAny[0] ? draftPage[0] : nullptr;
     if (!left && !right) return;
-    ESP_LOGI(TAG, "finishing the drafts in gray");
+    ESP_LOGD(TAG, "finishing the drafts in gray");
     bool deferred = deferFullRefresh;
     deferFullRefresh = true;
     Job job(*this);

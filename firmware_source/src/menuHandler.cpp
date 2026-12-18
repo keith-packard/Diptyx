@@ -2783,7 +2783,7 @@ void MenuHandler::drawOwed()
 }
 
 void MenuHandler::showMenu()
-{   ESP_LOGI("MenuHandler", "Draw menu called");
+{   ESP_LOGD("MenuHandler", "Draw menu called");
     // While the keyboard is open, it is what the menu shows; redraws (a change in USB
     // power, say) draw it again rather than the menu under it.
     if(textEntry) { textEntry->show(); return; }

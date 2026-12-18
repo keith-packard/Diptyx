@@ -153,7 +153,7 @@ uint8_t *ZipFile::read_file_to_memory(const char *filename, size_t *size)
   {
     *size = file_size;
   }
-  ESP_LOGI(TAG,
+  ESP_LOGD(TAG,
          "ZIP timings (ms): init=%.2f, locate=%.2f, stat=%.2f, alloc=%.2f, extract=%.2f",
          (t1 - t0) / 1000.0,
          (t2 - t1) / 1000.0,

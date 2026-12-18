@@ -735,7 +735,7 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
       if ( (srcStr.size() >= 4 && srcStr.compare(srcStr.size() - 4, 4, ".png") == 0) || (srcStr.size() >= 4 && srcStr.compare(srcStr.size() - 4, 4, ".jpg") == 0) || (srcStr.size() >= 5 && srcStr.compare(srcStr.size() - 5, 5, ".jpeg") == 0)){
         //src is an image
        
-        ESP_LOGI(TAG, "image found found: %s", src);
+        ESP_LOGD(TAG, "image found found: %s", src);
 
         std::string imagePath = resolve_relative_path(
         this->base_path,                 // full path of current HTML
@@ -768,7 +768,7 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
 
       if ( (srcStr.size() >= 4 && srcStr.compare(srcStr.size() - 4, 4, ".jpg") == 0) || (srcStr.size() >= 5 && srcStr.compare(srcStr.size() - 5, 5, ".jpeg") == 0)) {
       // src ends with ".jpg"
-        ESP_LOGI(TAG, "image found found: %s", src);
+        ESP_LOGD(TAG, "image found found: %s", src);
         std::string imagePath = resolve_relative_path(
         this->base_path,                 // full path of current HTML
         srcStr,             // src
@@ -891,7 +891,7 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
     const char *rel = element.Attribute("rel");
     if (rel)
     {
-      ESP_LOGI(TAG, "link found in chapter: %s",rel);
+      ESP_LOGD(TAG, "link found in chapter: %s",rel);
         if(strcmp(rel,"stylesheet")==0)
         {
           const char *href = element.Attribute("href");
@@ -900,7 +900,7 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
             std::string hrefStr = attributePath(href);
             if (hrefStr.size() >= 4 && hrefStr.compare(hrefStr.size() - 4, 4, ".css") == 0) {
                 // rel ends with ".css"
-              ESP_LOGI(TAG, "css stylesheet found in chapter: %s", href);
+              ESP_LOGD(TAG, "css stylesheet found in chapter: %s", href);
               this->styleSheetRef = hrefStr;
 
               std::string css_path = resolve_relative_path(
@@ -908,7 +908,7 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
                   this->styleSheetRef,             // href
                   this->epub->get_base_path()      // EPUB root path
               );
-              ESP_LOGI(TAG, "css path: %s", css_path.c_str());
+              ESP_LOGD(TAG, "css path: %s", css_path.c_str());
               std::string sequence = sheetSequence + css_path + "\n";
               const StyleSheet *kept = sheetsShared ? this->epub->styleSheetAfter(sequence) : nullptr;
               if (sheetsShared) {
@@ -1645,14 +1645,14 @@ void HtmlParser::fitFigure(const xml::XMLElement &element)
   int natural = height;
   bool onePicture = images == 1 && height > 0;
   auto shrink = [&](int fitting) {
-    ESP_LOGI(TAG, "figure on page %d: its picture shrunk from %d to %d px to keep its caption", currentPage + currentChapterStartPageIndex + 1, natural, fitting);
+    ESP_LOGD(TAG, "figure on page %d: its picture shrunk from %d to %d px to keep its caption", currentPage + currentChapterStartPageIndex + 1, natural, fitting);
     figure = &element;
     contentParser->imageHeightLimit = fitting;
   };
   if (contentParser->pageHasContent())
   {
     // Below other text: the figure begins the next page, whole, as CSS places it.
-    ESP_LOGI(TAG, "figure on page %d: moved to the next page, whole", currentPage + currentChapterStartPageIndex + 1);
+    ESP_LOGD(TAG, "figure on page %d: moved to the next page, whole", currentPage + currentChapterStartPageIndex + 1);
     breakPage();
     if (measureFigure(element, 0, images, height) == 0 || doneParsing) return;
   }

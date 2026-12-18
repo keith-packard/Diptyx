@@ -822,8 +822,8 @@ void ContentParser::parseImage(Image& image, Style& style,bool draw)
     int aboveFloats = lineTop();
     if (!image.cover) clearFloats(CLEAR_BOTH);
     bool belowFloats = lineTop() > aboveFloats;
-    ESP_LOGI(TAG, "Image height: %d",image.imageHeight);
-    ESP_LOGI(TAG, "Image width: %d",image.imageWidth);
+    ESP_LOGD(TAG, "Image height: %d",image.imageHeight);
+    ESP_LOGD(TAG, "Image width: %d",image.imageWidth);
     imageSize(image, style);
     images++;
     imageHeight = style.height;
@@ -843,8 +843,8 @@ void ContentParser::parseImage(Image& image, Style& style,bool draw)
     int h = style.height;
     int x = imageLeft(style, w);
 
-    ESP_LOGI(TAG, "Final image height: %d",h);
-    ESP_LOGI(TAG, "Final image width: %d",w);
+    ESP_LOGD(TAG, "Final image height: %d",h);
+    ESP_LOGD(TAG, "Final image width: %d",w);
 
     // Below lines, or below floats (a page float that took the page's top), it can move on.
     bool overflows = !image.cover && (currentLine > 0 || belowFloats) && y + h > bottom;

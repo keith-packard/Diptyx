@@ -184,7 +184,7 @@ bool Device::dispatchPresses()
     }
     if(buttonFires(ARROW_DOWN_BUTTON))
     {   
-        ESP_LOGI("MAIN", "Main loop button press");
+        ESP_LOGD("MAIN", "Main loop button press");
         if(state==Device::State::Menu)
         {
             menuHandler->downButtonAction();

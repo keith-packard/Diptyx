@@ -541,7 +541,7 @@ bool EpubParser::parse_toc_ncx_file()
 
             m_toc.push_back(EpubTocEntry(title, href, anchor, 0));
 
-            ESP_LOGI(TAG, "%s -> %s#%s",
+            ESP_LOGD(TAG, "%s -> %s#%s",
                      title.c_str(), href.c_str(), anchor.c_str());
 
             // Process nested navPoints (subchapters)
@@ -651,7 +651,7 @@ bool EpubParser::parse_nav_file()
 
                     m_toc.push_back(EpubTocEntry(title, href, anchor, 0));
 
-                    ESP_LOGI(TAG, "%s -> %s#%s",
+                    ESP_LOGD(TAG, "%s -> %s#%s",
                              title.c_str(), href.c_str(), anchor.c_str());
                 }
             }
