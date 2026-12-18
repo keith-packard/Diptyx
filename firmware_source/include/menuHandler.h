@@ -212,6 +212,21 @@ class MenuHandler
         // Whether the menu shows the library or a folder in it, whose items the library's
         // changes would replace.
         bool inLibrary();
+        // Where the reader is in the library, recorded before books are added or removed and
+        // the library made again (layoutLibraryMenu), and found again in the new one: the
+        // menus from the library down to the one shown, the selected entry and its neighbors
+        // nearest first (a removed book's place goes to one of them), and what the menu shows,
+        // to redraw it only when that changed. Entries are named by libraryKey, which reads
+        // their books, so the place is recorded while they are all still there.
+        struct LibraryPlace {
+            bool inLibrary = false;
+            std::vector<std::string> path, candidates;
+            int selected = 0;
+            std::string shown;
+        };
+        LibraryPlace libraryPlace();
+        // Returns whether the menu shown is to be drawn again.
+        bool restoreLibraryPlace(const LibraryPlace &place);
         std::string libraryJson();
         bool tickClock();
         // Draw the right page again for a change in its status line.

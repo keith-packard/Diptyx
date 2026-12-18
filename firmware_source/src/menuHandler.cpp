@@ -1362,6 +1362,111 @@ bool MenuHandler::inLibrary()
     return false;
 }
 
+// An entry of the library, named so as to be found in the library made again: a book by its
+// path, a folder by its name, Favorite Books apart from an author of that name, and anything
+// else (a letter range, the sorting choices) by its label.
+static std::string libraryKey(const std::shared_ptr<UIElement> &element, const std::shared_ptr<UIElement> &favorites)
+{
+    if (element == favorites) return "*";
+    switch (element->getType()) {
+    case UIElementType::Book: {
+        Book *book = std::static_pointer_cast<BookElement>(element)->book;
+        return book ? "b" + book->path : "";
+    }
+    case UIElementType::Folder: return "f" + element->elementName;
+    default: return "m" + element->elementName;
+    }
+}
+
+static bool isMenu(const std::shared_ptr<UIElement> &element)
+{
+    return element && (element->getType() == UIElementType::Menu || element->getType() == UIElementType::Folder);
+}
+
+// What a menu of the library shows: its title, and each entry with its description (a book's
+// progress, a folder's count) and mark.
+static std::string shownLibrary(const std::shared_ptr<MenuElement> &menu, const std::shared_ptr<UIElement> &favorites)
+{
+    std::string shown = menu->elementName + "\n" + menu->subtitle + "\n" + std::to_string(menu->selectedChildIndex);
+    for (const auto &child : menu->children)
+        shown += "\n" + libraryKey(child, favorites) + "\t" + child->elementDescription + "\t" + child->elementExtraDescription;
+    return shown;
+}
+
+MenuHandler::LibraryPlace MenuHandler::libraryPlace()
+{
+    LibraryPlace place;
+    if (!inLibrary() || !isMenu(currentElement)) return place;
+    auto menu = std::static_pointer_cast<MenuElement>(currentElement);
+    place.inLibrary = true;
+    for (std::shared_ptr<UIElement> element = currentElement; element && element != libraryMenu; element = element->getParent())
+        place.path.insert(place.path.begin(), libraryKey(element, favoriteBooksFolder));
+    int count = (int)menu->children.size();
+    place.selected = menu->selectedChildIndex;
+    // The selected entry, then its neighbors, nearest first, the next before the previous.
+    if (place.selected >= 0 && place.selected < count)
+        place.candidates.push_back(libraryKey(menu->children[place.selected], favoriteBooksFolder));
+    for (int step = 1; step <= 8; step++)
+    {
+        if (place.selected + step < count) place.candidates.push_back(libraryKey(menu->children[place.selected + step], favoriteBooksFolder));
+        if (place.selected - step >= 0) place.candidates.push_back(libraryKey(menu->children[place.selected - step], favoriteBooksFolder));
+    }
+    place.shown = shownLibrary(menu, favoriteBooksFolder);
+    return place;
+}
+
+bool MenuHandler::restoreLibraryPlace(const LibraryPlace &place)
+{
+    if (!place.inLibrary) return false;
+    // The menus on the way down, as far as they are still there.
+    std::shared_ptr<MenuElement> menu = libraryMenu;
+    bool whole = true;
+    for (const auto &key : place.path)
+    {
+        std::shared_ptr<MenuElement> next;
+        for (const auto &child : menu->children)
+            if (isMenu(child) && libraryKey(child, favoriteBooksFolder) == key) { next = std::static_pointer_cast<MenuElement>(child); break; }
+        if (!next) { whole = false; break; }
+        menu = next;
+    }
+    // The selected entry, or its nearest neighbor still there: in that menu, or, when it is
+    // gone (a folder emptied, a letter range renamed), wherever the library has it now.
+    // Favorite Books, holding the same books again, is looked in only when it was open.
+    bool inFavorites = !place.path.empty() && place.path.front() == "*";
+    std::function<bool(const std::shared_ptr<MenuElement> &, const std::string &)> find =
+        [&](const std::shared_ptr<MenuElement> &in, const std::string &key) {
+            for (size_t i = 0; i < in->children.size(); i++)
+            {
+                const auto &child = in->children[i];
+                if (libraryKey(child, favoriteBooksFolder) == key) { menu = in; menu->selectedChildIndex = i; return true; }
+                if (isMenu(child) && (child != favoriteBooksFolder || inFavorites) && !whole &&
+                    find(std::static_pointer_cast<MenuElement>(child), key)) return true;
+            }
+            return false;
+        };
+    bool found = false;
+    std::shared_ptr<MenuElement> start = whole ? menu : std::shared_ptr<MenuElement>(libraryMenu);
+    for (const auto &key : place.candidates)
+        if (!key.empty() && (found = find(start, key))) break;
+    if (!found)
+    {
+        menu->selectedChildIndex = std::clamp(place.selected, 0, std::max(0, (int)menu->children.size() - 1));
+        if (!whole) menu->selectedChildIndex = 0;
+    }
+    // Each menu above selects the way down, so going back retraces it.
+    for (std::shared_ptr<UIElement> element = menu; element && element != libraryMenu;)
+    {
+        auto parent = element->getParent();
+        if (!isMenu(parent)) break;
+        auto parentMenu = std::static_pointer_cast<MenuElement>(parent);
+        for (size_t i = 0; i < parentMenu->children.size(); i++)
+            if (parentMenu->children[i] == element) parentMenu->selectedChildIndex = i;
+        element = parent;
+    }
+    currentElement = menu;
+    return shownLibrary(menu, favoriteBooksFolder) != place.shown;
+}
+
 // The libraries: those built in, a catalog by its address, then those found on the network
 // by mDNS as they answer: calibre's content servers (_calibre._tcp, whose feed is at the
 // path its TXT record gives, /opds by default) and other OPDS servers (_opds._tcp). Wi-Fi

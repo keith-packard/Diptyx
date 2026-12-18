@@ -1300,8 +1300,11 @@ void main_task(void *param) {
             if(device.state==Device::State::Menu) menuHandler->drawMenu();
         }
         if(!libraryChanges.empty()) listLibraryNow();
-        if(!libraryChanges.empty() && !(device.state==Device::State::Menu && menuHandler->inLibrary()))
+        if(!libraryChanges.empty())
         {
+            // Where the reader is in the library, if it is open: found again in the library
+            // made anew, so the list changes in place without moving the reader.
+            MenuHandler::LibraryPlace place = menuHandler->libraryPlace();
             // Each book is taken as it is now: its last change counts, and one added that is
             // gone again, replaced and then deleted, say, is removed rather than read.
             std::map<std::string, bool> removed;
@@ -1323,6 +1326,7 @@ void main_task(void *param) {
             libraryChanges.clear();
             bookHandler->organize();
             menuHandler->layoutLibraryMenu();
+            if(menuHandler->restoreLibraryPlace(place) && device.state==Device::State::Menu) menuHandler->drawMenu();
             if(reopen)
             {
                 Book *book = bookHandler->findBookByPath(replaced);
