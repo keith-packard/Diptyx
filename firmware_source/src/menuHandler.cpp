@@ -1254,11 +1254,12 @@ void MenuHandler::layoutWifiMenu()
         };
         textEntry->show();
     })));
-    // The password the web page asks for, and calibre's connection answers with.
+    // The password the web page asks for, and calibre's connection answers with. It is shown
+    // only in the box the item opens, not in the menu, where anyone nearby could read it.
     std::string password = Wifi::accessPassword();
     wifiMenu->addChild(leading(std::make_shared<ActionElement>(renderer, std::string(N_("Password")),
-                                                               password.empty() ? std::string(N_("None: the web page is open to the network"))
-                                                                                : Translation::format(_("Asked for by the web page and Calibre: %s"), {password}),
+                                                               std::string(password.empty() ? N_("None: the web page is open to the network")
+                                                                                            : N_("Asked for by the web page and Calibre")),
                                                                [this, password]() {
         textEntry = std::make_unique<TextEntry>(renderer, leftPageFrameBuffer, rightPageFrameBuffer, N_("Password"),
                                                 N_("Type a password for the web page and Calibre, or clear it to leave them open, then choose Done."),

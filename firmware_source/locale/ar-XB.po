@@ -5,9 +5,9 @@
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: Diptyx v1.2.0+keithp5-77-g4f9a17e5\n"
+"Project-Id-Version: Diptyx v1.2.0+keithp6-7-g58c5d821\n"
 "Report-Msgid-Bugs-To: https://github.com/keith-packard/Diptyx/issues\n"
-"POT-Creation-Date: 2026-12-17 10:00-0800\n"
+"POT-Creation-Date: 2026-12-18 09:13-0800\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -172,7 +172,7 @@ msgstr "‏‮Saving the settings to a computer. The Diptyx restarts when done.�
 msgid "Restoring settings from a computer. The Diptyx restarts when done."
 msgstr "‏‮Restoring settings from a computer. The Diptyx restarts when done.‬"
 
-#: src/main.cpp:1403 src/main.cpp:1589
+#: src/main.cpp:1415 src/main.cpp:1610
 msgid "Standby"
 msgstr "‏‮Standby‬"
 
@@ -265,13 +265,13 @@ msgstr "‏‮Show or hide battery indicator‬"
 #: src/menuHandler.cpp:146 src/menuHandler.cpp:149 src/menuHandler.cpp:161
 #: src/menuHandler.cpp:164 src/menuHandler.cpp:167 src/menuHandler.cpp:169
 #: src/menuHandler.cpp:341 src/menuHandler.cpp:355 src/menuHandler.cpp:357
-#: src/menuHandler.cpp:1503
+#: src/menuHandler.cpp:1609
 msgid "Off"
 msgstr "‏‮Off‬"
 
 #: src/menuHandler.cpp:107 src/menuHandler.cpp:140 src/menuHandler.cpp:146
 #: src/menuHandler.cpp:149 src/menuHandler.cpp:161 src/menuHandler.cpp:164
-#: src/menuHandler.cpp:355 src/menuHandler.cpp:357 src/menuHandler.cpp:1503
+#: src/menuHandler.cpp:355 src/menuHandler.cpp:357 src/menuHandler.cpp:1609
 msgid "On"
 msgstr "‏‮On‬"
 
@@ -459,7 +459,7 @@ msgstr "‏‮Minutes idle before standby‬"
 msgid "Standby timeout"
 msgstr "‏‮Standby timeout‬"
 
-#: src/menuHandler.cpp:152 src/menuHandler.cpp:1509
+#: src/menuHandler.cpp:152 src/menuHandler.cpp:1615
 msgid "Never"
 msgstr "‏‮Never‬"
 
@@ -667,7 +667,7 @@ msgstr "‏‮Network libraries‬"
 msgid "Book catalogs online and nearby"
 msgstr "‏‮Book catalogs online and nearby‬"
 
-#: src/menuHandler.cpp:294 src/menuHandler.cpp:1672
+#: src/menuHandler.cpp:294 src/menuHandler.cpp:1778
 msgid "Catalog"
 msgstr "‏‮Catalog‬"
 
@@ -679,7 +679,7 @@ msgstr "‏‮Join a network‬"
 msgid "Wi-Fi"
 msgstr "‏‮Wi-Fi‬"
 
-#: src/menuHandler.cpp:304 src/menuHandler.cpp:1501
+#: src/menuHandler.cpp:304 src/menuHandler.cpp:1607
 msgid "Bluetooth"
 msgstr "‏‮Bluetooth‬"
 
@@ -821,7 +821,7 @@ msgstr "‏‮Delete ‬%s‮?‬"
 msgid "Delete it"
 msgstr "‏‮Delete it‬"
 
-#: src/menuHandler.cpp:979 src/menuHandler.cpp:1542
+#: src/menuHandler.cpp:979 src/menuHandler.cpp:1648
 msgid "Keep it"
 msgstr "‏‮Keep it‬"
 
@@ -855,7 +855,7 @@ msgstr "‏‮Good signal (‬%s‮ dBm)‬"
 msgid "Strong signal (%s dBm)"
 msgstr "‏‮Strong signal (‬%s‮ dBm)‬"
 
-#: src/menuHandler.cpp:1188 src/menuHandler.cpp:1515 src/menuHandler.cpp:1523
+#: src/menuHandler.cpp:1188 src/menuHandler.cpp:1621 src/menuHandler.cpp:1629
 msgid "Status"
 msgstr "‏‮Status‬"
 
@@ -928,449 +928,448 @@ msgstr "‏%1$s‮, as ‬%2$s"
 msgid "Type a name for the device on your network, or clear it to have one chosen, then choose Done."
 msgstr "‏‮Type a name for the device on your network, or clear it to have one chosen, then choose Done.‬"
 
-#: src/menuHandler.cpp:1259 src/menuHandler.cpp:1263 src/menuHandler.cpp:1958
+#: src/menuHandler.cpp:1260 src/menuHandler.cpp:1264 src/menuHandler.cpp:2064
 msgid "Password"
 msgstr "‏‮Password‬"
 
-#: src/menuHandler.cpp:1260
+#: src/menuHandler.cpp:1261
 msgid "None: the web page is open to the network"
 msgstr "‏‮None: the web page is open to the network‬"
 
-#: src/menuHandler.cpp:1261
-#, c-format
-msgid "Asked for by the web page and Calibre: %s"
-msgstr "‏‮Asked for by the web page and Calibre: ‬%s"
+#: src/menuHandler.cpp:1262
+msgid "Asked for by the web page and Calibre"
+msgstr "‏‮Asked for by the web page and Calibre‬"
 
-#: src/menuHandler.cpp:1264
+#: src/menuHandler.cpp:1265
 msgid "Type a password for the web page and Calibre, or clear it to leave them open, then choose Done."
 msgstr "‏‮Type a password for the web page and Calibre, or clear it to leave them open, then choose Done.‬"
 
-#: src/menuHandler.cpp:1291 src/menuHandler.cpp:1297
+#: src/menuHandler.cpp:1292 src/menuHandler.cpp:1298
 msgid "Wi-Fi password"
 msgstr "‏‮Wi-Fi password‬"
 
-#: src/menuHandler.cpp:1292
+#: src/menuHandler.cpp:1293
 #, c-format
 msgid "The password typed for %s was not accepted. Correct it below, then choose Done."
 msgstr "‏‮The password typed for ‬%s‮ was not accepted. Correct it below, then choose Done.‬"
 
-#: src/menuHandler.cpp:1298
+#: src/menuHandler.cpp:1299
 #, c-format
 msgid "The saved password for %s is below. Choose Done to use it, or edit it first."
 msgstr "‏‮The saved password for ‬%s‮ is below. Choose Done to use it, or edit it first.‬"
 
-#: src/menuHandler.cpp:1299 src/menuHandler.cpp:1960
+#: src/menuHandler.cpp:1300 src/menuHandler.cpp:2066
 #, c-format
 msgid "Type the password for %s, then choose Done."
 msgstr "‏‮Type the password for ‬%s‮, then choose Done.‬"
 
-#: src/menuHandler.cpp:1373
+#: src/menuHandler.cpp:1479
 msgid "Over 75,000 free books"
 msgstr "‏‮Over 75,000 free books‬"
 
-#: src/menuHandler.cpp:1374
+#: src/menuHandler.cpp:1480
 msgid "Free and openly licensed books"
 msgstr "‏‮Free and openly licensed books‬"
 
-#: src/menuHandler.cpp:1375
+#: src/menuHandler.cpp:1481
 msgid "Works from English Wikisource"
 msgstr "‏‮Works from English Wikisource‬"
 
-#: src/menuHandler.cpp:1376
+#: src/menuHandler.cpp:1482
 msgid "Classiques en français"
 msgstr "‏‮Classiques en français‬"
 
-#: src/menuHandler.cpp:1377
+#: src/menuHandler.cpp:1483
 msgid "Clásicos en español"
 msgstr "‏‮Clásicos en español‬"
 
-#: src/menuHandler.cpp:1502
+#: src/menuHandler.cpp:1608
 msgid "For keyboards and page-turn remotes"
 msgstr "‏‮For keyboards and page-turn remotes‬"
 
-#: src/menuHandler.cpp:1507
+#: src/menuHandler.cpp:1613
 msgid "Turn off when idle"
 msgstr "‏‮Turn off when idle‬"
 
-#: src/menuHandler.cpp:1508
+#: src/menuHandler.cpp:1614
 msgid "Minutes without a key"
 msgstr "‏‮Minutes without a key‬"
 
-#: src/menuHandler.cpp:1516
+#: src/menuHandler.cpp:1622
 msgid "Stopped when idle; choose to start"
 msgstr "‏‮Stopped when idle; choose to start‬"
 
-#: src/menuHandler.cpp:1524 src/menuHandler.cpp:2068
+#: src/menuHandler.cpp:1630 src/menuHandler.cpp:2174
 #, c-format
 msgid "Connected to %s"
 msgstr "‏‮Connected to ‬%s"
 
-#: src/menuHandler.cpp:1524
+#: src/menuHandler.cpp:1630
 msgid "Not connected: press a key"
 msgstr "‏‮Not connected: press a key‬"
 
-#: src/menuHandler.cpp:1526
+#: src/menuHandler.cpp:1632
 msgid "Find keyboards and remotes"
 msgstr "‏‮Find keyboards and remotes‬"
 
-#: src/menuHandler.cpp:1527
+#: src/menuHandler.cpp:1633
 msgid "Searching..."
 msgstr "‏‮Searching...‬"
 
-#: src/menuHandler.cpp:1527
+#: src/menuHandler.cpp:1633
 msgid "Set the keyboard to pairing mode"
 msgstr "‏‮Set the keyboard to pairing mode‬"
 
-#: src/menuHandler.cpp:1535
+#: src/menuHandler.cpp:1641
 msgid "Choose to pair"
 msgstr "‏‮Choose to pair‬"
 
-#: src/menuHandler.cpp:1537
+#: src/menuHandler.cpp:1643
 #, c-format
 msgid "Connecting to %s..."
 msgstr "‏‮Connecting to ‬%s‮...‬"
 
-#: src/menuHandler.cpp:1540
+#: src/menuHandler.cpp:1646
 msgid "Paired: choose to forget it"
 msgstr "‏‮Paired: choose to forget it‬"
 
-#: src/menuHandler.cpp:1541
+#: src/menuHandler.cpp:1647
 #, c-format
 msgid "Forget %s?"
 msgstr "‏‮Forget ‬%s‮?‬"
 
-#: src/menuHandler.cpp:1542
+#: src/menuHandler.cpp:1648
 msgid "Forget it"
 msgstr "‏‮Forget it‬"
 
-#: src/menuHandler.cpp:1613
+#: src/menuHandler.cpp:1719
 msgid "New note"
 msgstr "‏‮New note‬"
 
-#: src/menuHandler.cpp:1614
+#: src/menuHandler.cpp:1720
 msgid "Start a note"
 msgstr "‏‮Start a note‬"
 
-#: src/menuHandler.cpp:1628
+#: src/menuHandler.cpp:1734
 msgid "This note could not be read."
 msgstr "‏‮This note could not be read.‬"
 
-#: src/menuHandler.cpp:1653
+#: src/menuHandler.cpp:1759
 msgid "Calibre"
 msgstr "‏‮Calibre‬"
 
-#: src/menuHandler.cpp:1654
+#: src/menuHandler.cpp:1760
 msgid "Looking for Calibre's content server"
 msgstr "‏‮Looking for Calibre's content server‬"
 
-#: src/menuHandler.cpp:1661 src/menuHandler.cpp:1663
+#: src/menuHandler.cpp:1767 src/menuHandler.cpp:1769
 msgid "Catalog by address"
 msgstr "‏‮Catalog by address‬"
 
-#: src/menuHandler.cpp:1662
+#: src/menuHandler.cpp:1768
 msgid "Type the address of an OPDS catalog"
 msgstr "‏‮Type the address of an OPDS catalog‬"
 
-#: src/menuHandler.cpp:1664
+#: src/menuHandler.cpp:1770
 msgid "Type the address of the catalog's OPDS feed, then choose Done."
 msgstr "‏‮Type the address of the catalog's OPDS feed, then choose Done.‬"
 
-#: src/menuHandler.cpp:1687
+#: src/menuHandler.cpp:1793
 msgid "Connect to a network in Settings, Wi-Fi"
 msgstr "‏‮Connect to a network in Settings, Wi-Fi‬"
 
-#: src/menuHandler.cpp:1688
+#: src/menuHandler.cpp:1794
 #, c-format
 msgid "%s is out of range"
 msgstr "‏%s‮ is out of range‬"
 
-#: src/menuHandler.cpp:1689
+#: src/menuHandler.cpp:1795
 msgid "No saved network is in range"
 msgstr "‏‮No saved network is in range‬"
 
-#: src/menuHandler.cpp:1690
+#: src/menuHandler.cpp:1796
 #, c-format
 msgid "The password for %s was not accepted"
 msgstr "‏‮The password for ‬%s‮ was not accepted‬"
 
-#: src/menuHandler.cpp:1691
+#: src/menuHandler.cpp:1797
 #, c-format
 msgid "Could not connect to %s"
 msgstr "‏‮Could not connect to ‬%s"
 
-#: src/menuHandler.cpp:1692
+#: src/menuHandler.cpp:1798
 msgid "Not searched for without a network"
 msgstr "‏‮Not searched for without a network‬"
 
-#: src/menuHandler.cpp:1693 src/menuHandler.cpp:2066
+#: src/menuHandler.cpp:1799 src/menuHandler.cpp:2172
 msgid "Not connected"
 msgstr "‏‮Not connected‬"
 
 #. TRANSLATORS: where a Calibre content server was found: its name and address.
-#: src/menuHandler.cpp:1736
+#: src/menuHandler.cpp:1842
 #, c-format
 msgid "On %1$s, at %2$s"
 msgstr "‏‮On ‬%1$s‮, at ‬%2$s"
 
-#: src/menuHandler.cpp:1737
+#: src/menuHandler.cpp:1843
 #, c-format
 msgid "At %s"
 msgstr "‏‮At ‬%s"
 
-#: src/menuHandler.cpp:1746
+#: src/menuHandler.cpp:1852
 #, c-format
 msgid "On your network, at %s"
 msgstr "‏‮On your network, at ‬%s"
 
-#: src/menuHandler.cpp:1753
+#: src/menuHandler.cpp:1859
 msgid "None found: start Calibre's content server"
 msgstr "‏‮None found: start Calibre's content server‬"
 
-#: src/menuHandler.cpp:1799 src/menuHandler.cpp:2014 src/menuHandler.cpp:2143
-#: src/menuHandler.cpp:2190
+#: src/menuHandler.cpp:1905 src/menuHandler.cpp:2120 src/menuHandler.cpp:2249
+#: src/menuHandler.cpp:2296
 msgid "Connect to a Wi-Fi network first."
 msgstr "‏‮Connect to a Wi-Fi network first.‬"
 
-#: src/menuHandler.cpp:1814
+#: src/menuHandler.cpp:1920
 #, c-format
 msgid "%s now asks for the password unencrypted, so it was not sent."
 msgstr "‏%s‮ now asks for the password unencrypted, so it was not sent.‬"
 
-#: src/menuHandler.cpp:1815
+#: src/menuHandler.cpp:1921
 #, c-format
 msgid "%s asks for a login."
 msgstr "‏%s‮ asks for a login.‬"
 
-#: src/menuHandler.cpp:1815
+#: src/menuHandler.cpp:1921
 #, c-format
 msgid "The login for %s was not accepted."
 msgstr "‏‮The login for ‬%s‮ was not accepted.‬"
 
-#: src/menuHandler.cpp:1818
+#: src/menuHandler.cpp:1924
 #, c-format
 msgid "The catalog could not be loaded: %s"
 msgstr "‏‮The catalog could not be loaded: ‬%s"
 
-#: src/menuHandler.cpp:1819 src/menuHandler.cpp:2036
+#: src/menuHandler.cpp:1925 src/menuHandler.cpp:2142
 #, c-format
 msgid "status %s"
 msgstr "‏‮status ‬%s"
 
-#: src/menuHandler.cpp:1845
+#: src/menuHandler.cpp:1951
 msgid "Log in"
 msgstr "‏‮Log in‬"
 
-#: src/menuHandler.cpp:1846
+#: src/menuHandler.cpp:1952
 msgid "Sent unencrypted, readable on the network"
 msgstr "‏‮Sent unencrypted, readable on the network‬"
 
-#: src/menuHandler.cpp:1847
+#: src/menuHandler.cpp:1953
 msgid "Type the user name and password it asks for"
 msgstr "‏‮Type the user name and password it asks for‬"
 
-#: src/menuHandler.cpp:1849
+#: src/menuHandler.cpp:1955
 msgid "Try again"
 msgstr "‏‮Try again‬"
 
-#: src/menuHandler.cpp:1866
+#: src/menuHandler.cpp:1972
 msgid "Find books by title, author, or subject"
 msgstr "‏‮Find books by title, author, or subject‬"
 
-#: src/menuHandler.cpp:1866
+#: src/menuHandler.cpp:1972
 msgid "Search"
 msgstr "‏‮Search‬"
 
-#: src/menuHandler.cpp:1867
+#: src/menuHandler.cpp:1973
 #, c-format
 msgid "Search %s"
 msgstr "‏‮Search ‬%s"
 
-#: src/menuHandler.cpp:1868
+#: src/menuHandler.cpp:1974
 msgid "Type words from a title, an author, or a subject, then choose Done."
 msgstr "‏‮Type words from a title, an author, or a subject, then choose Done.‬"
 
-#: src/menuHandler.cpp:1882
+#: src/menuHandler.cpp:1988
 #, c-format
 msgid "%s cannot be searched."
 msgstr "‏%s‮ cannot be searched.‬"
 
-#: src/menuHandler.cpp:1904
+#: src/menuHandler.cpp:2010
 #, c-format
 msgid "%1$s, %2$s MB"
 msgstr "‏%1$s‮, ‬%2$s‮ MB‬"
 
-#: src/menuHandler.cpp:1906
+#: src/menuHandler.cpp:2012
 #, c-format
 msgid "Download %s"
 msgstr "‏‮Download ‬%s"
 
-#: src/menuHandler.cpp:1927
+#: src/menuHandler.cpp:2033
 msgid "More"
 msgstr "‏‮More‬"
 
-#: src/menuHandler.cpp:1927
+#: src/menuHandler.cpp:2033
 msgid "The next page"
 msgstr "‏‮The next page‬"
 
-#: src/menuHandler.cpp:1932
+#: src/menuHandler.cpp:2038
 msgid "Remove from Network libraries"
 msgstr "‏‮Remove from Network libraries‬"
 
-#: src/menuHandler.cpp:1951
+#: src/menuHandler.cpp:2057
 msgid "User name"
 msgstr "‏‮User name‬"
 
-#: src/menuHandler.cpp:1952
+#: src/menuHandler.cpp:2058
 #, c-format
 msgid "Type the user name for %s, then choose Done."
 msgstr "‏‮Type the user name for ‬%s‮, then choose Done.‬"
 
-#: src/menuHandler.cpp:1959
+#: src/menuHandler.cpp:2065
 #, c-format
 msgid "Type the password for %s, then choose Done. It will be sent unencrypted, so anyone on the network could read it."
 msgstr "‏‮Type the password for ‬%s‮, then choose Done. It will be sent unencrypted, so anyone on the network could read it.‬"
 
-#: src/menuHandler.cpp:2030
+#: src/menuHandler.cpp:2136
 msgid "In the library, in Downloads"
 msgstr "‏‮In the library, in Downloads‬"
 
-#: src/menuHandler.cpp:2035
+#: src/menuHandler.cpp:2141
 #, c-format
 msgid "The download failed: %s"
 msgstr "‏‮The download failed: ‬%s"
 
-#: src/menuHandler.cpp:2039
+#: src/menuHandler.cpp:2145
 msgid "Cannot write the book to the card."
 msgstr "‏‮Cannot write the book to the card.‬"
 
-#: src/menuHandler.cpp:2048
+#: src/menuHandler.cpp:2154
 #, c-format
 msgid "Downloaded %s."
 msgstr "‏‮Downloaded ‬%s‮.‬"
 
-#: src/menuHandler.cpp:2049
+#: src/menuHandler.cpp:2155
 msgid "Back to the catalog"
 msgstr "‏‮Back to the catalog‬"
 
-#: src/menuHandler.cpp:2049
+#: src/menuHandler.cpp:2155
 msgid "Open book"
 msgstr "‏‮Open book‬"
 
-#: src/menuHandler.cpp:2081
+#: src/menuHandler.cpp:2187
 #, c-format
 msgid "Disconnect from %s"
 msgstr "‏‮Disconnect from ‬%s"
 
-#: src/menuHandler.cpp:2091
+#: src/menuHandler.cpp:2197
 #, c-format
 msgid "Connect to %s"
 msgstr "‏‮Connect to ‬%s"
 
-#: src/menuHandler.cpp:2091
+#: src/menuHandler.cpp:2197
 msgid "With its saved password"
 msgstr "‏‮With its saved password‬"
 
-#: src/menuHandler.cpp:2094
+#: src/menuHandler.cpp:2200
 msgid "Connect to Wi-Fi"
 msgstr "‏‮Connect to Wi-Fi‬"
 
-#: src/menuHandler.cpp:2095
+#: src/menuHandler.cpp:2201
 #, c-format
 msgid "The strongest in range of its %s saved network"
 msgid_plural "The strongest in range of its %s saved networks"
 msgstr[0] "‏‮The strongest in range of its ‬%s‮ saved network‬"
 msgstr[1] "‏‮The strongest in range of its ‬%s‮ saved networks‬"
 
-#: src/menuHandler.cpp:2122
+#: src/menuHandler.cpp:2228
 msgid "Stop transferring files over Wi-Fi"
 msgstr "‏‮Stop transferring files over Wi-Fi‬"
 
-#: src/menuHandler.cpp:2123
+#: src/menuHandler.cpp:2229
 #, c-format
 msgid "Browse to %s"
 msgstr "‏‮Browse to ‬%s"
 
-#: src/menuHandler.cpp:2125
+#: src/menuHandler.cpp:2231
 #, c-format
 msgid "or %s"
 msgstr "‏‮or ‬%s"
 
-#: src/menuHandler.cpp:2128
+#: src/menuHandler.cpp:2234
 msgid "Transfer files over Wi-Fi"
 msgstr "‏‮Transfer files over Wi-Fi‬"
 
-#: src/menuHandler.cpp:2129
+#: src/menuHandler.cpp:2235
 msgid "Move files with a web browser on your network"
 msgstr "‏‮Move files with a web browser on your network‬"
 
-#: src/menuHandler.cpp:2145 src/menuHandler.cpp:2192 src/menuHandler.cpp:2248
+#: src/menuHandler.cpp:2251 src/menuHandler.cpp:2298 src/menuHandler.cpp:2354
 msgid "Connecting to Wi-Fi"
 msgstr "‏‮Connecting to Wi-Fi‬"
 
-#: src/menuHandler.cpp:2147 src/menuHandler.cpp:2194 src/menuHandler.cpp:2281
+#: src/menuHandler.cpp:2253 src/menuHandler.cpp:2300 src/menuHandler.cpp:2387
 msgid "No saved network is in range."
 msgstr "‏‮No saved network is in range.‬"
 
-#: src/menuHandler.cpp:2148 src/menuHandler.cpp:2195 src/menuHandler.cpp:2284
+#: src/menuHandler.cpp:2254 src/menuHandler.cpp:2301 src/menuHandler.cpp:2390
 #, c-format
 msgid "Could not connect to %s."
 msgstr "‏‮Could not connect to ‬%s‮.‬"
 
-#: src/menuHandler.cpp:2149
+#: src/menuHandler.cpp:2255
 msgid "The web server could not be started."
 msgstr "‏‮The web server could not be started.‬"
 
-#: src/menuHandler.cpp:2177
+#: src/menuHandler.cpp:2283
 msgid "Connect to Calibre"
 msgstr "‏‮Connect to Calibre‬"
 
-#: src/menuHandler.cpp:2177
+#: src/menuHandler.cpp:2283
 msgid "Disconnect from Calibre"
 msgstr "‏‮Disconnect from Calibre‬"
 
-#: src/menuHandler.cpp:2178
+#: src/menuHandler.cpp:2284
 msgid "Calibre's wireless connection"
 msgstr "‏‮Calibre's wireless connection‬"
 
-#: src/menuHandler.cpp:2196
+#: src/menuHandler.cpp:2302
 msgid "The Calibre connection could not be started."
 msgstr "‏‮The Calibre connection could not be started.‬"
 
-#: src/menuHandler.cpp:2237
+#: src/menuHandler.cpp:2343
 #, c-format
 msgid "Connecting to %s"
 msgstr "‏‮Connecting to ‬%s"
 
-#: src/menuHandler.cpp:2272
+#: src/menuHandler.cpp:2378
 #, c-format
 msgid "Connected to %1$s as %2$s. No time server answered."
 msgstr "‏‮Connected to ‬%1$s‮ as ‬%2$s‮. No time server answered.‬"
 
-#: src/menuHandler.cpp:2273
+#: src/menuHandler.cpp:2379
 #, c-format
 msgid "Connected to %1$s as %2$s."
 msgstr "‏‮Connected to ‬%1$s‮ as ‬%2$s‮.‬"
 
-#: src/menuHandler.cpp:2274
+#: src/menuHandler.cpp:2380
 #, c-format
 msgid "Connected to %1$s as %2$s. The time is %3$s."
 msgstr "‏‮Connected to ‬%1$s‮ as ‬%2$s‮. The time is ‬%3$s‮.‬"
 
-#: src/menuHandler.cpp:2278
+#: src/menuHandler.cpp:2384
 #, c-format
 msgid "The password for %s was not accepted."
 msgstr "‏‮The password for ‬%s‮ was not accepted.‬"
 
-#: src/menuHandler.cpp:2281
+#: src/menuHandler.cpp:2387
 #, c-format
 msgid "%s is out of range."
 msgstr "‏%s‮ is out of range.‬"
 
-#: src/menuHandler.cpp:2569
+#: src/menuHandler.cpp:2675
 msgid "Font"
 msgstr "‏‮Font‬"
 
-#: src/menuHandler.cpp:2569
+#: src/menuHandler.cpp:2675
 msgid "Font used for text in books"
 msgstr "‏‮Font used for text in books‬"
 
