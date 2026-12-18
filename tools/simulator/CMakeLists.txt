@@ -241,6 +241,37 @@ foreach(call ${WRAPPED})
     target_link_options(diptyx-simulator PRIVATE "-Wl,--wrap=${call}")
 endforeach()
 
+# The card's shared files (card.cmake): the sample book, from our edition as the tree carries
+# it (the EPUB, or unpacked in the dfsg tree), and the translations' confirmed entries, made
+# in the build's card folder whenever either changes.
+find_package(Python3 COMPONENTS Interpreter)
+find_program(MSGATTRIB msgattrib)
+set(SAMPLES "${CMAKE_CURRENT_SOURCE_DIR}/../samples")
+if(IS_DIRECTORY "${SAMPLES}/alice-first-edition-layout")
+    set(SAMPLE_SOURCE "${SAMPLES}/alice-first-edition-layout")
+    file(GLOB_RECURSE SAMPLE_FILES CONFIGURE_DEPENDS "${SAMPLE_SOURCE}/*")
+else()
+    set(SAMPLE_SOURCE "${SAMPLES}/alice-first-edition-layout.epub")
+    set(SAMPLE_FILES "${SAMPLE_SOURCE}")
+endif()
+if(Python3_FOUND)
+    file(GLOB TRANSLATIONS CONFIGURE_DEPENDS "${FW}/locale/*.po")
+    set(CARD "${CMAKE_BINARY_DIR}/card")
+    add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/card.stamp"
+        COMMAND "${CMAKE_COMMAND}" "-DPYTHON=${Python3_EXECUTABLE}" "-DMSGATTRIB=${MSGATTRIB}"
+            "-DSAMPLE=${SAMPLE_SOURCE}" "-DALICE=${SAMPLES}/alice.py" "-DLOCALE=${FW}/locale" "-DCARD=${CARD}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/card.cmake"
+        COMMAND "${CMAKE_COMMAND}" -E touch "${CMAKE_BINARY_DIR}/card.stamp"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/card.cmake" "${SAMPLES}/alice.py" ${SAMPLE_FILES} ${TRANSLATIONS}
+        COMMENT "Making the card's sample book and translations" VERBATIM)
+    add_custom_target(card ALL DEPENDS "${CMAKE_BINARY_DIR}/card.stamp")
+    if(NOT MSGATTRIB)
+        message(STATUS "No msgattrib (gettext): the card has no translations")
+    endif()
+else()
+    message(WARNING "No Python: the card has no sample book")
+endif()
+
 # Installed on Linux, as a package does: the program, its manual and the firmware's other
 # assets in share/diptyx-simulator/assets (where host/paths.cpp looks, beside the program's
 # folder), its man page, its desktop entry, and its icon in the hicolor theme: the whole logo
@@ -257,6 +288,10 @@ if(NOT WIN32)
         install(FILES icon/diptyx-simulator-${size}.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/${size}x${size}/apps
                 RENAME diptyx-simulator.png)
     endforeach()
+    # The card's shared files, where host/paths.cpp looks for them beside the program.
+    if(Python3_FOUND)
+        install(DIRECTORY "${CMAKE_BINARY_DIR}/card/" DESTINATION ${CMAKE_INSTALL_DATADIR}/diptyx-simulator/card)
+    endif()
 endif()
 
 # The Windows installer (windows/installer.nsi): the program and the collections of the
