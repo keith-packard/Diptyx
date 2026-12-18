@@ -7,6 +7,7 @@
 #define ARDUINO_ARCH_ESP32
 #ifdef ARDUINO_ARCH_ESP32
 #include "sdkconfig.h"
+#if __has_include ("dsps_fft2r_platform.h")
 #include "dsps_fft2r_platform.h"
 #if (dsps_fft2r_sc16_aes3_enabled == 1)
 	.text
@@ -62,4 +63,5 @@ s3_dequant:
   ee.vst.128.ip q3,a2,16
   retw.n            # done
 #endif // dsps_fft2r_sc16_aes3_enabled
+#endif // __has_include
 #endif // ESP32
