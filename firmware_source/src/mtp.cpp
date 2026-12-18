@@ -277,6 +277,7 @@ static const usbd_class_driver_t driver = {
     .open = driverOpen,
     .control_xfer_cb = driverControl,
     .xfer_cb = driverXfer,
+    .xfer_isr = nullptr,    // every transfer is finished in TinyUSB's task
     .sof = nullptr,
 };
 
@@ -353,7 +354,7 @@ static bool armOut(uint32_t want, uint32_t gen)
         usbd_edpt_release(0, epOut);
         return true;
     }
-    bool ok = usbd_edpt_xfer(0, epOut, rxBounce, want);
+    bool ok = usbd_edpt_xfer(0, epOut, rxBounce, want, false);
     usbd_edpt_release(0, epOut);
     if (!ok) rxState = RX_IDLE;
     return ok;
@@ -411,7 +412,7 @@ bool Mtp::sendStart(const uint8_t *src, uint32_t n, uint32_t gen)
         vTaskDelay(1);
     }
     xSemaphoreTake(sentSem, 0);
-    bool ok = usbd_edpt_xfer(0, epIn, txBounce, n);
+    bool ok = usbd_edpt_xfer(0, epIn, txBounce, n, false);
     usbd_edpt_release(0, epIn);
     if (ok) txBusy = true;
     return ok;
@@ -758,7 +759,7 @@ static bool startEvent(uint16_t code, uint32_t param)
     put32(eventBounce + 8, 0xFFFFFFFF);   // no transaction's
     put32(eventBounce + 12, param);
     eventBusy = true;
-    bool ok = usbd_edpt_xfer(0, epEvent, eventBounce, 16);
+    bool ok = usbd_edpt_xfer(0, epEvent, eventBounce, 16, false);
     usbd_edpt_release(0, epEvent);
     if (!ok) eventBusy = false;
     return ok;

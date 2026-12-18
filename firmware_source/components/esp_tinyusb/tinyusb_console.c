@@ -74,7 +74,13 @@ static esp_err_t redirect_std_streams_to(FILE **f_in, FILE **f_out, FILE **f_err
  */
 static esp_err_t restore_std_streams(FILE **f_in, FILE **f_out, FILE **f_err)
 {
+#if CONFIG_ESP_CONSOLE_UART_NUM >= 0
     const char *default_uart_dev = "/dev/uart/" STRINGIFY(CONFIG_ESP_CONSOLE_UART_NUM);
+#else
+    // Diptyx: with no UART console there is no /dev/uart/-1, and the streams, left on this
+    // console's VFS, wrote to the USB stack after it was uninstalled
+    const char *default_uart_dev = "/dev/null";
+#endif
     if (f_in) {
         stdin = freopen(default_uart_dev, "r", *f_in);
         if (stdin == NULL) {
@@ -109,7 +115,10 @@ esp_err_t tinyusb_console_init(int cdc_intf)
 
 esp_err_t tinyusb_console_deinit(int cdc_intf)
 {
-    ESP_RETURN_ON_ERROR(restore_std_streams(&con.in, &con.out, &con.err), TAG, "Failed to restore STD streams");
+    // Diptyx: the VFS is unregistered even when the streams cannot be restored, so nothing
+    // reaches the USB stack through it once the stack is gone
+    esp_err_t ret = restore_std_streams(&con.in, &con.out, &con.err);
     esp_vfs_tusb_cdc_unregister(NULL);
+    ESP_RETURN_ON_ERROR(ret, TAG, "Failed to restore STD streams");
     return ESP_OK;
 }

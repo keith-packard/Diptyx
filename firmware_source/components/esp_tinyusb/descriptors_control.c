@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020-2025 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2020-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -16,6 +16,18 @@
 #endif
 
 #define MAX_DESC_BUF_SIZE 32               // Max length of string descriptor (can be extended, USB supports lengths up to 255 bytes)
+
+// Whether the given port runs at High-Speed:
+//  - Multi-port chips (e.g. ESP32-P4): only TINYUSB_PORT_HIGH_SPEED_0 is HS.
+//  - Single-port HS-only chips (e.g. ESP32-S31): the only port is always HS.
+//  - Everything else: no HS port.
+#if (SOC_USB_OTG_PERIPH_NUM > 1)
+#define TINYUSB_PORT_IS_HS(port)    ((port) == TINYUSB_PORT_HIGH_SPEED_0)
+#elif CONFIG_IDF_TARGET_ESP32S31
+#define TINYUSB_PORT_IS_HS(port)    (true)
+#else
+#define TINYUSB_PORT_IS_HS(port)    (false)
+#endif
 
 static const char *TAG = "tusb_desc";
 
@@ -36,7 +48,6 @@ typedef struct {
     uint8_t *other_speed;               /*!< Pointer for other speed configuration descriptor. */
 #endif // TUD_OPT_HIGH_SPEED
     const char *str[USB_STRING_DESCRIPTOR_ARRAY_SIZE];  /*!< Pointer to array of UTF-8 strings. */
-    int str_count;                      /*!< Number of descriptors in str array. */
 } tinyusb_descriptors_map_t;
 
 static tinyusb_descriptors_map_t s_desc_cfg;
@@ -64,20 +75,9 @@ uint8_t const *tud_descriptor_device_cb(void)
  * @param[in] index Index of required configuration
  * @return Pointer to configuration descriptor
  */
-// Diptyx: a device of several configurations gives each after the first here (index 1 is
-// the second); null leaves the index to the one configured.
-__attribute__((weak)) uint8_t const *tinyusb_other_configuration(uint8_t index)
-{
-    (void)index;
-    return NULL;
-}
-
 uint8_t const *tud_descriptor_configuration_cb(uint8_t index)
 {
-    if (index > 0) {
-        uint8_t const *other = tinyusb_other_configuration(index);
-        if (other) return other;
-    }
+    (void)index; // Unused, this driver supports only 1 configuration
     // Return configuration descriptor based on Host speed
     return (TUSB_SPEED_HIGH == tud_speed_get())
            ? s_desc_cfg.hs_cfg
@@ -102,7 +102,12 @@ uint8_t const *tud_descriptor_device_qualifier_cb(void)
  */
 uint8_t const *tud_descriptor_other_speed_configuration_cb(uint8_t index)
 {
-    assert(s_desc_cfg.other_speed);
+    if (s_desc_cfg.other_speed == NULL) {
+        // Other speed configuration descriptor is not supported
+        // or the buffer wasn't created
+        // return NULL to STALL the request
+        return NULL;
+    }
 
     const uint8_t *other_speed = (TUSB_SPEED_HIGH == tud_speed_get())
                                  ? s_desc_cfg.fs_cfg
@@ -194,6 +199,7 @@ esp_err_t tinyusb_descriptors_set(tinyusb_port_t port, const tinyusb_desc_config
 {
     esp_err_t ret;
     const char **pstr_desc;
+    int str_count = 0;
     // Flush descriptors control struct
     memset(&s_desc_cfg, 0x00, sizeof(tinyusb_descriptors_map_t));
 
@@ -207,8 +213,8 @@ esp_err_t tinyusb_descriptors_set(tinyusb_port_t port, const tinyusb_desc_config
 
     // Full-speed configuration descriptor
     if (config->full_speed_config == NULL) {
-#if (CFG_TUD_CDC > 0 || CFG_TUD_MSC > 0 || CFG_TUD_NCM > 0)
-        // We provide default config descriptors only for CDC, MSC and NCM classes
+#if (CFG_TUD_CDC > 0 || CFG_TUD_MSC > 0 || CFG_TUD_MTP > 0 || CFG_TUD_NCM > 0)
+        // We provide default config descriptors only for CDC, MSC, MTP and NCM classes
         ESP_LOGW(TAG, "No Full-speed configuration descriptor provided, using default.");
         s_desc_cfg.fs_cfg = descriptor_fs_cfg_default;
 #else
@@ -219,13 +225,13 @@ esp_err_t tinyusb_descriptors_set(tinyusb_port_t port, const tinyusb_desc_config
         s_desc_cfg.fs_cfg = config->full_speed_config;
     }
 
-#if (SOC_USB_OTG_PERIPH_NUM > 1)
-    // High-speed configuration descriptor
-    if (port == TINYUSB_PORT_HIGH_SPEED_0) {
 #if (TUD_OPT_HIGH_SPEED)
+    // High-speed configuration descriptor setup
+    // Needed for multi-port chips (e.g. P4 HS port) and HS-only single-port chips (e.g. S31)
+    if (TINYUSB_PORT_IS_HS(port)) {
         if (config->high_speed_config == NULL) {
-#if (CFG_TUD_CDC > 0 || CFG_TUD_MSC > 0 || CFG_TUD_NCM > 0)
-            // We provide default config descriptors only for CDC, MSC and NCM classes
+#if (CFG_TUD_CDC > 0 || CFG_TUD_MSC > 0 || CFG_TUD_MTP > 0 || CFG_TUD_NCM > 0)
+            // We provide default config descriptors only for CDC, MSC, MTP and NCM classes
             ESP_LOGW(TAG, "No High-speed configuration descriptor provided, using default.");
             s_desc_cfg.hs_cfg = descriptor_hs_cfg_default;
 #else
@@ -249,26 +255,31 @@ esp_err_t tinyusb_descriptors_set(tinyusb_port_t port, const tinyusb_desc_config
                                             ((tusb_desc_configuration_t *)s_desc_cfg.hs_cfg)->wTotalLength);
         s_desc_cfg.other_speed = calloc(1, other_speed_buf_size);
         ESP_GOTO_ON_FALSE(s_desc_cfg.other_speed, ESP_ERR_NO_MEM, fail, TAG, "Other speed memory allocation error");
-#endif // TUD_OPT_HIGH_SPEED
     } else {
         s_desc_cfg.hs_cfg = NULL;
     }
-#endif // (SOC_USB_OTG_PERIPH_NUM > 1)
+#endif // TUD_OPT_HIGH_SPEED
 
-    // Select String Descriptors and count them
+    // Select String Descriptors
     if (config->string == NULL) {
         ESP_LOGW(TAG, "No String descriptors provided, using default.");
         pstr_desc = descriptor_str_default;
-        while (descriptor_str_default[++s_desc_cfg.str_count] != NULL);
+        str_count = descriptor_str_default_count;
     } else {
         pstr_desc = config->string;
-        s_desc_cfg.str_count = config->string_count;
+        str_count = config->string_count;
     }
 
-    ESP_GOTO_ON_FALSE(s_desc_cfg.str_count <= USB_STRING_DESCRIPTOR_ARRAY_SIZE, ESP_ERR_NOT_SUPPORTED, fail, TAG, "String descriptors exceed limit");
-    memcpy(s_desc_cfg.str, pstr_desc, s_desc_cfg.str_count * sizeof(pstr_desc[0]));
+    ESP_GOTO_ON_FALSE(str_count <= USB_STRING_DESCRIPTOR_ARRAY_SIZE, ESP_ERR_NOT_SUPPORTED, fail, TAG, "String descriptors exceed limit");
+    memcpy(s_desc_cfg.str, pstr_desc, str_count * sizeof(pstr_desc[0]));
 
-    ESP_LOGI(TAG, "\n"
+    // Use the eFuse MAC serial number when the application did not provide one.
+    const uint8_t serial_idx = s_desc_cfg.dev->iSerialNumber;
+    if (serial_idx > 0 && serial_idx < USB_STRING_DESCRIPTOR_ARRAY_SIZE && s_desc_cfg.str[serial_idx] == NULL) {
+        s_desc_cfg.str[serial_idx] = tinyusb_desc_serial_number_get();
+    }
+
+    ESP_LOGD(TAG, "\n"
              "┌─────────────────────────────────┐\n"
              "│  USB Device Descriptor Summary  │\n"
              "├───────────────────┬─────────────┤\n"

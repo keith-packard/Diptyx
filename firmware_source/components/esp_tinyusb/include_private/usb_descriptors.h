@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: 2020-2024 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2020-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -37,6 +37,22 @@ extern const tusb_desc_device_qualifier_t descriptor_qualifier_default;
  * The user can provide their own descriptor via tinyusb_driver_install() call
  */
 extern const char *descriptor_str_default[];
+
+/**
+ * @brief Number of entries in descriptor_str_default
+ */
+extern const int descriptor_str_default_count;
+
+/**
+ * @brief Get the default serial number string.
+ *
+ * Returns the serial number derived from the chip eFuse base MAC. The function
+ * initializes the string on the first call.
+ *
+ * @return Pointer to a 12-character uppercase hexadecimal serial number.
+ *         The pointer remains valid for the lifetime of the component.
+ */
+const char *tinyusb_desc_serial_number_get(void);
 
 /**
  * @brief FullSpeed configuration descriptor generated from Kconfig

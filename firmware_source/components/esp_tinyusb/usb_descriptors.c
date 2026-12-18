@@ -1,9 +1,11 @@
 /*
- * SPDX-FileCopyrightText: 2020-2024 Espressif Systems (Shanghai) CO LTD
+ * SPDX-FileCopyrightText: 2020-2026 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <stdio.h>
+#include "esp_mac.h"
 #include "usb_descriptors.h"
 #include "sdkconfig.h"
 #include "tinyusb.h"
@@ -13,11 +15,11 @@
  * Same VID/PID with different interface e.g MSC (first), then CDC (later) will possibly cause system error on PC.
  *
  * Auto ProductID layout's Bitmap:
- *   [MSB]         HID | MSC | CDC          [LSB]
+ *   [MSB]         MTP | HID | MSC | CDC          [LSB]
  */
 #define _PID_MAP(itf, n) ((CFG_TUD_##itf) << (n))
 #define USB_TUSB_PID (0x4000 | _PID_MAP(CDC, 0) | _PID_MAP(MSC, 1) | _PID_MAP(HID, 2) | \
-    _PID_MAP(MIDI, 3) | _PID_MAP(AUDIO, 4) | _PID_MAP(VENDOR, 5) )
+    _PID_MAP(MIDI, 3) | _PID_MAP(AUDIO, 4) | _PID_MAP(VENDOR, 5) | _PID_MAP(MTP, 6) )
 
 /**** Kconfig driven Descriptor ****/
 
@@ -27,7 +29,7 @@ const tusb_desc_device_t descriptor_dev_default = {
     .bDescriptorType = TUSB_DESC_DEVICE,
     .bcdUSB = 0x0200,
 
-#if CFG_TUD_CDC
+#if (CFG_TUD_CDC || CFG_TUD_NCM || CFG_TUD_ECM_RNDIS)
     // Use Interface Association Descriptor (IAD) for CDC
     // As required by USB Specs IAD's subclass must be common class (2) and protocol must be IAD (1)
     .bDeviceClass = TUSB_CLASS_MISC,
@@ -37,7 +39,7 @@ const tusb_desc_device_t descriptor_dev_default = {
     .bDeviceClass = 0x00,
     .bDeviceSubClass = 0x00,
     .bDeviceProtocol = 0x00,
-#endif
+#endif // (CFG_TUD_CDC || CFG_TUD_NCM || CFG_TUD_ECM_RNDIS)
 
     .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE,
 
@@ -68,7 +70,7 @@ const tusb_desc_device_qualifier_t descriptor_qualifier_default = {
     .bDescriptorType = TUSB_DESC_DEVICE_QUALIFIER,
     .bcdUSB = 0x0200,
 
-#if CFG_TUD_CDC
+#if (CFG_TUD_CDC || CFG_TUD_NCM || CFG_TUD_ECM_RNDIS)
     // Use Interface Association Descriptor (IAD) for CDC
     // As required by USB Specs IAD's subclass must be common class (2) and protocol must be IAD (1)
     .bDeviceClass = TUSB_CLASS_MISC,
@@ -78,7 +80,7 @@ const tusb_desc_device_qualifier_t descriptor_qualifier_default = {
     .bDeviceClass = 0x00,
     .bDeviceSubClass = 0x00,
     .bDeviceProtocol = 0x00,
-#endif
+#endif // (CFG_TUD_CDC || CFG_TUD_NCM || CFG_TUD_ECM_RNDIS)
 
     .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE,
     .bNumConfigurations = 0x01,
@@ -86,32 +88,57 @@ const tusb_desc_device_qualifier_t descriptor_qualifier_default = {
 };
 #endif // TUD_OPT_HIGH_SPEED
 
+//------------- Serial Number String -------------//
+// eFuse base MAC (6 bytes) as 12 uppercase hex characters + NULL.
+// Filled by tinyusb_desc_serial_number_get().
+#define TINYUSB_SERIAL_STR_CHIP_ID_LEN    13
+
+static char s_serial_str[TINYUSB_SERIAL_STR_CHIP_ID_LEN];
+
+const char *tinyusb_desc_serial_number_get(void)
+{
+    if (s_serial_str[0] == '\0') {
+        uint8_t mac[6];
+        // The base MAC is always present in eFuse. Leave the string empty if the read fails.
+        if (esp_read_mac(mac, ESP_MAC_BASE) == ESP_OK) {
+            snprintf(s_serial_str, sizeof(s_serial_str), "%02X%02X%02X%02X%02X%02X",
+                     mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+        }
+    }
+    return s_serial_str;
+}
+
 //------------- Array of String Descriptors -------------//
 const char *descriptor_str_default[] = {
     // array of pointer to string descriptors
-    (char[]){0x09, 0x04},                // 0: is supported language is English (0x0409)
+    (char[]){0x09, 0x04},                    // 0: is supported language is English (0x0409)
     CONFIG_TINYUSB_DESC_MANUFACTURER_STRING, // 1: Manufacturer
     CONFIG_TINYUSB_DESC_PRODUCT_STRING,      // 2: Product
-    CONFIG_TINYUSB_DESC_SERIAL_STRING,       // 3: Serials, should use chip ID
+    NULL,                                    // 3: Serial number. Set at runtime
 
 #if CONFIG_TINYUSB_CDC_ENABLED
-    CONFIG_TINYUSB_DESC_CDC_STRING,          // 4: CDC Interface
+    CONFIG_TINYUSB_DESC_CDC_STRING,          // CDC Interface
 #endif
 
 #if CONFIG_TINYUSB_MSC_ENABLED
-    CONFIG_TINYUSB_DESC_MSC_STRING,          // 5: MSC Interface
+    CONFIG_TINYUSB_DESC_MSC_STRING,          // MSC Interface
+#endif
+
+#if CONFIG_TINYUSB_MTP_ENABLED
+    CONFIG_TINYUSB_DESC_MTP_STRING,          // MTP Interface
 #endif
 
 #if CONFIG_TINYUSB_NET_MODE_ECM_RNDIS || CONFIG_TINYUSB_NET_MODE_NCM
-    "USB net",                               // 6. NET Interface
-    "",                                      // 7. MAC
+    "USB net",                               // NET Interface
+    "",                                      // MAC
 #endif
 
 #if CFG_TUD_VENDOR
-    "Vendor specific",                       // 8. Vendor specific
+    "Vendor specific",                       // Vendor specific
 #endif
-    NULL                                     // NULL: Must be last. Indicates end of array
 };
+
+const int descriptor_str_default_count = sizeof(descriptor_str_default) / sizeof(descriptor_str_default[0]);
 
 //------------- Interfaces enumeration -------------//
 enum {
@@ -127,6 +154,10 @@ enum {
 
 #if CFG_TUD_MSC
     ITF_NUM_MSC,
+#endif
+
+#if CFG_TUD_MTP
+    ITF_NUM_MTP,
 #endif
 
 #if CFG_TUD_NCM
@@ -149,6 +180,7 @@ enum {
     TUSB_DESC_TOTAL_LEN = TUD_CONFIG_DESC_LEN +
                           CFG_TUD_CDC * TUD_CDC_DESC_LEN +
                           CFG_TUD_MSC * TUD_MSC_DESC_LEN +
+                          CFG_TUD_MTP * TUD_MTP_DESC_LEN +
                           CFG_TUD_NCM * TUD_CDC_NCM_DESC_LEN +
                           CFG_TUD_VENDOR * TUD_VENDOR_DESC_LEN
 };
@@ -169,6 +201,11 @@ enum {
 
 #if CFG_TUD_MSC
     EPNUM_MSC,
+#endif
+
+#if CFG_TUD_MTP
+    EPNUM_MTP_EVT,
+    EPNUM_MTP,
 #endif
 
 #if CFG_TUD_NCM
@@ -199,6 +236,10 @@ enum {
     STRID_MSC_INTERFACE,
 #endif
 
+#if CFG_TUD_MTP
+    STRID_MTP_INTERFACE,
+#endif
+
 #if CFG_TUD_NCM
     STRID_NET_INTERFACE,
     STRID_MAC,
@@ -227,6 +268,11 @@ uint8_t const descriptor_fs_cfg_default[] = {
 #if CFG_TUD_MSC
     // Interface number, string index, EP Out & EP In address, EP size
     TUD_MSC_DESCRIPTOR(ITF_NUM_MSC, STRID_MSC_INTERFACE, EPNUM_MSC, 0x80 | EPNUM_MSC, 64),
+#endif
+
+#if CFG_TUD_MTP
+    // Interface number, string index, EP event, EP event size, EP event polling, EP Out & EP In address, EP size
+    TUD_MTP_DESCRIPTOR(ITF_NUM_MTP, STRID_MTP_INTERFACE, 0x80 | EPNUM_MTP_EVT, 64, 1, EPNUM_MTP, 0x80 | EPNUM_MTP, 64),
 #endif
 
 #if CFG_TUD_NCM
@@ -263,6 +309,11 @@ uint8_t const descriptor_hs_cfg_default[] = {
 #if CFG_TUD_MSC
     // Interface number, string index, EP Out & EP In address, EP size
     TUD_MSC_DESCRIPTOR(ITF_NUM_MSC, STRID_MSC_INTERFACE, EPNUM_MSC, 0x80 | EPNUM_MSC, 512),
+#endif
+
+#if CFG_TUD_MTP
+    // Interface number, string index, EP event, EP event size, EP event polling, EP Out & EP In address, EP size
+    TUD_MTP_DESCRIPTOR(ITF_NUM_MTP, STRID_MTP_INTERFACE, 0x80 | EPNUM_MTP_EVT, 64, 1, EPNUM_MTP, 0x80 | EPNUM_MTP, 512),
 #endif
 
 #if CFG_TUD_NCM
