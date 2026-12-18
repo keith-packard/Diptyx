@@ -322,6 +322,7 @@ static struct {
     volatile int64_t asleepUs;
     volatile uint32_t gpioIn, gpioIn1;   // the pins' levels at the last wake by a pin
     volatile uint32_t gpioStatus, gpioStatus1; // and their interrupt status then
+    volatile uint32_t otherCauses;              // the causes of the other wakes
     uint32_t keptByUsb, keptByRepeat, keptByWifi, keptByPaginating, keptByInput;
 } sleepRecord;
 // The chip light-sleeps by itself (ESP-IDF's power management, with FreeRTOS's tickless idle)
@@ -347,7 +348,12 @@ static IRAM_ATTR esp_err_t countLightSleep(int64_t sleptUs, void *)
         sleepRecord.gpioStatus = REG_READ(GPIO_STATUS_REG);
         sleepRecord.gpioStatus1 = REG_READ(GPIO_STATUS1_REG);
     }
-    else sleepRecord.byOther = sleepRecord.byOther + 1;
+    else {
+        sleepRecord.byOther = sleepRecord.byOther + 1;
+        // Which: each wake's causes, as esp_sleep_get_wakeup_causes gives them (bits by
+        // esp_sleep_wakeup_cause_t), gathered.
+        sleepRecord.otherCauses = sleepRecord.otherCauses | esp_sleep_get_wakeup_causes();
+    }
     return ESP_OK;
 }
 // The number of boots in a row that followed a panic or watchdog reset. app_main holds the
@@ -1043,17 +1049,19 @@ void main_task(void *param) {
         // repeating, a press or a change is being taken, a key held in a note repeats, or a book
         // is being paginated; at most a second while Wi-Fi, the web server, Calibre, or a 9P
         // session runs, whose changes the loop looks for; otherwise until the next thing due,
-        // Bluetooth's deadlines among them, or a minute at most, a
-        // fallback while the loop's sources of events are proved. Light sleep, above, has
-        // already waited on battery.
+        // Bluetooth's deadlines among them, or, with nothing due, until input: on battery the
+        // chip then sleeps until a press (decided 2026-12-18; it woke once a minute before, in
+        // case a source of events was missed, and a press still wakes it).
         bool quick = anyButtonDown || repeating || paginating || listing || Device::inputSettlingNow() ||
                      device.inputPending() || NoteEditor::instance().keyHeld();
         bool active = wifiUp || WebServer::running() || Calibre::running() || (Ninep::attached() || Mtp::attached());
-        int64_t wait = quick ? 20000 : active ? 1000000 : 60000000;
+        int64_t wait = quick ? 20000 : active ? 1000000 : -1;
+        int64_t untilNext = untilDue == INT64_MAX ? -1 : std::max<int64_t>(due - esp_timer_get_time(), 0);
+        if(wait < 0 || (untilNext >= 0 && untilNext < wait)) wait = untilNext;
         // The chip may light-sleep while the loop waits, woken by a button, USB power, the
         // power button, a Bluetooth event, or the wait's end.
         if(mayRest) esp_pm_lock_release(loopAwake);
-        Device::waitForInput(std::min<int64_t>(wait, untilDue == INT64_MAX ? wait : std::max<int64_t>(due - esp_timer_get_time(), 0)));
+        Device::waitForInput(wait);
         if(mayRest) esp_pm_lock_acquire(loopAwake);
         Memory::serveRequests();
         // The input task reads the buttons as they change; the next press it queued is
@@ -1952,6 +1960,7 @@ static void printStatusBody(void *param)
     if (device.lastVoltsAt)
         printf("battery: %.3f V %lld s ago; on battery %.3f V %lld s ago\n", device.lastVolts, (long long)((up - device.lastVoltsAt) / 1000000),
                device.lastBatteryVolts, device.lastBatteryVoltsAt ? (long long)((up - device.lastBatteryVoltsAt) / 1000000) : -1LL);
+    printf("sleep: other wakes' causes %08x\n", (unsigned)sleepRecord.otherCauses);
     printf("sleep: up %lld s, asleep %lld ms (%d%%), %u light sleeps (woken by timer %u, gpio %u, other %u, "
            "%u tries that did not sleep; pins at the last gpio wake %08x %08x), "
            "passes kept awake by usb %u, repeat %u, wifi %u, paginating %u, input %u\n",

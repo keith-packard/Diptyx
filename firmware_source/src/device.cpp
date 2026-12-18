@@ -574,7 +574,7 @@ static void IRAM_ATTR wakeInterrupt(void *)
 
 void Device::waitForInput(int64_t microseconds)
 {
-    TickType_t ticks = pdMS_TO_TICKS(microseconds / 1000);
+    TickType_t ticks = microseconds < 0 ? portMAX_DELAY : pdMS_TO_TICKS(microseconds / 1000);
     xSemaphoreTake(inputArrived(), ticks ? ticks : 1);
 }
 
