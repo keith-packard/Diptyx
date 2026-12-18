@@ -1,3 +1,19 @@
+diptyx (1.2.0+keithp6+dfsg-2) unstable; urgency=medium
+
+  * debian/copyright, answering the review in NEW:
+    - hb-algs.hh: name Zilong Tan, whose fasthash code in it is under the
+      MIT license (Expat), beside HarfBuzz's notice.
+    - TinyUSB's dwc2_type.h and fsdev_ch32.h: name STMicroelectronics,
+      whose register definitions in them are BSD-3-clause.
+    - FreeType's ax_pthread.m4: name Marc Stevens.
+    - The panel driver (epd5in83b_V2.*, edpif.cpp, epdif.h): name
+      Waveshare, whose MIT-licensed Arduino driver it began from.
+    - Say what diptyx-simulator builds from the tree, and list the files
+      debian/rules makes from Debian's packages with their holders and
+      licenses, the English hyphenation patterns among them.
+
+ -- Keith Packard <keithp@keithp.com>  Thu, 17 Dec 2026 22:41:59 -0800
+
 diptyx (1.2.0+keithp6+dfsg-1) unstable; urgency=medium
 
   * New upstream release.
