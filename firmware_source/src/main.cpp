@@ -468,9 +468,21 @@ static bool lightStandby(Renderer *renderer)
     };
     while (pressed()) vTaskDelay(pdMS_TO_TICKS(10));   // what entered standby
     if (gpio_get_level(GPIO_NUM_16)) {
-        ESP_LOGI(TAG, "Standby on USB power: waiting for a button");
+        ESP_LOGI(TAG, "Standby on USB power: waiting for a button or a console line");
+        // Any line on the console wakes it too, as a press does, so a computer reaching the
+        // device finds it answering without a press first; the line's request is taken by
+        // the main loop once it has resumed.
+        int64_t entered = esp_timer_get_time();
         while (gpio_get_level(GPIO_NUM_16)) {
             if (pressed() || consolePress()) return woken();
+            if (consoleLineAt > entered) {
+                // A "press" line queues its press just after the line is read: given a moment,
+                // it is taken here, waking the device as a press would, rather than also acting.
+                vTaskDelay(pdMS_TO_TICKS(20));
+                if (consolePress()) return woken();
+                ESP_LOGI(TAG, "Standby: woken by the console");
+                return true;
+            }
             vTaskDelay(pdMS_TO_TICKS(50));
         }
         // Unplugged: the wake line rises a moment later.

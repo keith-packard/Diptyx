@@ -154,7 +154,20 @@ def test_standby_resumes_in_place(booted):
 
 
 
-BOOKS_WALKED = 24                   # different books opened between the two measurements
+def test_a_console_line_wakes_standby(booted):
+    """On USB power, any line on the console wakes the device from standby, as a press does,
+    so a computer reaching it need not press first; the line's request is then answered."""
+    before = booted.screen()
+    since = booted.mark()
+    booted._send("standby")
+    booted.wait_for(r"Standby on USB power: waiting", since=since, timeout=30)
+    after = booted.screen(timeout=30)   # answered only once it has woken
+    booted.wait_for(r"Standby: woken by the console", since=since, timeout=5)
+    for key in ("mode", "title", "book", "page", "selected"):
+        assert after.get(key) == before.get(key), (key, before.get(key), after.get(key))
+
+
+BOOKS_WALKED = 24                  # different books opened between the two measurements
 PSRAM_LOST = 150 * 1024             # what the walk may lose (keithp4 lost about 15 KB a book)
 BACKGROUND_COUNTING_S = 20          # how long each book is left to count its pages
 
