@@ -25,7 +25,7 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: refs/tags/${{ env.TAG }}
           fetch-depth: 0
@@ -76,12 +76,12 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends ca-certificates curl git cmake ninja-build \
               python3 nsis g++-mingw-w64-x86-64-posix gcc-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: refs/tags/${{ env.TAG }}
           fetch-depth: 0              # the installer's version comes from git describe
           path: diptyx
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: font-collections
           path: font-collections
@@ -106,7 +106,7 @@ jobs:
         run: |
           installer="build/diptyx-simulator-${TAG#v}-setup.exe"
           [ -f "$installer" ] || { echo "missing $installer"; ls build/*.exe; exit 1; }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: installer
           path: build/diptyx-simulator-*-setup.exe
@@ -117,7 +117,7 @@ jobs:
     needs: windows
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: installer
       - name: Attach it to the release
