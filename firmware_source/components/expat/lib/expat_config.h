@@ -11,7 +11,7 @@
 #define STDC_HEADERS 1
 #define PACKAGE "expat"
 #define PACKAGE_NAME "expat"
-#define PACKAGE_VERSION "2.7.1"
+#define PACKAGE_VERSION "2.11.0"
 #define PACKAGE_URL ""
 
 /* No context kept for error reports, so the parser's buffer holds only the token being read. */

@@ -147,7 +147,8 @@ list(TRANSFORM PNG_ZLIB APPEND ".c")
 
 file(GLOB HOST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/host/*.cpp")
 add_executable(diptyx-simulator ${HOST_SOURCES} "${CMAKE_CURRENT_BINARY_DIR}/embedded.S" ${FIRMWARE_SOURCES}
-    "${FW}/components/expat/lib/xmlparse.c" "${FW}/components/expat/lib/xmlrole.c" "${FW}/components/expat/lib/xmltok.c"
+    "${FW}/components/expat/lib/xcs.c" "${FW}/components/expat/lib/xmlparse.c"
+    "${FW}/components/expat/lib/xmlrole.c" "${FW}/components/expat/lib/xmltok.c"
     "${FW}/lib/miniz-2.2.0/miniz_custom.c" "${FW}/lib/JPEGDEC-master/src/JPEGDEC.cpp"
     "${FW}/lib/png/PNGdec/src/PNGdec.cpp" ${PNG_ZLIB} "${FW}/lib/tjpgd3/src/tjpgd.c"
     "${FW}/lib/stb_image/src/stb_image.c")
@@ -207,6 +208,8 @@ target_compile_definitions(diptyx-simulator PRIVATE "SIM_ASSETS=\"${SIM_ASSETS}\
 # zlib's copy in PNGdec is old-style C, which is its own; its warnings are not ours to fix.
 set_source_files_properties(${PNG_ZLIB} PROPERTIES COMPILE_OPTIONS "-Wno-old-style-definition")
 if(WIN32)
+    # Expat takes Windows' rand_s as its entropy source there, whatever XML_POOR_ENTROPY says.
+    target_sources(diptyx-simulator PRIVATE "${FW}/components/expat/lib/random_rand_s.c")
     # JPEGDEC's source reads its header by its own folder, past windows/JPEGDEC.h.
     set_source_files_properties("${FW}/lib/JPEGDEC-master/src/JPEGDEC.cpp" PROPERTIES COMPILE_OPTIONS
         "-include;${CMAKE_CURRENT_SOURCE_DIR}/windows/jpegdec-source.h")
