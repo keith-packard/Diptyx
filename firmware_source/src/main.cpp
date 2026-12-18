@@ -33,6 +33,7 @@
 #include "driver/rtc_io.h"
 #include "menuHandler.h"
 #include "device.h"
+#include "translation.h"
 #include "soc/rtc_cntl_reg.h"
 #include "esp_rom_sys.h"
 #include "esp_private/periph_ctrl.h"
@@ -169,8 +170,10 @@ static char showRequest[24];
 // The console's "set NAME=VALUE", for the main loop
 static char setRequest[96];
 static volatile bool setRequested = false;
-// "select NAME": the shown menu's selection moved to the item of that name
-static char selectRequest[96];
+// "select NAME": the shown menu's selection moved to the item of that name, which may be a
+// long title in a script of three bytes a letter (164 bytes for a Kannada encyclopedia's,
+// which 96 cut short mid-letter, so it was not found)
+static char selectRequest[256];
 static volatile bool selectRequested = false;
 static volatile bool showRequested = false;
 // A chapter the host asked to open in the book being read ("chapter N", by its place in
@@ -197,9 +200,9 @@ static volatile bool mainLoopRunning = false;
 // "restore"), drawn before the 1200 bps touch reboots into the ROM bootloader. E-paper keeps
 // it on the screen while the flash is worked on, until the firmware starts again.
 static const struct { const char *name; const char *text; } rebootNotices[] = {
-    {"install", "Installing firmware from a computer. Keep the Diptyx connected; it restarts when done."},
-    {"backup", "Saving the settings to a computer. The Diptyx restarts when done."},
-    {"restore", "Restoring settings from a computer. The Diptyx restarts when done."},
+    {"install", N_("Installing firmware from a computer. Keep the Diptyx connected; it restarts when done.")},
+    {"backup", N_("Saving the settings to a computer. The Diptyx restarts when done.")},
+    {"restore", N_("Restoring settings from a computer. The Diptyx restarts when done.")},
 };
 static volatile int rebootNotice = -1;            // the notice asked for, or -1
 static volatile bool rebootNoticeRequested = false; // the reboot task waits for it to be drawn
@@ -346,72 +349,6 @@ static IRAM_ATTR esp_err_t countLightSleep(int64_t sleptUs, void *)
     }
     else sleepRecord.byOther = sleepRecord.byOther + 1;
     return ESP_OK;
-}
-// Where a key goes, taken by the main loop in its place among the presses (Device::latchQueued):
-// an open note takes every key, and an open text box (the keyboard panel) its typing;
-// otherwise the keys that stand for buttons press them. The joystick moves only up and down,
-// so left and right are the page buttons, as remotes that send arrows expect. Returns true
-// when the key latched a press.
-static bool dispatchKey(const Device::ButtonEvent &event)
-{
-    Device &device = Device::getInstance();
-    // A character typed on the soft keyboard goes where a keyboard's typing would.
-    if (event.text) {
-        if (NoteEditor::instance().takeText(event.character)) return false;
-        if (device.state == Device::State::Menu && device.menuHandler && device.menuHandler->typingText()) {
-            device.menuHandler->textCharacter(event.character);
-            last_interaction_time = esp_timer_get_time();
-        }
-        return false;
-    }
-    Bluetooth::KeyEvent key = {event.page, event.usage, event.modifiers, event.down};
-    if (NoteEditor::instance().takeKey(key)) return false;
-    if (device.state == Device::State::Menu && device.menuHandler && device.menuHandler->typingText()) {
-        device.menuHandler->textKey(key);
-        last_interaction_time = esp_timer_get_time();
-        return false;
-    }
-    Bluetooth::Key button;
-    if (!Bluetooth::keyFor(key, button)) return false;
-    // The arrows and page keys hold their buttons down while they are, so they repeat as the
-    // buttons do; Enter and Escape are single presses, as repeating them would open or leave
-    // one thing after another.
-    static gpio_num_t heldPin[16] = {GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC,
-                                     GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC};
-    int k = (int)button;
-    if (!event.down) {
-        if (heldPin[k] != GPIO_NUM_NC) device.holdButton(heldPin[k], false);
-        heldPin[k] = GPIO_NUM_NC;
-        return false;
-    }
-    gpio_num_t pin;
-    if (button == Bluetooth::Key::PageUp || button == Bluetooth::Key::PageDown) {
-        // In a book they turn pages; in menus and the chapter and bookmark lists they jump a
-        // page, as a double press of up or down does.
-        bool page = device.state == Device::State::Reading && device.reader && device.reader->state == Reader::State::Reading;
-        if (page) button = button == Bluetooth::Key::PageUp ? Bluetooth::Key::PageLeft : Bluetooth::Key::PageRight;
-        else {
-            device.latchPress(button == Bluetooth::Key::PageUp ? ARROW_UP_BUTTON : ARROW_DOWN_BUTTON, true, event.number, event.time);
-            return true;
-        }
-    }
-    switch (button) {
-    case Bluetooth::Key::PageLeft: case Bluetooth::Key::Left: pin = PAGE_LEFT_BUTTON; break;
-    case Bluetooth::Key::PageRight: case Bluetooth::Key::Right: pin = PAGE_RIGHT_BUTTON; break;
-    case Bluetooth::Key::Up: pin = ARROW_UP_BUTTON; break;
-    case Bluetooth::Key::Down: pin = ARROW_DOWN_BUTTON; break;
-    case Bluetooth::Key::Back:
-        // Escape goes back: in the menus as the left page button does, and from a book to the menus.
-        pin = device.state == Device::State::Reading ? MIDDLE_BUTTON : PAGE_LEFT_BUTTON;
-        break;
-    default: pin = MIDDLE_BUTTON; break;
-    }
-    device.latchPress(pin, false, event.number, event.time);
-    if (button != Bluetooth::Key::Middle && button != Bluetooth::Key::Back) {
-        heldPin[k] = pin;
-        device.holdButton(pin, true);
-    }
-    return true;
 }
 // The number of boots in a row that followed a panic or watchdog reset. app_main holds the
 // power latch through resets, so a crash early in startup would otherwise loop until the
@@ -605,7 +542,6 @@ static void listLibraryNow()
 // pages, part laid out, are not to be trusted), and say so; the next press goes on from the
 // menu. Failures one after another with nothing between them end in an abort, for a core
 // dump and a restart into the menu, rather than a loop.
-static bool memoryNoticeShown = false;   // until Close (Page Left) is pressed
 static void recoverFromShortage(const char *what)
 {
     static int inARow = 0;
@@ -629,7 +565,7 @@ static void recoverFromShortage(const char *what)
         device.clearButtonLatches();
         device.clearQueuedButtons();
         notificationHandler->drawMemoryNotice(bookClosed);
-        memoryNoticeShown = true;
+        device.memoryNoticeShown = true;
         ESP_LOGI(TAG, "memory: recovered, in the %s", device.state == Device::State::Menu ? "menu" : "same mode");
         ESP_LOGI(TAG, "ready");
     } catch (...) {
@@ -671,13 +607,21 @@ void main_task(void *param) {
     device.renderer = renderer;
     renderer->init();
 
-    sd = new SDCard("/sdcard", GPIO_NUM_41, GPIO_NUM_40, GPIO_NUM_39); //mount the sd card
-    sdDiagRecordMount(wakeupReason, sd->attempts, sd->firstError, sd->lastError);
-
     reader = new Reader();
     memoryCheckpoint("reader");
     device.reader = reader;
     renderer->framebuffer = reader->leftPageFrameBuffer; //set it to something, just to be sure
+    // Both pages cleared at once, by a full refresh, so a start shows itself as soon as it can
+    // however long the card and the fonts then take (indexing a card of new fonts showed
+    // nothing for a minute), and whatever ghost the last pages left goes with them.
+    renderer->clearScreenBuffer(reader->leftPageFrameBuffer);
+    renderer->clearScreenBuffer(reader->rightPageFrameBuffer);
+    renderer->epd.fullUpdateNext();
+    renderer->epd.DisplayPictureBoth(reader->leftPageFrameBuffer, reader->rightPageFrameBuffer);
+
+    sd = new SDCard("/sdcard", GPIO_NUM_41, GPIO_NUM_40, GPIO_NUM_39); //mount the sd card
+    sdDiagRecordMount(wakeupReason, sd->attempts, sd->firstError, sd->lastError);
+
     notificationHandler = new NotificationHandler(renderer);
     device.notificationHandler = notificationHandler;
     device.sd = sd;
@@ -750,7 +694,15 @@ void main_task(void *param) {
     // computer, before the library loads, so books can be added without waiting for it.
     bool timerShutdown = wakeupReason==ESP_SLEEP_WAKEUP_TIMER && !debugStandbyWake;
     bool usbAtBoot = !timerShutdown && gpio_get_level(GPIO_NUM_16) && !gpio_get_level(USB_POWER_TRIGGER);
+    // The interface's language, before anything shows its text: the splash, and the menus,
+    // some of whose text is made as they are built.
+    Translation::scan();
+    Translation::use(Device::savedLanguage());
     notificationHandler->splashDueAt = esp_timer_get_time() + SPLASH_GRACE_US; // while the fonts and library load
+    // Tables kept as long as the firmware runs, made now, so they lie at the bottom of the
+    // heap rather than among the first book's memory, holding it apart once that is freed.
+    StyleSheet::prepareDefaults();
+    srgbTable();
     renderer->fontHandler.indexFonts(); //load the fonts
     memoryCheckpoint("fonts indexed");
     BookFontCache::emptyIfAsked();   // here, rather than in the opening a test then times
@@ -1125,6 +1077,8 @@ void main_task(void *param) {
             else if(!anyButtonDown && !device.inputPending() && !renderer->epd.updating()) listLibraryStep();
         }
 
+        // The console's requests are served below, so work given way to them may go on.
+        device.consoleAsked = false;
         if(debugDumpRequested)
         {
             debugDumpRequested = false;
@@ -1216,7 +1170,7 @@ void main_task(void *param) {
                 }
                 // The book replaces the notice that memory ran out, if it is shown, and so
                 // its wait for Close, which would otherwise take every press in the book.
-                memoryNoticeShown = false;
+                device.memoryNoticeShown = false;
                 try {
                     menuHandler->openBook(found);
                 } catch (...) {
@@ -1446,7 +1400,7 @@ void main_task(void *param) {
                 device.bookHandler->saveBook(device.reader->book);
             }
             if(device.state==Device::State::Notes) NoteEditor::instance().save();
-            device.displayOffScreen("Standby");
+            device.displayOffScreen(N_("Standby"));
             if(finishHold())
             {
                 renderer->deepSleep();
@@ -1632,7 +1586,7 @@ void main_task(void *param) {
                     device.bookHandler->saveBook(device.reader->book);
                 }
                 if(device.state==Device::State::Notes) NoteEditor::instance().save();
-                device.displayOffScreen("Standby");
+                device.displayOffScreen(N_("Standby"));
             }
             // The power button also pulls the wake line low, and it rises later than the
             // button reads released; asleep while it is low, the device would wake at once.
@@ -1699,92 +1653,9 @@ void main_task(void *param) {
         DeferDraws deferring;
         //Now, we check if the buttons are pressed, and act depending on the current state:
         latchesTaken = true;   // from here on, every latched press is acted on (or taken unanswered)
-        // A note being written takes the buttons, its keys, and its saves, unless the device
-        // is asking about USB.
-        if(device.state==Device::State::Notes)
-        {
-            static const gpio_num_t noteButtons[] = {PAGE_LEFT_BUTTON, MIDDLE_BUTTON, ARROW_UP_BUTTON, ARROW_DOWN_BUTTON, PAGE_RIGHT_BUTTON};
-            for(gpio_num_t pin : noteButtons)
-                if(device.buttonFires(pin)) NoteEditor::instance().button(pin);
-            if(NoteEditor::instance().poll()) last_interaction_time = esp_timer_get_time();
-        }
-        // The notice that memory ran out takes no press but Close, above Page Left, which
-        // shows the menu.
-        if(memoryNoticeShown)
-        {
-            // Every button is asked, as the dispatch below asks each, so a press it leaves
-            // unanswered is still taken, and owed "ready".
-            bool close = device.buttonFires(PAGE_LEFT_BUTTON);
-            for(gpio_num_t pin : {PAGE_RIGHT_BUTTON, ARROW_UP_BUTTON, ARROW_DOWN_BUTTON, ARROW_LEFT_BUTTON, ARROW_RIGHT_BUTTON, MIDDLE_BUTTON})
-                device.buttonFires(pin);
-            if(close)
-            {
-                memoryNoticeShown = false;
-                ESP_LOGI(TAG, "memory: notice closed");
-                menuHandler->drawMenu();
-            }
-            continue;
-        }
-        if(device.buttonFires(PAGE_LEFT_BUTTON))
-        {
-            if(device.state==Device::State::Menu)
-            {
-                menuHandler->leftPageAction();
-            }
-            else if(device.state==Device::State::Reading)
-            {
-                reader->leftPageAction();
-            }
-        }
-        if(device.buttonFires(MIDDLE_BUTTON))
-        {
-            if(device.usb_state==Device::usbState::FileTransfer)
-            {
-
-            }
-            else if(device.state==Device::State::Menu)
-            {
-                menuHandler->middleButtonAction();
-            }
-            else if(device.state==Device::State::Reading)
-            {
-                reader->middleButtonAction();
-            }
-        }
-        if(device.buttonFires(ARROW_UP_BUTTON))
-        {
-            if(device.state==Device::State::Menu)
-            {
-                menuHandler->upButtonAction();
-            }
-            else if(device.state==Device::State::Reading)
-            {
-                reader->upButtonAction();
-            }
-        }
-        if(device.buttonFires(ARROW_DOWN_BUTTON))
-        {   
-            ESP_LOGI("MAIN", "Main loop button press");
-            if(device.state==Device::State::Menu)
-            {
-                menuHandler->downButtonAction();
-            }
-            else if(device.state==Device::State::Reading)
-            {
-                reader->downButtonAction();
-            }
-        }
-        if(device.buttonFires(PAGE_RIGHT_BUTTON))
-        {
-            if(device.state==Device::State::Menu)
-            {
-                menuHandler->rightPageAction();
-            }
-            else if(device.state==Device::State::Reading)
-            {
-                reader->rightPageAction();
-            }
-        }
+        bool memoryNotice = device.memoryNoticeShown; // which takes the whole pass, as before
+        if(device.dispatchPresses()) last_interaction_time = esp_timer_get_time();
+        if(memoryNotice) continue;
         }
     //check if we have entered file transfer mode
     if(device.state == Device::State::USB_FileTransfer) {
@@ -2303,11 +2174,13 @@ static void cdcReceivedBody(int itf, cdcacm_event_t *event)
             {
                 strlcpy(openRequest, line + 5, sizeof openRequest);
                 openRequested = true;
+                Device::getInstance().consoleAsked = true;
                 continue;
             }
             if(strcmp(line, "library") == 0)
             {
                 libraryRequested = true;
+                Device::getInstance().consoleAsked = true;
                 continue;
             }
             if(strncmp(line, "chapter ", 8) == 0)
@@ -2324,7 +2197,10 @@ static void cdcReceivedBody(int itf, cdcacm_event_t *event)
             }
             if(strcmp(line, "screen") == 0)
             {
-                if(mainLoopRunning) screenRequested = true;
+                if(mainLoopRunning) {
+                    screenRequested = true;
+                    Device::getInstance().consoleAsked = true;
+                }
                 else xTaskCreate(printEarlyScreen, "printScreen", 3072, NULL, 5, NULL);
                 continue;
             }
@@ -2475,6 +2351,7 @@ static void cdcReceivedBody(int itf, cdcacm_event_t *event)
             {
                 strlcpy(forgetRequest, line + 13, sizeof forgetRequest);
                 forgetRequested = true;
+                Device::getInstance().consoleAsked = true;
                 continue;
             }
             if(strcmp(line, "refresh library") == 0)
@@ -2538,7 +2415,7 @@ static void cdcReceivedBody(int itf, cdcacm_event_t *event)
                 grayTestRequested = true;
                 continue;
             }
-            if(strcmp(line, "reopen") == 0) { reopenRequested = true; continue; }
+            if(strcmp(line, "reopen") == 0) { reopenRequested = true; Device::getInstance().consoleAsked = true; continue; }
             // "stripetest": the stripes and checks, white and black on the left page, the
             // grays on the right, with a full update.
             if(strcmp(line, "stripetest") == 0) { stripeTestRequested = true; continue; }
@@ -2572,6 +2449,7 @@ static void cdcReceivedBody(int itf, cdcacm_event_t *event)
             {
                 strlcpy(selectRequest, line + 7, sizeof selectRequest);
                 selectRequested = true;
+                Device::getInstance().consoleAsked = true;
                 continue;
             }
             if(strncmp(line, "card ", 5) == 0)
@@ -2649,12 +2527,14 @@ static void cdcReceivedBody(int itf, cdcacm_event_t *event)
             {
                 strlcpy(setRequest, line + 4, sizeof setRequest);
                 setRequested = true;
+                Device::getInstance().consoleAsked = true;
                 continue;
             }
             if(strncmp(line, "show ", 5) == 0)
             {
                 strlcpy(showRequest, line + 5, sizeof showRequest);
                 showRequested = true;
+                Device::getInstance().consoleAsked = true;
                 continue;
             }
             if(strncmp(line, "press ", 6) != 0) continue;

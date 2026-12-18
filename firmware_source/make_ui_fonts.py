@@ -35,7 +35,8 @@ Generate the fonts in src/fonts:
                      --font material=MaterialIcons-Regular.ttf
 
 where each --font names a source font used in ICONS, and --unifont is a directory
-holding unifont and unifont_upper .hex.gz files. Each font is built only when its sources
+holding unifont and unifont_upper .hex files (as released, unifont-VERSION.hex.gz, or
+unifont.hex). Each font is built only when its sources
 are given: --vera for the text fonts, --font for ui-icons.ttf, and --unifont for Unifont. To also build the complete Unifont for
 the SD card's fonts directory (unifont.otb and unifont_upper.otb), add --card DIR.
 
@@ -955,8 +956,20 @@ def build_icons(sources, output):
     prep.program = ttProgram.Program()
     prep.program.fromAssembly(["PUSHW[ ] 511", "SCANCTRL[ ]", "PUSHB[ ] 4", "SCANTYPE[ ]", "PUSHB[ ] 64", "SMD[ ]"])
     font["prep"] = prep
+    stamp(font)
     builder.save(output)
     print(f"{os.path.basename(output)}: {len(ICONS)} icons")
+
+
+def stamp(font):
+    """With SOURCE_DATE_EPOCH set, as for a reproducible build, the font's times are that time
+    rather than now."""
+    epoch = os.environ.get("SOURCE_DATE_EPOCH")
+    if epoch:
+        from fontTools.misc.timeTools import epoch_diff
+        font["head"].created = font["head"].modified = int(epoch) - epoch_diff
+        font.recalcTimestamp = False
+    return font
 
 
 def read_hex(path):
@@ -974,12 +987,15 @@ def read_hex(path):
 def build_unifont(glyphs, output, family):
     """Build a bitmap-only OpenType font with one 16-pixel strike, laid out on Unifont's
     cell: an advance of 8 or 16 pixels, and the baseline 2 pixels above the bottom. Each
-    bitmap keeps the hex rows, trimmed to the inked ones. A blank glyph gets a 1-pixel empty
-    bitmap, since an empty one would mark it missing."""
+    bitmap is the whole 8 or 16 by 16 cell (EBDT image format 5, its metrics in the index),
+    and the index is a range for each run of glyphs of one width (EBLC index format 2): a
+    few hundred ranges, about 14 KB. FreeType holds a font's index whole while the font is
+    open; with an offset for each glyph (format 1) it was about 230 KB for the full Unifont,
+    left for good wherever free memory was when a book first needed it."""
     from fontTools.fontBuilder import FontBuilder
     from fontTools.ttLib import newTable
     from fontTools.ttLib.tables import E_B_D_T_, E_B_L_C_
-    from fontTools.ttLib.tables.BitmapGlyphMetrics import SmallGlyphMetrics
+    from fontTools.ttLib.tables.BitmapGlyphMetrics import BigGlyphMetrics
 
     upem, ascent, descent = 1024, 14, 2
     unit = upem // 16
@@ -1003,22 +1019,9 @@ def build_unifont(glyphs, output, family):
     bitmaps = {}
     for name in order:
         bits = glyphs[int(name[3:] if name.startswith("uni") else name[1:], 16)] if name != ".notdef" else bytes(16)
-        width = len(bits) // 2
-        stride = width // 8
-        rows = [bits[r * stride:(r + 1) * stride] for r in range(16)]
-        inked = [r for r, row in enumerate(rows) if any(row)]
-        bitmap = E_B_D_T_.ebdt_bitmap_format_1(None, None)
+        bitmap = E_B_D_T_.ebdt_bitmap_format_5(None, None)
         del bitmap.data
-        metrics = SmallGlyphMetrics()
-        metrics.Advance = width
-        metrics.BearingX = 0
-        if inked:
-            metrics.height, metrics.width, metrics.BearingY = inked[-1] - inked[0] + 1, width, ascent - inked[0]
-            bitmap.imageData = b"".join(rows[inked[0]:inked[-1] + 1])
-        else:
-            metrics.height, metrics.width, metrics.BearingY = 1, 1, 0
-            bitmap.imageData = b"\0"
-        bitmap.metrics = metrics
+        bitmap.imageData = bytes(bits)  # 16 rows of 1 or 2 bytes: bit-aligned and byte-aligned alike
         bitmaps[name] = bitmap
     ebdt = newTable("EBDT")
     ebdt.version = 2.0
@@ -1034,14 +1037,30 @@ def build_unifont(glyphs, output, family):
     size = strike.bitmapSizeTable
     size.hori = size.vert = line
     size.colorRef, size.ppemX, size.ppemY, size.bitDepth, size.flags = 0, 16, 16, 1, 1
-    index = E_B_L_C_.eblc_index_sub_table_1(None, None)
-    index.indexFormat, index.imageFormat, index.names = 1, 1, order
-    strike.indexSubTables = [index]
+    # A range of the index for each run of consecutive glyphs of one width.
+    runs = []
+    for name in order:
+        if runs and widths[runs[-1][-1]] == widths[name]:
+            runs[-1].append(name)
+        else:
+            runs.append([name])
+    strike.indexSubTables = []
+    for run in runs:
+        width = widths[run[0]]
+        index = E_B_L_C_.eblc_index_sub_table_2(None, None)
+        index.indexFormat, index.imageFormat, index.names = 2, 5, run
+        index.imageSize = width // 8 * 16
+        metrics = BigGlyphMetrics()
+        metrics.height, metrics.width = 16, width
+        metrics.horiBearingX, metrics.horiBearingY, metrics.horiAdvance = 0, ascent, width
+        metrics.vertBearingX, metrics.vertBearingY, metrics.vertAdvance = 0, 0, 16
+        index.metrics = metrics
+        strike.indexSubTables.append(index)
     eblc = newTable("EBLC")
     eblc.version = 2.0
     eblc.strikes = [strike]
     font["EBLC"] = eblc
-    font.save(output)
+    stamp(font).save(output)
     print(f"{os.path.basename(output)}: {len(codepoints)} glyphs, {os.path.getsize(output)} bytes")
 
 
@@ -1069,9 +1088,27 @@ def generate(args):
     # The Unifont subset covers what the text and icon fonts do not.
     covered = cmap(os.path.join(FONTS, TEXT_FONTS[0])) | cmap(os.path.join(FONTS, ICON_FONT))
     missing = set(used_codepoints()) - covered
-    base = read_hex(sorted(glob.glob(os.path.join(args.unifont, "unifont-[0-9]*.hex.gz")))[-1])
-    upper = read_hex(sorted(glob.glob(os.path.join(args.unifont, "unifont_upper-[0-9]*.hex.gz")))[-1])
-    everything = {**base, **upper}
+    # A release's files are versioned and compressed (unifont-18.0.02.hex.gz); a distribution
+    # may install them otherwise (unifont.hex).
+    def hex_file(name):
+        patterns = [f"{name}-[0-9]*.hex.gz", f"{name}-[0-9]*.hex", f"{name}.hex.gz", f"{name}.hex"]
+        # Debian keeps the planes above the first in unifont_all.hex, with the first again.
+        if name == "unifont_upper":
+            patterns += ["unifont_all.hex.gz", "unifont_all.hex"]
+        for pattern in patterns:
+            found = sorted(glob.glob(os.path.join(args.unifont, pattern)))
+            if found:
+                return found[-1]
+        sys.exit(f"no {name} .hex file in {args.unifont}")
+    base = read_hex(hex_file("unifont"))
+    upper_path = hex_file("unifont_upper")
+    upper = read_hex(upper_path)
+    if "unifont_all" in os.path.basename(upper_path):
+        # Debian's unifont_all.hex repeats the first plane and adds the ConScript registry's
+        # private use glyphs, past a font's 65535: take the planes above the first without
+        # the private use ones, as Unifoundry's unifont_upper has them.
+        upper = {c: bits for c, bits in upper.items() if 0xFFFF < c < 0xF0000}
+    everything = {**upper, **base}  # the first plane from unifont.hex, if the upper file repeats it
     wanted = parse_ranges(UNIFONT_RANGES) | missing
     build_unifont({c: bits for c, bits in everything.items() if c in wanted}, os.path.join(FONTS, UNIFONT_BASE), "Unifont")
     if args.card:
@@ -1092,7 +1129,11 @@ def check():
     except ImportError:
         print("make_ui_fonts.py: fontTools is not installed; not checking interface glyphs")
         return 0
-    missing = {u: where for u, where in used_codepoints().items() if u not in covered}
+    # Format characters (the bidirectional isolates around a title put into a label) are
+    # read, not drawn.
+    import unicodedata
+    missing = {u: where for u, where in used_codepoints().items()
+               if u not in covered and unicodedata.category(chr(u)) != "Cf"}
     for u, where in sorted(missing.items()):
         print(f"{where}: U+{u:04X} ({chr(u)}) is in no interface text or icon font; add it to ICONS and run make_ui_fonts.py")
     return 1 if missing else 0

@@ -10,11 +10,14 @@
 
 #include <JPEGDEC.h>
 // JPEGDEC and PNGdec define the same byte order macros, spaced differently, which C counts as
-// a redefinition; PNGdec's are the ones left defined.
+// a redefinition; PNGdec's are the ones left defined. So does REGISTER_WIDTH, which JPEGDEC
+// sets to 64 on a 64-bit host (the simulator, layout-check) and PNGdec always to 32; only
+// JPEGDEC's own source (jpeg.inl) uses it, so neither value is used after both are read.
 #undef INTELSHORT
 #undef INTELLONG
 #undef MOTOSHORT
 #undef MOTOLONG
+#undef REGISTER_WIDTH
 #include "PNGdec.h"
 #undef Trace
 
@@ -24,6 +27,10 @@ enum class ImageFormat {
     UNKNOWN
 };
 
+// Every linear value's sRGB value (32 KB, made at the first call, kept as long as the
+// firmware runs), or null when it cannot be allocated. Called at startup, so it lies at the
+// heap's bottom rather than wherever the heap had room when the first picture was resized.
+const uint8_t *srgbTable();
 
 class Image {
 
@@ -55,6 +62,9 @@ public:
     bool zipOwned = false;
 
     bool cover = false;  // a book's cover, drawn to fill the page (decodeToPage)
+    // Decode a PNG's alpha rather than its pixels over white: shape-outside's url(), whose
+    // shape is where the picture is opaque. Other pictures are opaque throughout.
+    bool alphaOnly = false;
     // Pictures dithered lately, kept in PSRAM by book, picture, size, and the panel's picture
     // settings: a spread laid out again (the one before, or one a press stopped) found its
     // pictures decoded, resized, and dithered again, 0.3 to 0.6 s each on the device.

@@ -155,7 +155,7 @@ bool CbzParser::renderPageToBuffers(int pageNumber, unsigned char *leftScreenBuf
     Device::getInstance().renderer->clearScreenBuffer();
     ESP_LOGE(TAG, "rendering page %d",pageNumber);
     int time = esp_timer_get_time();
-    ESP_LOGI(TAG, "timestamp 1 %d %d",1,esp_timer_get_time());
+    ESP_LOGI(TAG, "timestamp 1 %d %lld",1,(long long)esp_timer_get_time());
     if(pageNumber<imageList.size())
     {
         Image image_left = Image(imageList[pageNumber],getPath());
@@ -166,7 +166,7 @@ bool CbzParser::renderPageToBuffers(int pageNumber, unsigned char *leftScreenBuf
         image_left.floydSteinbergDither();
         Device::getInstance().renderer->drawImage(image_left,0,0);
     }
-ESP_LOGI(TAG, "timestamp 2 %d %d",1,esp_timer_get_time());
+ESP_LOGI(TAG, "timestamp 2 %d %lld",1,(long long)esp_timer_get_time());
     Device::getInstance().renderer->framebuffer = rightScreenBuffer;
     Device::getInstance().renderer->clearScreenBuffer();
     if(pageNumber+1<imageList.size())
@@ -178,7 +178,7 @@ ESP_LOGI(TAG, "timestamp 2 %d %d",1,esp_timer_get_time());
         image_right.floydSteinbergDither();
         Device::getInstance().renderer->drawImage(image_right,0,0);
     }
-    ESP_LOGI(TAG, "timestamp 3 %d %d",1,esp_timer_get_time());
+    ESP_LOGI(TAG, "timestamp 3 %d %lld",1,(long long)esp_timer_get_time());
     int newTime = esp_timer_get_time();
     ESP_LOGI(TAG, "delta time %d",newTime - time);
     pageImagePresent[pageCacheIndex] = true;

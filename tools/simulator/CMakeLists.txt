@@ -1,0 +1,272 @@
+#
+# SPDX-License-Identifier: MIT
+#
+# Copyright © 2026 Keith Packard
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy of this
+# software and associated documentation files (the "Software"), to deal in the Software
+# without restriction, including without limitation the rights to use, copy, modify, merge,
+# publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+# to whom the Software is furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all copies or
+# substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+# INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+# PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+# FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+# OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+# DEALINGS IN THE SOFTWARE.
+#
+# The Diptyx interface on a computer: the firmware's menus, reader, notes, and settings,
+# built for the host with SDL3 drawing the two panels and the keyboard standing in for the
+# buttons, a folder standing in for the card. For translators, testing, and pictures.
+cmake_minimum_required(VERSION 3.20)
+project(diptyx-simulator C CXX ASM)
+
+set(FW "${CMAKE_CURRENT_SOURCE_DIR}/../../firmware_source" CACHE PATH "The firmware's source folder")
+option(SANITIZE "Build with AddressSanitizer and UBSan" OFF)
+if(WIN32)
+    # SDL3's MinGW release (SDL3-devel-*-mingw), its x86_64-w64-mingw32 folder; HTTP is
+    # WinHTTP's, and cJSON is built from source.
+    set(SDL3_MINGW "" CACHE PATH "SDL3's MinGW release, its x86_64-w64-mingw32 folder")
+    if(SDL3_MINGW)
+        add_library(SDL3::SDL3 SHARED IMPORTED)
+        set_target_properties(SDL3::SDL3 PROPERTIES IMPORTED_IMPLIB "${SDL3_MINGW}/lib/libSDL3.dll.a"
+            IMPORTED_LOCATION "${SDL3_MINGW}/bin/SDL3.dll" INTERFACE_INCLUDE_DIRECTORIES "${SDL3_MINGW}/include")
+        set(SDL3_FOUND TRUE)
+    endif()
+else()
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(SDL3 IMPORTED_TARGET sdl3)
+    pkg_check_modules(CJSON IMPORTED_TARGET libcjson)
+    pkg_check_modules(CURL REQUIRED IMPORTED_TARGET libcurl)
+    # The computer's fonts on Linux (host/systemFonts.cpp); elsewhere, its font folders.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        pkg_check_modules(FONTCONFIG REQUIRED IMPORTED_TARGET fontconfig)
+    endif()
+    if(SDL3_FOUND)
+        add_library(SDL3::SDL3 ALIAS PkgConfig::SDL3)
+    endif()
+endif()
+
+if(EXISTS "${FW}/components/freetype/freetype")
+    set(FREETYPE "${FW}/components/freetype/freetype")
+else()
+    set(FREETYPE "${FW}/managed_components/espressif__freetype/freetype")
+endif()
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_EXTENSIONS ON)
+if(SANITIZE)
+    set(OPT -O1 -fsanitize=address,undefined -fno-sanitize=alignment -fno-omit-frame-pointer)
+else()
+    set(OPT -O2)
+endif()
+
+add_library(sim-settings INTERFACE)
+target_include_directories(sim-settings INTERFACE
+    "${CMAKE_CURRENT_SOURCE_DIR}/stubs" "${FW}/include" "${FW}/src"
+    "${FW}/lib/tinyxml2_local" "${FW}/components/expat/lib" "${FW}/lib/miniz-2.2.0"
+    "${FW}/lib/JPEGDEC-master/src" "${FW}/lib/png/PNGdec/src" "${FW}/lib/tjpgd3/src"
+    "${FW}/lib/stb_image/src" "${FREETYPE}/include")
+target_compile_definitions(sim-settings INTERFACE __LINUX__ DIPTYX_SIMULATOR NO_SIMD CFF_CONFIG_OPTION_OLD_ENGINE
+    T1_CONFIG_OPTION_OLD_ENGINE "FT_CONFIG_MODULES_H=\"diptyx_ftmodule.h\"")
+target_compile_options(sim-settings INTERFACE -g ${OPT} $<$<COMPILE_LANGUAGE:CXX>:-Wno-deprecated-declarations>)
+if(WIN32)
+    # MinGW's gaps in POSIX (windows/compat.h), read first everywhere, and the headers it
+    # wants of expat and TJpgDec.
+    target_include_directories(sim-settings BEFORE INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/windows")
+    target_compile_options(sim-settings INTERFACE
+        "$<$<COMPILE_LANGUAGE:C,CXX>:SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/windows/compat.h>")
+    target_compile_definitions(sim-settings INTERFACE WIN32_LEAN_AND_MEAN NOMINMAX _USE_MATH_DEFINES _CRT_RAND_S)
+endif()
+target_link_options(sim-settings INTERFACE ${OPT})
+
+set(FREETYPE_SOURCES base/ftbase.c base/ftinit.c base/ftsystem.c base/ftdebug.c base/ftbitmap.c
+    base/ftglyph.c base/ftmm.c base/ftsynth.c base/ftbbox.c autofit/autofit.c truetype/truetype.c
+    type1/type1.c cff/cff.c psaux/psaux.c pshinter/pshinter.c psnames/psnames.c sfnt/sfnt.c
+    raster/raster.c smooth/smooth.c gzip/ftgzip.c)
+list(TRANSFORM FREETYPE_SOURCES PREPEND "${FREETYPE}/src/")
+add_library(sim-freetype STATIC ${FREETYPE_SOURCES})
+target_compile_definitions(sim-freetype PRIVATE FT2_BUILD_LIBRARY)
+target_link_libraries(sim-freetype PUBLIC sim-settings)
+
+add_library(sim-harfbuzz STATIC "${FW}/components/harfbuzz/src/harfbuzz.cc")
+target_include_directories(sim-harfbuzz PUBLIC "${FW}/components/harfbuzz/src" "${FW}/components/harfbuzz")
+target_compile_definitions(sim-harfbuzz PUBLIC HB_TINY "HB_CONFIG_OVERRIDE_H=\"hb-diptyx-config.h\"")
+target_link_libraries(sim-harfbuzz PUBLIC sim-settings)
+
+# The files the firmware embeds, as the build embeds them: _binary_NAME_start and _end.
+file(STRINGS "${FW}/platformio.ini" INI)
+set(EMBEDDED)
+foreach(line ${INI})
+    if(line MATCHES "^[ \t]+(src/[^ \t]+)$")
+        list(APPEND EMBEDDED "${CMAKE_MATCH_1}")
+    endif()
+endforeach()
+# The simulator has no web server, so not the web page's icon, which Debian's source lacks.
+list(REMOVE_ITEM EMBEDDED "src/images/favicon.png")
+set(EMBEDDED_ASM "")
+foreach(file ${EMBEDDED})
+    get_filename_component(name "${file}" NAME)
+    string(REGEX REPLACE "[.-]" "_" symbol "_binary_${name}")
+    string(APPEND EMBEDDED_ASM "\t.section .rodata\n\t.global ${symbol}_start\n\t.global ${symbol}_end\n"
+        "${symbol}_start:\n\t.incbin \"${FW}/${file}\"\n${symbol}_end:\n\t.byte 0\n")
+endforeach()
+if(WIN32)
+    string(REPLACE ".section .rodata" ".section .rdata,\"dr\"" EMBEDDED_ASM "${EMBEDDED_ASM}")
+else()
+    string(APPEND EMBEDDED_ASM "\t.section .note.GNU-stack,\"\",@progbits\n")
+    # Built with -fcf-protection, the program is marked for control-flow protection only if
+    # every object is, this one too: cet.h adds its note.
+    string(PREPEND EMBEDDED_ASM "#if defined(__CET__)\n#include <cet.h>\n#endif\n")
+endif()
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/embedded.S" CONTENT "${EMBEDDED_ASM}")
+if(NOT WIN32)
+    # Assembled with the C sources' flags (a distribution's -fcf-protection among them), which
+    # CMake gives only C.
+    separate_arguments(EMBEDDED_FLAGS UNIX_COMMAND "${CMAKE_C_FLAGS}")
+    set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/embedded.S" PROPERTIES COMPILE_OPTIONS "${EMBEDDED_FLAGS}")
+endif()
+
+# The firmware's interface, books, notes, and settings; the hardware, radio, USB, and the
+# card layer are the host's (host/).
+set(FIRMWARE_SOURCES pageShowcase fileParser byteSource choiceBar orthography TxtParser
+    bookMarkMenuHandler textEntry allocation CbzParser textSetter bookFontCache jsonReader
+    softKeyboard ZipFile localTime hyphenator notificationHandler bidi styleHandler translation
+    note miniCSS opds UIElements xmlTree reader outlineFont device imageHandler contentParser
+    htmlParser noteEditor renderer fontHandler Epub bookHandler menuHandler buttons keyMap)
+list(TRANSFORM FIRMWARE_SOURCES PREPEND "${FW}/src/")
+list(TRANSFORM FIRMWARE_SOURCES APPEND ".cpp")
+set(PNG_ZLIB adler32 crc32 zutil inftrees inffast inflate infback)
+list(TRANSFORM PNG_ZLIB PREPEND "${FW}/lib/png/PNGdec/src/")
+list(TRANSFORM PNG_ZLIB APPEND ".c")
+
+file(GLOB HOST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/host/*.cpp")
+add_executable(diptyx-simulator ${HOST_SOURCES} "${CMAKE_CURRENT_BINARY_DIR}/embedded.S" ${FIRMWARE_SOURCES}
+    "${FW}/components/expat/lib/xmlparse.c" "${FW}/components/expat/lib/xmlrole.c" "${FW}/components/expat/lib/xmltok.c"
+    "${FW}/lib/miniz-2.2.0/miniz_custom.c" "${FW}/lib/JPEGDEC-master/src/JPEGDEC.cpp"
+    "${FW}/lib/png/PNGdec/src/PNGdec.cpp" ${PNG_ZLIB} "${FW}/lib/tjpgd3/src/tjpgd.c"
+    "${FW}/lib/stb_image/src/stb_image.c")
+target_link_libraries(diptyx-simulator PRIVATE sim-freetype sim-harfbuzz sim-settings)
+# --tlsf: ESP-IDF's heap allocator (TLSF, BSD-3-Clause), from its PlatformIO install, so the
+# simulator's free memory breaks up as the device's does. Not under the sanitizers, which
+# replace malloc themselves, nor on Windows.
+set(IDF_HEAP "$ENV{HOME}/.platformio/packages/framework-espidf/components/heap" CACHE PATH "ESP-IDF's heap component")
+if(NOT WIN32 AND NOT SANITIZE AND EXISTS "${IDF_HEAP}/tlsf/tlsf.c")
+    target_sources(diptyx-simulator PRIVATE "${IDF_HEAP}/tlsf/tlsf.c" "${CMAKE_CURRENT_SOURCE_DIR}/../heap/tlsfHeap.cpp")
+    target_compile_definitions(diptyx-simulator PRIVATE HAVE_TLSF)
+    target_include_directories(diptyx-simulator PRIVATE "${IDF_HEAP}/tlsf" "${IDF_HEAP}/tlsf/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../heap")
+    target_link_libraries(diptyx-simulator PRIVATE ${CMAKE_DL_LIBS})
+endif()
+if(WIN32)
+    # Everything but SDL3 linked in, so SDL3.dll is the only file beside the program.
+    target_link_libraries(diptyx-simulator PRIVATE winhttp ws2_32 iphlpapi -static)
+    # A window program, so Windows opens no console for it; run from a command prompt, it
+    # writes to that prompt's console (host/sim.cpp, attachConsole).
+    set_target_properties(diptyx-simulator PROPERTIES WIN32_EXECUTABLE TRUE)
+else()
+    target_link_libraries(diptyx-simulator PRIVATE PkgConfig::CURL pthread)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_link_libraries(diptyx-simulator PRIVATE PkgConfig::FONTCONFIG)
+        # fontconfig brings the system's FreeType, which it calls; the firmware's own FreeType
+        # and HarfBuzz, linked in, are not exported to take its place.
+        target_link_options(diptyx-simulator PRIVATE "-Wl,--exclude-libs,ALL")
+    endif()
+endif()
+# The version shown on the splash and in the menu: given (a package's, built without git), or
+# from git as the firmware takes it.
+set(SIM_VERSION "" CACHE STRING "The version shown, if not git's")
+if(NOT SIM_VERSION)
+    execute_process(COMMAND git -C "${FW}" describe --tags --dirty OUTPUT_VARIABLE SIM_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    # As the firmware forms it (its CMakeLists.txt): v1.2.0+keithp5-21-gabc is 1.2.0+keithp5+21.gabc.
+    string(REGEX REPLACE "^v" "" SIM_VERSION "${SIM_VERSION}")
+    string(REGEX REPLACE "-([0-9]+)-g" "+\\1.g" SIM_VERSION "${SIM_VERSION}")
+    string(REPLACE "-dirty" ".dirty" SIM_VERSION "${SIM_VERSION}")
+endif()
+if(NOT SIM_VERSION)
+    set(SIM_VERSION "unknown")
+endif()
+target_compile_definitions(diptyx-simulator PRIVATE "SIM_VERSION=\"${SIM_VERSION}\"")
+# The manual and the firmware's other assets, from its data/ folder unless --assets names one.
+set(SIM_ASSETS "${FW}/data" CACHE PATH "The folder /assets is, by default")
+get_filename_component(SIM_ASSETS "${SIM_ASSETS}" ABSOLUTE)
+target_compile_definitions(diptyx-simulator PRIVATE "SIM_ASSETS=\"${SIM_ASSETS}\"")
+# zlib's copy in PNGdec is old-style C, which is its own; its warnings are not ours to fix.
+set_source_files_properties(${PNG_ZLIB} PROPERTIES COMPILE_OPTIONS "-Wno-old-style-definition")
+if(WIN32)
+    # JPEGDEC's source reads its header by its own folder, past windows/JPEGDEC.h.
+    set_source_files_properties("${FW}/lib/JPEGDEC-master/src/JPEGDEC.cpp" PROPERTIES COMPILE_OPTIONS
+        "-include;${CMAKE_CURRENT_SOURCE_DIR}/windows/jpegdec-source.h")
+    # miniz opens files with fopen_s on MinGW-w64, which is imported from the C runtime by
+    # its import table, past the linker's --wrap; its MinGW branch otherwise uses fopen.
+    set_source_files_properties("${FW}/lib/miniz-2.2.0/miniz_custom.c" PROPERTIES COMPILE_OPTIONS "-U__MINGW64__")
+endif()
+if(SDL3_FOUND)
+    target_link_libraries(diptyx-simulator PRIVATE SDL3::SDL3)
+    target_compile_definitions(diptyx-simulator PRIVATE HAVE_SDL3)
+endif()
+if(CJSON_FOUND)
+    target_link_libraries(diptyx-simulator PRIVATE PkgConfig::CJSON)
+else()
+    # ESP-IDF 5.5.5's cJSON (DaveGamble/cJSON b2890c8d), the firmware's own; a release build
+    # names a checkout of that commit.
+    set(IDF_JSON "$ENV{HOME}/.platformio/packages/framework-espidf@4.50505.0/components/json/cJSON"
+        CACHE PATH "cJSON's sources, when the system has no libcjson")
+    target_sources(diptyx-simulator PRIVATE "${IDF_JSON}/cJSON.c")
+    target_include_directories(diptyx-simulator PRIVATE "${IDF_JSON}")
+endif()
+target_compile_options(diptyx-simulator PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-include;${FW}/include/ZipFile.h>")
+# Paths under /sdcard, /littlefs, and /assets are the host's folders (host/paths.cpp).
+if(WIN32)
+    # mkdir and stat are mapped by windows/compat.h; the rest by the linker, as on Linux.
+    set(WRAPPED fopen open opendir remove unlink rename access rmdir)
+else()
+    # miniz reads books through its large-file branch, fopen64 and stat64.
+    set_source_files_properties("${FW}/lib/miniz-2.2.0/miniz_custom.c" PROPERTIES COMPILE_DEFINITIONS _LARGEFILE64_SOURCE)
+    set(WRAPPED fopen fopen64 open opendir stat stat64 lstat mkdir remove unlink rename access rmdir truncate statvfs)
+endif()
+foreach(call ${WRAPPED})
+    target_link_options(diptyx-simulator PRIVATE "-Wl,--wrap=${call}")
+endforeach()
+
+# Installed on Linux, as a package does: the program, its manual and the firmware's other
+# assets in share/diptyx-simulator/assets (where host/paths.cpp looks, beside the program's
+# folder), its man page, and its desktop entry.
+if(NOT WIN32)
+    include(GNUInstallDirs)
+    install(TARGETS diptyx-simulator RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(FILES "${FW}/data/userManual.epub" "${FW}/data/firmwareVersion.epub"
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/diptyx-simulator/assets)
+    install(FILES diptyx-simulator.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
+    install(FILES diptyx-simulator.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+endif()
+
+# The Windows installer (windows/installer.nsi): the program and the collections of the
+# font-collections branch, its fonts folder named by COLLECTIONS. ninja installer.
+if(WIN32 AND SDL3_MINGW)
+    set(COLLECTIONS "" CACHE PATH "The font-collections branch's fonts folder, for the installer")
+    find_program(MAKENSIS makensis)
+    find_package(Python3 COMPONENTS Interpreter)
+    if(COLLECTIONS AND MAKENSIS AND Python3_FOUND)
+        execute_process(COMMAND git describe --tags --dirty WORKING_DIRECTORY "${FW}"
+            OUTPUT_VARIABLE SIM_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+        string(REGEX REPLACE "^v" "" SIM_VERSION "${SIM_VERSION}")
+        string(REGEX REPLACE "-([0-9]+)-g" "+\\1.g" SIM_VERSION "${SIM_VERSION}")
+        string(REPLACE "-dirty" ".dirty" SIM_VERSION "${SIM_VERSION}")
+        set(INSTALLER "${CMAKE_BINARY_DIR}/diptyx-simulator-${SIM_VERSION}-setup.exe")
+        add_custom_command(OUTPUT "${INSTALLER}"
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/windows/stage.py"
+                --program "$<TARGET_FILE:diptyx-simulator>" --sdl "${SDL3_MINGW}" --firmware "${FW}"
+                --cjson "${IDF_JSON}" --collections "${COLLECTIONS}" --out "${CMAKE_BINARY_DIR}/stage"
+            COMMAND "${MAKENSIS}" -V2 "-DSTAGE=${CMAKE_BINARY_DIR}/stage" "-DVERSION=${SIM_VERSION}"
+                "-DOUTFILE=${INSTALLER}" "${CMAKE_CURRENT_SOURCE_DIR}/windows/installer.nsi"
+            DEPENDS diptyx-simulator "${CMAKE_CURRENT_SOURCE_DIR}/windows/stage.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}/windows/installer.nsi" "${COLLECTIONS}/index.json"
+            COMMENT "Building ${INSTALLER}" VERBATIM)
+        add_custom_target(installer DEPENDS "${INSTALLER}")
+    endif()
+endif()

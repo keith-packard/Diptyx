@@ -81,12 +81,24 @@ public:
   std::string &get_base_path() { return m_base_path; }
   int getCurrentPageInChapter(int currentPage) override;
   int getCurrentChapter(int currentPage) override;
+  // The side a chapter's first page is on: 0 left, 1 right. Chapters begin on the next page,
+  // either side, unless the reader asks for each to begin a spread.
+  int chapterStartSide(int chapter);
+  // A chapter's last page, for page floats deferred from it, or -1 when it is not known.
+  int chapterLastPage(int chapter);
   bool load(Book *activeBook) override;
   bool renderPageToBuffers(int pageNumber, unsigned char *leftScreenBuffer, unsigned char *rightScreenBuffer, int pageCacheIndex=1) override;
-  bool renderPreview(int chapter, int element, int offset, bool forced, unsigned char *buffer) override;
+  // Draw pageNumber and the page after it of its chapter, or pageNumber alone into
+  // leftScreenBuffer (single), for a spread whose pages are two chapters'.
+  bool renderChapterPages(int pageNumber, unsigned char *leftScreenBuffer, unsigned char *rightScreenBuffer, int pageCacheIndex, bool single);
+  // The spread just drawn ended its chapter at its left page while the chapter's count was
+  // an estimate: its right page belongs to the next chapter.
+  bool endedAtLeftPage = false;
+  bool renderPreview(int chapter, int element, int offset, bool forced, int bidi, int paragraph, unsigned char *buffer) override;
   bool indexChapters() override;
   void beginIndexing() override;
   bool countChapter(int chapter, bool abandonOnInput) override;
+  bool recordsPageStarts() const override { return true; }
   // Whether spreads are drawn from their pages' starts (Book::pageStarts); off, for testing.
   static bool drawFromPageStarts;
   void locatePosition(int chapter) override;

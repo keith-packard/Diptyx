@@ -3,14 +3,21 @@
 #include <unordered_map>
 #include "miniCSS.h"
 
-enum TextAlign { LEFT_ALIGN, CENTERED, RIGHT_ALIGN, JUSTIFIED };
+enum TextAlign { LEFT_ALIGN, CENTERED, RIGHT_ALIGN, JUSTIFIED, START_ALIGN, END_ALIGN };
+// CSS's direction, and HTML's dir="auto": a paragraph's direction by its first strong character.
+enum Direction { DIRECTION_LTR, DIRECTION_RTL, DIRECTION_AUTO };
 enum WhiteSpace { WHITE_SPACE_NORMAL, WHITE_SPACE_PRE, WHITE_SPACE_PRE_LINE };
 enum TextTransform { TRANSFORM_NONE, TRANSFORM_UPPERCASE, TRANSFORM_LOWERCASE, TRANSFORM_CAPITALIZE };
 // CSS's hyphens: none, manual (only soft hyphens break words; CSS's initial value), or auto.
 enum Hyphens { HYPHENS_NONE, HYPHENS_MANUAL, HYPHENS_AUTO };
-enum Display { DISPLAY_DEFAULT, DISPLAY_INLINE, DISPLAY_BLOCK, DISPLAY_NONE };
+// inline-block: an atomic inline, laid out as a block of its own and set in its line
+// (HtmlParser::layoutInlineBlock).
+enum Display { DISPLAY_DEFAULT, DISPLAY_INLINE, DISPLAY_BLOCK, DISPLAY_NONE, DISPLAY_INLINE_BLOCK };
 // CSS float, and clear as the sides it clears.
-enum Float { FLOAT_NONE, FLOAT_LEFT, FLOAT_RIGHT };
+// float: left and right (inline-start, inline-end), and CSS Page Floats' top and bottom of
+// the page (block-start, block-end) and snap-block, the nearer of the two.
+enum Float { FLOAT_NONE, FLOAT_LEFT, FLOAT_RIGHT, FLOAT_TOP, FLOAT_BOTTOM, FLOAT_SNAP, FLOAT_SNAP_INLINE };
+inline bool sideFloat(int side) { return side == FLOAT_LEFT || side == FLOAT_RIGHT; }
 enum Clear { CLEAR_NONE = 0, CLEAR_LEFT = 1, CLEAR_RIGHT = 2, CLEAR_BOTH = 3 };
 enum ListStyle { LIST_DISC, LIST_CIRCLE, LIST_SQUARE, LIST_DECIMAL, LIST_LOWER_ALPHA, LIST_UPPER_ALPHA,
                  LIST_LOWER_ROMAN, LIST_UPPER_ROMAN, LIST_NONE };
@@ -28,12 +35,26 @@ public:
     bool smallCaps = false;
     int transform = TRANSFORM_NONE;
     int whiteSpace = WHITE_SPACE_NORMAL;
+    // text-align as given, start and end included, and the side it comes to in the element's
+    // direction (LEFT_ALIGN, CENTERED, RIGHT_ALIGN, or JUSTIFIED), as align: start is inherited
+    // as start, and set by each element's own direction.
+    int textAlign = START_ALIGN;
     int align = LEFT_ALIGN;
+    int direction = DIRECTION_LTR; // CSS direction, or HTML's dir
+    // The direction of the block the text is in, which sets its paragraphs' base direction
+    // (CSS Writing Modes: a block container's direction, an inline's only its own run's):
+    // inherited, and set only by blocks.
+    int paragraphDirection = DIRECTION_LTR;
     int indent = 0;      // the first line's indent (text-indent), which may be negative
     int listStyle = LIST_DISC;
     int left = 0;        // the block's distance from the page's text margins
     int right = 0;
     int rise = 0;        // the baseline's height above the line's (vertical-align)
+    int letterSpacing = 0; // CSS letter-spacing in 64ths of a pixel, added after each character (inherited)
+    // vertical-align's keywords for an inline picture: baseline, middle, text-top,
+    // text-bottom, and top and bottom (of the line box).
+    enum { ALIGN_BASELINE, ALIGN_MIDDLE, ALIGN_TEXT_TOP, ALIGN_TEXT_BOTTOM, ALIGN_TOP, ALIGN_BOTTOM };
+    int pictureAlign = ALIGN_BASELINE;
     // CSS line-height: a number, inherited as a factor on each element's font size (8 fraction
     // bits, when lineHeightPixels is 0), or a length or percentage, inherited as computed, in
     // pixels; lineHeightPixels is -1 for normal, the font's own line height.
@@ -66,13 +87,30 @@ public:
     int initialLetter = 0;
     int initialSink = 0;
     int clear = CLEAR_NONE;
+    int ownPadding[4] = {0, 0, 0, 0}; // its own padding, top, right, bottom, left (shape boxes)
+    // The left and right of the formatting context it is in, from the page's margins: 0 on the
+    // page, a float's box within it (HtmlParser::layoutBoxFloat).
+    int contextLeft = 0, contextRight = 0;
     int ownLeft = 0;     // the block's own left and right margins and padding, which left and
     int ownRight = 0;    // right add to its parent's
     bool autoLeft = false;  // margin-left and margin-right are auto: a block image between
     bool autoRight = false; // them is centered, or set against the other side
     int floatTop = 0;    // its top and bottom margins and padding, negative ones too, which
     int floatBottom = 0; // move a float (a drop cap pulled up to its line, say)
+    // A floated figure's width, when it sets one: the float is that wide, its one picture
+    // inside it as its own margins place it (centered by auto margins), however narrow.
+    int floatBoxWidth = 0;
     bool floatPage = false; // float-reference: page (CSS Page Floats): it floats at the page's top
+    // float-defer: a page float is set this many pages later, or, negative, on the chapter's
+    // last page (-1, as "last" sets it) or so many before it.
+    int floatDefer = 0;
+    std::string floatOffset; // float-offset: how far a float is pushed from the edge it floats to
+    int shapeThreshold = 0;  // shape-image-threshold, as an alpha from 0 to 255
+    // snap-block() and snap-inline(): the distance from the page's top or foot, or the
+    // column's left or right, within which it floats there, and the edges it may: 0 near
+    // (either), 1 start (the top) or left, 2 end (the foot) or right.
+    std::string snapLength;
+    int snapEdge = 0;
     std::string shapeOutside; // a float's shape-outside, as given, and its shape-margin
     std::string shapeMargin;
 
@@ -84,6 +122,10 @@ public:
     // Apply declarations in cascade order. block says whether the element lays out as a
     // block, where margins apply.
     void apply(const StyleMap &declarations, bool block);
+    // Set align from textAlign and direction.
+    void resolveAlign();
+    // The side a line starts at: the right in right-to-left text.
+    int startAlign() const { return direction == DIRECTION_RTL ? RIGHT_ALIGN : LEFT_ALIGN; }
 
     // This returns the space at each side of the page's text, which the reader sets in points.
     static int pageMargin();

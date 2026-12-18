@@ -3,9 +3,9 @@
 This is the `keithp` branch of a fork of the [Diptyx](https://www.diptyx.dev/) e-reader's
 firmware. It adds to upstream's firmware, and releases of it are made from this branch.
 
-[![The first page of Alice's Adventures in Wonderland on the Diptyx: the chapter's heading
-low on the left page, its first word in capitals, and Tenniel's White Rabbit at the foot of
-the right page with the text running past him](docs/alice-photo.png)](docs/alice.png)
+[![The opening of Alice's Adventures in Wonderland on the Diptyx: the half-title on the left
+page, and on the right Tenniel's White Rabbit heading Chapter I, above the chapter's title
+and its first lines, the first word in capitals](docs/alice-photo.png)](docs/alice.png)
 
 *Standard Ebooks' Alice, placed as Macmillan's 1866 edition sets it, in Georgia at 10 points,
 captured from the device and set into a photograph from [diptyx.dev](https://www.diptyx.dev/);
@@ -43,8 +43,14 @@ select it for [the screens alone](docs/alice.png), pixel for pixel.*
 - **Fixes:** damaged SD cards, large chapters, and many books that failed to open.
 
 The built-in manual (main menu, Device Manual) describes how to use all of it.
-[The interface, before and after](docs/interface/README.md) and
-[book pages, before and after](docs/books/README.md) show the differences.
+[The interface](docs/interface/README.md) and [book pages](docs/books/README.md) show what
+it looks like.
+
+| Upstream's 1.2.0 | This firmware |
+|:---:|:---:|
+| [![Eloquent JavaScript's chapter on values under upstream's 1.2.0: one bitmap font throughout, the picture a blur of dots, and the code examples and exponents run into the text](docs/values-upstream.png)](docs/values-upstream.png) | [![The same chapter under this firmware, laid out by the book's style sheet and fonts](docs/books/keithp/values.png)](docs/books/keithp/values.png) |
+
+*Eloquent JavaScript's chapter on values, under upstream's firmware and this one.*
 
 ## Versions and installing
 
@@ -75,13 +81,28 @@ font packages where it has them), and `diptyx capture` saves the screens as an i
 - `font-collections`: the font and hyphenation collections the fonts page installs
 - `debian`: packaging of the `diptyx` tool in `host/`, in progress
 
-Problems with this firmware go to this repository's issues, rather than to upstream.
+## Questions, problems, and contributions
+
+Report problems and ask questions about this firmware, the `diptyx` tool, and the simulator
+as [issues here](https://github.com/keith-packard/Diptyx/issues), with a copy of the book when one renders wrongly; send
+changes as [pull requests here](https://github.com/keith-packard/Diptyx/pulls).
+
+This fork began from [Martijn den Hoed's Diptyx](https://github.com/MartijndenHoed/Diptyx),
+the original firmware. That project does not support this fork: please bring questions
+about it here, not there.
+
+This fork supports its software only. Problems with the device itself (its battery,
+screens, buttons, or case) go to the Diptyx team, at [diptyx.dev](https://www.diptyx.dev/)
+or info@diptyx.dev; the device's schematics are to be published in
+[upstream's repository](https://github.com/MartijndenHoed/Diptyx/tree/main/schematics).
 
 ## Upstream's README
+
+*The original project's README, kept as it was, for reference.*
 
 # Diptyx
 Here, technical documentation for the Diptyx E-reader will be provided, including schematics, diagrams and the firmware source. 
 For more information on the Diptyx project, see the [Diptyx website](https://www.diptyx.dev/)
-For the firmware's interface, with screens before and after the work on fonts and layout, see [The Diptyx interface, before and after](docs/interface/README.md)
-For book pages before and after the work on style sheets and fonts, see [Books on the Diptyx, before and after](docs/books/README.md)
+For the firmware's interface, see [The Diptyx interface](docs/interface/README.md)
+For book pages, see [Books on the Diptyx](docs/books/README.md)
 For pre-ordering a Diptyx E-reader, see our [Crowd Supply page](https://www.crowdsupply.com/diptyx/diptyx-e-reader)

@@ -36,7 +36,19 @@
 #define MALLOC_CAP_DEFAULT (1 << 12)
 size_t heap_caps_get_free_size(unsigned caps);
 size_t heap_caps_get_largest_free_block(unsigned caps);
-static inline void *heap_caps_malloc(size_t size, unsigned) { return malloc(size); }
-static inline void *heap_caps_calloc(size_t n, size_t size, unsigned) { return calloc(n, size); }
+// Internal RAM is not the emulated PSRAM heap (layout-check --tlsf): what asks for it comes
+// from the computer's own.
+void *hostInternalMalloc(size_t size);
+static inline void *heap_caps_malloc(size_t size, unsigned caps)
+{
+    return caps & MALLOC_CAP_INTERNAL ? hostInternalMalloc(size) : malloc(size);
+}
+static inline void *heap_caps_calloc(size_t n, size_t size, unsigned caps)
+{
+    if (!(caps & MALLOC_CAP_INTERNAL)) return calloc(n, size);
+    void *p = hostInternalMalloc(n * size);
+    if (p) memset(p, 0, n * size);
+    return p;
+}
 static inline void *heap_caps_realloc(void *p, size_t size, unsigned) { return realloc(p, size); }
 static inline void heap_caps_free(void *p) { free(p); }

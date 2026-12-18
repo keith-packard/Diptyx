@@ -123,6 +123,19 @@ static FontHandler::TextStyle textStyle(const Note &note, const NoteStyle &s, ui
     return t;
 }
 
+// A character's face as drawn: its style's, or for a character that face lacks, the one the
+// shared text layer falls back to, as a book's or the menus' text does (TextSetter::chooseFace):
+// the reader's other fonts, then Unifont.
+static FontHandler::TextStyle shownStyle(int c, const FontHandler::TextStyle &style)
+{
+    Renderer &r = *Device::getInstance().renderer;
+    TextCharacter t;
+    t.index = c;
+    t.style = style;
+    r.text.chooseFace(t, r.interfaceContext(style));
+    return t.style;
+}
+
 NoteEditor &NoteEditor::instance()
 {
     static NoteEditor editor;
@@ -286,7 +299,7 @@ void NoteEditor::layoutParagraph(int index, std::vector<Line> &out)
         int width = 0, lastSpace = -1, widthAtSpace = 0, i = start;
         for (; i < n; i++) {
             int c = p.text[i];
-            int advance = fonts.textWidth(c, textStyle(note, p.style, p.marks[i]));
+            int advance = fonts.textWidth(c, shownStyle(c, textStyle(note, p.style, p.marks[i])));
             if (c == ' ') {
                 lastSpace = i;
                 widthAtSpace = width;
@@ -397,7 +410,7 @@ int NoteEditor::xOf(const Line &line, int pos) const
     int indent = line.start == 0 ? pixelsFor(p.style) * p.style.indent / 100 : 0;
     int extra = justify ? TEXT_W - indent - line.width : 0, space = 0;
     for (int i = line.start; i < pos && i < (int)p.text.size(); i++) {
-        x += fonts.textWidth(p.text[i], textStyle(note, p.style, p.marks[i]));
+        x += fonts.textWidth(p.text[i], shownStyle(p.text[i], textStyle(note, p.style, p.marks[i])));
         if (justify && p.text[i] == ' ') {
             x += extra / line.spaces + (space < extra % line.spaces ? 1 : 0);
             space++;
@@ -824,6 +837,16 @@ void NoteEditor::menuInput(const EditorInput &in)
     }
 }
 
+void (*NoteEditor::copied)(const std::string &text) = nullptr;
+
+static void appendUtf8(std::string &out, int c)
+{
+    if (c < 0x80) out += (char)c;
+    else if (c < 0x800) { out += (char)(0xC0 | c >> 6); out += (char)(0x80 | (c & 0x3F)); }
+    else if (c < 0x10000) { out += (char)(0xE0 | c >> 12); out += (char)(0x80 | (c >> 6 & 0x3F)); out += (char)(0x80 | (c & 0x3F)); }
+    else { out += (char)(0xF0 | c >> 18); out += (char)(0x80 | (c >> 12 & 0x3F)); out += (char)(0x80 | (c >> 6 & 0x3F)); out += (char)(0x80 | (c & 0x3F)); }
+}
+
 // What was cut or copied, with the fonts its characters name, to paste in any note.
 static std::vector<NoteParagraph> clipboard;
 static std::vector<std::string> clipboardFonts;
@@ -1037,6 +1060,14 @@ void NoteEditor::input(const EditorInput &in)
         if (!hasSelection) return;
         clipboard = copySelection();
         clipboardFonts = note.fonts;
+        if (copied) {
+            std::string text;
+            for (size_t i = 0; i < clipboard.size(); i++) {
+                if (i) text += '\n';
+                for (int c : clipboard[i].text) appendUtf8(text, c);
+            }
+            copied(text);
+        }
         if (in.command == EditorInput::CUT) { remember(OTHER); deleteSelection(); }
         return;
     case EditorInput::PASTE:
@@ -1247,11 +1278,7 @@ std::string NoteEditor::screenJson()
     cJSON_AddNumberToObject(root, "pages", pages);
     const NoteParagraph &p = note.paragraphs[paragraph];
     std::string text;
-    for (int c : p.text) {
-        if (c < 0x80) text += (char)c;
-        else if (c < 0x800) { text += (char)(0xC0 | c >> 6); text += (char)(0x80 | (c & 0x3F)); }
-        else { text += (char)(0xE0 | c >> 12); text += (char)(0x80 | (c >> 6 & 0x3F)); text += (char)(0x80 | (c & 0x3F)); }
-    }
+    for (int c : p.text) appendUtf8(text, c);
     cJSON_AddStringToObject(root, "text", text.c_str());
     cJSON_AddStringToObject(root, "style", noteStyleCss(p.style).c_str());
     cJSON_AddNumberToObject(root, "typing", typing);
@@ -1470,7 +1497,7 @@ void NoteEditor::show()
             int extra = justify ? TEXT_W - indent - line.width : 0, space = 0;
             int x = lineX(line);
             for (int i = line.start; i < drawn; i++) {
-                FontHandler::TextStyle style = textStyle(note, p.style, p.marks[i]);
+                FontHandler::TextStyle style = shownStyle(p.text[i], textStyle(note, p.style, p.marks[i]));
                 int next = x + fonts.textWidth(p.text[i], style);
                 if (justify && p.text[i] == ' ') {
                     next += extra / line.spaces + (space < extra % line.spaces ? 1 : 0);

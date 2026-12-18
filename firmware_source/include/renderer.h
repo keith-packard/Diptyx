@@ -5,6 +5,7 @@
 #include "string"
 #include <set>
 #include "fontHandler.h"
+#include "textSetter.h"
 
 
 
@@ -43,12 +44,28 @@ public:
     void drawScreen(bool screenID);
     void drawClearScreen(bool screenID);
     void drawRectangle(int startx, int starty, int lengthx, int lengthy, bool ink);
+    // The menus in a right-to-left interface language are mirrored: each item's place on its
+    // page (text at the right, marks and values at the left), and which page a spread begins
+    // on (MenuElement::renderElement). The text itself is drawn as it reads. Only the menus'
+    // drawing mirrors (the interface functions below, and drawUiRectangle), never a book's.
+    bool mirroring() const;
+    int unmirrored = 0; // drawing that is not mirrored (the status line), while above 0
+    // Where a box x to x + width goes on the page, mirrored or not.
+    int mirrorX(int x, int width) const { return mirroring() ? EPD_HEIGHT - x - width : x; }
+    void drawUiRectangle(int startx, int starty, int lengthx, int lengthy, bool ink) { drawRectangle(mirrorX(startx, lengthx), starty, lengthx, lengthy, ink); }
     void drawPaddedBox(int startx, int starty, int lengthx, int lengthy, int padding, bool value);
     void drawPixel(int x, int y, bool ink);
     // A pixel at a level of ink: 0 white, 1 light gray, 2 dark gray, 3 black (frame.h).
     void drawLevel(int x, int y, int level);
     long imagePixels = 0; // picture pixels drawn, counted per spread by the parsers
     int levelAt(int x, int y) const;
+    // Move the page's rows from to to (rows counted down from the page's top, as the layout
+    // counts them) down by rows, clearing the rows they leave: room for a float at the top of
+    // a page already set (ContentParser::parseBlockFloat).
+    void moveRowsDown(int from, int to, int rows);
+    // Copy what is drawn in a rectangle of another framebuffer (page coordinates: x, and rows
+    // down from the top) to one at (x, y) of this one.
+    void copyRect(const unsigned char *source, int sourceX, int sourceY, int width, int height, int x, int y);
     // A glyph's pixel at a level of ink over what is there: ink (color) darkens it to the
     // level, white text on black lightens it to the level's inverse.
     void inkLevel(int x, int y, int level, bool color);
@@ -60,6 +77,29 @@ public:
     void drawInset(const Engraving *engraving);
     // Returns the width in pixels of interface text drawn with drawString.
     int textWidth(const std::string &utf8String, bool bold = false, int size = 1);
+    // Interface text, set as books set theirs (TextSetter) from a style: the menus' (uiStyle,
+    // the menu font) or, over a book, its font's (bookTextStyle), in the interface's
+    // language. setText makes a line's characters, shaped; drawTextLine draws them in the
+    // bidirectional algorithm's order and returns where it ended.
+    FontHandler::TextStyle uiStyle(int pixels, bool bold);
+    FontHandler::TextStyle bookTextStyle(bool bold);
+    TextContext interfaceContext(const FontHandler::TextStyle &style);
+    void setText(const std::vector<int> &codes, const FontHandler::TextStyle &style, std::vector<TextCharacter> &chars);
+    int textLineWidth(const std::vector<TextCharacter> &chars);
+    // The paragraph's direction is found from the text (rules P2 and P3), else is direction
+    // (0 left to right, 1 right to left).
+    int drawTextLine(int x, int baseline, const std::vector<int> &codes, const std::vector<TextCharacter> &chars, bool color = true, int direction = 0);
+    int textWidthIn(const std::string &utf8, const FontHandler::TextStyle &style);
+    int drawTextIn(int x, int baseline, const std::string &utf8, const FontHandler::TextStyle &style, bool color = true);
+    // Fit text to a width: shortened with an ellipsis, cut where a letter keeps its marks; or
+    // broken into lines where a book's lines may break (spaces, East Asian text, and as a last
+    // resort the clusters of scripts without spaces).
+    std::string fitText(const std::string &utf8, const FontHandler::TextStyle &style, int width);
+    std::vector<std::string> wrapText(const std::string &utf8, const FontHandler::TextStyle &style, int width);
+    // Text put into a label of the interface (a title, a name), set apart as an isolate (FSI
+    // and PDI), so it keeps its own direction and the label its order: "Arabic title –
+    // Tamil title" reads left to right, each title in its own direction.
+    static std::string isolated(const std::string &text) { return "\u2068" + text + "\u2069"; }
     // Measure and draw interface text at a pixel size, placed by its baseline (y grows up
     // the page).
     int uiTextWidth(const std::string &utf8String, bool bold, int pixels);
@@ -102,8 +142,19 @@ public:
     // for the page's 480 pixels.
     static const int POWER_BUTTON_X = 134;
     int drawCharacter(int x, int y, int UTF8Index, bool bold=false,bool italics=false,int size=1,bool color = true, bool uniFont = true);
+    // Draw an outline font's glyph with its origin at x and baseline, overstruck for a
+    // synthesized bold and slanted for a synthesized italic, its pixels scale wide.
+    void drawOutlineGlyph(int x, int baseline, const OutlineFont::Glyph &glyph, bool overstrike, bool slanted, int scale,
+                          bool color);
     // Draw a character of book text in a style with its baseline at y; returns its advance.
     int drawTextCharacter(int x, int baseline, int index, const FontHandler::TextStyle &style, bool color = true);
+    // Draw shaped glyphs (OutlineFont::shape) in a style's face from x, left to right, with
+    // their baseline at y; returns their width, as shapedWidth gives it.
+    int drawShapedGlyphs(int x, int baseline, const std::vector<OutlineFont::Shaped> &glyphs,
+                         const FontHandler::TextStyle &style, bool color = true);
+    // The width of shaped glyphs in a style: their advances' sum, rounded, and a pixel more
+    // for a bold the face synthesizes.
+    int shapedWidth(const std::vector<OutlineFont::Shaped> &glyphs, const FontHandler::TextStyle &style);
     void drawText(int x, int y, int* text, int text_length, int size, bool* boldMask=nullptr,bool* italicsMask=nullptr);
     void drawText(int x, int y, int* text, int text_length, int size, bool* boldMask=nullptr,bool* italicsMask=nullptr,bool color=true);
     void drawText(int x, int y, int* text, int text_length, int size, bool bold,bool italics);
@@ -135,6 +186,8 @@ public:
     unsigned char* framebuffer;
     Epd epd;
     FontHandler fontHandler;
+    // Characters set, measured, and drawn as books and the interface both set them.
+    TextSetter text{this};
 private:
     gpio_num_t ankerpin;
 };

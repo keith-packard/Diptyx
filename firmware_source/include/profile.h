@@ -50,6 +50,8 @@ enum {
     PROFILE_CHAPTER,    // chapters' files read from the book (with their zip reads)
     PROFILE_PARSE,      // chapters parsed and laid out (with their visits)
     PROFILE_ENGRAVING,  // engravings decoded and drawn, for notices
+    PROFILE_SHAPE,      // words shaped by HarfBuzz
+    PROFILE_BIDI,       // paragraphs resolved whole by the bidirectional algorithm, and their lines drawn
     PROFILE_COUNT
 };
 extern int64_t profileUs[PROFILE_COUNT];

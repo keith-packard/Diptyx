@@ -61,6 +61,11 @@ int Hyphenator::languageId(const std::string &tag)
     return (int)tags.size() - 1;
 }
 
+const char *Hyphenator::languageTag(int id)
+{
+    return id >= 0 && id < (int)tags.size() ? tags[id].c_str() : nullptr;
+}
+
 void Hyphenator::forget()
 {
     loaded.clear();

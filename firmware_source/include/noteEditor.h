@@ -65,6 +65,9 @@ struct EditorInput {
 class NoteEditor {
 public:
     static NoteEditor &instance();
+    // Called with the plain text of what is cut or copied, paragraphs on lines of their own,
+    // where something wants it: the simulator puts it on the computer's clipboard.
+    static void (*copied)(const std::string &text);
 
     // Open a note, or a new one when path is empty; false if it cannot be read.
     bool open(const std::string &path);

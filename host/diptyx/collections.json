@@ -148,13 +148,13 @@
   {
    "id": "reading",
    "title": "Reading fonts",
-   "description": "Literata, designed for reading on screens, Atkinson Hyperlegible, designed for readers with low vision, and Bitstream Vera Serif, which the firmware also builds in, for older firmware.",
+   "description": "Literata, designed for reading on screens, Atkinson Hyperlegible, designed for readers with low vision, Old Standard TT, after the Modern faces of nineteenth-century books (the sample Alice asks for it), and Bitstream Vera Serif, which the firmware also builds in, for older firmware.",
    "file": "reading.zip",
-   "size": 774469,
-   "sha256": "1a994f9613e500c20a1ae354818a8530a4f43eb6b9ab41d96396c8c8ff32c3fa",
+   "size": 1073054,
+   "sha256": "b61fb241a6d522d87eb13da82c159764b06034ece1a3e91a0d28be63672402ef",
    "classes": {
     "file": "reading.classes",
-    "text": "# The families' kinds, for those whose fonts do not say: a family name, a tab, and\n# serif, sans-serif, monospace, cursive, fantasy, or symbol.\nAtkinson Hyperlegible\tsans-serif\nLiterata\tserif\n"
+    "text": "# The families' kinds, for those whose fonts do not say: a family name, a tab, and\n# serif, sans-serif, monospace, cursive, fantasy, or symbol.\nAtkinson Hyperlegible\tsans-serif\nLiterata\tserif\nOld Standard TT\tserif\n"
    },
    "families": [
     {
@@ -176,6 +176,14 @@
      ]
     },
     {
+     "title": "Old Standard TT",
+     "files": [
+      "OldStandard-Regular.ttf",
+      "OldStandard-Bold.ttf",
+      "OldStandard-Italic.ttf"
+     ]
+    },
+    {
      "title": "Bitstream Vera Serif",
      "files": [
       "VeraSe.ttf",
@@ -185,12 +193,1339 @@
    ]
   },
   {
+   "id": "world",
+   "title": "Writing systems",
+   "description": "Noto fonts for the world's living writing systems, from the Noto project's current releases: Arabic, Persian, Urdu (in Nastaliq, as it is printed), Hebrew, the scripts of India and Sri Lanka, Southeast Asia, Tibet and Mongolia, Africa, and the Americas, with symbols, mathematics, and music; used for text the book's font lacks. Chinese, Japanese, and Korean are their own collection.",
+   "file": "world.zip",
+   "size": 12118896,
+   "sha256": "50917907d9897936dd2de0bbda3e65771e0891bd6ce93af2edd6d4e836556ad3",
+   "classes": {
+    "file": "world.classes",
+    "text": "# The families' kinds, for those whose fonts do not say: a family name, a tab, and\n# serif, sans-serif, monospace, cursive, fantasy, or symbol.\nNoto Kufi Arabic\tsans-serif\nNoto Music\tsymbol\nNoto Naskh Arabic\tserif\nNoto Nastaliq Urdu\tserif\nNoto Rashi Hebrew\tserif\nNoto Sans*\tsans-serif\nNoto Serif*\tserif\n"
+   },
+   "families": [
+    {
+     "title": "Noto Serif and Noto Sans (Latin, Greek, Cyrillic, in full)",
+     "files": [
+      "NotoSerif-Regular.ttf",
+      "NotoSerif-Bold.ttf",
+      "NotoSerif-Italic.ttf",
+      "NotoSerif-BoldItalic.ttf",
+      "NotoSans-Regular.ttf",
+      "NotoSans-Bold.ttf",
+      "NotoSans-Italic.ttf",
+      "NotoSans-BoldItalic.ttf"
+     ],
+     "releases": {
+      "Noto Serif": {
+       "version": "v2.015",
+       "release": "https://github.com/notofonts/latin-greek-cyrillic/releases/tag/NotoSerif-v2.015"
+      },
+      "Noto Sans": {
+       "version": "v2.015",
+       "release": "https://github.com/notofonts/latin-greek-cyrillic/releases/tag/NotoSans-v2.015"
+      }
+     }
+    },
+    {
+     "title": "Noto Naskh Arabic and Noto Sans Arabic (Arabic, Persian)",
+     "files": [
+      "NotoNaskhArabic-Regular.ttf",
+      "NotoNaskhArabic-Bold.ttf",
+      "NotoSansArabic-Regular.ttf",
+      "NotoSansArabic-Bold.ttf"
+     ],
+     "releases": {
+      "Noto Naskh Arabic": {
+       "version": "v2.021",
+       "release": "https://github.com/notofonts/arabic/releases/tag/NotoNaskhArabic-v2.021"
+      },
+      "Noto Sans Arabic": {
+       "version": "v2.013",
+       "release": "https://github.com/notofonts/arabic/releases/tag/NotoSansArabic-v2.013"
+      }
+     }
+    },
+    {
+     "title": "Noto Kufi Arabic",
+     "files": [
+      "NotoKufiArabic-Regular.ttf",
+      "NotoKufiArabic-Bold.ttf"
+     ],
+     "releases": {
+      "Noto Kufi Arabic": {
+       "version": "v2.110",
+       "release": "https://github.com/notofonts/arabic/releases/tag/NotoKufiArabic-v2.110"
+      }
+     }
+    },
+    {
+     "title": "Noto Nastaliq Urdu (Urdu, Kashmiri)",
+     "files": [
+      "NotoNastaliqUrdu-Regular.ttf",
+      "NotoNastaliqUrdu-Bold.ttf"
+     ],
+     "releases": {
+      "Noto Nastaliq Urdu": {
+       "version": "v4.000",
+       "release": "https://github.com/notofonts/nastaliq/releases/tag/NotoNastaliqUrdu-v4.000"
+      }
+     }
+    },
+    {
+     "title": "Noto Serif Hebrew and Noto Sans Hebrew",
+     "files": [
+      "NotoSerifHebrew-Regular.ttf",
+      "NotoSerifHebrew-Bold.ttf",
+      "NotoSansHebrew-Regular.ttf",
+      "NotoSansHebrew-Bold.ttf"
+     ],
+     "releases": {
+      "Noto Serif Hebrew": {
+       "version": "v2.004",
+       "release": "https://github.com/notofonts/hebrew/releases/tag/NotoSerifHebrew-v2.004"
+      },
+      "Noto Sans Hebrew": {
+       "version": "v3.001",
+       "release": "https://github.com/notofonts/hebrew/releases/tag/NotoSansHebrew-v3.001"
+      }
+     }
+    },
+    {
+     "title": "Noto Rashi Hebrew",
+     "files": [
+      "NotoRashiHebrew-Regular.ttf",
+      "NotoRashiHebrew-Bold.ttf"
+     ],
+     "releases": {
+      "Noto Rashi Hebrew": {
+       "version": "v1.007",
+       "release": "https://github.com/notofonts/hebrew/releases/tag/NotoRashiHebrew-v1.007"
+      }
+     }
+    },
+    {
+     "title": "Noto Serif and Sans Devanagari (Hindi, Marathi, Nepali, Sanskrit)",
+     "files": [
+      "NotoSerifDevanagari-Regular.ttf",
+      "NotoSerifDevanagari-Bold.ttf",
+      "NotoSansDevanagari-Regular.ttf",
+      "NotoSansDevanagari-Bold.ttf"
+     ],
+     "releases": {
+      "Noto Serif Devanagari": {
+       "version": "v2.006",
+       "release": "https://github.com/notofonts/devanagari/releases/tag/NotoSerifDevanagari-v2.006"
+      },
+      "Noto Sans Devanagari": {
+       "version": "v2.007",
+       "release": "https://github.com/notofonts/devanagari/releases/tag/NotoSansDevanagari-v2.007"
+      }
+     }
+    },
+    {
+     "title": "Noto Serif and Sans Bengali (Bengali, Assamese)",
+     "files": [
+      "NotoSerifBengali-Regular.ttf",
+      "NotoSerifBengali-Bold.ttf",
+      "NotoSansBengali-Regular.ttf",
+      "NotoSansBengali-Bold.ttf"
+     ],
+     "releases": {
+      "Noto Serif Bengali": {
+       "version": "v3.000",
+       "release": "https://github.com/notofonts/bengali/releases/tag/NotoSerifBengali-v3.000"
+      },
+      "Noto Sans Bengali": {
+       "version": "v3.011",
+       "release": "https://github.com/notofonts/bengali/releases/tag/NotoSansBengali-v3.011"
+      }
+     }
+    },
+    {
+     "title": "Noto Serif and Sans Gurmukhi (Punjabi)",
+     "files": [
+      "NotoSerifGurmukhi-Regular.ttf",
+      "NotoSerifGurmukhi-Bold.ttf",
+      "NotoSansGurmukhi-Regular.ttf",
+      "NotoSansGurmukhi-Bold.ttf"
+     ],
+     "releases": {
+      "Noto Serif Gurmukhi": {
+       "version": "v2.004",
+       "release": "https://github.com/notofonts/gurmukhi/releases/tag/NotoSerifGurmukhi-v2.004"
+      },
+      "Noto Sans Gurmukhi": {
+       "version": "v2.004",
+       "release": "https://github.com/notofonts/gurmukhi/releases/tag/NotoSansGurmukhi-v2.004"
+      }
+     }
+    },
+    {
+     "title": "Noto Serif and Sans Gujarati",
+     "files": [
+      "NotoSerifGujarati-Regular.ttf",
+      "NotoSerifGujarati-Bold.ttf",
+      "NotoSansGujarati-Regular.ttf",
+      "NotoSansGujarati-Bold.ttf"
+     ],
+     "releases": {
+      "Noto Serif Gujarati": {
+       "version": "v2.106",
+       "release": "https://github.com/notofonts/gujarati/releases/tag/NotoSerifGujarati-v2.106"
+      },
+      "Noto Sans Gujarati": {
+       "version": "v2.106",
+       "release": "https://github.com/notofonts/gujarati/releases/tag/NotoSansGujarati-v2.106"
+      }
+     }
+    },
+    {
+     "title": "Noto Serif and Sans Oriya (Odia)",
+     "files": [
+      "NotoSerifOriya-Regular.ttf",
+      "NotoSerifOriya-Bold.ttf",
+      "NotoSansOriya-Regular.ttf",
+      "NotoSansOriya-Bold.ttf"
+     ],
+     "releases": {
+      "Noto Serif Oriya": {
+       "version": "v1.051",
+       "release": "https://github.com/notofonts/oriya/releases/tag/NotoSerifOriya-v1.051"
+      },
+      "Noto Sans Oriya": {
+       "version": "v2.007",
+       "release": "https://github.com/notofonts/oriya/releases/tag/NotoSansOriya-v2.007"
+      }
+     }
+    },
+    {
+     "title": "Noto Serif and Sans Tamil",
+     "files": [
+      "NotoSerifTamil-Regular.ttf",
+      "NotoSerifTamil-Bold.ttf",
+      "NotoSansTamil-Regular.ttf",
+      "NotoSansTamil-Bold.ttf"
+     ],
+     "releases": {
+      "Noto Serif Tamil": {
+       "version": "v2.004",
+       "release": "https://github.com/notofonts/tamil/releases/tag/NotoSerifTamil-v2.004"
+      },
+      "Noto Sans Tamil": {
+       "version": "v2.004",
+       "release": "https://github.com/notofonts/tamil/releases/tag/NotoSansTamil-v2.004"
+      }
+     }
+    },
+    {
+     "title": "Noto Serif and Sans Telugu",
+     "files": [
+      "NotoSerifTelugu-Regular.ttf",
+      "NotoSerifTelugu-Bold.ttf",
+      "NotoSansTelugu-Regular.ttf",
+      "NotoSansTelugu-Bold.ttf"
+     ],
+     "releases": {
+      "Noto Serif Telugu": {
+       "version": "v2.005",
+       "release": "https://github.com/notofonts/telugu/releases/tag/NotoSerifTelugu-v2.005"
+      },
+      "Noto Sans Telugu": {
+       "version": "v2.005",
+       "release": "https://github.com/notofonts/telugu/releases/tag/NotoSansTelugu-v2.005"
+      }
+     }
+    },
+    {
+     "title": "Noto Serif and Sans Kannada",
+     "files": [
+      "NotoSerifKannada-Regular.ttf",
+      "NotoSerifKannada-Bold.ttf",
+      "NotoSansKannada-Regular.ttf",
+      "NotoSansKannada-Bold.ttf"
+     ],
+     "releases": {
+      "Noto Serif Kannada": {
+       "version": "v2.005",
+       "release": "https://github.com/notofonts/kannada/releases/tag/NotoSerifKannada-v2.005"
+      },
+      "Noto Sans Kannada": {
+       "version": "v2.006",
+       "release": "https://github.com/notofonts/kannada/releases/tag/NotoSansKannada-v2.006"
+      }
+     }
+    },
+    {
+     "title": "Noto Serif and Sans Malayalam",
+     "files": [
+      "NotoSerifMalayalam-Regular.ttf",
+      "NotoSerifMalayalam-Bold.ttf",
+      "NotoSansMalayalam-Regular.ttf",
+      "NotoSansMalayalam-Bold.ttf"
+     ],
+     "releases": {
+      "Noto Serif Malayalam": {
+       "version": "v2.104",
+       "release": "https://github.com/notofonts/malayalam/releases/tag/NotoSerifMalayalam-v2.104"
+      },
+      "Noto Sans Malayalam": {
+       "version": "v2.104",
+       "release": "https://github.com/notofonts/malayalam/releases/tag/NotoSansMalayalam-v2.104"
+      }
+     }
+    },
+    {
+     "title": "Noto Serif and Sans Sinhala",
+     "files": [
+      "NotoSerifSinhala-Regular.ttf",
+      "NotoSerifSinhala-Bold.ttf",
+      "NotoSansSinhala-Regular.ttf",
+      "NotoSansSinhala-Bold.ttf"
+     ],
+     "releases": {
+      "Noto Serif Sinhala": {
+       "version": "v2.007",
+       "release": "https://github.com/notofonts/sinhala/releases/tag/NotoSerifSinhala-v2.007"
+      },
+      "Noto Sans Sinhala": {
+       "version": "v3.000",
+       "release": "https://github.com/notofonts/sinhala/releases/tag/NotoSansSinhala-v3.000"
+      }
+     }
+    },
+    {
+     "title": "Noto Serif and Sans Thai, and the looped Sans",
+     "files": [
+      "NotoSerifThai-Regular.ttf",
+      "NotoSerifThai-Bold.ttf",
+      "NotoSansThai-Regular.ttf",
+      "NotoSansThai-Bold.ttf",
+      "NotoSansThaiLooped-Regular.ttf",
+      "NotoSansThaiLooped-Bold.ttf"
+     ],
+     "releases": {
+      "Noto Serif Thai": {
+       "version": "v2.002",
+       "release": "https://github.com/notofonts/thai/releases/tag/NotoSerifThai-v2.002"
+      },
+      "Noto Sans Thai": {
+       "version": "v2.002",
+       "release": "https://github.com/notofonts/thai/releases/tag/NotoSansThai-v2.002"
+      },
+      "Noto Sans Thai Looped": {
+       "version": "v2.000",
+       "release": "https://github.com/notofonts/thai/releases/tag/NotoSansThaiLooped-v2.000"
+      }
+     }
+    },
+    {
+     "title": "Noto Serif and Sans Lao, and the looped Sans",
+     "files": [
+      "NotoSerifLao-Regular.ttf",
+      "NotoSerifLao-Bold.ttf",
+      "NotoSansLao-Regular.ttf",
+      "NotoSansLao-Bold.ttf",
+      "NotoSansLaoLooped-Regular.ttf",
+      "NotoSansLaoLooped-Bold.ttf"
+     ],
+     "releases": {
+      "Noto Serif Lao": {
+       "version": "v2.003",
+       "release": "https://github.com/notofonts/lao/releases/tag/NotoSerifLao-v2.003"
+      },
+      "Noto Sans Lao": {
+       "version": "v2.003",
+       "release": "https://github.com/notofonts/lao/releases/tag/NotoSansLao-v2.003"
+      },
+      "Noto Sans Lao Looped": {
+       "version": "v1.002",
+       "release": "https://github.com/notofonts/lao/releases/tag/NotoSansLaoLooped-v1.002"
+      }
+     }
+    },
+    {
+     "title": "Noto Serif and Sans Khmer",
+     "files": [
+      "NotoSerifKhmer-Regular.ttf",
+      "NotoSerifKhmer-Bold.ttf",
+      "NotoSansKhmer-Regular.ttf",
+      "NotoSansKhmer-Bold.ttf"
+     ],
+     "releases": {
+      "Noto Serif Khmer": {
+       "version": "v2.004",
+       "release": "https://github.com/notofonts/khmer/releases/tag/NotoSerifKhmer-v2.004"
+      },
+      "Noto Sans Khmer": {
+       "version": "v2.004",
+       "release": "https://github.com/notofonts/khmer/releases/tag/NotoSansKhmer-v2.004"
+      }
+     }
+    },
+    {
+     "title": "Noto Serif and Sans Myanmar (Burmese)",
+     "files": [
+      "NotoSerifMyanmar-Regular.ttf",
+      "NotoSerifMyanmar-Bold.ttf",
+      "NotoSansMyanmar-Regular.ttf",
+      "NotoSansMyanmar-Bold.ttf"
+     ],
+     "releases": {
+      "Noto Serif Myanmar": {
+       "version": "v2.106",
+       "release": "https://github.com/notofonts/myanmar/releases/tag/NotoSerifMyanmar-v2.106"
+      },
+      "Noto Sans Myanmar": {
+       "version": "v2.107",
+       "release": "https://github.com/notofonts/myanmar/releases/tag/NotoSansMyanmar-v2.107"
+      }
+     }
+    },
+    {
+     "title": "Noto Serif Tibetan",
+     "files": [
+      "NotoSerifTibetan-Regular.ttf",
+      "NotoSerifTibetan-Bold.ttf"
+     ],
+     "releases": {
+      "Noto Serif Tibetan": {
+       "version": "v2.103",
+       "release": "https://github.com/notofonts/tibetan/releases/tag/NotoSerifTibetan-v2.103"
+      }
+     }
+    },
+    {
+     "title": "Noto Serif and Sans Ethiopic (Amharic, Tigrinya)",
+     "files": [
+      "NotoSerifEthiopic-Regular.ttf",
+      "NotoSerifEthiopic-Bold.ttf",
+      "NotoSansEthiopic-Regular.ttf",
+      "NotoSansEthiopic-Bold.ttf"
+     ],
+     "releases": {
+      "Noto Serif Ethiopic": {
+       "version": "v2.102",
+       "release": "https://github.com/notofonts/ethiopic/releases/tag/NotoSerifEthiopic-v2.102"
+      },
+      "Noto Sans Ethiopic": {
+       "version": "v2.102",
+       "release": "https://github.com/notofonts/ethiopic/releases/tag/NotoSansEthiopic-v2.102"
+      }
+     }
+    },
+    {
+     "title": "Noto Serif and Sans Georgian",
+     "files": [
+      "NotoSerifGeorgian-Regular.ttf",
+      "NotoSerifGeorgian-Bold.ttf",
+      "NotoSansGeorgian-Regular.ttf",
+      "NotoSansGeorgian-Bold.ttf"
+     ],
+     "releases": {
+      "Noto Serif Georgian": {
+       "version": "v2.003",
+       "release": "https://github.com/notofonts/georgian/releases/tag/NotoSerifGeorgian-v2.003"
+      },
+      "Noto Sans Georgian": {
+       "version": "v2.005",
+       "release": "https://github.com/notofonts/georgian/releases/tag/NotoSansGeorgian-v2.005"
+      }
+     }
+    },
+    {
+     "title": "Noto Serif and Sans Armenian",
+     "files": [
+      "NotoSerifArmenian-Regular.ttf",
+      "NotoSerifArmenian-Bold.ttf",
+      "NotoSansArmenian-Regular.ttf",
+      "NotoSansArmenian-Bold.ttf"
+     ],
+     "releases": {
+      "Noto Serif Armenian": {
+       "version": "v2.008",
+       "release": "https://github.com/notofonts/armenian/releases/tag/NotoSerifArmenian-v2.008"
+      },
+      "Noto Sans Armenian": {
+       "version": "v2.008",
+       "release": "https://github.com/notofonts/armenian/releases/tag/NotoSansArmenian-v2.008"
+      }
+     }
+    },
+    {
+     "title": "Noto for the other living scripts (Syriac, Thaana, N'Ko, Tifinagh, Cherokee, Canadian syllabics, Mongolian, Javanese, Yi, and more)",
+     "files": [
+      "NotoSansAdlam-Regular.ttf",
+      "NotoSansAdlam-Bold.ttf",
+      "NotoSansBalinese-Regular.ttf",
+      "NotoSansBalinese-Bold.ttf",
+      "NotoSerifBalinese-Regular.ttf",
+      "NotoSansBamum-Regular.ttf",
+      "NotoSansBamum-Bold.ttf",
+      "NotoSansBassaVah-Regular.ttf",
+      "NotoSansBassaVah-Bold.ttf",
+      "NotoSansBatak-Regular.ttf",
+      "NotoSansBuginese-Regular.ttf",
+      "NotoSansBuhid-Regular.ttf",
+      "NotoSansCanadianAboriginal-Regular.ttf",
+      "NotoSansCanadianAboriginal-Bold.ttf",
+      "NotoSansChakma-Regular.ttf",
+      "NotoSansCham-Regular.ttf",
+      "NotoSansCham-Bold.ttf",
+      "NotoSansCherokee-Regular.ttf",
+      "NotoSansCherokee-Bold.ttf",
+      "NotoSansGunjalaGondi-Regular.ttf",
+      "NotoSansGunjalaGondi-Bold.ttf",
+      "NotoSansHanifiRohingya-Regular.ttf",
+      "NotoSansHanifiRohingya-Bold.ttf",
+      "NotoSansHanunoo-Regular.ttf",
+      "NotoSansJavanese-Regular.ttf",
+      "NotoSansJavanese-Bold.ttf",
+      "NotoSansKayahLi-Regular.ttf",
+      "NotoSansKayahLi-Bold.ttf",
+      "NotoSansLepcha-Regular.ttf",
+      "NotoSansLimbu-Regular.ttf",
+      "NotoSansLisu-Regular.ttf",
+      "NotoSansLisu-Bold.ttf",
+      "NotoSansMasaramGondi-Regular.ttf",
+      "NotoSansMedefaidrin-Regular.ttf",
+      "NotoSansMedefaidrin-Bold.ttf",
+      "NotoSansMeeteiMayek-Regular.ttf",
+      "NotoSansMeeteiMayek-Bold.ttf",
+      "NotoSansMendeKikakui-Regular.ttf",
+      "NotoSansMiao-Regular.ttf",
+      "NotoSansMongolian-Regular.ttf",
+      "NotoSansNagMundari-Regular.ttf",
+      "NotoSansNagMundari-Bold.ttf",
+      "NotoSansNewa-Regular.ttf",
+      "NotoSansNewTaiLue-Regular.ttf",
+      "NotoSansNewTaiLue-Bold.ttf",
+      "NotoSansNKo-Regular.ttf",
+      "NotoSansOlChiki-Regular.ttf",
+      "NotoSansOlChiki-Bold.ttf",
+      "NotoSansOsage-Regular.ttf",
+      "NotoSansOsmanya-Regular.ttf",
+      "NotoSansPahawhHmong-Regular.ttf",
+      "NotoSansPauCinHau-Regular.ttf",
+      "NotoSansSaurashtra-Regular.ttf",
+      "NotoSansSoraSompeng-Regular.ttf",
+      "NotoSansSoraSompeng-Bold.ttf",
+      "NotoSansSundanese-Regular.ttf",
+      "NotoSansSundanese-Bold.ttf",
+      "NotoSansSunuwar-Regular.ttf",
+      "NotoSansSylotiNagri-Regular.ttf",
+      "NotoSansSyriac-Regular.ttf",
+      "NotoSansSyriacEastern-Regular.ttf",
+      "NotoSansSyriacWestern-Regular.ttf",
+      "NotoSansTagalog-Regular.ttf",
+      "NotoSansTagbanwa-Regular.ttf",
+      "NotoSansTaiLe-Regular.ttf",
+      "NotoSansTaiTham-Regular.ttf",
+      "NotoSansTaiTham-Bold.ttf",
+      "NotoSansTaiViet-Regular.ttf",
+      "NotoSansTangsa-Regular.ttf",
+      "NotoSansTangsa-Bold.ttf",
+      "NotoSansThaana-Regular.ttf",
+      "NotoSansThaana-Bold.ttf",
+      "NotoSansTifinagh-Regular.ttf",
+      "NotoSansVai-Regular.ttf",
+      "NotoSansWancho-Regular.ttf",
+      "NotoSansWarangCiti-Regular.ttf",
+      "NotoSansYi-Regular.ttf",
+      "NotoSerifNPHmong-Regular.ttf",
+      "NotoSerifNPHmong-Bold.ttf",
+      "NotoSerifToto-Regular.ttf",
+      "NotoSerifToto-Bold.ttf"
+     ],
+     "releases": {
+      "Noto Sans Adlam": {
+       "version": "v3.002",
+       "release": "https://github.com/notofonts/adlam/releases/tag/NotoSansAdlam-v3.002"
+      },
+      "Noto Sans Balinese": {
+       "version": "v2.006",
+       "release": "https://github.com/notofonts/balinese/releases/tag/NotoSansBalinese-v2.006"
+      },
+      "Noto Serif Balinese": {
+       "version": "v2.007",
+       "release": "https://github.com/notofonts/balinese/releases/tag/NotoSerifBalinese-v2.007"
+      },
+      "Noto Sans Bamum": {
+       "version": "v2.002",
+       "release": "https://github.com/notofonts/bamum/releases/tag/NotoSansBamum-v2.002"
+      },
+      "Noto Sans Bassa Vah": {
+       "version": "v2.002",
+       "release": "https://github.com/notofonts/bassa-vah/releases/tag/NotoSansBassaVah-v2.002"
+      },
+      "Noto Sans Batak": {
+       "version": "v2.005",
+       "release": "https://github.com/notofonts/batak/releases/tag/NotoSansBatak-v2.005"
+      },
+      "Noto Sans Buginese": {
+       "version": "v2.002",
+       "release": "https://github.com/notofonts/buginese/releases/tag/NotoSansBuginese-v2.002"
+      },
+      "Noto Sans Buhid": {
+       "version": "v2.001",
+       "release": "https://github.com/notofonts/buhid/releases/tag/NotoSansBuhid-v2.001"
+      },
+      "Noto Sans Canadian Aboriginal": {
+       "version": "v2.004",
+       "release": "https://github.com/notofonts/canadian-aboriginal/releases/tag/NotoSansCanadianAboriginal-v2.004"
+      },
+      "Noto Sans Chakma": {
+       "version": "v2.003",
+       "release": "https://github.com/notofonts/chakma/releases/tag/NotoSansChakma-v2.003"
+      },
+      "Noto Sans Cham": {
+       "version": "v2.005",
+       "release": "https://github.com/notofonts/cham/releases/tag/NotoSansCham-v2.005"
+      },
+      "Noto Sans Cherokee": {
+       "version": "v2.001",
+       "release": "https://github.com/notofonts/cherokee/releases/tag/NotoSansCherokee-v2.001"
+      },
+      "Noto Sans Gunjala Gondi": {
+       "version": "v1.004",
+       "release": "https://github.com/notofonts/gunjala-gondi/releases/tag/NotoSansGunjalaGondi-v1.004"
+      },
+      "Noto Sans Hanifi Rohingya": {
+       "version": "v2.102",
+       "release": "https://github.com/notofonts/hanifi-rohingya/releases/tag/NotoSansHanifiRohingya-v2.102"
+      },
+      "Noto Sans Hanunoo": {
+       "version": "v2.004",
+       "release": "https://github.com/notofonts/hanunoo/releases/tag/NotoSansHanunoo-v2.004"
+      },
+      "Noto Sans Javanese": {
+       "version": "v2.005",
+       "release": "https://github.com/notofonts/javanese/releases/tag/NotoSansJavanese-v2.005"
+      },
+      "Noto Sans Kayah Li": {
+       "version": "v2.002",
+       "release": "https://github.com/notofonts/kayah-li/releases/tag/NotoSansKayahLi-v2.002"
+      },
+      "Noto Sans Lepcha": {
+       "version": "v2.006",
+       "release": "https://github.com/notofonts/lepcha/releases/tag/NotoSansLepcha-v2.006"
+      },
+      "Noto Sans Limbu": {
+       "version": "v2.005",
+       "release": "https://github.com/notofonts/limbu/releases/tag/NotoSansLimbu-v2.005"
+      },
+      "Noto Sans Lisu": {
+       "version": "v2.102",
+       "release": "https://github.com/notofonts/lisu/releases/tag/NotoSansLisu-v2.102"
+      },
+      "Noto Sans Masaram Gondi": {
+       "version": "v1.005",
+       "release": "https://github.com/notofonts/masaram-gondi/releases/tag/NotoSansMasaramGondi-v1.005"
+      },
+      "Noto Sans Medefaidrin": {
+       "version": "v1.002",
+       "release": "https://github.com/notofonts/medefaidrin/releases/tag/NotoSansMedefaidrin-v1.002"
+      },
+      "Noto Sans Meetei Mayek": {
+       "version": "v2.002",
+       "release": "https://github.com/notofonts/meetei-mayek/releases/tag/NotoSansMeeteiMayek-v2.002"
+      },
+      "Noto Sans Mende Kikakui": {
+       "version": "v2.003",
+       "release": "https://github.com/notofonts/mende-kikakui/releases/tag/NotoSansMendeKikakui-v2.003"
+      },
+      "Noto Sans Miao": {
+       "version": "v2.004",
+       "release": "https://github.com/notofonts/miao/releases/tag/NotoSansMiao-v2.004"
+      },
+      "Noto Sans Mongolian": {
+       "version": "v3.103",
+       "release": "https://github.com/notofonts/mongolian/releases/tag/NotoSansMongolian-v3.103"
+      },
+      "Noto Sans Nag Mundari": {
+       "version": "v1.001",
+       "release": "https://github.com/notofonts/nag-mundari/releases/tag/NotoSansNagMundari-v1.001"
+      },
+      "Noto Sans Newa": {
+       "version": "v2.007",
+       "release": "https://github.com/notofonts/newa/releases/tag/NotoSansNewa-v2.007"
+      },
+      "Noto Sans New Tai Lue": {
+       "version": "v2.004",
+       "release": "https://github.com/notofonts/new-tai-lue/releases/tag/NotoSansNewTaiLue-v2.004"
+      },
+      "Noto Sans NKo": {
+       "version": "v2.004",
+       "release": "https://github.com/notofonts/nko/releases/tag/NotoSansNKo-v2.004"
+      },
+      "Noto Sans Ol Chiki": {
+       "version": "v2.003",
+       "release": "https://github.com/notofonts/ol-chiki/releases/tag/NotoSansOlChiki-v2.003"
+      },
+      "Noto Sans Osage": {
+       "version": "v2.002",
+       "release": "https://github.com/notofonts/osage/releases/tag/NotoSansOsage-v2.002"
+      },
+      "Noto Sans Osmanya": {
+       "version": "v2.001",
+       "release": "https://github.com/notofonts/osmanya/releases/tag/NotoSansOsmanya-v2.001"
+      },
+      "Noto Sans Pahawh Hmong": {
+       "version": "v2.001",
+       "release": "https://github.com/notofonts/pahawh-hmong/releases/tag/NotoSansPahawhHmong-v2.001"
+      },
+      "Noto Sans Pau Cin Hau": {
+       "version": "v2.002",
+       "release": "https://github.com/notofonts/pau-cin-hau/releases/tag/NotoSansPauCinHau-v2.002"
+      },
+      "Noto Sans Saurashtra": {
+       "version": "v2.002",
+       "release": "https://github.com/notofonts/saurashtra/releases/tag/NotoSansSaurashtra-v2.002"
+      },
+      "Noto Sans Sora Sompeng": {
+       "version": "v2.101",
+       "release": "https://github.com/notofonts/sora-sompeng/releases/tag/NotoSansSoraSompeng-v2.101"
+      },
+      "Noto Sans Sundanese": {
+       "version": "v2.005",
+       "release": "https://github.com/notofonts/sundanese/releases/tag/NotoSansSundanese-v2.005"
+      },
+      "Noto Sans Sunuwar": {
+       "version": "v1.000",
+       "release": "https://github.com/notofonts/sunuwar/releases/tag/NotoSansSunuwar-v1.000"
+      },
+      "Noto Sans Syloti Nagri": {
+       "version": "v2.004",
+       "release": "https://github.com/notofonts/syloti-nagri/releases/tag/NotoSansSylotiNagri-v2.004"
+      },
+      "Noto Sans Syriac": {
+       "version": "v3.000",
+       "release": "https://github.com/notofonts/syriac/releases/tag/NotoSansSyriac-v3.000"
+      },
+      "Noto Sans Syriac Eastern": {
+       "version": "v3.001",
+       "release": "https://github.com/notofonts/syriac/releases/tag/NotoSansSyriacEastern-v3.001"
+      },
+      "Noto Sans Syriac Western": {
+       "version": "v3.001",
+       "release": "https://github.com/notofonts/syriac/releases/tag/NotoSansSyriacWestern-v3.001"
+      },
+      "Noto Sans Tagalog": {
+       "version": "v2.002",
+       "release": "https://github.com/notofonts/tagalog/releases/tag/NotoSansTagalog-v2.002"
+      },
+      "Noto Sans Tagbanwa": {
+       "version": "v2.001",
+       "release": "https://github.com/notofonts/tagbanwa/releases/tag/NotoSansTagbanwa-v2.001"
+      },
+      "Noto Sans Tai Le": {
+       "version": "v2.002",
+       "release": "https://github.com/notofonts/tai-le/releases/tag/NotoSansTaiLe-v2.002"
+      },
+      "Noto Sans Tai Tham": {
+       "version": "v2.002",
+       "release": "https://github.com/notofonts/tai-tham/releases/tag/NotoSansTaiTham-v2.002"
+      },
+      "Noto Sans Tai Viet": {
+       "version": "v2.004",
+       "release": "https://github.com/notofonts/tai-viet/releases/tag/NotoSansTaiViet-v2.004"
+      },
+      "Noto Sans Tangsa": {
+       "version": "v1.506",
+       "release": "https://github.com/notofonts/tangsa/releases/tag/NotoSansTangsa-v1.506"
+      },
+      "Noto Sans Thaana": {
+       "version": "v3.001",
+       "release": "https://github.com/notofonts/thaana/releases/tag/NotoSansThaana-v3.001"
+      },
+      "Noto Sans Tifinagh": {
+       "version": "v2.006",
+       "release": "https://github.com/notofonts/tifinagh/releases/tag/NotoSansTifinagh-v2.006"
+      },
+      "Noto Sans Vai": {
+       "version": "v2.001",
+       "release": "https://github.com/notofonts/vai/releases/tag/NotoSansVai-v2.001"
+      },
+      "Noto Sans Wancho": {
+       "version": "v2.001",
+       "release": "https://github.com/notofonts/wancho/releases/tag/NotoSansWancho-v2.001"
+      },
+      "Noto Sans Warang Citi": {
+       "version": "v3.002",
+       "release": "https://github.com/notofonts/warang-citi/releases/tag/NotoSansWarangCiti-v3.002"
+      },
+      "Noto Sans Yi": {
+       "version": "v2.002",
+       "release": "https://github.com/notofonts/yi/releases/tag/NotoSansYi-v2.002"
+      },
+      "Noto Serif NPHmong": {
+       "version": "v1.001",
+       "release": "https://github.com/notofonts/nyiakeng-puachue-hmong/releases/tag/NotoSerifNPHmong-v1.001"
+      },
+      "Noto Serif Toto": {
+       "version": "v2.003",
+       "release": "https://github.com/notofonts/toto/releases/tag/NotoSerifToto-v2.003"
+      }
+     }
+    },
+    {
+     "title": "Noto Sans Symbols, Symbols 2, and Math; Noto Music",
+     "files": [
+      "NotoSansSymbols-Regular.ttf",
+      "NotoSansSymbols-Bold.ttf",
+      "NotoSansSymbols2-Regular.ttf",
+      "NotoSansMath-Regular.ttf",
+      "NotoMusic-Regular.ttf"
+     ],
+     "releases": {
+      "Noto Sans Symbols": {
+       "version": "v2.003",
+       "release": "https://github.com/notofonts/symbols/releases/tag/NotoSansSymbols-v2.003"
+      },
+      "Noto Sans Symbols2": {
+       "version": "v2.008",
+       "release": "https://github.com/notofonts/symbols/releases/tag/NotoSansSymbols2-v2.008"
+      },
+      "Noto Sans Math": {
+       "version": "v3.000",
+       "release": "https://github.com/notofonts/math/releases/tag/NotoSansMath-v3.000"
+      },
+      "Noto Music": {
+       "version": "v2.004",
+       "release": "https://github.com/notofonts/music/releases/tag/NotoMusic-v2.004"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "eastasian",
+   "title": "Chinese, Japanese, and Korean",
+   "description": "Noto Serif CJK and Noto Sans CJK, regular and bold: Japanese, Korean, and Simplified, Traditional, and Hong Kong Chinese in each, as font collections, with Noto Serif Hentaigana for Japanese's historic kana.",
+   "file": "eastasian.zip",
+   "size": 75427557,
+   "sha256": "bc7c604107ab6a04de86218ef421b6623a5736677a39c9ecd199144a630bfb0d",
+   "classes": {
+    "file": "eastasian.classes",
+    "text": "# The families' kinds, for those whose fonts do not say: a family name, a tab, and\n# serif, sans-serif, monospace, cursive, fantasy, or symbol.\nNoto Sans CJK*\tsans-serif\nNoto Sans Mono CJK*\tmonospace\nNoto Serif CJK*\tserif\nNoto Serif Hentaigana\tserif\n"
+   },
+   "families": [
+    {
+     "title": "Noto Serif CJK",
+     "files": [
+      "NotoSerifCJK-Regular.ttc",
+      "NotoSerifCJK-Bold.ttc"
+     ],
+     "releases": {
+      "Noto Serif CJK": {
+       "version": "Serif2.003",
+       "release": "https://github.com/notofonts/noto-cjk/releases/download/Serif2.003/04_NotoSerifCJKOTC.zip"
+      }
+     }
+    },
+    {
+     "title": "Noto Sans CJK",
+     "files": [
+      "NotoSansCJK-Regular.ttc",
+      "NotoSansCJK-Bold.ttc"
+     ],
+     "releases": {
+      "Noto Sans CJK": {
+       "version": "Sans2.004",
+       "release": "https://github.com/notofonts/noto-cjk/releases/download/Sans2.004/03_NotoSansCJK-OTC.zip"
+      }
+     }
+    },
+    {
+     "title": "Noto Serif Hentaigana",
+     "files": [
+      "NotoSerifHentaigana-Regular.ttf",
+      "NotoSerifHentaigana-Bold.ttf"
+     ],
+     "releases": {
+      "Noto Serif Hentaigana": {
+       "version": "v1.000",
+       "release": "https://github.com/notofonts/hentaigana/releases/tag/NotoSerifHentaigana-v1.000"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "id": "historic",
+   "title": "Historic scripts",
+   "description": "Noto fonts for scripts no longer written but read: hieroglyphs, cuneiform, the alphabets of antiquity, and the historic scripts of India and Central Asia.",
+   "file": "historic.zip",
+   "size": 7506409,
+   "sha256": "a71e20c542f02fe94b05d45eb4cbc43a43b6a5592ad10a089d410639c8abedcb",
+   "classes": {
+    "file": "historic.classes",
+    "text": "# The families' kinds, for those whose fonts do not say: a family name, a tab, and\n# serif, sans-serif, monospace, cursive, fantasy, or symbol.\nNoto Sans*\tsans-serif\nNoto Serif*\tserif\nNoto Traditional Nushu\tsans-serif\nNoto Znamenny Musical Notation\tsymbol\n"
+   },
+   "families": [
+    {
+     "title": "Noto for historic scripts",
+     "files": [
+      "NotoSansAnatolianHieroglyphs-Regular.ttf",
+      "NotoSansAvestan-Regular.ttf",
+      "NotoSansBhaiksuki-Regular.ttf",
+      "NotoSansBrahmi-Regular.ttf",
+      "NotoSansCarian-Regular.ttf",
+      "NotoSansCaucasianAlbanian-Regular.ttf",
+      "NotoSansChorasmian-Regular.ttf",
+      "NotoSansCoptic-Regular.ttf",
+      "NotoSansCuneiform-Regular.ttf",
+      "NotoSansCypriot-Regular.ttf",
+      "NotoSansCyproMinoan-Regular.ttf",
+      "NotoSansDeseret-Regular.ttf",
+      "NotoSansDuployan-Regular.ttf",
+      "NotoSansDuployan-Bold.ttf",
+      "NotoSansEgyptianHieroglyphs-Regular.ttf",
+      "NotoSansElbasan-Regular.ttf",
+      "NotoSansElymaic-Regular.ttf",
+      "NotoSansGlagolitic-Regular.ttf",
+      "NotoSansGothic-Regular.ttf",
+      "NotoSansGrantha-Regular.ttf",
+      "NotoSerifGrantha-Regular.ttf",
+      "NotoSansHatran-Regular.ttf",
+      "NotoSansImperialAramaic-Regular.ttf",
+      "NotoSansIndicSiyaqNumbers-Regular.ttf",
+      "NotoSansInscriptionalPahlavi-Regular.ttf",
+      "NotoSansInscriptionalParthian-Regular.ttf",
+      "NotoSansKaithi-Regular.ttf",
+      "NotoSansKawi-Regular.ttf",
+      "NotoSansKawi-Bold.ttf",
+      "NotoSansKharoshthi-Regular.ttf",
+      "NotoSansKhojki-Regular.ttf",
+      "NotoSerifKhojki-Regular.ttf",
+      "NotoSerifKhojki-Bold.ttf",
+      "NotoSansKhudawadi-Regular.ttf",
+      "NotoSansLinearA-Regular.ttf",
+      "NotoSansLinearB-Regular.ttf",
+      "NotoSansLycian-Regular.ttf",
+      "NotoSansLydian-Regular.ttf",
+      "NotoSansMahajani-Regular.ttf",
+      "NotoSansMandaic-Regular.ttf",
+      "NotoSansManichaean-Regular.ttf",
+      "NotoSansMarchen-Regular.ttf",
+      "NotoSansMayanNumerals-Regular.ttf",
+      "NotoSansMeroitic-Regular.ttf",
+      "NotoSansModi-Regular.ttf",
+      "NotoSansMro-Regular.ttf",
+      "NotoSansMultani-Regular.ttf",
+      "NotoSansNabataean-Regular.ttf",
+      "NotoSansNandinagari-Regular.ttf",
+      "NotoSansNushu-Regular.ttf",
+      "NotoSansOgham-Regular.ttf",
+      "NotoSansOldHungarian-Regular.ttf",
+      "NotoSansOldItalic-Regular.ttf",
+      "NotoSansOldNorthArabian-Regular.ttf",
+      "NotoSansOldPermic-Regular.ttf",
+      "NotoSansOldPersian-Regular.ttf",
+      "NotoSansOldSogdian-Regular.ttf",
+      "NotoSansOldSouthArabian-Regular.ttf",
+      "NotoSansOldTurkic-Regular.ttf",
+      "NotoSansPalmyrene-Regular.ttf",
+      "NotoSansPhagsPa-Regular.ttf",
+      "NotoSansPhoenician-Regular.ttf",
+      "NotoSansPsalterPahlavi-Regular.ttf",
+      "NotoSansRejang-Regular.ttf",
+      "NotoSansRunic-Regular.ttf",
+      "NotoSansSamaritan-Regular.ttf",
+      "NotoSansSharada-Regular.ttf",
+      "NotoSansShavian-Regular.ttf",
+      "NotoSansSiddham-Regular.ttf",
+      "NotoSansSignWriting-Regular.ttf",
+      "NotoSansSogdian-Regular.ttf",
+      "NotoSansSoyombo-Regular.ttf",
+      "NotoSansTakri-Regular.ttf",
+      "NotoSansTamilSupplement-Regular.ttf",
+      "NotoSansTirhuta-Regular.ttf",
+      "NotoSansUgaritic-Regular.ttf",
+      "NotoSansVithkuqi-Regular.ttf",
+      "NotoSansVithkuqi-Bold.ttf",
+      "NotoSerifVithkuqi-Regular.ttf",
+      "NotoSerifVithkuqi-Bold.ttf",
+      "NotoSansZanabazarSquare-Regular.ttf",
+      "NotoSerifAhom-Regular.ttf",
+      "NotoSerifDivesAkuru-Regular.ttf",
+      "NotoSerifDogra-Regular.ttf",
+      "NotoSerifKhitanSmallScript-Regular.ttf",
+      "NotoSerifMakasar-Regular.ttf",
+      "NotoSerifOldUyghur-Regular.ttf",
+      "NotoSerifOttomanSiyaq-Regular.ttf",
+      "NotoSerifTangut-Regular.ttf",
+      "NotoSerifTodhri-Regular.ttf",
+      "NotoSerifYezidi-Regular.ttf",
+      "NotoSerifYezidi-Bold.ttf",
+      "NotoTraditionalNushu-Regular.ttf",
+      "NotoTraditionalNushu-Bold.ttf",
+      "NotoZnamennyMusicalNotation-Regular.ttf"
+     ],
+     "releases": {
+      "Noto Sans Anatolian Hieroglyphs": {
+       "version": "v2.001",
+       "release": "https://github.com/notofonts/anatolian-hieroglyphs/releases/tag/NotoSansAnatolianHieroglyphs-v2.001"
+      },
+      "Noto Sans Avestan": {
+       "version": "v2.003",
+       "release": "https://github.com/notofonts/avestan/releases/tag/NotoSansAvestan-v2.003"
+      },
+      "Noto Sans Bhaiksuki": {
+       "version": "v2.002",
+       "release": "https://github.com/notofonts/bhaiksuki/releases/tag/NotoSansBhaiksuki-v2.002"
+      },
+      "Noto Sans Brahmi": {
+       "version": "v2.004",
+       "release": "https://github.com/notofonts/brahmi/releases/tag/NotoSansBrahmi-v2.004"
+      },
+      "Noto Sans Carian": {
+       "version": "v2.002",
+       "release": "https://github.com/notofonts/carian/releases/tag/NotoSansCarian-v2.002"
+      },
+      "Noto Sans Caucasian Albanian": {
+       "version": "v2.005",
+       "release": "https://github.com/notofonts/caucasian-albanian/releases/tag/NotoSansCaucasianAlbanian-v2.005"
+      },
+      "Noto Sans Chorasmian": {
+       "version": "v1.004",
+       "release": "https://github.com/notofonts/chorasmian/releases/tag/NotoSansChorasmian-v1.004"
+      },
+      "Noto Sans Coptic": {
+       "version": "v2.004",
+       "release": "https://github.com/notofonts/coptic/releases/tag/NotoSansCoptic-v2.004"
+      },
+      "Noto Sans Cuneiform": {
+       "version": "v2.001",
+       "release": "https://github.com/notofonts/cuneiform/releases/tag/NotoSansCuneiform-v2.001"
+      },
+      "Noto Sans Cypriot": {
+       "version": "v2.002",
+       "release": "https://github.com/notofonts/cypriot/releases/tag/NotoSansCypriot-v2.002"
+      },
+      "Noto Sans Cypro Minoan": {
+       "version": "v1.503",
+       "release": "https://github.com/notofonts/cypro-minoan/releases/tag/NotoSansCyproMinoan-v1.503"
+      },
+      "Noto Sans Deseret": {
+       "version": "v2.001",
+       "release": "https://github.com/notofonts/deseret/releases/tag/NotoSansDeseret-v2.001"
+      },
+      "Noto Sans Duployan": {
+       "version": "v3.002",
+       "release": "https://github.com/notofonts/duployan/releases/tag/NotoSansDuployan-v3.002"
+      },
+      "Noto Sans Egyptian Hieroglyphs": {
+       "version": "v2.002",
+       "release": "https://github.com/notofonts/egyptian-hieroglyphs/releases/tag/NotoSansEgyptianHieroglyphs-v2.002"
+      },
+      "Noto Sans Elbasan": {
+       "version": "v2.004",
+       "release": "https://github.com/notofonts/elbasan/releases/tag/NotoSansElbasan-v2.004"
+      },
+      "Noto Sans Elymaic": {
+       "version": "v1.002",
+       "release": "https://github.com/notofonts/elymaic/releases/tag/NotoSansElymaic-v1.002"
+      },
+      "Noto Sans Glagolitic": {
+       "version": "v2.004",
+       "release": "https://github.com/notofonts/glagolitic/releases/tag/NotoSansGlagolitic-v2.004"
+      },
+      "Noto Sans Gothic": {
+       "version": "v2.001",
+       "release": "https://github.com/notofonts/gothic/releases/tag/NotoSansGothic-v2.001"
+      },
+      "Noto Sans Grantha": {
+       "version": "v2.005",
+       "release": "https://github.com/notofonts/grantha/releases/tag/NotoSansGrantha-v2.005"
+      },
+      "Noto Serif Grantha": {
+       "version": "v2.005",
+       "release": "https://github.com/notofonts/grantha/releases/tag/NotoSerifGrantha-v2.005"
+      },
+      "Noto Sans Hatran": {
+       "version": "v2.001",
+       "release": "https://github.com/notofonts/hatran/releases/tag/NotoSansHatran-v2.001"
+      },
+      "Noto Sans Imperial Aramaic": {
+       "version": "v2.002",
+       "release": "https://github.com/notofonts/imperial-aramaic/releases/tag/NotoSansImperialAramaic-v2.002"
+      },
+      "Noto Sans Indic Siyaq Numbers": {
+       "version": "v2.002",
+       "release": "https://github.com/notofonts/indic-siyaq-numbers/releases/tag/NotoSansIndicSiyaqNumbers-v2.002"
+      },
+      "Noto Sans Inscriptional Pahlavi": {
+       "version": "v2.004",
+       "release": "https://github.com/notofonts/inscriptional-pahlavi/releases/tag/NotoSansInscriptionalPahlavi-v2.004"
+      },
+      "Noto Sans Inscriptional Parthian": {
+       "version": "v2.004",
+       "release": "https://github.com/notofonts/inscriptional-parthian/releases/tag/NotoSansInscriptionalParthian-v2.004"
+      },
+      "Noto Sans Kaithi": {
+       "version": "v2.006",
+       "release": "https://github.com/notofonts/kaithi/releases/tag/NotoSansKaithi-v2.006"
+      },
+      "Noto Sans Kawi": {
+       "version": "v1.000",
+       "release": "https://github.com/notofonts/kawi/releases/tag/NotoSansKawi-v1.000"
+      },
+      "Noto Sans Kharoshthi": {
+       "version": "v2.004",
+       "release": "https://github.com/notofonts/kharoshthi/releases/tag/NotoSansKharoshthi-v2.004"
+      },
+      "Noto Sans Khojki": {
+       "version": "v2.005",
+       "release": "https://github.com/notofonts/khojki/releases/tag/NotoSansKhojki-v2.005"
+      },
+      "Noto Serif Khojki": {
+       "version": "v2.005",
+       "release": "https://github.com/notofonts/khojki/releases/tag/NotoSerifKhojki-v2.005"
+      },
+      "Noto Sans Khudawadi": {
+       "version": "v2.004",
+       "release": "https://github.com/notofonts/khudawadi/releases/tag/NotoSansKhudawadi-v2.004"
+      },
+      "Noto Sans Linear A": {
+       "version": "v2.002",
+       "release": "https://github.com/notofonts/linear-a/releases/tag/NotoSansLinearA-v2.002"
+      },
+      "Noto Sans Linear B": {
+       "version": "v2.002",
+       "release": "https://github.com/notofonts/linear-b/releases/tag/NotoSansLinearB-v2.002"
+      },
+      "Noto Sans Lycian": {
+       "version": "v2.002",
+       "release": "https://github.com/notofonts/lycian/releases/tag/NotoSansLycian-v2.002"
+      },
+      "Noto Sans Lydian": {
+       "version": "v2.002",
+       "release": "https://github.com/notofonts/lydian/releases/tag/NotoSansLydian-v2.002"
+      },
+      "Noto Sans Mahajani": {
+       "version": "v2.003",
+       "release": "https://github.com/notofonts/mahajani/releases/tag/NotoSansMahajani-v2.003"
+      },
+      "Noto Sans Mandaic": {
+       "version": "v2.003",
+       "release": "https://github.com/notofonts/mandaic/releases/tag/NotoSansMandaic-v2.003"
+      },
+      "Noto Sans Manichaean": {
+       "version": "v2.005",
+       "release": "https://github.com/notofonts/manichaean/releases/tag/NotoSansManichaean-v2.005"
+      },
+      "Noto Sans Marchen": {
+       "version": "v2.004",
+       "release": "https://github.com/notofonts/marchen/releases/tag/NotoSansMarchen-v2.004"
+      },
+      "Noto Sans Mayan Numerals": {
+       "version": "v2.001",
+       "release": "https://github.com/notofonts/mayan-numerals/releases/tag/NotoSansMayanNumerals-v2.001"
+      },
+      "Noto Sans Meroitic": {
+       "version": "v2.002",
+       "release": "https://github.com/notofonts/meroitic/releases/tag/NotoSansMeroitic-v2.002"
+      },
+      "Noto Sans Modi": {
+       "version": "v2.004",
+       "release": "https://github.com/notofonts/modi/releases/tag/NotoSansModi-v2.004"
+      },
+      "Noto Sans Mro": {
+       "version": "v2.001",
+       "release": "https://github.com/notofonts/mro/releases/tag/NotoSansMro-v2.001"
+      },
+      "Noto Sans Multani": {
+       "version": "v2.002",
+       "release": "https://github.com/notofonts/multani/releases/tag/NotoSansMultani-v2.002"
+      },
+      "Noto Sans Nabataean": {
+       "version": "v2.001",
+       "release": "https://github.com/notofonts/nabataean/releases/tag/NotoSansNabataean-v2.001"
+      },
+      "Noto Sans Nandinagari": {
+       "version": "v1.003",
+       "release": "https://github.com/notofonts/nandinagari/releases/tag/NotoSansNandinagari-v1.003"
+      },
+      "Noto Sans Nushu": {
+       "version": "v1.003",
+       "release": "https://github.com/notofonts/nushu/releases/tag/NotoSansNushu-v1.003"
+      },
+      "Noto Sans Ogham": {
+       "version": "v2.001",
+       "release": "https://github.com/notofonts/ogham/releases/tag/NotoSansOgham-v2.001"
+      },
+      "Noto Sans Old Hungarian": {
+       "version": "v2.005",
+       "release": "https://github.com/notofonts/old-hungarian/releases/tag/NotoSansOldHungarian-v2.005"
+      },
+      "Noto Sans Old Italic": {
+       "version": "v2.004",
+       "release": "https://github.com/notofonts/old-italic/releases/tag/NotoSansOldItalic-v2.004"
+      },
+      "Noto Sans Old North Arabian": {
+       "version": "v2.001",
+       "release": "https://github.com/notofonts/old-north-arabian/releases/tag/NotoSansOldNorthArabian-v2.001"
+      },
+      "Noto Sans Old Permic": {
+       "version": "v2.001",
+       "release": "https://github.com/notofonts/old-permic/releases/tag/NotoSansOldPermic-v2.001"
+      },
+      "Noto Sans Old Persian": {
+       "version": "v2.001",
+       "release": "https://github.com/notofonts/old-persian/releases/tag/NotoSansOldPersian-v2.001"
+      },
+      "Noto Sans Old Sogdian": {
+       "version": "v2.003",
+       "release": "https://github.com/notofonts/old-sogdian/releases/tag/NotoSansOldSogdian-v2.003"
+      },
+      "Noto Sans Old South Arabian": {
+       "version": "v2.001",
+       "release": "https://github.com/notofonts/old-south-arabian/releases/tag/NotoSansOldSouthArabian-v2.001"
+      },
+      "Noto Sans Old Turkic": {
+       "version": "v2.004",
+       "release": "https://github.com/notofonts/old-turkic/releases/tag/NotoSansOldTurkic-v2.004"
+      },
+      "Noto Sans Palmyrene": {
+       "version": "v2.001",
+       "release": "https://github.com/notofonts/palmyrene/releases/tag/NotoSansPalmyrene-v2.001"
+      },
+      "Noto Sans Phags Pa": {
+       "version": "v2.004",
+       "release": "https://github.com/notofonts/phags-pa/releases/tag/NotoSansPhagsPa-v2.004"
+      },
+      "Noto Sans Phoenician": {
+       "version": "v2.001",
+       "release": "https://github.com/notofonts/phoenician/releases/tag/NotoSansPhoenician-v2.001"
+      },
+      "Noto Sans Psalter Pahlavi": {
+       "version": "v2.003",
+       "release": "https://github.com/notofonts/psalter-pahlavi/releases/tag/NotoSansPsalterPahlavi-v2.003"
+      },
+      "Noto Sans Rejang": {
+       "version": "v2.003",
+       "release": "https://github.com/notofonts/rejang/releases/tag/NotoSansRejang-v2.003"
+      },
+      "Noto Sans Runic": {
+       "version": "v2.002",
+       "release": "https://github.com/notofonts/runic/releases/tag/NotoSansRunic-v2.002"
+      },
+      "Noto Sans Samaritan": {
+       "version": "v2.001",
+       "release": "https://github.com/notofonts/samaritan/releases/tag/NotoSansSamaritan-v2.001"
+      },
+      "Noto Sans Sharada": {
+       "version": "v2.006",
+       "release": "https://github.com/notofonts/sharada/releases/tag/NotoSansSharada-v2.006"
+      },
+      "Noto Sans Shavian": {
+       "version": "v2.001",
+       "release": "https://github.com/notofonts/shavian/releases/tag/NotoSansShavian-v2.001"
+      },
+      "Noto Sans Siddham": {
+       "version": "v2.005",
+       "release": "https://github.com/notofonts/siddham/releases/tag/NotoSansSiddham-v2.005"
+      },
+      "Noto Sans Sign Writing": {
+       "version": "v2.005",
+       "release": "https://github.com/notofonts/sign-writing/releases/tag/NotoSansSignWriting-v2.005"
+      },
+      "Noto Sans Sogdian": {
+       "version": "v2.002",
+       "release": "https://github.com/notofonts/sogdian/releases/tag/NotoSansSogdian-v2.002"
+      },
+      "Noto Sans Soyombo": {
+       "version": "v2.001",
+       "release": "https://github.com/notofonts/soyombo/releases/tag/NotoSansSoyombo-v2.001"
+      },
+      "Noto Sans Takri": {
+       "version": "v2.005",
+       "release": "https://github.com/notofonts/takri/releases/tag/NotoSansTakri-v2.005"
+      },
+      "Noto Sans Tamil Supplement": {
+       "version": "v2.001",
+       "release": "https://github.com/notofonts/tamil/releases/tag/NotoSansTamilSupplement-v2.001"
+      },
+      "Noto Sans Tirhuta": {
+       "version": "v2.003",
+       "release": "https://github.com/notofonts/tirhuta/releases/tag/NotoSansTirhuta-v2.003"
+      },
+      "Noto Sans Ugaritic": {
+       "version": "v2.001",
+       "release": "https://github.com/notofonts/ugaritic/releases/tag/NotoSansUgaritic-v2.001"
+      },
+      "Noto Sans Vithkuqi": {
+       "version": "v1.001",
+       "release": "https://github.com/notofonts/vithkuqi/releases/tag/NotoSansVithkuqi-v1.001"
+      },
+      "Noto Serif Vithkuqi": {
+       "version": "v1.005",
+       "release": "https://github.com/notofonts/vithkuqi/releases/tag/NotoSerifVithkuqi-v1.005"
+      },
+      "Noto Sans Zanabazar Square": {
+       "version": "v2.006",
+       "release": "https://github.com/notofonts/zanabazar-square/releases/tag/NotoSansZanabazarSquare-v2.006"
+      },
+      "Noto Serif Ahom": {
+       "version": "v2.007",
+       "release": "https://github.com/notofonts/ahom/releases/tag/NotoSerifAhom-v2.007"
+      },
+      "Noto Serif Dives Akuru": {
+       "version": "v2.000",
+       "release": "https://github.com/notofonts/dives-akuru/releases/tag/NotoSerifDivesAkuru-v2.000"
+      },
+      "Noto Serif Dogra": {
+       "version": "v1.007",
+       "release": "https://github.com/notofonts/dogra/releases/tag/NotoSerifDogra-v1.007"
+      },
+      "Noto Serif Khitan Small Script": {
+       "version": "v1.000",
+       "release": "https://github.com/notofonts/khitan-small-script/releases/tag/NotoSerifKhitanSmallScript-v1.000"
+      },
+      "Noto Serif Makasar": {
+       "version": "v1.001",
+       "release": "https://github.com/notofonts/makasar/releases/tag/NotoSerifMakasar-v1.001"
+      },
+      "Noto Serif Old Uyghur": {
+       "version": "v1.005",
+       "release": "https://github.com/notofonts/old-uyghur/releases/tag/NotoSerifOldUyghur-v1.005"
+      },
+      "Noto Serif Ottoman Siyaq": {
+       "version": "v1.006",
+       "release": "https://github.com/notofonts/ottoman-siyaq-numbers/releases/tag/NotoSerifOttomanSiyaq-v1.006"
+      },
+      "Noto Serif Tangut": {
+       "version": "v2.170",
+       "release": "https://github.com/notofonts/tangut/releases/tag/NotoSerifTangut-v2.170"
+      },
+      "Noto Serif Todhri": {
+       "version": "v1.000",
+       "release": "https://github.com/notofonts/todhri/releases/tag/NotoSerifTodhri-v1.000"
+      },
+      "Noto Serif Yezidi": {
+       "version": "v1.001",
+       "release": "https://github.com/notofonts/yezidi/releases/tag/NotoSerifYezidi-v1.001"
+      },
+      "Noto Traditional Nushu": {
+       "version": "v2.003",
+       "release": "https://github.com/notofonts/nushu/releases/tag/NotoTraditionalNushu-v2.003"
+      },
+      "Noto Znamenny Musical Notation": {
+       "version": "v1.003",
+       "release": "https://github.com/notofonts/znamenny/releases/tag/NotoZnamennyMusicalNotation-v1.003"
+      }
+     }
+    }
+   ]
+  },
+  {
    "id": "unifont",
    "title": "Every alphabet (Unifont)",
    "description": "GNU Unifont 18.0.02 in full, a bitmap font covering nearly all of Unicode, used for characters a book's font lacks.",
    "file": "unifont.zip",
-   "size": 2204496,
-   "sha256": "e8d68187f152221464a162f8fb59f1b426e6f4e79d0e03b6be59358c91d46168",
+   "size": 1868171,
+   "sha256": "805e3245aef5b447965cc48d819e8f36c9097d0fe643f8af2709f63d4b2d6ac5",
    "families": [
     {
      "title": "Unifont",
@@ -694,6 +2029,33 @@
      "title": "zh-latn-pinyin",
      "files": [
       "zh-latn-pinyin.hyph"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "translations",
+   "title": "Translations",
+   "description": "The interface in other languages, chosen in Device settings, Language; each with the entries its reviewers have confirmed. They go in the card's locale folder.",
+   "file": "translations.zip",
+   "size": 22,
+   "sha256": "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85",
+   "unit": "languages",
+   "families": []
+  },
+  {
+   "id": "samples",
+   "title": "Sample books",
+   "description": "Alice's Adventures in Wonderland, with Tenniel's illustrations, its pictures placed and pages set as Macmillan's first edition of 1866 sets them; adapted from Standard Ebooks' edition, and like it dedicated to the public domain. It goes in the card's Samples folder, and asks for Old Standard TT (reading).",
+   "file": "samples.zip",
+   "size": 18601298,
+   "sha256": "1b86668c4962bbda3b0a609749c2fafc21b3ea05381e2c3a5ba954590493440b",
+   "unit": "books",
+   "families": [
+    {
+     "title": "Alice's Adventures in Wonderland",
+     "files": [
+      "Alice's Adventures in Wonderland - Lewis Carroll.epub"
      ]
     }
    ]

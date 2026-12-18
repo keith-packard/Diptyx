@@ -40,6 +40,12 @@ resolve `.local` names. If the Diptyx has a password, give it with `--password` 
 for `diptyx capture --photo`. Install it with pip (`pip install .` here), or run it from
 here as `python3 -m diptyx`.
 
+## Problems and questions
+
+Report them as [issues](https://github.com/keith-packard/Diptyx/issues) in this repository, and send changes as
+[pull requests](https://github.com/keith-packard/Diptyx/pulls). The original Diptyx project does not support this tool or
+this firmware.
+
 ## License
 
 MIT; see `LICENSE`.

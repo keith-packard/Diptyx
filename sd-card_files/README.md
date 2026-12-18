@@ -3,11 +3,20 @@ For the terms and conditions and safety information, refer to the built-in manua
 
 The basic file structure is as follows:
 EPUBS are stored in the root of the SD card
-YAFF fonts are stored in the fonts folder
+Fonts (TrueType, OpenType, Type 1) are stored in the fonts folder
 Custom idle screens are stored in the root, and are called idle_screen_left.jpg and idle_screen_right.jpg
 
-For more information on the device, guides, and troubleshooting, refer to
-https://diptyx.dev/
+For this firmware's releases, documentation, and source, refer to
+https://github.com/keith-packard/Diptyx
+and report problems and ask questions there, as issues:
+https://github.com/keith-packard/Diptyx/issues
 
-For information on developing, schematics, and 3d-models, refer to:
-https://github.com/MartijndenHoed/Diptyx 
+This firmware began from the original Diptyx firmware:
+https://github.com/MartijndenHoed/Diptyx
+That project does not support this firmware; please bring questions about it to the
+issues above.
+
+This firmware's support covers its software only. For problems with the device itself,
+contact the Diptyx team at info@diptyx.dev or https://www.diptyx.dev/; the device's
+schematics are to be published at
+https://github.com/MartijndenHoed/Diptyx/tree/main/schematics
