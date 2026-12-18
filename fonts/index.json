@@ -2048,8 +2048,8 @@
    "title": "Sample books",
    "description": "Alice's Adventures in Wonderland, with Tenniel's illustrations, its pictures placed and pages set as Macmillan's first edition of 1866 sets them; adapted from Standard Ebooks' edition, and like it dedicated to the public domain. It goes in the card's Samples folder, and asks for Old Standard TT (reading).",
    "file": "samples.zip",
-   "size": 18601224,
-   "sha256": "5f6c40dd434cb64d0f558736da0da44ca53c1791d5657a23fbfc05e6f7282cb4",
+   "size": 18601298,
+   "sha256": "1b86668c4962bbda3b0a609749c2fafc21b3ea05381e2c3a5ba954590493440b",
    "unit": "books",
    "families": [
     {
