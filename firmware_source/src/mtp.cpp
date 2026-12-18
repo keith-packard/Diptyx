@@ -376,7 +376,9 @@ int32_t Mtp::receive(uint8_t *dst, uint32_t want, uint32_t gen)
         // Waiting for a command, the serve task sends the events the card's changes made;
         // a change, or the last event's going, wakes it.
         if (idleWait) sendEvents();
-        xSemaphoreTake(received, pdMS_TO_TICKS(1000));
+        // Without USB power no host can send, and a timeout would wake the chip from light
+        // sleep each second; the bus reset of the next connection gives received.
+        xSemaphoreTake(received, gpio_get_level(GPIO_NUM_16) ? pdMS_TO_TICKS(1000) : portMAX_DELAY);
     }
 }
 
@@ -1416,7 +1418,9 @@ static void serveBody()
 {
     uint32_t pending = 0;  // bytes the 9P server gave back, an MTP command's
     for (;;) {
-        while (!epOut || !epIn) vTaskDelay(pdMS_TO_TICKS(50));
+        // Until a host opens the interface, which gives received, as a bus reset does: a
+        // wait with a timeout would wake the chip from light sleep on battery each time.
+        while (!epOut || !epIn) xSemaphoreTake(received, portMAX_DELAY);
         if (gen != generation) {
             pending = 0;
             Ninep::endSession();   // a 9P session's files are closed with its connection
