@@ -691,6 +691,7 @@ bool Device::takeQueuedPress(gpio_num_t pin)
         if (!e.key && e.pin == pin && e.down) {
             // Taken, it is acted on: its "ready" carries its number.
             lastPress = e.number;
+            pressesTaken++;
             // Close the gap it leaves, keeping the others in order.
             for (int j = k; j + 1 < buttonEventCount; j++)
                 buttonEvents[(buttonEventHead + j) % BUTTON_EVENTS] = buttonEvents[(buttonEventHead + j + 1) % BUTTON_EVENTS];
@@ -833,6 +834,7 @@ void Device::latchPress(gpio_num_t pin, bool jump, uint32_t number, int64_t time
     pressedAt[pin] = time;
     buttonLatchedStates[pin] = true;
     lastPress = number;
+    pressesTaken++;
     ESP_LOGI("Device", "Button press %u: %d, %lld ms ago%s", (unsigned)number, pin,
              (long long)((esp_timer_get_time() - time) / 1000), doubleTapDetected ? ", a double press" : "");
     buzz();

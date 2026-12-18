@@ -170,6 +170,9 @@ public:
     // The number of the last press latched, which "ready" reports once its action is done, so
     // a host waits for its own press rather than for whatever finished last.
     uint32_t lastPress = 0;
+    // How many presses have been latched or taken, for the idle time before standby, which a
+    // press starts again (lastPress may not change: the first press is number 0).
+    uint32_t pressesTaken = 0;
     // Take the oldest queued press of pin, for a wait outside the main loop.
     bool takeQueuedPress(gpio_num_t pin);
     // Drop the queued events.

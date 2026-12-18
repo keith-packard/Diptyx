@@ -80,6 +80,9 @@ static const int64_t CARD_CHECK_IDLE_US = 10000000;
 static const int64_t WEB_IDLE_US = 15 * 60 * 1000000LL; // the web server stops after this long without a request
 static const int64_t FONT_QUIET_US = 3 * 1000000LL; // fonts sent over Wi-Fi are indexed after this long without a request
 int64_t last_interaction_time = 0;
+// When the console last received a line: a computer driving the device keeps it from standby,
+// as a press does.
+static volatile int64_t consoleLineAt = 0;
 #define POSITION_IDLE_US 3000000 // the reading position is saved after this long without a page turn
 
 // A 4800 bps line coding change enters file transfer mode, which ends when the host ejects
@@ -987,12 +990,12 @@ void main_task(void *param) {
         // The card check a crash left owed, in a pause: it keeps every task off the card for
         // about five seconds.
         // Quiet means no press and no request from a computer using the card, so the check
-        // never stalls a copy. (last_interaction_time is reset by every pass of the loop.)
+        // never stalls a copy.
         static unsigned checkPressSeen = 0;
         static int64_t checkQuietSince = 0;
-        if(device.lastPress != checkPressSeen)
+        if(device.pressesTaken != checkPressSeen)
         {
-            checkPressSeen = device.lastPress;
+            checkPressSeen = device.pressesTaken;
             checkQuietSince = esp_timer_get_time();
         }
         if(Ninep::attached()) checkQuietSince = std::max(checkQuietSince, Ninep::lastRequest());
@@ -1264,6 +1267,7 @@ void main_task(void *param) {
         Ninep::protect(device.activeBookPath);
         for(auto &change : Ninep::takeChanges()) libraryChanges.push_back({change.path, change.removed});
         if(Ninep::attached()) last_interaction_time = std::max(last_interaction_time, Ninep::lastRequest());
+        last_interaction_time = std::max(last_interaction_time, (int64_t)consoleLineAt);
         if(Mtp::attached()) last_interaction_time = std::max(last_interaction_time, Mtp::lastRequest());
         // What the web server is doing shows under its menu item.
         std::string webActivity;
@@ -1587,6 +1591,15 @@ void main_task(void *param) {
 
         //check if we wake because we need to enter deep sleep
         now = esp_timer_get_time();
+        // The idle time counts from the last press (a button's, the console's, or a remote's),
+        // a key typed, or a computer's last request, not from the last pass of the loop, which
+        // anything may wake.
+        static uint32_t pressCounted = 0;
+        if(device.pressesTaken != pressCounted)
+        {
+            pressCounted = device.pressesTaken;
+            last_interaction_time = now;
+        }
         if (debugStandbyRequested || tapStandby || consoleStandbyRequested ||
             (device.deviceSettings.standbyTimeout > 0 && now - last_interaction_time > device.deviceSettings.standbyTimeout*60000000LL)) {
             ESP_LOGI(TAG, "Entering standby: %s", tapStandby ? "the power button" : consoleStandbyRequested ? "the console" : "inactivity");
@@ -1653,7 +1666,6 @@ void main_task(void *param) {
             }
             esp_deep_sleep_start();
         }
-        last_interaction_time = now;
 
         // The actions below change what is shown and owe its drawing, which waits until no
         // press waits (the top of the loop); the guard ends it however the pass ends.
@@ -2183,6 +2195,7 @@ static void cdcReceivedBody(int itf, cdcacm_event_t *event)
             }
             line[length] = 0;
             length = 0;
+            if(line[0]) consoleLineAt = esp_timer_get_time();
             if(strncmp(line, "open ", 5) == 0)
             {
                 strlcpy(openRequest, line + 5, sizeof openRequest);
