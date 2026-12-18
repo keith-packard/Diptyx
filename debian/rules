@@ -2,6 +2,7 @@
 
 export DEB_BUILD_MAINT_OPTIONS = hardening=+all
 include /usr/share/dpkg/buildtools.mk
+include /usr/share/dpkg/buildflags.mk
 include /usr/share/dpkg/pkg-info.mk
 
 export PYBUILD_NAME = diptyx
@@ -52,7 +53,8 @@ execute_after_dh_auto_configure:
 # mount.diptyx, mount(8)'s helper, and diptyx-automount, which the mount service runs, are
 # C; the rest of the host tool is Python.
 execute_after_dh_auto_build:
-	$(MAKE) -C host CC="$(CC)" PKG_CONFIG="$(PKG_CONFIG)"
+	$(MAKE) -C host CC="$(CC)" PKG_CONFIG="$(PKG_CONFIG)" \
+		CPPFLAGS="$(CPPFLAGS)" CFLAGS="$(CFLAGS)" LDFLAGS="$(LDFLAGS)"
 	dh_auto_build --buildsystem=cmake+ninja --builddirectory=$(SIMULATOR)
 
 # The card's shared files, read as if on each user's card: the sample book, made from our

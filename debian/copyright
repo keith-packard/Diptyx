@@ -101,6 +101,7 @@ Comment: DejaVu's changes are in the public domain.
 
 Files: firmware_source/components/esp-dsp/*
 Copyright: 2018-2025 Espressif Systems (Shanghai) CO LTD
+ 2018-2025 Espressif Systems (Shanghai) PTE LTD
 License: Apache-2.0
 
 Files: firmware_source/components/esp-dsp/applications/azure_board_apps/graphics/img_to_3d_matrix/ImgTo3D.py
@@ -240,16 +241,21 @@ Files: firmware_source/components/freetype/freetype/*
 Copyright: 1996-2026 David Turner, Robert Wilhelm, and Werner Lemberg
  2026 Keith Packard <keithp@keithp.com>
  1989, 1991 Free Software Foundation, Inc
- 1996-2026 David Turner, Robert Wilhelm, Werner Lemberg, and Detlef Wuerkner
+ 1996-2026 David Turner, Robert Wilhelm, Werner Lemberg, and Detlef Würkner
+ (Wuerkner in ftdebug.c)
  2002-2026 Roberto Alameda
  2002-2026 Yaroslav Kolomiiets
  2003, 2007 Dmitry Timoshkov for Codeweavers
  2003-2026 Masatake YAMATO, Redhat K.K
+ 2004-2026 suzuki toshiya, Masatake YAMATO, Red Hat K.K., David Turner, Robert Wilhelm,
+ and Werner Lemberg
+ 1996-2026 Just van Rossum, David Turner, Robert Wilhelm, and Werner Lemberg
+ 2022-2026 David Turner, Robert Wilhelm, Werner Lemberg, and Moazin Khatti
  2004-2026 Albert Chin-A-Young
  2004-2026 David Turner, Robert Wilhelm, Werner Lemberg, and George Williams
  2006-2014 Adobe Systems Incorporated
  2006-2026 suzuki toshiya, David Turner, Robert Wilhelm, and Werner Lemberg
- 2007-2026 Dereg Clegg and Michael Toftdal
+ 2007-2026 Derek Clegg and Michael Toftdal
  2007-2026 Rahul Bhalerao <rahul.bhalerao@redhat.com>
  2009-2026 Oran Agra and Mickey Gabel
  2010-2026 Joel Klinghed

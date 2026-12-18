@@ -1,3 +1,17 @@
+diptyx (1.2.0+keithp6+dfsg-3) unstable; urgency=medium
+
+  * debian/copyright, answering the second review in NEW:
+    - FreeType: name Moazin Khatti (the SVG module), Just van Rossum (the
+      Mac support), and Red Hat K.K. with suzuki toshiya (gxvalid); spell
+      Derek Clegg as one of his notices does, and Detlef Würkner both ways.
+    - esp-dsp: name Espressif under the "PTE LTD" its notices also use.
+  * Build mount.diptyx and diptyx-automount with dpkg-buildflags' flags, so
+    the hardening options reach them.
+  * diptyx-simulator-data: say that only translations a fluent speaker has
+    reviewed are shipped, and that none are yet.
+
+ -- Keith Packard <keithp@keithp.com>  Fri, 18 Dec 2026 07:25:07 -0800
+
 diptyx (1.2.0+keithp6+dfsg-2) unstable; urgency=medium
 
   * debian/copyright, answering the review in NEW:
