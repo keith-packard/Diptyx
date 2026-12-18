@@ -41,7 +41,9 @@
 #endif
 
 #if defined (__aarch64__) || defined (__arm64__)
+#ifndef NO_SIMD
 #define HAS_NEON
+#endif
 #define ALLOWS_UNALIGNED
 #endif // __aarch64
 //
