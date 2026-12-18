@@ -131,8 +131,9 @@ def main():
                     unifont_license = z.read(name)
         if not count:
             continue
+        # NSIS's /o, a section left unchosen at first, is a flag before the quoted name.
         chosen = "" if c["id"] not in UNCHOSEN else "/o "
-        sections.append(f'Section "{chosen}{nsis(c["title"])}" sec_{c["id"]}\n'
+        sections.append(f'Section {chosen}"{nsis(c["title"])}" sec_{c["id"]}\n'
                         f'  SetOutPath "$INSTDIR\\card"\n'
                         f'  File /r "${{STAGE}}\\card\\{c["id"]}\\*"\n'
                         f'SectionEnd\n')
