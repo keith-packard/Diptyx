@@ -65,9 +65,7 @@ jobs:
     # Debian's MinGW and NSIS, as the installer is built and tested with locally.
     container: debian:testing
     env:
-      # ESP-IDF 5.5.5's cJSON, the firmware's own, and SDL3's MinGW release.
-      CJSON_COMMIT: b2890c8d76bbb64e710585ebc0a917196b9c67e7
-      CJSON_SHA256: c3866048d822428ab289d20842c75a39c92c26e967fed2f0706f6f15e6894082
+      # SDL3's MinGW release; cJSON is the firmware's own, in its managed components.
       SDL3_VERSION: 3.4.22
       SDL3_SHA256: ae41d22d9ce52214e9d691415caaa1205d9e3eedd0a903a87b0202dba73975c0
     steps:
@@ -85,13 +83,11 @@ jobs:
         with:
           ref: font-collections
           path: font-collections
-      - name: Fetch cJSON and SDL3
+      - name: Fetch SDL3
         run: |
-          curl -fsSL -o cjson.tar.gz "https://github.com/DaveGamble/cJSON/archive/$CJSON_COMMIT.tar.gz"
           curl -fsSL -o sdl3.tar.gz \
               "https://github.com/libsdl-org/SDL/releases/download/release-$SDL3_VERSION/SDL3-devel-$SDL3_VERSION-mingw.tar.gz"
-          printf '%s  cjson.tar.gz\n%s  sdl3.tar.gz\n' "$CJSON_SHA256" "$SDL3_SHA256" | sha256sum -c
-          tar -xzf cjson.tar.gz
+          printf '%s  sdl3.tar.gz\n' "$SDL3_SHA256" | sha256sum -c
           tar -xzf sdl3.tar.gz
       - name: Build the installer
         run: |
@@ -99,7 +95,6 @@ jobs:
           cmake -S diptyx/tools/simulator -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
               -DCMAKE_TOOLCHAIN_FILE="$PWD/diptyx/tools/simulator/mingw-w64.cmake" \
               -DSDL3_MINGW="$PWD/SDL3-$SDL3_VERSION/x86_64-w64-mingw32" \
-              -DIDF_JSON="$PWD/cJSON-$CJSON_COMMIT" \
               -DCOLLECTIONS="$PWD/font-collections/fonts"
           ninja -C build installer
       - name: Check its name

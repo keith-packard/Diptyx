@@ -21,6 +21,7 @@
 #include "storage_spiflash.h"
 #include "msc_storage.h"
 #include "tinyusb_msc.h"
+#include "esp_idf_version.h"
 
 #if (SOC_SDMMC_HOST_SUPPORTED)
 #include "storage_sdmmc.h"
@@ -28,6 +29,18 @@
 #endif // SOC_SDMMC_HOST_SUPPORTED
 
 static const char *TAG = "tinyusb_msc_storage";
+
+// ESP-IDF 6 gave esp_vfs_fat_register the configuration structure of 5.x's
+// esp_vfs_fat_register_cfg.
+static esp_err_t register_fat(const char *base_path, const char *drv, size_t max_files, FATFS **fs)
+{
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
+    const esp_vfs_fat_conf_t conf = { .base_path = base_path, .fat_drive = drv, .max_files = max_files };
+    return esp_vfs_fat_register(&conf, fs);
+#else
+    return esp_vfs_fat_register(base_path, drv, max_files, fs);
+#endif
+}
 
 #define MSC_STORAGE_MEM_ALIGN 4
 #define MSC_STORAGE_BUFFER_SIZE CONFIG_TINYUSB_MSC_BUFSIZE /*!< Size of the buffer, configured via menuconfig (MSC FIFO size) */
@@ -363,7 +376,7 @@ esp_err_t msc_storage_mount(msc_storage_obj_t *storage)
     ESP_GOTO_ON_ERROR(storage->medium->mount(pdrv), fail, TAG, "Failed pdrv=%d", pdrv);
 
     char drv[3] = {(char)('0' + pdrv), ':', 0};
-    ret = esp_vfs_fat_register(base_path, drv, max_files, &fs);
+    ret = register_fat(base_path, drv, max_files, &fs);
     if (ret == ESP_ERR_INVALID_STATE) {
         ESP_LOGD(TAG, "VFS FAT already registered");
     } else if (ret != ESP_OK) {
@@ -801,7 +814,7 @@ esp_err_t tinyusb_msc_format_storage(tinyusb_msc_storage_handle_t handle)
 
     // Register FAT FS with VFS component
     char drv[3] = {(char)('0' + pdrv), ':', 0}; // FATFS drive specificator; if only one drive is used, can be an empty string
-    ESP_RETURN_ON_ERROR(esp_vfs_fat_register(base_path, drv, max_files, &fs), TAG, "VFS FAT register failed");
+    ESP_RETURN_ON_ERROR(register_fat(base_path, drv, max_files, &fs), TAG, "VFS FAT register failed");
     // to make format, we need to mount the fs
     // Mount the FAT FS
     ret = vfs_fat_mount(drv, fs, true);

@@ -20,14 +20,17 @@
  * DEALINGS IN THE SOFTWARE.
  */
 
-// Host stand-in for mbedTLS's one-call SHA-1, which Epub.cpp uses to undo font obfuscation
-#pragma once
+// The simulator's SHA-1 (hash.h), which Epub.cpp uses to undo font obfuscation; nothing it
+// builds uses SHA-256.
+#include "hash.h"
+
 #include <stdint.h>
 #include <string.h>
 #include <stddef.h>
 
-static inline int mbedtls_sha1(const unsigned char *input, size_t length, unsigned char output[20])
+void Hash::sha1(const void *data, size_t length, uint8_t output[20])
 {
+    const unsigned char *input = (const unsigned char *)data;
     uint32_t h[5] = {0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0};
     size_t padded = ((length + 8) / 64 + 1) * 64;
     unsigned char *message = new unsigned char[padded]();
@@ -58,5 +61,4 @@ static inline int mbedtls_sha1(const unsigned char *input, size_t length, unsign
     }
     delete[] message;
     for (int i = 0; i < 20; i++) output[i] = (unsigned char)(h[i / 4] >> (24 - 8 * (i % 4)));
-    return 0;
 }

@@ -2,7 +2,7 @@
 #include "translation.h"
 #include "cacheStats.h"
 #include "profile.h"
-#include "mbedtls/sha1.h"
+#include "hash.h"
 #include <strings.h>
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -1451,7 +1451,7 @@ bool EpubParser::font_obfuscation(const std::string &path, size_t &length, std::
       std::string id;
       for (char c : m_uniqueIdentifier) if (c != ' ' && c != '\t' && c != '\r' && c != '\n') id += c;
       key.resize(20);
-      mbedtls_sha1((const unsigned char *)id.data(), id.size(), key.data());
+      Hash::sha1(id.data(), id.size(), key.data());
       length = 1040;
       return true;
     }

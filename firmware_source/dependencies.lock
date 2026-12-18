@@ -1,4 +1,14 @@
 dependencies:
+  espressif/cjson:
+    component_hash: e788323270d90738662d66fffa910bfe1fba019bba087f01557e70c40485b469
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.0'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.7.19~2
   espressif/mdns:
     component_hash: 2fa43caa78cc170842255bc7bf71f306bc815cae12e9496bfb12372423019ac7
     dependencies:
@@ -23,14 +33,33 @@ dependencies:
     - esp32s3
     - esp32p4
     version: 0.18.0~4
+  espressif/usb:
+    component_hash: aea02ec226fdd661ab7fed4e760436e5409773f23a70a42127df97508040a379
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.5.3'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    targets:
+    - esp32s2
+    - esp32s3
+    - esp32s31
+    - esp32p4
+    - esp32h4
+    - linux
+    version: 1.7.0
   idf:
     source:
       type: idf
-    version: 5.5.5
+    version: 6.1.1
 direct_dependencies:
+- espressif/cjson
 - espressif/mdns
 - espressif/tinyusb
+- espressif/usb
 - idf
-manifest_hash: 36a08cb597e76b5d7a3070579074b59019b4917ed944f97baa73a3b590ea7e2b
+manifest_hash: 80ec3d71afd58c56ac859761d6bfc9995ad472cdc4fad51c1c3c67244a8527f6
 target: esp32s3
-version: 2.0.0
+version: 3.0.0

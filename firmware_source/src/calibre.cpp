@@ -42,7 +42,7 @@
 #include "jsonReader.h"
 #include "freertos/task.h"
 #include "lwip/sockets.h"
-#include "mbedtls/sha1.h"
+#include "hash.h"
 #include "wifi.h"
 
 // The protocol is calibre's src/calibre/devices/smart_device_app/driver.py. calibre is the
@@ -446,7 +446,7 @@ static bool discover(sockaddr_in &calibre, std::string &host)
 static std::string sha1Hex(const std::string &text)
 {
     unsigned char digest[20];
-    mbedtls_sha1((const unsigned char *)text.data(), text.size(), digest);
+    Hash::sha1(text.data(), text.size(), digest);
     std::string out;
     for (unsigned char byte : digest) {
         char digits[3];
@@ -577,7 +577,7 @@ static bool receiveBook(Session &session, Records &records, cJSON *arguments)
 static cJSON *cardBookMetadata(const Calibre::CardBook &card, const std::string &lpath, off_t size, time_t modifiedTime)
 {
     unsigned char digest[20];
-    mbedtls_sha1((const unsigned char *)lpath.data(), lpath.size(), digest);
+    Hash::sha1(lpath.data(), lpath.size(), digest);
     char uuid[37], modified[32];
     snprintf(uuid, sizeof uuid, "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x", digest[0], digest[1],
              digest[2], digest[3], digest[4], digest[5], digest[6], digest[7], digest[8], digest[9], digest[10], digest[11],

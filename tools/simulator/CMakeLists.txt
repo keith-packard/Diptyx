@@ -221,9 +221,9 @@ endif()
 if(CJSON_FOUND)
     target_link_libraries(diptyx-simulator PRIVATE PkgConfig::CJSON)
 else()
-    # ESP-IDF 5.5.5's cJSON (DaveGamble/cJSON b2890c8d), the firmware's own; a release build
-    # names a checkout of that commit.
-    set(IDF_JSON "$ENV{HOME}/.platformio/packages/framework-espidf@4.50505.0/components/json/cJSON"
+    # The firmware's own cJSON, the registry's espressif/cjson in its managed components
+    # (ESP-IDF 6 no longer carries one).
+    set(IDF_JSON "${FW}/managed_components/espressif__cjson/cJSON"
         CACHE PATH "cJSON's sources, when the system has no libcjson")
     target_sources(diptyx-simulator PRIVATE "${IDF_JSON}/cJSON.c")
     target_include_directories(diptyx-simulator PRIVATE "${IDF_JSON}")

@@ -39,7 +39,7 @@
 #include "esp_random.h"
 #include "esp_rom_md5.h"
 #include "esp_timer.h"
-#include "mbedtls/sha256.h"
+#include "hash.h"
 #include "mdns.h"
 #include "wifi.h"
 
@@ -423,7 +423,7 @@ static std::string hashHex(bool sha256, const std::string &text)
     uint8_t digest[32];
     size_t length = 16;
     if (sha256) {
-        mbedtls_sha256((const unsigned char *)text.data(), text.size(), digest, 0);
+        Hash::sha256(text.data(), text.size(), digest);
         length = 32;
     }
     else {
