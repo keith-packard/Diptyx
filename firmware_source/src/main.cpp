@@ -47,6 +47,7 @@
 #include "ninep.h"
 #include "mtp.h"
 #include "cardFs.h"
+#include "cardDisk.h"
 
 // USB power is charging, and the device goes on as it was: a computer uses the card while it
 // runs, over MTP or 9P (the device asked, before those, whether to charge or to give the card
@@ -2500,6 +2501,43 @@ static void cdcReceivedBody(int itf, cdcacm_event_t *event)
                            (unsigned)r.lost, (unsigned)r.freed, (unsigned)r.shared, (unsigned)r.mismatched,
                            (unsigned)r.broken, (unsigned)r.badEntries, r.ioError,
                            (esp_timer_get_time() - started) / 1000);
+                    continue;
+                }
+                // "card io": the card's traffic since the last "card io", which starts the count
+                // again. "card bench FOLDER[;FILE...]": stat and open timed in FOLDER, and
+                // backward seeks and a sequential read in each FILE (paths on the card, which
+                // may hold spaces, so they are parted by semicolons).
+                if(strcmp(rest, "io") == 0)
+                {
+                    printf("card io: %s\n", CardDisk::describe(CardDisk::counts()).c_str());
+                    CardDisk::reset();
+                    continue;
+                }
+                if(strncmp(rest, "bench ", 6) == 0)
+                {
+                    std::vector<std::string> args;
+                    for(const char *p = rest + 6; *p;)
+                    {
+                        const char *end = strchr(p, ';');
+                        if(!end) end = p + strlen(p);
+                        if(end > p) args.emplace_back(p, end);
+                        p = *end ? end + 1 : end;
+                    }
+                    if(args.empty()) { printf("card bench: error no folder\n"); continue; }
+                    // In a task of its own: this one is TinyUSB's, which sends what is printed,
+                    // and whose stack the card's reads would overrun.
+                    auto *work = new std::vector<std::string>(std::move(args));
+                    xTaskCreate([](void *param) noexcept {
+                        auto *args = (std::vector<std::string> *)param;
+                        Memory::guarded("cardBench", [&] {
+                            std::string folder = args->front();
+                            std::vector<std::string> files(args->begin() + 1, args->end());
+                            CardDisk::bench(folder, files, [](const std::string &line) { printf("%s\n", line.c_str()); });
+                            printf("card bench: done\n");
+                        });
+                        delete args;
+                        vTaskDelete(nullptr);
+                    }, "cardBench", 8192, work, 5, NULL);
                     continue;
                 }
                 bool write = strncmp(rest, "write ", 6) == 0, mkdirs = strncmp(rest, "mkdir ", 6) == 0,

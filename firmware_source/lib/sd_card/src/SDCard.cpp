@@ -13,6 +13,7 @@
 
 #include "SDCard.h"
 #include "cardFs.h"
+#include "cardDisk.h"
 
 static const char *TAG = "SDC";
 
@@ -85,6 +86,8 @@ SDCard::SDCard(const char *mount_point,
         return;
     }
     CardFs::setDrive(ff_diskio_get_pdrv_card(m_card));
+    // FatFS reaches the card through our disk layer, which counts its traffic.
+    CardDisk::attach(ff_diskio_get_pdrv_card(m_card), m_card);
     mountedSuccesfully = true;
 }
 
