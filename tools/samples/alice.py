@@ -31,7 +31,8 @@ and their catalog record (onix.xml), are of their edition, so they are left out.
 
 INPUT.epub must be our edition, checked by its SHA-256. INPUT-DIR is the same edition
 unpacked (as Debian's source package carries it, the EPUB being a zip of its source); it is
-not checked, and its files are read in name order after the mimetype.
+not checked. Either way the book is written with the mimetype first and the rest in name
+order, so both make the same file.
 """
 
 import hashlib
@@ -79,22 +80,22 @@ def colophon(text):
 
 
 def entries(path):
-    """The input's files as (name, bytes), the mimetype first."""
+    """The input's files as (name, bytes), the mimetype first and the rest in name order, so
+    the EPUB and its unpacked copy make the same book, byte for byte."""
     if os.path.isdir(path):
-        names = sorted(os.path.relpath(os.path.join(top, f), path).replace(os.sep, "/")
-                       for top, _, files in os.walk(path) for f in files)
-        names.sort(key=lambda name: name != "mimetype")
-        for name in names:
-            yield name, open(os.path.join(path, name), "rb").read()
-        return
-    data = open(path, "rb").read()
-    digest = hashlib.sha256(data).hexdigest()
-    if digest != INPUT_SHA256:
-        sys.exit(f"{path}: SHA-256 {digest}, not our edition's {INPUT_SHA256}")
-    source = zipfile.ZipFile(path)
-    for info in source.infolist():
-        if not info.filename.endswith("/"):
-            yield info.filename, source.read(info.filename)
+        names = [os.path.relpath(os.path.join(top, f), path).replace(os.sep, "/")
+                 for top, _, files in os.walk(path) for f in files]
+        read = lambda name: open(os.path.join(path, name), "rb").read()
+    else:
+        data = open(path, "rb").read()
+        digest = hashlib.sha256(data).hexdigest()
+        if digest != INPUT_SHA256:
+            sys.exit(f"{path}: SHA-256 {digest}, not our edition's {INPUT_SHA256}")
+        source = zipfile.ZipFile(path)
+        names = [name for name in source.namelist() if not name.endswith("/")]
+        read = source.read
+    for name in sorted(names, key=lambda name: (name != "mimetype", name)):
+        yield name, read(name)
 
 
 def main():
