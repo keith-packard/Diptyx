@@ -1,3 +1,15 @@
+diptyx (1.2.0+keithp6+dfsg-4) unstable; urgency=medium
+
+  * debian/copyright, answering the third review in NEW:
+    - The Unifont subset debian/rules builds into diptyx-simulator: GPL-2+
+      with the GNU font embedding exception, quoted, as unifont's README
+      gives it, and upstream's offer of the SIL Open Font License 1.1.
+    - FSFAP: its last sentence, disclaiming warranty, which the Autoconf
+      Archive's m4 files carry; the US English hyphenation patterns'
+      notice, which lacks that sentence, is described without a short name.
+
+ -- Keith Packard <keithp@keithp.com>  Fri, 18 Dec 2026 09:01:13 -0800
+
 diptyx (1.2.0+keithp6+dfsg-3) unstable; urgency=medium
 
   * debian/copyright, answering the second review in NEW:

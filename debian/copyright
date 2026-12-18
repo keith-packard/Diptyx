@@ -22,15 +22,30 @@ Comment: The dfsg branch removes the parts below, which are not free or come
  glyphs of DejaVu Sans (fonts-dejavu-core, as above) and Material Icons
  (fonts-material-design-icons-iconfont: 2019-2023 Jossef Harush, Google's
  icons; Apache-2.0); a subset of Unifont (unifont: 1998-2019 Roman Czyborra,
- Paul Hardy, and others; GPL-2+); the bidirectional and orthography tables
- (unicode-data and unicode-cldr-core: Unicode, Inc.; Unicode-3.0); and US and
- British English hyphenation, from TeX's hyph-utf8 patterns in texlive-lang-english.
+ Paul Hardy, and others), whose compiled fonts are under GPL-2+ with the GNU
+ font embedding exception, as unifont's README gives it (quoted below), and
+ which Unifont's upstream also offers under the SIL Open Font License 1.1, as
+ make_ui_fonts.py records in the font it makes; the bidirectional and
+ orthography tables (unicode-data and unicode-cldr-core: Unicode, Inc.;
+ Unicode-3.0); and US and British English hyphenation, from TeX's hyph-utf8
+ patterns in texlive-lang-english.
+ .
+ Unifont's font embedding exception: "As a special exception, if you create a
+ document which uses this font, and embed this font or unaltered portions of
+ this font into the document, this font does not by itself cause the resulting
+ document to be covered by the GNU General Public License. This exception does
+ not however invalidate any other reasons why the document might be covered by
+ the GNU General Public License. If you modify this font, you may extend this
+ exception to your version of the font, but you are not obligated to do so. If
+ you do not wish to do so, delete this exception statement from your version."
+ .
  The US English patterns are "Copyright (C) 1990, 2004, 2005 Gerard D.C.
  Kuiken", under "Copying and distribution of this file, with or without
  modification, are permitted in any medium without royalty provided the
- copyright notice and this notice are preserved." (FSFAP-no-warranty-disclaimer).
- The British English patterns are "Copyright (C) 1992, 1996, 2005, 2016 Dominik
- Wujastyk, Graham Toal", under the MIT license (Expat).
+ copyright notice and this notice are preserved." (all-permissive, without
+ FSFAP's last sentence disclaiming warranty). The British English patterns are
+ "Copyright (C) 1992, 1996, 2005, 2016 Dominik Wujastyk, Graham Toal", under the
+ MIT license (Expat).
 Files-Excluded:
  docs
  3d-models
@@ -924,7 +939,7 @@ License: MIT-Modern-Variant
 License: FSFAP
  Copying and distribution of this file, with or without modification, are
  permitted in any medium without royalty provided the copyright notice and
- this notice are preserved.
+ this notice are preserved. This file is offered as-is, without any warranty.
 
 License: TJpgDec
  The TJpgDec module is a free software and there is NO WARRANTY.
