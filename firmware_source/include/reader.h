@@ -34,6 +34,7 @@ public:
     // this; a book paginated first, by a reader of its own, needs that memory before then.
     void close();
     void indexPages(void);
+    void countChaptersBefore(int chapter, bool locating);
     // Count the next chapter whose page count is still an estimate, nearest after the reading
     // position first, giving way to a press; returns whether any remain.
     bool paginateInBackground();

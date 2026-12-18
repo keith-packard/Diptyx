@@ -1123,7 +1123,7 @@ bool HtmlParser::Visit(const xml::XMLText &text)
   {
     long at = text.GetDocument()->BytesRead();
     if(at >= 0 && at < htmlLength)
-      Device::getInstance().notificationHandler->bookProgress(progressTitle, (int)(100LL * at / htmlLength));
+      Device::getInstance().notificationHandler->bookProgress(progressTitle, progressFrom + (int)((long long)progressSpan * at / htmlLength));
   }
 
   if(this->indexingMode && !measuring)

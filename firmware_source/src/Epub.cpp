@@ -1163,7 +1163,12 @@ bool EpubParser::countChapter(int chapter, bool abandonOnInput)
         parser->zip = &(this->zip);
         parser->indexingMode = true;
         parser->abandonOnInput = abandonOnInput;
-        if(!abandonOnInput) parser->progressTitle = book->title;
+        if(!abandonOnInput)
+        {
+            parser->progressTitle = book->title;
+            parser->progressFrom = progressFrom;
+            parser->progressSpan = progressSpan;
+        }
         parser->currentChapterIndex = chapter;
         parser->currentChapterStartPageIndex = start;
         parser->startSide = chapterStartSide(chapter);
@@ -1286,6 +1291,8 @@ void EpubParser::locatePosition(int chapter)
         parser.zip = &(this->zip);
         parser.indexingMode = true;
         parser.progressTitle = book->title;
+        parser.progressFrom = progressFrom;
+        parser.progressSpan = progressSpan;
         parser.currentChapterIndex = chapter;
         parser.currentChapterStartPageIndex = start;
         parser.startSide = chapterStartSide(chapter);

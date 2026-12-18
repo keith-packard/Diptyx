@@ -272,8 +272,10 @@ public:
         bool block = false;
     } startStyle;
     // The book whose opening notice shows how far through the chapter layout has got; empty
-    // when none does.
+    // when none does. The chapter fills the bar's part from progressFrom, progressSpan
+    // percent wide, when several chapters are laid out under one notice.
     std::string progressTitle;
+    int progressFrom = 0, progressSpan = 100;
     std::vector<Book::BookMark> bookMarks; //list of bookmarks for bookmark retention
     std::vector<Style> styleHierarchy; //the hierarchical list of styles
     Book::ImageSizes *imageSizes = nullptr;   // the book's, shared by its layouts

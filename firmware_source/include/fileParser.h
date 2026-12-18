@@ -29,6 +29,10 @@ public:
     // Find the reading position's spread in its chapter, laying it out only as far as the
     // position, so the book opens before the chapter is counted (Book::locatedPage).
     virtual void locatePosition(int chapter) { countChapter(chapter, false); }
+    // The part of the opening notice's bar (from, and how many percent wide) that the next
+    // chapter laid out without giving way to a press fills, when the book's opening lays out
+    // several.
+    int progressFrom = 0, progressSpan = 100;
 
     virtual int getCurrentChapter(int currentPage) = 0;
     virtual int getCurrentPageInChapter(int currentPage) = 0;

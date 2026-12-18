@@ -77,6 +77,15 @@ bool Reader::init(Book *book,Renderer* renderer)
     {
         ESP_LOGI(TAG, "book title: %s", (book->title).c_str());
         //ESP_LOGI(TAG, "first chapter: %s", (epub->get_spine_item(0)).c_str());
+        // A book closed before its pages were all counted is shown once the chapters before
+        // its reading position are (a reader for pagination alone, without a renderer,
+        // estimates them again first).
+        if(renderer && book->pagesEstimated())
+        {
+            countChaptersBefore(fileParser->getCurrentChapter(book->currentPage), false);
+            fileParser->progressFrom = 0;
+            fileParser->progressSpan = 100;
+        }
         return true;
     }
     return false;
@@ -130,6 +139,7 @@ bool Reader::renderPages(unsigned char* leftPageFrameBuffer,unsigned char* right
     // move the reading position by the difference. A neighboring spread is found from the
     // reading position's chapter, so that chapter is counted first: only its real count says
     // whether the next spread is still in it.
+    int position = book->currentPage;
     if(offset && book->pagesEstimated())
     {
         int chapter = fileParser->getCurrentChapter(book->currentPage);
@@ -145,6 +155,9 @@ bool Reader::renderPages(unsigned char* leftPageFrameBuffer,unsigned char* right
         fileParser->countChapter(chapter, fileParser->giveWayToInput);
         if(givingWay()) return false;
     }
+    // A count that moved the reading position leaves the spread laid out on its other side
+    // as it was numbered before.
+    if(offset && book->currentPage != position) (offset > 0 ? previousReady : nextReady) = false;
     int page = book->currentPage + offset;
     if(fileParser->renderPageToBuffers(page,leftPageFrameBuffer,rightPageFrameBuffer,pageCacheIndex))
     {
@@ -495,15 +508,45 @@ void Reader::showPrevious()
     }
 }
 
-// Paginating a book: every chapter estimated, then the reading position found in its
-// chapter, laid out only that far, so the book opens; its chapter is counted when the next
-// spread is drawn, and the rest by paginateInBackground.
+// Paginating a book: every chapter estimated, the chapters before the reading position's
+// counted, then the position found in its chapter, laid out only that far, so the book
+// opens; its chapter is counted when the next spread is drawn, and the rest by
+// paginateInBackground.
 void Reader::indexPages(void)
 {
     fileParser->beginIndexing();
     if(!book->pagesEstimated()) return;
     int chapter = std::clamp(book->currentPageChapterIndex, 0, (int)book->chapterPageCounts.size() - 1);
+    countChaptersBefore(chapter, true);
     fileParser->locatePosition(chapter);
+    fileParser->progressFrom = 0;
+    fileParser->progressSpan = 100;
+}
+
+// The chapters before the reading position's still estimated, counted before the book is
+// shown. Counted later, while it is read, each would renumber the pages being read, and one
+// whose count is odd (a chapter may begin on the next page) moves every page after it to the
+// other side of its spread, so a turn would show a page again on the other side. The opening
+// notice's bar runs over them all, and the position's chapter when locating follows.
+void Reader::countChaptersBefore(int chapter, bool locating)
+{
+    if(!book->pagesEstimated()) return;
+    int remaining = 0;
+    for(int k = 0; k < chapter && k < (int)book->chapterEstimated.size(); k++)
+        if(book->chapterEstimated[k]) remaining++;
+    int parts = remaining + (locating ? 1 : 0);
+    int done = 0;
+    for(int k = 0; k < chapter && book->pagesEstimated() && k < (int)book->chapterEstimated.size(); k++)
+    {
+        if(!book->chapterEstimated[k]) continue;
+        fileParser->progressFrom = 100 * done / std::max(1, parts);
+        fileParser->progressSpan = 100 / std::max(1, parts);
+        fileParser->countChapter(k, false);
+        done++;
+    }
+    fileParser->progressFrom = 100 * done / std::max(1, parts);
+    fileParser->progressSpan = 100 - fileParser->progressFrom;
+    if(remaining) ESP_LOGI(TAG, "counted the %d chapters before the reading position's", remaining);
 }
 
 // For a host following the device: "busy:" as a book's background pagination starts and
@@ -518,8 +561,12 @@ bool Reader::paginateInBackground()
     static const Book *givenUp = nullptr;
     if(book && book == givenUp) return false;
     bool more;
+    int position = book ? book->currentPage : 0;
     try {
         more = paginateStep();
+        // A count that moved the reading position leaves the spreads laid out beside it
+        // numbered, and perhaps split, as before: they are laid out again when turned to.
+        if(book && book->currentPage != position) nextReady = previousReady = false;
     } catch (const std::bad_alloc &) {
         Memory::report("background pagination", "out of memory; the rest of the book stays estimated");
         givenUp = book;
