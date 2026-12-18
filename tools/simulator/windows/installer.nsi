@@ -58,6 +58,10 @@ VIAddVersionKey "LegalCopyright" "MIT License; see licenses\NOTICES.txt"
 
 !define UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\Diptyx"
 !define MUI_ABORTWARNING
+; The simulator's own icon (icon/make-icon), for the installer and the uninstaller too;
+; makensis reads paths from this script's folder.
+!define MUI_ICON "../icon/diptyx-simulator.ico"
+!define MUI_UNICON "../icon/diptyx-simulator.ico"
 !define MUI_COMPONENTSPAGE_SMALLDESC
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_TEXT "Start the Diptyx simulator"

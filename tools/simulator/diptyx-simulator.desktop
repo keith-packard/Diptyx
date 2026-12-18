@@ -4,6 +4,7 @@ Name=Diptyx simulator
 GenericName=E-reader simulator
 Comment=The Diptyx e-reader's interface and books, on a computer
 Exec=diptyx-simulator
+Icon=diptyx-simulator
 Terminal=false
 Categories=Office;Viewer;
 Keywords=ebook;epub;e-reader;Diptyx;

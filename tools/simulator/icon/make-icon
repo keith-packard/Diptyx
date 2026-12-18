@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+#
+# SPDX-License-Identifier: MIT
+#
+# Copyright © 2026 Keith Packard
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy of this
+# software and associated documentation files (the "Software"), to deal in the Software
+# without restriction, including without limitation the rights to use, copy, modify, merge,
+# publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+# to whom the Software is furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all copies or
+# substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+# INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+# PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+# FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+# OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+# DEALINGS IN THE SOFTWARE.
+"""The simulator's icons, traced from the Diptyx logo in the manual.
+
+Usage: tools/simulator/icon/make-icon
+
+The logo is firmware_source/manual/OEBPS/Images/logo_big.png, upstream's own drawing ("Δiptyx"
+over an open book). It is traced with potrace (Debian's potrace) into two drawings, each on a
+white rounded tile so it shows on dark backgrounds too:
+
+  diptyx-simulator.svg        the whole logo, for 48 px and up
+  diptyx-simulator-small.svg  the Δ over a narrowed copy of the book, for 16 and 32 px, where
+                              the lettering cannot be read
+
+and renders them, by potrace's own renderer, as diptyx-simulator-16.png and -32.png (the small
+drawing, for Linux's hicolor theme) and diptyx-simulator.ico (Windows: the small drawing at 16
+and 32 px, the whole logo at 48, 64, 128, and 256). Everything it writes is kept in the tree
+beside it, so building the simulator needs neither potrace nor this script.
+"""
+
+import io
+import os
+import re
+import subprocess
+import tempfile
+
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+LOGO = os.path.join(HERE, "..", "..", "..", "firmware_source", "manual", "OEBPS", "Images", "logo_big.png")
+TRACE = ["-t", "8", "-a", "1.3", "-O", "0.5"]  # potrace: drop specks, round corners, fit curves
+UPSCALE = 4      # each drawing is traced at four times the logo's pixels, for smoother curves
+MARGIN = 0.06    # the drawing's margin within its tile, a fraction of the tile
+RADIUS = 0.18    # the tile's corner radius, a fraction of the tile
+SMALL = (16, 32)
+LARGE = (48, 64, 128, 256)
+
+
+def logo():
+    """The logo's drawing, black on white, cropped to it."""
+    im = Image.open(LOGO).convert("RGBA")
+    white = Image.new("RGBA", im.size, (255, 255, 255, 255))
+    gray = Image.alpha_composite(white, im).convert("L")
+    return gray.crop(ImageOps.invert(gray).getbbox())
+
+
+def drawings():
+    """The whole logo, and the Δ over the book narrowed to 2.2 times the Δ's width."""
+    whole = logo()
+    ink = lambda im: ImageOps.invert(im)
+    # Below the lettering's baseline only the descenders of p and y are inked, a few pixels
+    # of each row; the book begins at the first row below them that is inked more widely.
+    rows = [sum(ink(whole.crop((0, y, whole.width, y + 1))).histogram()[128:]) for y in range(whole.height)]
+    sparse = whole.width // 20
+    descenders = next(y for y in range(whole.height // 2, whole.height) if rows[y] < sparse)
+    book_top = next(y for y in range(descenders, whole.height) if rows[y] >= sparse)
+    letters = whole.crop((0, 0, whole.width, book_top))
+    book = whole.crop((0, book_top, whole.width, whole.height))
+    # The Δ is the lettering's first run of inked columns.
+    cols = [any(letters.getpixel((x, y)) < 128 for y in range(letters.height)) for x in range(letters.width)]
+    first = cols.index(True)
+    end = first + cols[first:].index(False)
+    delta = letters.crop((first, 0, end, letters.height))
+    delta = delta.crop(ink(delta).getbbox())
+    width = round(2.2 * delta.width)
+    narrow = book.resize((width, round(book.height * width / book.width)), Image.LANCZOS)
+    # Its page lines, thinner than a pixel at 16 px, are thickened so the book still shows.
+    narrow = narrow.filter(ImageFilter.MinFilter(3))
+    gap = max(2, delta.height // 16)
+    small = Image.new("L", (width, delta.height + gap + narrow.height), 255)
+    small.paste(delta, ((width - delta.width) // 2, 0))
+    small.paste(narrow, (0, delta.height + gap))
+    return whole, small
+
+
+def square(im):
+    """The drawing centered in a square leaving MARGIN around it, scaled up for tracing."""
+    side = round(max(im.size) / (1 - 2 * MARGIN))
+    out = Image.new("L", (side, side), 255)
+    out.paste(im, ((side - im.width) // 2, (side - im.height) // 2))
+    big = out.resize((side * UPSCALE, side * UPSCALE), Image.LANCZOS)
+    return big.point(lambda v: 0 if v < 128 else 255).convert("1")
+
+
+def potrace(bitmap, *args):
+    with tempfile.TemporaryDirectory() as tmp:
+        src, dst = os.path.join(tmp, "in.pbm"), os.path.join(tmp, "out")
+        bitmap.save(src)
+        subprocess.run(["potrace", *TRACE, *args, src, "-o", dst], check=True)
+        return open(dst, "rb").read()
+
+
+def svg(bitmap):
+    """The traced drawing on its tile, as SVG, in a viewBox of the bitmap's pixels."""
+    traced = potrace(bitmap, "-s", "--flat").decode()
+    side = bitmap.width
+    group = re.search(r"<g transform=.*?</g>", traced, re.S).group(0)
+    return (f'<?xml version="1.0" encoding="UTF-8"?>\n'
+            f'<!-- The Diptyx logo, traced by tools/simulator/icon/make-icon; do not edit. -->\n'
+            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {side} {side}" width="256" height="256">\n'
+            f'<rect x="0.5%" y="0.5%" width="99%" height="99%" rx="{RADIUS * side:.0f}" fill="#ffffff" '
+            f'stroke="#9a9a9a" stroke-width="{side / 128:.1f}"/>\n'
+            f'{group}\n</svg>\n')
+
+
+def render(bitmap, size):
+    """The traced drawing on its tile at size pixels, as RGBA, by potrace's renderer."""
+    pgm = Image.open(io.BytesIO(potrace(bitmap, "-b", "pgm", "-W", str(size)))).convert("L")
+    pgm = pgm.crop((0, 0, size, size)).resize((size, size))
+    # The tile, drawn at eight times the size and reduced, for smooth corners.
+    big = size * 8
+    mask = Image.new("L", (big, big), 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, big - 1, big - 1), radius=round(RADIUS * big), fill=255)
+    mask = mask.resize((size, size), Image.LANCZOS)
+    edge = Image.new("L", (big, big), 0)
+    width = max(8, big // 128)
+    ImageDraw.Draw(edge).rounded_rectangle((0, 0, big - 1, big - 1), radius=round(RADIUS * big), outline=255, width=width)
+    edge = edge.resize((size, size), Image.LANCZOS)
+    tile = Image.new("RGBA", (size, size), (255, 255, 255, 255))
+    tile.paste((154, 154, 154, 255), mask=edge)
+    tile.putalpha(mask)
+    tile.paste((0, 0, 0, 255), mask=ImageChops.multiply(ImageOps.invert(pgm), mask))
+    return tile
+
+
+def main():
+    whole, small = drawings()
+    large_bitmap, small_bitmap = square(whole), square(small)
+    open(os.path.join(HERE, "diptyx-simulator.svg"), "w").write(svg(large_bitmap))
+    open(os.path.join(HERE, "diptyx-simulator-small.svg"), "w").write(svg(small_bitmap))
+    images = {size: render(small_bitmap, size) for size in SMALL}
+    images.update({size: render(large_bitmap, size) for size in LARGE})
+    for size in SMALL:
+        images[size].save(os.path.join(HERE, f"diptyx-simulator-{size}.png"), optimize=True)
+    largest = images[max(images)]
+    largest.save(os.path.join(HERE, "diptyx-simulator.ico"), sizes=[(s, s) for s in sorted(images)],
+                 append_images=[images[s] for s in sorted(images) if s != max(images)])
+
+
+if __name__ == "__main__":
+    main()

@@ -151,6 +151,14 @@ add_executable(diptyx-simulator ${HOST_SOURCES} "${CMAKE_CURRENT_BINARY_DIR}/emb
     "${FW}/lib/png/PNGdec/src/PNGdec.cpp" ${PNG_ZLIB} "${FW}/lib/tjpgd3/src/tjpgd.c"
     "${FW}/lib/stb_image/src/stb_image.c")
 target_link_libraries(diptyx-simulator PRIVATE sim-freetype sim-harfbuzz sim-settings)
+# Its icon (icon/make-icon), as the program's first icon resource on Windows, which Explorer,
+# the Start menu's shortcuts, and the uninstall entry show.
+if(WIN32)
+    enable_language(RC)
+    file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/icon.rc"
+         CONTENT "1 ICON \"${CMAKE_CURRENT_SOURCE_DIR}/icon/diptyx-simulator.ico\"\n")
+    target_sources(diptyx-simulator PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/icon.rc")
+endif()
 # --tlsf: ESP-IDF's heap allocator (TLSF, BSD-3-Clause), from its PlatformIO install, so the
 # simulator's free memory breaks up as the device's does. Not under the sanitizers, which
 # replace malloc themselves, nor on Windows.
@@ -235,7 +243,8 @@ endforeach()
 
 # Installed on Linux, as a package does: the program, its manual and the firmware's other
 # assets in share/diptyx-simulator/assets (where host/paths.cpp looks, beside the program's
-# folder), its man page, and its desktop entry.
+# folder), its man page, its desktop entry, and its icon in the hicolor theme: the whole logo
+# as SVG, and the small drawing at 16 and 32 px, where the lettering cannot be read.
 if(NOT WIN32)
     include(GNUInstallDirs)
     install(TARGETS diptyx-simulator RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
@@ -243,6 +252,11 @@ if(NOT WIN32)
             DESTINATION ${CMAKE_INSTALL_DATADIR}/diptyx-simulator/assets)
     install(FILES diptyx-simulator.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
     install(FILES diptyx-simulator.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+    install(FILES icon/diptyx-simulator.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+    foreach(size 16 32)
+        install(FILES icon/diptyx-simulator-${size}.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/${size}x${size}/apps
+                RENAME diptyx-simulator.png)
+    endforeach()
 endif()
 
 # The Windows installer (windows/installer.nsi): the program and the collections of the
@@ -266,6 +280,7 @@ if(WIN32 AND SDL3_MINGW)
                 "-DOUTFILE=${INSTALLER}" "${CMAKE_CURRENT_SOURCE_DIR}/windows/installer.nsi"
             DEPENDS diptyx-simulator "${CMAKE_CURRENT_SOURCE_DIR}/windows/stage.py"
                 "${CMAKE_CURRENT_SOURCE_DIR}/windows/installer.nsi" "${COLLECTIONS}/index.json"
+                "${CMAKE_CURRENT_SOURCE_DIR}/icon/diptyx-simulator.ico"
             COMMENT "Building ${INSTALLER}" VERBATIM)
         add_custom_target(installer DEPENDS "${INSTALLER}")
     endif()
