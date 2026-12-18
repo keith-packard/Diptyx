@@ -113,6 +113,10 @@
 #define MDNS_TIMER_PERIOD_US        (CONFIG_MDNS_TIMER_PERIOD_MS*1000)
 
 #define MDNS_US_PER_SEC             1000000LL
+#define MDNS_PERCENTAGE             100
+#define MDNS_DNS_LABEL_LEN_SIZE     1                       // 1-byte length prefix per DNS label
+#define MDNS_DNS_ROOT_LABEL_SIZE    1                       // 1-byte null terminator at end of FQDN
+#define MDNS_QUESTION_FOOTER_SIZE   4                       // QTYPE (2 bytes) + QCLASS (2 bytes)
 
 #define queueToEnd(type, queue, item)       \
     if (!queue) {                           \
@@ -302,6 +306,8 @@ typedef struct mdns_out_answer_s {
     const char *custom_instance;
     const char *custom_service;
     const char *custom_proto;
+    const char *custom_subtype;
+    uint32_t known_ttl;  /*!< remaining TTL for a cached answer */
 } mdns_out_answer_t;
 
 typedef struct mdns_tx_packet_s {
@@ -315,6 +321,7 @@ typedef struct mdns_tx_packet_s {
     uint8_t distributed;
     mdns_out_question_t *questions;
     mdns_out_answer_t *answers;
+    mdns_out_answer_t *known_answers;  /*!< browse answers borrowing names from the cache during dispatch */
     mdns_out_answer_t *servers;
     mdns_out_answer_t *additional;
     bool queued;
@@ -346,6 +353,7 @@ typedef struct mdns_search_once_s {
     SemaphoreHandle_t done_semaphore;
     uint16_t type;
     bool unicast;
+    bool use_cached_known_answers;
     uint8_t max_results;
     uint8_t num_results;
     char *instance;
@@ -355,12 +363,39 @@ typedef struct mdns_search_once_s {
     mdns_result_t *result;
 } mdns_search_once_t;
 
+/*
+ * @brief mDNS browse types enum
+ */
+typedef enum {
+    MDNS_BROWSE_TYPE_SERVICE, /* service browse */
+    MDNS_BROWSE_TYPE_RECORD_PTR, /* PTR record browse */
+    MDNS_BROWSE_TYPE_RECORD_SRV, /* SRV record browse */
+    MDNS_BROWSE_TYPE_RECORD_TXT, /* TXT record browse */
+    MDNS_BROWSE_TYPE_RECORD_A, /* A record browse */
+    MDNS_BROWSE_TYPE_RECORD_AAAA, /* AAAA record browse */
+} mdns_browse_type_t;
+
+typedef struct mdns_browse_handler_list_s {
+    struct mdns_browse_handler_list_s *next;
+    mdns_browse_handler_t handler;
+    void *context; /*!< User provided context pointer, mDNS component must not modify */
+    mdns_browse_state_t state;
+} mdns_browse_handler_list_t;
+
+typedef struct mdns_browse_retry_s {
+    int64_t due_us;  /*!< zero when not scheduled to send query */
+    uint8_t rounds;
+} mdns_browse_retry_t;
+
 typedef struct mdns_browse_s {
     struct mdns_browse_s *next;
 
+    mdns_browse_type_t type;
     mdns_browse_state_t state;
-    mdns_browse_notify_t notifier;
+    mdns_browse_handler_list_t *handlers;
+    mdns_browse_retry_t retry_items[MDNS_MAX_INTERFACES][MDNS_IP_PROTOCOL_MAX];
 
+    char *instance; /*!< Instance name, or hostname for A/AAAA record browses. */
     char *service;
     char *proto;
     char *subtype;
@@ -392,6 +427,7 @@ typedef struct {
         } delegate_hostname;
         struct {
             mdns_browse_t *browse;
+            mdns_browse_handler_list_t *handler_item;
         } browse_add;
         struct {
             mdns_if_t interface;
@@ -401,22 +437,29 @@ typedef struct {
 } mdns_action_t;
 
 typedef enum {
-    MDNS_CACHE_CONSUMER_BROWSE     = (1U << 0),
-} mdns_cache_consumer_type_t;
-
-typedef uint8_t mdns_cache_consumer_mask_t;
-
-typedef enum {
-    // Browse update flags
+    MDNS_CACHE_RECORD_INVALID       = 0,
+    // PTR update flags
     MDNS_CACHE_RECORD_PTR           = (1U << 0), /*!< Normal PTR record updated, only notify no-subtype browses. */
     MDNS_CACHE_RECORD_SUBTYPE       = (1U << 1), /*!< PTR record with subtype updated, only notify browse with identical subtype. */
-    // Resolver update flags
+    // Other record update flags
     MDNS_CACHE_RECORD_SRV           = (1U << 2),
     MDNS_CACHE_RECORD_TXT           = (1U << 3),
-    MDNS_CACHE_RECORD_ADDR          = (1U << 4),
+    MDNS_CACHE_RECORD_A             = (1U << 4),
+    MDNS_CACHE_RECORD_AAAA          = (1U << 5),
+    MDNS_CACHE_RECORD_ADDR          = MDNS_CACHE_RECORD_A | MDNS_CACHE_RECORD_AAAA,
 } mdns_cache_record_type_t;
 
 typedef uint8_t mdns_cache_record_mask_t;
+
+typedef enum {
+    MDNS_CACHE_REFRESH_80_PERCENT,
+    MDNS_CACHE_REFRESH_85_PERCENT,
+    MDNS_CACHE_REFRESH_90_PERCENT,
+    MDNS_CACHE_REFRESH_95_PERCENT,
+    MDNS_CACHE_REFRESH_EXPIRE,
+} mdns_cache_refresh_stage_t;
+
+typedef uint8_t mdns_cache_refresh_state_t;
 
 /**
  * @brief   mDNS cache expiry structure
@@ -424,13 +467,15 @@ typedef uint8_t mdns_cache_record_mask_t;
 typedef struct mdns_cache_expiry_s {
     bool queued;
     mdns_cache_record_mask_t record_mask;
+    mdns_cache_refresh_state_t refresh_state;
     struct mdns_cache_expiry_s *next;
 
     struct mdns_cache_entry_s *entry;
     struct mdns_service_cache_s *service;
     struct mdns_cache_addr_s *addr;
     struct mdns_cache_subtype_s *subtype;
-    int64_t expires_at_us;  /*!< record absolute expiration time in microseconds */
+    int64_t last_updated_at_us;  /*!< record last update time in microseconds */
+    int64_t next_action_us; /*!< next refresh or expiration time in microseconds */
 } mdns_cache_expiry_t;
 
 /**
@@ -476,7 +521,6 @@ typedef struct mdns_service_cache_s {
     uint32_t txt_ttl;
     // To-sync flags
     mdns_cache_record_mask_t sync_records;      /*!< bitmask of records to sync, see @ref mdns_cache_record_type_t */
-    mdns_cache_consumer_mask_t sync_consumers;  /*!< bitmask of consumers to sync, see @ref mdns_cache_consumer_type_t */
     struct mdns_service_cache_s *next;
 } mdns_service_cache_t;
 
@@ -489,6 +533,7 @@ typedef struct mdns_cache_entry_s {
     mdns_ip_protocol_t ip_protocol;
 
     mdns_cache_addr_t *addr_list;
+    mdns_cache_record_mask_t addr_sync_records; /*!< Pending A/AAAA record browse updates. */
     mdns_service_cache_t *service_cache_list;
     struct mdns_cache_entry_s *next;
 } mdns_cache_entry_t;

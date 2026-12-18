@@ -10,7 +10,9 @@ targets:
 dependencies:
   idf: '>=5.0' # IDF 4.x contains TinyUSB as submodule
   tinyusb:
-    version: '>=0.17.0'
+    # Held where our MTP and 9P class drivers were written against, until esp_tinyusb itself
+    # moves on: 0.19 changed usbd_edpt_xfer and the class driver structure.
+    version: '0.18.0~4'
     public: true
   # The USB PHY driver, in the registry since ESP-IDF 6.
   espressif/usb:

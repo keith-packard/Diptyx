@@ -140,11 +140,12 @@ void mdns_priv_netif_disable(mdns_if_t tcpip_if)
     }
 }
 
-/*
- * @brief  Convert esp-netif handle to mdns if
- */
-static mdns_if_t get_if_from_netif(esp_netif_t *esp_netif)
+mdns_if_t mdns_priv_get_if_from_netif(const esp_netif_t *esp_netif)
 {
+    if (!esp_netif) {
+        return MDNS_MAX_INTERFACES;
+    }
+
     for (int i = 0; i < MDNS_MAX_INTERFACES; ++i) {
         // The predefined netifs in the static array are NULL when firstly calling this function
         // if IPv4 is disabled. Set these netifs here.
@@ -297,7 +298,7 @@ static void handle_system_event_for_preset(void *arg, esp_event_base_t event_bas
 #endif
                 case IP_EVENT_GOT_IP6: {
                     ip_event_got_ip6_t *event = (ip_event_got_ip6_t *) event_data;
-                    mdns_if_t mdns_if = get_if_from_netif(event->esp_netif);
+                    mdns_if_t mdns_if = mdns_priv_get_if_from_netif(event->esp_netif);
                     if (mdns_if >= MDNS_MAX_INTERFACES) {
                         return;
                     }
@@ -352,8 +353,10 @@ esp_err_t mdns_priv_netif_init(void)
 {
     esp_err_t err = ESP_OK;
     // zero-out local copy of netifs to initiate a fresh search by interface key whenever a netif ptr is needed
+    // and clear the duplicate interfaces, which the static initializer sets only for predefined netifs
     for (mdns_if_t i = 0; i < MDNS_MAX_INTERFACES; ++i) {
         s_esp_netifs[i].netif = NULL;
+        s_esp_netifs[i].duplicate = MDNS_MAX_INTERFACES;
     }
 #if MDNS_ESP_WIFI_ENABLED && (CONFIG_MDNS_PREDEF_NETIF_STA || CONFIG_MDNS_PREDEF_NETIF_AP)
     if ((err = esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, handle_system_event_for_preset, NULL)) != ESP_OK) {
@@ -418,7 +421,7 @@ esp_err_t mdns_priv_netif_deinit(void)
  * */
 esp_err_t mdns_netif_action(esp_netif_t *esp_netif, mdns_event_actions_t event_action)
 {
-    return post_custom_action(get_if_from_netif(esp_netif), event_action);
+    return post_custom_action(mdns_priv_get_if_from_netif(esp_netif), event_action);
 }
 
 esp_err_t mdns_register_netif(esp_netif_t *esp_netif)
@@ -457,7 +460,10 @@ esp_err_t mdns_unregister_netif(esp_netif_t *esp_netif)
     mdns_priv_service_lock();
     for (mdns_if_t i = 0; i < MDNS_MAX_INTERFACES; ++i) {
         if (!s_esp_netifs[i].predefined && s_esp_netifs[i].netif == esp_netif) {
-            s_esp_netifs[i].netif = NULL;
+            // Disable the slot's PCBs, so that a netif registered in this slot later starts from
+            // an uninitialized interface. The interface leaves the multicast groups through the
+            // netif, which the caller still owns. Then the slot is cleared.
+            mdns_priv_pcb_unregister(i);
             err = ESP_OK;
             break;
         }

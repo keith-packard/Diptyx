@@ -27,6 +27,19 @@ static mdns_tx_packet_t *s_tx_queue_head;
 #define ARRAY_SIZE(array) (sizeof(array) / sizeof((array)[0]))
 #endif
 
+#if CONFIG_MDNS_TX_QUEUE_MAX > 0
+static bool tx_queue_is_full(void)
+{
+    size_t n = 0;
+    for (mdns_tx_packet_t *q = s_tx_queue_head;
+            q != NULL && n < CONFIG_MDNS_TX_QUEUE_MAX;
+            q = q->next) {
+        n++;
+    }
+    return n >= CONFIG_MDNS_TX_QUEUE_MAX;
+}
+#endif
+
 /**
  * @brief  appends uint32_t in a packet, incrementing the index
  *
@@ -202,6 +215,7 @@ void mdns_priv_free_tx_packet(mdns_tx_packet_t *packet)
         q = next;
     }
     queueFree(mdns_out_answer_t, packet->answers);
+    queueFree(mdns_out_answer_t, packet->known_answers);
     queueFree(mdns_out_answer_t, packet->servers);
     queueFree(mdns_out_answer_t, packet->additional);
     mdns_mem_free(packet);
@@ -664,6 +678,12 @@ void mdns_priv_create_answer_from_parsed_packet(mdns_parsed_packet_t *parsed_pac
 
     static uint8_t share_step = 0;
     if (shared) {
+#if CONFIG_MDNS_TX_QUEUE_MAX > 0
+        if (tx_queue_is_full()) {
+            mdns_priv_free_tx_packet(packet);
+            return;
+        }
+#endif
         mdns_priv_send_after(packet, 25 + (share_step * 25));
         share_step = (share_step + 1) & 0x03;
     } else {
@@ -1344,6 +1364,88 @@ static uint8_t append_answer(uint8_t *packet, uint16_t *index, mdns_out_answer_t
     return 0;
 }
 
+#ifdef CONFIG_MDNS_ENABLE_BROWSE
+static bool append_known_ptr(uint8_t *packet, uint16_t *index, uint16_t *owner_offset, uint16_t *service_offset,
+                             const mdns_out_answer_t *a)
+{
+    // index & offset cursors are only updated after encoding a complete RR
+    uint16_t pos = *index;
+    uint16_t owner_pos = *owner_offset;
+    uint16_t service_pos = *service_offset;
+
+    if (owner_pos > 0) {
+        if (!mdns_utils_append_u16(packet, &pos, MDNS_NAME_REF | owner_pos)) {
+            return false;
+        }
+    } else {
+        owner_pos = pos;
+        if (a->custom_subtype && (!append_string(packet, &pos, a->custom_subtype) ||
+                                  !append_string(packet, &pos, MDNS_SUB_STR))) {
+            return false;
+        }
+        service_pos = pos;
+        if (!append_string(packet, &pos, a->custom_service) ||
+                !append_string(packet, &pos, a->custom_proto) ||
+                !append_string(packet, &pos, MDNS_UTILS_DEFAULT_DOMAIN) ||
+                !mdns_utils_append_u8(packet, &pos, 0)) {
+            return false;
+        }
+    }
+
+    if (!append_type(packet, &pos, MDNS_ANSWER_PTR, false, a->known_ttl)) {
+        return false;
+    }
+
+    uint16_t rdata = pos;
+    if (!append_string(packet, &pos, a->custom_instance) ||
+            !mdns_utils_append_u16(packet, &pos, MDNS_NAME_REF | service_pos)) {
+        return false;
+    }
+    set_u16(packet, rdata - 2, pos - rdata);
+
+    *index = pos;
+    *owner_offset = owner_pos;
+    *service_offset = service_pos;
+    return true;
+}
+
+static void dispatch_known_answers(mdns_tx_packet_t *p, uint8_t *packet, uint16_t index)
+{
+    const mdns_out_answer_t *a = p->known_answers;
+    uint16_t owner_offset = 0;
+    uint16_t service_offset = 0;
+
+    do {
+        uint16_t count = 0;
+        while (a) {
+            if (append_known_ptr(packet, &index, &owner_offset, &service_offset, a)) {
+                count++;
+            } else if (index != MDNS_HEAD_LEN) {
+                break;
+            }
+            // Advance on success, or skip an oversized abnormal record that cannot fit in even an empty packet
+            // (fail to append and index == MDNS_HEAD_LEN).
+            a = a->next;
+        }
+
+        set_u16(packet, MDNS_HEAD_FLAGS_OFFSET, p->flags | (a ? MDNS_FLAGS_DISTRIBUTED : 0));
+        set_u16(packet, MDNS_HEAD_ANSWERS_OFFSET, count);
+
+        DBG_TX_PACKET(p, packet, index);
+        mdns_priv_if_write(p->tcpip_if, p->ip_protocol, &p->dst, p->port, packet, index);
+
+        if (a) {
+            // RFC 6762 section 7.2: only the first datagram contains the question.
+            memset(packet, 0, MDNS_HEAD_LEN);
+            set_u16(packet, MDNS_HEAD_ID_OFFSET, p->id);
+            index = MDNS_HEAD_LEN;
+            owner_offset = 0;
+            service_offset = 0;
+        }
+    } while (a);
+}
+#endif
+
 /**
  * @brief  sends a packet
  *
@@ -1370,6 +1472,12 @@ void mdns_priv_dispatch_tx_packet(mdns_tx_packet_t *p)
         q = q->next;
     }
     set_u16(packet, MDNS_HEAD_QUESTIONS_OFFSET, count);
+#ifdef CONFIG_MDNS_ENABLE_BROWSE
+    if (p->known_answers) {
+        dispatch_known_answers(p, packet, index);
+        return;
+    }
+#endif
 
     count = 0;
     a = p->answers;
@@ -1550,7 +1658,7 @@ void mdns_priv_send_bye(mdns_if_t tcpip_if, mdns_ip_protocol_t ip_protocol, mdns
 /**
  * @brief  Send bye for particular subtypes
  */
-void mdns_priv_send_bye_subtype(mdns_srv_item_t *service, const char *instance_name, mdns_subtype_t *remove_subtypes)
+void mdns_priv_send_bye_subtype(mdns_srv_item_t *service, mdns_subtype_t *remove_subtypes)
 {
     uint8_t i, j;
     for (i = 0; i < MDNS_MAX_INTERFACES; i++) {
@@ -1581,7 +1689,9 @@ void mdns_priv_send_bye_subtype(mdns_srv_item_t *service, const char *instance_n
                     if (a->type == MDNS_TYPE_PTR && a->service) {
                         const mdns_subtype_t *current_subtype = remove_subtypes;
                         while (current_subtype) {
-                            count += (append_subtype_ptr_record(pkt, &index, instance_name, current_subtype->subtype, a->service->service, a->service->proto, a->flush, a->bye) > 0);
+                            count += (append_subtype_ptr_record(pkt, &index, mdns_utils_get_service_instance_name(a->service),
+                                                                current_subtype->subtype, a->service->service, a->service->proto,
+                                                                a->flush, a->bye) > 0);
                             current_subtype = current_subtype->next;
                         }
                     }
@@ -1747,6 +1857,7 @@ void mdns_priv_send_packets(void)
             if (!mdns_priv_queue_action(action)) {
                 mdns_mem_free(action);
                 p->queued = false;
+                break;
             }
         } else {
             HOOK_MALLOC_FAILED;

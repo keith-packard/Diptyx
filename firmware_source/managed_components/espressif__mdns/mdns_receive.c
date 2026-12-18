@@ -481,6 +481,21 @@ static int check_aaaa_collision(esp_ip6_addr_t *ip, mdns_if_t tcpip_if)
     }
     return 0;//same
 }
+
+/**
+ * @brief  Get the zone of a received IPv6 address
+ *
+ * A link-local address (fe80::/10) gets the index of the receiving interface.
+ * Other addresses get no zone (0).
+ */
+static uint8_t get_ip6_zone(const uint8_t *addr, mdns_if_t tcpip_if)
+{
+    if (addr[0] != 0xfe || (addr[1] & 0xc0) != 0x80) {
+        return 0;
+    }
+    int index = esp_netif_get_netif_impl_index(mdns_priv_get_esp_netif(tcpip_if));
+    return (index > 0 && index <= UINT8_MAX) ? (uint8_t)index : 0;
+}
 #endif /* CONFIG_LWIP_IPV6 */
 
 /**
@@ -974,7 +989,8 @@ static void mdns_parse_packet(mdns_rx_packet_t *packet)
             }
 
 #ifdef CONFIG_MDNS_ENABLE_BROWSE
-            if (type == MDNS_TYPE_PTR || (!ours && !discovery)) {
+            // Only responses update the browse cache: the answers in a query are the querier's known answers
+            if ((header.flags & MDNS_FLAGS_QUERY_REPSONSE) && (type == MDNS_TYPE_PTR || (!ours && !discovery))) {
                 browse_result = mdns_priv_browse_find_consumer(name, type, packet->tcpip_if, packet->ip_protocol);
                 if (browse_result) {
                     packet_has_cache_consumer = true;
@@ -1249,12 +1265,17 @@ static void mdns_parse_packet(mdns_rx_packet_t *packet)
                 if (data_len < MDNS_ANSWER_AAAA_SIZE) {
                     continue; // malformed AAAA record, RDATA smaller than an IPv6 address
                 }
-                esp_ip_addr_t ip6;
-                ip6.type = ESP_IPADDR_TYPE_V6;
+                esp_ip_addr_t ip6 = { .type = ESP_IPADDR_TYPE_V6 };
                 memcpy(ip6.u_addr.ip6.addr, data_ptr, MDNS_ANSWER_AAAA_SIZE);
+                ip6.u_addr.ip6.zone = get_ip6_zone(data_ptr, packet->tcpip_if);
 #ifdef CONFIG_MDNS_ENABLE_BROWSE
                 if (packet_has_cache_consumer) {
-                    rx_staged_ip_add(&staged_ips, name->host, &ip6, ttl);
+                    if (mdns_priv_browse_has_hostname(name->host, MDNS_BROWSE_TYPE_RECORD_AAAA)) {
+                        (void)mdns_priv_cache_update_addr(mdns_priv_get_esp_netif(packet->tcpip_if), packet->ip_protocol,
+                                                          name->host, &ip6, ttl);
+                    } else {
+                        rx_staged_ip_add(&staged_ips, name->host, &ip6, ttl);
+                    }
                 }
 #endif
                 if (search_result) {
@@ -1317,7 +1338,12 @@ static void mdns_parse_packet(mdns_rx_packet_t *packet)
                 memcpy(&(ip.u_addr.ip4.addr), data_ptr, 4);
 #ifdef CONFIG_MDNS_ENABLE_BROWSE
                 if (packet_has_cache_consumer) {
-                    rx_staged_ip_add(&staged_ips, name->host, &ip, ttl);
+                    if (mdns_priv_browse_has_hostname(name->host, MDNS_BROWSE_TYPE_RECORD_A)) {
+                        (void)mdns_priv_cache_update_addr(mdns_priv_get_esp_netif(packet->tcpip_if), packet->ip_protocol,
+                                                          name->host, &ip, ttl);
+                    } else {
+                        rx_staged_ip_add(&staged_ips, name->host, &ip, ttl);
+                    }
                 }
 #endif
                 if (search_result) {
