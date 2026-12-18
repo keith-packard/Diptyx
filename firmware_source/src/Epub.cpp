@@ -782,7 +782,7 @@ bool EpubParser::content_encrypted()
 
 bool EpubParser::load(Book *activeBook)
 {
-  ESP_LOGE(TAG, "loading EPUB: %s", m_path.c_str());
+  ESP_LOGI(TAG, "loading EPUB: %s", m_path.c_str());
   FontHandler &fonts = Device::getInstance().renderer->fontHandler;
   fonts.useBook(m_path);
   // This book's fonts are written out as they are needed, by this parser.
@@ -792,7 +792,6 @@ bool EpubParser::load(Book *activeBook)
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
            (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
   this->activeBook = activeBook;
-  ESP_LOGE(TAG, "loading EPUB: %s", m_path.c_str());
   std::string content_opf_file;
   if (!find_content_opf_file(content_opf_file))
   {
