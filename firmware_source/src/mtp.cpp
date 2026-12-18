@@ -1430,8 +1430,13 @@ static void serveBody()
         int32_t n = pending;
         pending = 0;
         if (!n) {
+            // One packet: a transfer ends only full or at a short packet, and Linux's cdc_acm
+            // sends no zero-length packet after a 9P message that fills its last one, so a
+            // longer receive held a 64-byte request (a Twalk of a 45-character name) until
+            // the host sent something else. An MTP command fits in a packet, and the 9P
+            // server asks for the rest of its message by its length.
             idleWait = true;
-            n = Mtp::receive(firstBuf, CHUNK, gen);
+            n = Mtp::receive(firstBuf, PACKET, gen);
             idleWait = false;
         }
         if (n < 0) {
