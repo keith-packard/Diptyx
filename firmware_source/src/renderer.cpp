@@ -650,6 +650,33 @@ void Renderer::drawOutlineGlyph(int x, int baseline, const OutlineFont::Glyph &g
             }
             continue;
         }
+        if (scale == 1)
+        {
+            // As drawPixel for each inked pixel, with the row's bit and the empty bytes of the
+            // glyph's row passed over once: drawing a pixel at a time through drawRectangle
+            // was most of the time text took to draw.
+            int y = baseline + k;
+            if (y < 0 || y >= EPD_WIDTH) continue;
+            int bitY = (EPD_WIDTH - 1) - y;
+            unsigned char bit = 1 << (7 - (bitY & 7));
+            unsigned char *column = framebuffer + (bitY >> 3);
+            const uint8_t *bits = glyph.bits + r * glyph.pitch;
+            for (int c = 0; c < glyph.width; c++)
+            {
+                uint8_t byte = bits[c >> 3];
+                if (!byte) { c |= 7; continue; }
+                if (!(byte & (0x80 >> (c & 7)))) continue;
+                for (int pass = 0; pass <= overstrike; pass++)
+                {
+                    int px = x + glyph.left + c + slant + pass;
+                    if (px < 0 || px >= EPD_HEIGHT) continue;
+                    unsigned char *low = column + ((EPD_HEIGHT - 1) - px) * (EPD_WIDTH / 8);
+                    if (color) { low[0] |= bit; low[PLANE_BYTES] |= bit; }
+                    else { low[0] &= ~bit; low[PLANE_BYTES] &= ~bit; }
+                }
+            }
+            continue;
+        }
         for (int c = 0; c < glyph.width; c++)
         {
             if (!glyph.level(r, c)) continue;
@@ -1229,15 +1256,26 @@ void Renderer::drawString(int x, int y, std::vector<int> intArray, int size, std
 }
 
 
+// As drawPixel over the rectangle, clipped to the page, a byte of eight rows at a time: a
+// column of the page (one x) is a run of bytes (drawPixel's layout). A menu's highlight was
+// 24,000 calls of drawPixel.
 void Renderer::drawRectangle(int startx, int starty, int lengthx, int lengthy, bool ink)
 {
-    for(long i=0;i<lengthx;i++)
-    {
-        for(long j=0;j<lengthy;j++)
-        {
-            int coordx = startx + i;
-            int coordy = starty + j;
-            this->drawPixel(coordx,coordy,ink);
+    int x0 = std::max(startx, 0), x1 = std::min(startx + lengthx, (int)EPD_HEIGHT);
+    int y0 = std::max(starty, 0), y1 = std::min(starty + lengthy, (int)EPD_WIDTH);
+    if (x0 >= x1 || y0 >= y1) return;
+    // The rows as flipped rows, bits counted from the top of each byte.
+    int first = (EPD_WIDTH - 1) - (y1 - 1), last = (EPD_WIDTH - 1) - y0;
+    int firstByte = first >> 3, lastByte = last >> 3;
+    unsigned char firstMask = 0xFF >> (first & 7), lastMask = (unsigned char)(0xFF << (7 - (last & 7)));
+    for (int x = x0; x < x1; x++) {
+        unsigned char *column = framebuffer + ((EPD_HEIGHT - 1) - x) * (EPD_WIDTH / 8);
+        for (int b = firstByte; b <= lastByte; b++) {
+            unsigned char mask = 0xFF;
+            if (b == firstByte) mask &= firstMask;
+            if (b == lastByte) mask &= lastMask;
+            if (ink) { column[b] |= mask; column[PLANE_BYTES + b] |= mask; }
+            else { column[b] &= ~mask; column[PLANE_BYTES + b] &= ~mask; }
         }
     }
 }
