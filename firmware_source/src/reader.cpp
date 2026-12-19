@@ -135,19 +135,42 @@ bool Reader::renderPages(unsigned char* leftPageFrameBuffer,unsigned char* right
     // A spread laid out ahead gives way to a press waiting, even before its chapter is counted.
     auto givingWay = [&]() { return fileParser->giveWayToInput && Device::getInstance().inputPending(); };
     if(givingWay()) return false;
-    // No page is drawn from an estimate: the chapter it falls in is counted first, which may
-    // move the reading position by the difference. A neighboring spread is found from the
-    // reading position's chapter, so that chapter is counted first: only its real count says
-    // whether the next spread is still in it.
+    // No page is drawn from an estimate. A spread in a chapter still estimated is laid out
+    // from that chapter as far as it, numbered from the chapter's start (in italics while the
+    // chapters before are estimated, and moved with the position as they are counted), the
+    // chapter's estimate raised to cover it, rather than after the whole chapter is counted
+    // (entering a long chapter waited for its count, 25.9 s in Golestan). A neighboring spread
+    // is found from the reading position's chapter, and one that runs past an estimated
+    // chapter's end (it ends before the spread's right page) has its chapter counted first, as
+    // only the real count says where the next chapter begins.
     int position = book->currentPage;
-    if(offset && book->pagesEstimated())
+    bool drawn = false;
+    auto estimated = [&](int chapter) {
+        return chapter < (int)book->chapterEstimated.size() && book->chapterEstimated[chapter];
+    };
+    // A chapter that ran out is counted, and the spread looked for in the next, as laid out.
+    for(int tries = 0; !drawn && book->pagesEstimated() && tries < 3; tries++)
     {
         int chapter = fileParser->getCurrentChapter(book->currentPage);
-        if(chapter < (int)book->chapterEstimated.size() && book->chapterEstimated[chapter])
-            fileParser->countChapter(chapter, fileParser->giveWayToInput);
+        if(!estimated(chapter)) chapter = fileParser->getCurrentChapter(book->currentPage + offset);
+        if(!estimated(chapter)) break;
+        int laid = fileParser->renderInEstimatedChapter(book->currentPage + offset, leftPageFrameBuffer, rightPageFrameBuffer,
+                                                        pageCacheIndex, chapter);
+        if(laid < 0) return false;
+        drawn = laid > 0;
+        if(drawn || chapter != fileParser->getCurrentChapter(book->currentPage)) break;
+        // Turns may have taken the position past the chapter's real end, which its count
+        // would keep it within: they go on into the chapters after it, as far past the
+        // chapter's start as they went.
+        int into = book->currentPage - fileParser->getCurrentPageAbsolute(chapter, 0);
+        bool counted = fileParser->countChapter(chapter, fileParser->giveWayToInput);
         if(givingWay()) return false;
+        if(!counted) break;
+        if(!offset && into >= 0)
+            book->currentPage = std::min(fileParser->getCurrentPageAbsolute(chapter, 0) + into,
+                                         std::max(0, book->totalPageCount - 1)) & ~1;
     }
-    for(int tries = 0; book->pagesEstimated() && tries < (int)book->chapterPageCounts.size(); tries++)
+    for(int tries = 0; !drawn && book->pagesEstimated() && tries < (int)book->chapterPageCounts.size(); tries++)
     {
         int chapter = fileParser->getCurrentChapter(book->currentPage + offset);
         if(chapter >= (int)book->chapterEstimated.size() || !book->chapterEstimated[chapter]) break;
@@ -159,7 +182,7 @@ bool Reader::renderPages(unsigned char* leftPageFrameBuffer,unsigned char* right
     // as it was numbered before.
     if(offset && book->currentPage != position) (offset > 0 ? previousReady : nextReady) = false;
     int page = book->currentPage + offset;
-    if(fileParser->renderPageToBuffers(page,leftPageFrameBuffer,rightPageFrameBuffer,pageCacheIndex))
+    if(drawn || fileParser->renderPageToBuffers(page,leftPageFrameBuffer,rightPageFrameBuffer,pageCacheIndex))
     {
         ESP_LOGI(TAG, "timing: spread at page %d (offset %d) laid out in %lld ms", page, offset,
                  (long long)((esp_timer_get_time() - from) / 1000));

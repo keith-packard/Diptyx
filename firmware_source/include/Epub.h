@@ -102,6 +102,8 @@ public:
   // Whether spreads are drawn from their pages' starts (Book::pageStarts); off, for testing.
   static bool drawFromPageStarts;
   void locatePosition(int chapter) override;
+  int renderInEstimatedChapter(int pageNumber, unsigned char *leftScreenBuffer, unsigned char *rightScreenBuffer,
+                               int pageCacheIndex, int chapter) override;
   // The spine items' sizes, for estimating their page counts.
   std::vector<size_t> m_chapterSizes;
   // The files read last, inflated, for get_item_contents to copy rather than read and inflate

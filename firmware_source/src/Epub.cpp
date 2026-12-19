@@ -1318,6 +1318,36 @@ void EpubParser::locatePosition(int chapter)
     book->locatedPage = book->currentPage;
 }
 
+// A spread beside the reading position, in its chapter still estimated, laid out from that
+// chapter as the position's was, rather than after counting the whole chapter: entering a
+// long uncounted chapter held the next turn for as long as the count took (25.9 s in
+// Golestan). The spread's numbers are the chapter's start plus its pages, moved with the
+// position as the chapters before are counted; the estimate is raised to cover the spread, as
+// locatePosition raises it for the position's. A chapter that ends before the spread's right
+// page is counted instead.
+int EpubParser::renderInEstimatedChapter(int pageNumber, unsigned char *leftScreenBuffer, unsigned char *rightScreenBuffer,
+                                         int pageCacheIndex, int chapter)
+{
+    Book *book = activeBook;
+    if(chapter < 0 || chapter >= (int)book->chapterEstimated.size() || !book->chapterEstimated[chapter]) return 0;
+    int start = getCurrentPageAbsolute(chapter, 0);
+    if(pageNumber < start) return 0;
+    if(book->chapterPageCounts[chapter] < pageNumber - start + 2) setChapterPages(chapter, pageNumber - start + 2);
+    if(getCurrentChapter(pageNumber) != chapter || getCurrentChapter(pageNumber + 1) != chapter) return 0;
+    pageRightChapter[pageCacheIndex] = -1;
+    endedAtLeftPage = false;
+    bool drawn = renderChapterPages(pageNumber, leftScreenBuffer, rightScreenBuffer, pageCacheIndex, false);
+    ESP_LOGI(TAG, "spread at page %d: chapter %d, page %d of it, estimated %d pages: %s%s", pageNumber, chapter, pageNumber - start,
+             book->chapterPageCounts[chapter], drawn ? "drawn" : "not drawn", endedAtLeftPage ? ", the chapter ended first" : "");
+    if(!drawn) return giveWayToInput && Device::getInstance().inputPending() ? -1 : 0;
+    if(endedAtLeftPage)
+    {
+        endedAtLeftPage = false;
+        return 0;
+    }
+    return 1;
+}
+
 // Every chapter at once, with the progress shown: for the manual's reader.
 bool EpubParser::indexChapters()
 {
