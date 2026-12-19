@@ -2791,12 +2791,17 @@ void MenuHandler::showMenu()
     Device::getInstance().clearButtonLatches();
     Device::getInstance().setLatchTimeOut(100000);
     // Going into a menu or out of one, or opening or closing a picker, takes the full update
-    // the steps before it have made due, clearing their residue at a change of screen.
+    // the steps before it have made due, clearing their residue at a change of screen. A
+    // change made while the screen is still catching up with the presses before it (an update
+    // in flight, drafts or grays not yet finished) is drafted instead, as moves are, and the
+    // full update waits for a change made at rest, or the book: 0.3 s where it took 1.6, and
+    // each press after it waiting as long, when moving quickly through the library.
+    bool hurried = drafting() && renderer->epd.hurried();
     {
         static std::shared_ptr<UIElement> shownElement;
         static bool shownPicker = false;
         bool picker = openPicker(std::static_pointer_cast<MenuElement>(currentElement)) != nullptr;
-        if (currentElement != shownElement || picker != shownPicker) renderer->epd.takeDueRefresh();
+        if ((currentElement != shownElement || picker != shownPicker) && !hurried) renderer->epd.takeDueRefresh();
         shownElement = currentElement;
         shownPicker = picker;
     }
@@ -2840,7 +2845,12 @@ void MenuHandler::showMenu()
         }
     }
     if(!spread() && !bookPage) this->renderer->drawBattery(rightPageFrameBuffer,Device::getInstance().getBatteryPercentage(),true);
-    renderer->epd.DisplayPictureBoth(leftPageFrameBuffer,rightPageFrameBuffer);
+    if(hurried)
+    {
+        renderer->epd.draftPicture(true, leftPageFrameBuffer);
+        renderer->epd.draftPicture(false, rightPageFrameBuffer);
+    }
+    else renderer->epd.DisplayPictureBoth(leftPageFrameBuffer,rightPageFrameBuffer);
 
 }
 

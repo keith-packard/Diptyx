@@ -199,6 +199,9 @@ public:
     void waitJobs();
     // Whether the display task is still doing the last job: the panels do not yet show it.
     bool updating() const;
+    // Whether the screen is still catching up with the presses before: an update in flight,
+    // or drafts or grays still to finish.
+    bool hurried() const { return updating() || draftsPending() || graysPending(); }
     // What a panel shows (the left, or the right), as the last update sent it; nullptr
     // before its first. Wait for updates in flight (finishRefresh) first.
     const unsigned char *shown(bool isLeft) const;
