@@ -892,6 +892,8 @@ void main_task(void *param) {
         // and the screen shows where they ended. The display task wakes the loop as it
         // finishes an update.
         if(device.drawOwed && !device.pressWaiting() && !renderer->epd.updating()) device.drawOwedNow();
+        // A record a press left to save once its screen was on its way.
+        if(!device.drawOwed) bookHandler->saveOwed();
         // With no button down, let the refresh in flight finish and the panels power down.
         bool anyButtonDown = false;
         for(int i=0;i<NUM_BUTTONS;i++) anyButtonDown |= device.buttonStates[button_pins[i]];
@@ -1447,6 +1449,7 @@ void main_task(void *param) {
             (device.deviceSettings.standbyTimeout > 0 && now - last_interaction_time > device.deviceSettings.standbyTimeout*60000000LL)) {
             ESP_LOGI(TAG, "Entering standby: %s", tapStandby ? "the power button" : consoleStandbyRequested ? "the console" : "inactivity");
             consoleStandbyRequested = false;
+            bookHandler->saveOwed();
             if(!standbyDrawn)   // the power button drew it already
             {
                 if(device.reader->book && device.state==Device::State::Reading)

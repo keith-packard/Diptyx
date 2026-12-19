@@ -230,6 +230,11 @@ public:
 
     void loadBooks(); // populate indexedBooks from memory
     void saveBook(Book *book); // write a book to memory
+    // Save a book once what the press drew is on its way to the panels (saveOwed, from the
+    // main loop), so the card's write does not hold the screen back.
+    void saveLater(Book *book) { if (laterBook && laterBook != book) saveBook(laterBook); laterBook = book; }
+    void saveOwed() { if (Book *book = laterBook) { laterBook = nullptr; saveBook(book); } }
+    Book *laterBook = nullptr;
     void deleteBook(const std::string &bookPath); //delete book data from memory
     // The library index holds every cached book's record in one file beside the book files.
     // While it was written by this firmware, boot reads it in place of opening each file.

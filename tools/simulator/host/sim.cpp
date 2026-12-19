@@ -528,6 +528,7 @@ static void pass()
     // press skipped, or the drafts a second after the last, are finished.
     Epd &epd = device.renderer->epd;
     if (device.drawOwed && !device.pressWaiting() && !epd.updating()) device.drawOwedNow();
+    if (!device.drawOwed) device.bookHandler->saveOwed();
     device.consoleAsked = false;
     readyOwed |= Console::serve(noticeShown);
     if (!epd.updating() && !device.drawOwed && NoteEditor::instance().finishDue() == INT64_MAX) {

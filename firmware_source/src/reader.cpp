@@ -833,7 +833,7 @@ void Reader::middleButtonAction()
         //std::static_pointer_cast<MenuElement>(Device::getInstance().menuHandler->currentElement)->selectedChildIndex
         //])->elementDescription = std::to_string(book->currentPage+1) + "/" + std::to_string(book->totalPageCount); //update the pagecount of the book icon //actually book descriptions auto update now
 
-        Device::getInstance().bookHandler->saveBook(book);
+        Device::getInstance().bookHandler->saveLater(book);
         Device::getInstance().menuHandler->drawMenu();
         Device::getInstance().saveAppState();
         //Device::buzz();
