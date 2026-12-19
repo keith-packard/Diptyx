@@ -1063,6 +1063,13 @@ void main_task(void *param) {
         latchesTaken = false;
         device.latchQueued();
         device.deferDraws = false;
+        // A press with the panels powered down starts them up now, while it is acted on.
+        if(!renderer->epd.displaysPoweredOn && (device.state==Device::State::Reading || device.state==Device::State::Menu))
+        {
+            bool latched = false;
+            for(int i=0;i<NUM_BUTTONS;i++) latched |= device.buttonLatchedStates[button_pins[i]] != 0;
+            if(latched) renderer->epd.powerUpAhead();
+        }
         // Presses made while the actions below run are held back until the latches they
         // act on are cleared, then latched for the next pass.
         device.setLatchTimeOut(INT32_MAX);
@@ -1237,9 +1244,10 @@ void main_task(void *param) {
             readyOwed = true;
         }
 
-        // The panels are powered down once an update's hold has passed without another.
+        // The panels are powered down once an update's hold has passed without another, but not
+        // under a press waiting, whose update would power them straight up again.
         if (esp_timer_get_time() - renderer->epd.DisplayPowerTimer > renderer->epd.holdUs() && renderer->epd.displaysPoweredOn &&
-            !renderer->epd.updating() && !anyButtonDown)
+            !renderer->epd.updating() && !anyButtonDown && !device.inputPending() && !device.pressWaiting())
         {
             ESP_LOGI(TAG, "Powering down still active displays...");
             renderer->epd.SleepBoth(); //turn both displays off

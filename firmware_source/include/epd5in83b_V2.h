@@ -173,6 +173,8 @@ public:
     // sent without resetting it and powering it on. Panels stay up until the main loop's
     // hold after the last update ends (holdUs).
     bool panelReady(bool isLeft) const;
+    // Power both panels up now, for an update to come (a press just latched).
+    void powerUpAhead();
     int64_t holdUs() const;
     // The frame a panel shows in gray (frame.h), or null when none has been drawn.
     const unsigned char *grayFrame(bool isLeft) const;

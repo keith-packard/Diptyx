@@ -370,6 +370,19 @@ void Epd::Sleep(bool isLeft) {
     shutDownSPI();
 }
 
+// The panels' boosters take about 150 ms to come up, which an update after the panels powered
+// down waited out once its pages were sent. Started as a press is latched, they come up while
+// the press is acted on; the power on is all the job does, so the update after it goes at
+// once, its first pass's wait taking the boosters' rest.
+void Epd::powerUpAhead()
+{
+    if (displaysPoweredOn || updating()) return;
+    Job job(*this);
+    initSPI();
+    DelayMs(10);
+    InitPartialBoth();
+}
+
 void Epd::SleepBoth() {
     finishRefresh();
     Job job(*this);

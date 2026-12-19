@@ -512,6 +512,13 @@ static void pass()
     device.deferDraws = true;
     device.latchQueued();
     device.deferDraws = false;
+    // As the device's loop: a press with the panels powered down starts them up at once.
+    if (device.renderer && !device.renderer->epd.displaysPoweredOn &&
+        (device.state == Device::State::Reading || device.state == Device::State::Menu)) {
+        bool latched = false;
+        for (int i = 0; i < NUM_BUTTONS; i++) latched |= device.buttonLatchedStates[button_pins[i]] != 0;
+        if (latched) device.renderer->epd.powerUpAhead();
+    }
     device.setLatchTimeOut(INT32_MAX);
     device.deferDraws = true;
     if (device.dispatchPresses()) last_interaction_time = esp_timer_get_time();
@@ -546,7 +553,8 @@ static void pass()
         readyOwed = false;
     }
     // The panels powered down once an update's hold has passed without another.
-    if (esp_timer_get_time() - epd.DisplayPowerTimer > epd.holdUs() && epd.displaysPoweredOn && !epd.updating()) {
+    if (esp_timer_get_time() - epd.DisplayPowerTimer > epd.holdUs() && epd.displaysPoweredOn && !epd.updating() &&
+        !device.inputPending() && !device.pressWaiting()) {
         ESP_LOGI("EPD_MAIN", "Powering down still active displays...");
         epd.SleepBoth();
     }
