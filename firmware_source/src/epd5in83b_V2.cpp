@@ -644,6 +644,7 @@ void Epd::recordShown(bool isLeft, const unsigned char *image)
 {
     (isLeft ? lastLeftBuffer : lastRightBuffer) = image;
     updates++;
+    briefHold = false;
 }
 
 // A panel's update is a gray turn of that panel (runGray).
@@ -887,6 +888,7 @@ bool Epd::panelReady(bool isLeft) const
 // reset and power-on; in the menus, the old ten seconds, as their updates come often.
 int64_t Epd::holdUs() const
 {
+    if (briefHold) return 0;
     return uiActive() ? 10000000LL : 3000000LL;
 }
 

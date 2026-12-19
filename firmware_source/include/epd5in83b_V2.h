@@ -176,6 +176,9 @@ public:
     // Power both panels up now, for an update to come (a press just latched).
     void powerUpAhead();
     int64_t holdUs() const;
+    // The last update was the status line's alone, drawn to idle panels (the menus' clock):
+    // no hold after it. Any other update ends it.
+    bool briefHold = false;
     // The frame a panel shows in gray (frame.h), or null when none has been drawn.
     const unsigned char *grayFrame(bool isLeft) const;
     void DisplayPicturePartial(bool isLeft, const UBYTE *blackimage,int partialMinX,int partialMinY,int partialMaxX,int partialMaxY);

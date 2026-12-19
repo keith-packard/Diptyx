@@ -1141,6 +1141,10 @@ void MenuHandler::refreshStatus()
     // A drawing owed draws the status line with it.
     if (owed != Owed::None) return;
     bool owed = renderer->epd.idleRefreshPending;
+    // Drawn to panels powered down (nothing pressed for the menus' hold), they are powered
+    // down again at once, rather than held ten seconds for a press that is not coming: the
+    // clock's tick each minute held them powered a sixth of the time.
+    bool idle = !renderer->epd.displaysPoweredOn;
     renderMenu();
     // The status line is on the spread's second page: the left, when the menus are mirrored.
     bool left = renderer->mirroring();
@@ -1148,6 +1152,7 @@ void MenuHandler::refreshStatus()
     renderer->epd.DisplayPicturePartial(left, left ? leftPageFrameBuffer : rightPageFrameBuffer, 0, 0, EPD_HEIGHT, EPD_WIDTH);
     renderer->epd.deferFullRefresh = false;
     renderer->epd.idleRefreshPending = owed;
+    if (idle) renderer->epd.briefHold = true;
 }
 
 // A network's signal, in words a reader knows, with its strength.
