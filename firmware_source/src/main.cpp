@@ -407,6 +407,24 @@ void configure_buttons_deep_sleep()
 // resume, false for deep sleep. The power button's press runs its hold: held until the LED
 // goes dark, the device powers off.
 static const int64_t LIGHT_STANDBY_US = 60LL * 60 * 1000000;
+
+// Idle with the radios off, the main loop light-sleeps between presses as standby would, so
+// standby at the idle timeout would only hide the page behind its screen and take the next
+// press for waking. It is put off instead: the page stays up, answering presses at once and
+// keeping its clock, for the hour standby would light-sleep, and the standby screen goes up
+// on the way into deep sleep, whose wake is a restart. With a radio on, standby at the timeout
+// stops it, which its screen tells. 0 is never.
+static bool radiosRunning()
+{
+    return Wifi::running() || Wifi::connected() || Bluetooth::running();
+}
+
+static int64_t standbyAfterUs(const Device &device)
+{
+    if (device.deviceSettings.standbyTimeout <= 0) return 0;
+    return device.deviceSettings.standbyTimeout * 60000000LL + (radiosRunning() ? 0 : LIGHT_STANDBY_US);
+}
+
 static bool lightStandby(Renderer *renderer)
 {
     auto pressed = [] {
@@ -1015,7 +1033,9 @@ void main_task(void *param) {
         bool inputBusy = Device::inputSettlingNow() || device.inputPending() || anyButtonDown || device.drawOwed;
         // The rest of what is due: standby after the chosen idle minutes, a note's save after
         // a pause in typing, and Bluetooth's stop after its idle minutes.
-        if(device.deviceSettings.standbyTimeout > 0)   // 0 is Never
+        if(int64_t after = standbyAfterUs(device))   // 0 is Never
+            dueBy(last_interaction_time + after + 100000);
+        if(!device.resting && device.deviceSettings.standbyTimeout > 0 && !radiosRunning())
             dueBy(last_interaction_time + device.deviceSettings.standbyTimeout*60000000LL + 100000);
         dueBy(NoteEditor::instance().saveDue());
         dueBy(NoteEditor::instance().finishDue());
@@ -1455,9 +1475,29 @@ void main_task(void *param) {
             pressCounted = device.pressesTaken;
             last_interaction_time = now;
         }
+        // Idle past the timeout with the radios off: the page stays up (standbyAfterUs), and
+        // a menu shows "Standby" where its clock goes, which stops. A press or a computer's
+        // request ends it: the menu is drawn again whole, its clock back (a move would draw
+        // only the rows it changes).
+        bool rest = device.deviceSettings.standbyTimeout > 0 && !radiosRunning() &&
+                    now - last_interaction_time > device.deviceSettings.standbyTimeout*60000000LL;
+        if(rest != device.resting)
+        {
+            ESP_LOGI(TAG, "%s", rest ? "Resting: the radios off, the page stays up until deep sleep" : "Resting no longer");
+            device.resting = rest;
+            if(device.state==Device::State::Menu)
+            {
+                if(rest) { if(!noticeShown) menuHandler->refreshStatus(); }
+                else menuHandler->drawMenu();
+            }
+        }
+        int64_t standbyAfter = standbyAfterUs(device);
         if (debugStandbyRequested || tapStandby || consoleStandbyRequested ||
-            (device.deviceSettings.standbyTimeout > 0 && now - last_interaction_time > device.deviceSettings.standbyTimeout*60000000LL)) {
-            ESP_LOGI(TAG, "Entering standby: %s", tapStandby ? "the power button" : consoleStandbyRequested ? "the console" : "inactivity");
+            (standbyAfter > 0 && now - last_interaction_time > standbyAfter)) {
+            // Idle with the radios off, the hour of light standby has passed already, awake.
+            bool lightDone = !debugStandbyRequested && !tapStandby && !consoleStandbyRequested && !radiosRunning();
+            ESP_LOGI(TAG, "Entering standby: %s", tapStandby ? "the power button" : consoleStandbyRequested ? "the console" :
+                     lightDone ? "inactivity, the radios off: deep sleep" : "inactivity");
             consoleStandbyRequested = false;
             bookHandler->saveOwed();
             if(!standbyDrawn)   // the power button drew it already
@@ -1488,7 +1528,7 @@ void main_task(void *param) {
             // On USB power the wake line is held low, so deep sleep would wake at once, and the
             // power button's own line cannot wake the chip (GPIO42 is no RTC pin); light
             // standby waits there awake instead.
-            if(!debugStandbyRequested && lightStandby(renderer))
+            if(!debugStandbyRequested && (!lightDone || gpio_get_level(GPIO_NUM_16)) && lightStandby(renderer))
             {
                 ESP_LOGI(TAG, "Standby: resumed");
                 device.rearmButtons();   // standby set the buttons' wakeups

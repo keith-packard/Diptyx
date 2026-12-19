@@ -1122,7 +1122,7 @@ std::string MenuHandler::clockLine()
 // for the next minute.
 bool MenuHandler::tickClock()
 {
-    if (!spread() || textEntry) return false;
+    if (!spread() || textEntry || Device::getInstance().resting) return false;
     std::string now = Device::getInstance().clockText();
     if (now.empty()) return false;
     if (now != shownClock) {

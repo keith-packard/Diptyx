@@ -1565,7 +1565,7 @@ void Renderer::drawBattery(unsigned char* framebuffer,int level,bool overBook)
                 if (ink) drawPixel(flip ? EPD_HEIGHT - 1 - (cx + dx) : cx + dx, y + dy, true);
             }
     }
-    std::string clock = overBook ? "" : Device::getInstance().clockText();
+    std::string clock = overBook ? "" : Device::getInstance().resting ? _("Standby") : Device::getInstance().clockText();
     if (!clock.empty()) {
         int clockWidth = text.width(clock);
         rectangle((EPD_HEIGHT - clockWidth) / 2 - GLYPH_WIDTH/2, 0, clockWidth + GLYPH_WIDTH, band, false);

@@ -282,6 +282,10 @@ public:
     // The local time to the minute, such as "2:21 PM", in the time zone setting, or the
     // network's; an empty string when the clock has not been set or no time zone is known.
     std::string clockText();
+    // Idle past the standby timeout with the radios off, the page stays up until deep sleep
+    // (main.cpp's standby), the menus showing "Standby" where their clock goes, which stops
+    // so the device need not wake each minute for it. A press ends it.
+    bool resting = false;
     // t in the device's time zone (Time zone, or the network's or the mounting computer's
     // for Automatic), without the C library's zone, which stays UTC so the card's FAT times
     // are UTC whatever is shown (localTime.h); false, with out in UTC, when no zone is known.
