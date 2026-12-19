@@ -40,8 +40,13 @@
 //              page of a list), back, open PATH (a book on the card), sleep MS,
 //              shot FILE.png, type TEXT and key NAME (as the device's console's, into an
 //              open note or text box), quit
+//   --console PATH a pseudo-terminal linked at PATH stands for the device's console port:
+//              the console's commands that drive the interface (console.cpp) and "status",
+//              with the firmware's log, so diptyx.harness and the device tests drive the
+//              simulator as they drive the device (pytest --simulator); not on Windows
 #include "paths.h"
 #include "allocation.h"
+#include "console.h"
 #ifdef HAVE_TLSF
 #include "tlsfHeap.h"
 #endif
@@ -74,12 +79,19 @@
 #ifdef _WIN32
 #include <process.h>
 #include <windows.h>
+#else
+#include <cerrno>
+#include <cstdlib>
+#include <fcntl.h>
+#include <termios.h>
 #endif
+#include "esp_log.h"
 
 int64_t last_interaction_time = 0;
 
 namespace Sim {
 bool verbose = false;
+bool console = false;
 bool softKeyboard = false;
 static char **arguments;
 static std::vector<uint8_t> pages[2] = {std::vector<uint8_t>(480 * 648, 255), std::vector<uint8_t>(480 * 648, 255)};
@@ -373,10 +385,16 @@ static void start()
 
 // One pass of the main loop's handling of presses, in its order: the next press latched and
 // acted on; the action finished, and presses held back the 10 ms the loop then waits; what
-// it owes drawn; and the book paginated while idle. The caller waits between passes.
+// it owes drawn; the console's requests served (console.cpp), and "ready" said once all of
+// it is done, as the device's main loop says it; and the book paginated while idle. The
+// caller waits between passes.
 static void pass()
 {
     Device &device = Device::getInstance();
+    // Every press latched is owed a "ready", as is the main loop's start.
+    static bool readyOwed = true;
+    static unsigned readiedPress = 0;
+    static bool noticeShown = false;   // a notice drawn on request, which the clock leaves up
     if (device.renderer) device.renderer->fontHandler.betweenPasses();
     device.deferDraws = true;
     device.latchQueued();
@@ -385,14 +403,26 @@ static void pass()
     device.deferDraws = true;
     if (device.dispatchPresses()) last_interaction_time = esp_timer_get_time();
     device.deferDraws = false;
-    device.finishButtonActions();
+    readyOwed |= device.finishButtonActions();
+    if (device.lastPress != readiedPress) {
+        readyOwed = true;
+        noticeShown = false;   // the press draws the screen
+    }
     device.resetLatchTimeOut(10000);
     device.clearButtonLatches();
     if (device.drawOwed && !device.pressWaiting()) device.drawOwedNow();
+    device.consoleAsked = false;
+    readyOwed |= Console::serve(noticeShown);
+    if (readyOwed && !device.inputPending() && !device.pressWaiting() && !device.drawOwed) {
+        ESP_LOGI("EPD_MAIN", "ready %u", (unsigned)device.lastPress);
+        readiedPress = device.lastPress;
+        readyOwed = false;
+    }
+    last_interaction_time = std::max(last_interaction_time, Console::lastLineAt());
     if (device.state == Device::State::Menu) {
         device.menuHandler->pollLibrarySearch();
         device.menuHandler->pollWifiScan();
-        if (device.menuHandler->tickClock()) device.menuHandler->drawMenu();
+        if (!noticeShown && device.menuHandler->tickClock()) device.menuHandler->drawMenu();
     }
     if (device.state == Device::State::Reading && device.reader->book && !device.inputPending() && !device.drawOwed)
         device.reader->paginateInBackground();
@@ -411,6 +441,100 @@ static void settle()
 
 #ifdef HAVE_SDL3
 int windowLoop(double scale);
+#endif
+
+#ifndef _WIN32
+// "status", as the device answers it (main.cpp's printStatusBody), with the fields a host
+// reads that the simulator has: the main loop always runs, the last start was asked for, and
+// no boot followed a crash. Memory is the emulated heap's (--tlsf), standing for PSRAM;
+// internal RAM, stacks, and startup's memory steps are the device's own, so none is given,
+// but each line is, as a host waits for the last.
+static void printStatus()
+{
+    static const char *const states[] = {"reading", "menu", "transfer", "manual", "notes"};
+    Device &device = Device::getInstance();
+    printf("status: phase=%s state=%s usb=none web=off calibre=off clock=%s reset=sw crashes=0 boot=0 startup=running:0 "
+           "version=%s\n", Console::mainLoopRunning ? "running" : "starting", states[(int)device.state],
+           time(nullptr) > 1700000000 ? "known" : "unknown", SIM_VERSION);
+    size_t free = 0, largest = 0;
+#ifdef HAVE_TLSF
+    long failed;
+    tlsfHeapInfo(free, largest, failed);
+#endif
+    printf("memory: internal 0 free, largest 0, DMA largest 0, lowest 0; PSRAM %zu free, largest %zu\n", free, largest);
+    printf("stacks: least free\n");
+    printf("startup memory:\n");
+}
+
+// The console (--console PATH): a pseudo-terminal whose other end is linked at PATH, opened by
+// a host as it opens the device's port. Each line it sends is taken as the device's console
+// takes it (Console::line, else the simulator's own few); what the firmware prints and logs
+// goes back.
+static int consoleFd = -1;
+static bool openConsole(const std::string &path)
+{
+    int master = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
+    if (master < 0 || grantpt(master) != 0 || unlockpt(master) != 0) return false;
+    const char *name = ptsname(master);
+    // The far end held open here too, so the console outlives a host closing it and opening
+    // it again; raw, as a serial port is, so lines pass as they are sent.
+    int far = name ? open(name, O_RDWR | O_NOCTTY | O_CLOEXEC) : -1;
+    if (far < 0) return false;
+    struct termios raw;
+    tcgetattr(far, &raw);
+    cfmakeraw(&raw);
+    tcsetattr(far, TCSANOW, &raw);
+    unlink(path.c_str());
+    if (symlink(name, path.c_str()) != 0) {
+        fprintf(stderr, "could not link %s to %s: %s\n", path.c_str(), name, strerror(errno));
+        return false;
+    }
+    fflush(stdout);
+    dup2(master, STDOUT_FILENO);
+    setvbuf(stdout, nullptr, _IOLBF, 0);
+    consoleFd = master;
+    return true;
+}
+
+static void consoleLine(const char *line)
+{
+    if (Console::line(line)) return;
+    if (strcmp(line, "status") == 0) printStatus();
+    else if (strcmp(line, "heap map") == 0) {
+        // The emulated heap's free space and largest block, as the device's map ends with
+        // PSRAM's; its runs, the device's layout, are not given.
+        size_t free = 0, largest = 0;
+#ifdef HAVE_TLSF
+        long failed;
+        tlsfHeapInfo(free, largest, failed);
+#endif
+        printf("heap map: end, %zu free, largest %zu\n", free, largest);
+    }
+    // The device's own commands (its radios, card, panels, and heap) are not the simulator's,
+    // and like any line it does not know, are taken in silence, as the device takes them.
+}
+
+static void readConsole()
+{
+    std::string line;
+    char data[256];
+    while (!quitting) {
+        ssize_t n = read(consoleFd, data, sizeof data);
+        if (n <= 0) {
+            if (n < 0 && errno == EINTR) continue;
+            usleep(100000);   // no host has the port open
+            continue;
+        }
+        for (ssize_t i = 0; i < n; i++) {
+            if (data[i] != '\n' && data[i] != '\r') {
+                if (line.size() < 288) line += data[i];
+                continue;
+            }
+            consoleLine(line.c_str());
+            line.clear();
+        }
+    }
+}
 #endif
 
 #ifdef _WIN32
@@ -437,6 +561,7 @@ int main(int argc, char **argv)
 #endif
     Sim::arguments = argv;
     bool headless = false;
+    std::string consolePath;
     bool systemFonts = true; // the computer's fonts too, as if on the card
     double scale = 1.0;
     for (int i = 1; i < argc; i++) {
@@ -446,6 +571,9 @@ int main(int argc, char **argv)
         else if (a == "--assets" && i + 1 < argc) Paths::assets = argv[++i];
         else if (a == "--scale" && i + 1 < argc) scale = atof(argv[++i]);
         else if (a == "--headless") headless = true;
+#ifndef _WIN32
+        else if (a == "--console" && i + 1 < argc) consolePath = argv[++i];
+#endif
         else if (a == "--no-system-fonts") systemFonts = false;
 #ifdef HAVE_TLSF
         else if (a == "--tlsf" && i + 1 < argc) {
@@ -459,10 +587,21 @@ int main(int argc, char **argv)
         else if (a == "-v") Sim::verbose = true;
         else if (a == "--soft-keyboard") Sim::softKeyboard = true;
         else {
-            fprintf(stderr, "usage: %s [--card DIR] [--state DIR] [--assets DIR] [--scale N] [--soft-keyboard] [--headless] [--no-system-fonts] [-v]\n", argv[0]);
+            fprintf(stderr, "usage: %s [--card DIR] [--state DIR] [--assets DIR] [--scale N] [--soft-keyboard] [--headless] [--console PATH] [--no-system-fonts] [-v]\n", argv[0]);
             return 2;
         }
     }
+#ifndef _WIN32
+    // Opened first, so a host connecting at once sees startup, as on the device.
+    if (!consolePath.empty()) {
+        if (!openConsole(consolePath)) {
+            fprintf(stderr, "no console at %s\n", consolePath.c_str());
+            return 2;
+        }
+        Sim::console = true;
+        std::thread(readConsole).detach();
+    }
+#endif
     Paths::useDefaults();
     if (systemFonts) SystemFonts::scan();
     if (Sim::verbose)
@@ -472,6 +611,15 @@ int main(int argc, char **argv)
     headless = true;
 #endif
     start();
+    Console::mainLoopRunning = true;
+    if (Sim::console) {
+        // Driven through the console alone: the main loop's passes, as the device's run.
+        while (!quitting) {
+            pass();
+            usleep(10000);
+        }
+        return 0;
+    }
     if (headless) {
         headlessPresses = true;
         std::thread([] {

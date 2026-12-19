@@ -31,6 +31,8 @@ diptyx-simulator \- the Diptyx e-reader's interface, on a computer
 .IR n ]
 .RB [ \-\-soft\-keyboard ]
 .RB [ \-\-headless ]
+.RB [ \-\-console
+.IR path ]
 .RB [ \-v ]
 .SH DESCRIPTION
 .B diptyx-simulator
@@ -119,6 +121,29 @@ and
 .BI "key " name
 (typing into an open note or text box, as the reader's console does), and
 .BR quit .
+.TP
+.BI \-\-console " path"
+no window: a pseudo-terminal, linked at
+.IR path ,
+stands for the reader's console port.
+The reader's console commands that drive its interface are taken there as the reader takes
+them (among them
+.BI "press " name ,
+.BR screen ,
+.BR status ,
+.BR library ,
+.BI "open " path ,
+.BI "chapter " n ,
+.BI "set " name = value ,
+.BI "select " name ,
+and
+.BI "show " name ),
+and the firmware's log is written there, so
+.BR diptyx (1)'s
+test harness, and the reader's tests with
+.BR "pytest \-\-simulator" ,
+drive the simulator as they drive a reader.
+Not on Windows.
 .TP
 .B \-v
 print the firmware's log on standard error

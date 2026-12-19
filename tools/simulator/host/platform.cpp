@@ -32,6 +32,7 @@
 #include "esp_app_desc.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "mtp.h"
 #include "ninep.h"
 
@@ -108,6 +109,20 @@ esp_err_t esp_vfs_fat_info(const char *, uint64_t *total, uint64_t *free)
 
 extern "C" void host_log(char level, const char *tag, const char *fmt, ...)
 {
+    // With a console (--console), the log goes there as the device's goes to its port, its
+    // lines formatted as ESP-IDF formats them, which a host reads (diptyx.harness); debug
+    // lines are left out, as the device's log level leaves them out.
+    if (Sim::console && level != 'D') {
+        // Written whole, as one line, so lines from other threads do not run into it.
+        char text[1024];
+        va_list ap;
+        va_start(ap, fmt);
+        int n = snprintf(text, sizeof text, "%c (%lld) %s: ", level, (long long)(esp_timer_get_time() / 1000), tag);
+        vsnprintf(text + n, sizeof text - n, fmt, ap);
+        va_end(ap);
+        printf("%s\n", text);
+        if (!Sim::verbose) return;
+    }
     if (!Sim::verbose && level != 'E' && level != 'W') return;
     va_list ap;
     va_start(ap, fmt);

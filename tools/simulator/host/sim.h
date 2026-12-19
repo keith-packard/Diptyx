@@ -27,6 +27,9 @@
 
 namespace Sim {
 extern bool verbose;
+// Whether a host drives the simulator through a console (--console): the firmware's log and
+// the console's answers go to it, as the device's go to its USB port.
+extern bool console;
 // Whether notes and text boxes show the soft keyboard, as on a device with no keyboard
 // connected (--soft-keyboard), rather than take the computer's.
 extern bool softKeyboard;
