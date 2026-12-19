@@ -48,6 +48,7 @@
 #include "mtp.h"
 #include "cardFs.h"
 #include "cardDisk.h"
+#include "ff.h"
 
 // USB power is charging, and the device goes on as it was: a computer uses the card while it
 // runs, over MTP or 9P (the device asked, before those, whether to charge or to give the card
@@ -2518,11 +2519,26 @@ static void cdcReceivedBody(int itf, cdcacm_event_t *event)
                 // "card io": the card's traffic since the last "card io", which starts the count
                 // again. "card bench FOLDER[;FILE...]": stat and open timed in FOLDER, and
                 // backward seeks and a sequential read in each FILE (paths on the card, which
-                // may hold spaces, so they are parted by semicolons).
+                // may hold spaces, so they are parted by semicolons). "card index on|off":
+                // FatFs's folder name index (components/fatfs/src/ff_dirindex.inc), for
+                // measuring without it; "card io" also gives what it has done.
                 if(strcmp(rest, "io") == 0)
                 {
                     printf("card io: %s\n", CardDisk::describe(CardDisk::counts()).c_str());
                     CardDisk::reset();
+                    FF_DIRINDEX_STATS s = ff_dirindex_stats;
+                    ff_dirindex_stats = {};
+                    printf("card io: index %s: %lu lookups, %lu found, %lu absent, %lu scanned, %lu folders read\n",
+                           ff_dirindex_enabled ? "on" : "off", (unsigned long)s.lookups, (unsigned long)s.found,
+                           (unsigned long)s.absent, (unsigned long)s.scanned, (unsigned long)s.built);
+                    continue;
+                }
+                if(strcmp(rest, "index on") == 0 || strcmp(rest, "index off") == 0)
+                {
+                    // Turned on again, an index kept while it was off is still current: FatFs
+                    // keeps every index it holds up to date either way.
+                    ff_dirindex_enabled = strcmp(rest, "index on") == 0;
+                    printf("card index: %s\n", ff_dirindex_enabled ? "on" : "off");
                     continue;
                 }
                 if(strncmp(rest, "bench ", 6) == 0)

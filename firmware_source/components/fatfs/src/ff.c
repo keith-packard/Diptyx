@@ -2406,6 +2406,10 @@ static FRESULT dir_read (
 #endif	/* FF_FS_MINIMIZE <= 1 || FF_USE_LABEL || FF_FS_RPATH >= 2 */
 
 
+#if FF_USE_LFN
+#include "ff_dirindex.inc"	/* Diptyx: the folders' name index */
+#endif
+
 
 /*-----------------------------------------------------------------------*/
 /* Directory handling - Find an object in the directory                  */
@@ -2446,6 +2450,13 @@ static FRESULT dir_find (	/* FR_OK(0):succeeded, !=0:error */
 #endif
 	/* On the FAT/FAT32 volume */
 #if FF_USE_LFN
+	{	/* Diptyx: the folder's name index answers when it can */
+		int r = di_find(dp);
+		if (r != DI_UNKNOWN) return (FRESULT)r;
+		if (ff_dirindex_enabled) ff_dirindex_stats.scanned++;
+		res = dir_sdi(dp, 0);		/* Rewind, as reading the index moved it */
+		if (res != FR_OK) return res;
+	}
 	ord = sum = 0xFF; dp->blk_ofs = 0xFFFFFFFF;	/* Reset LFN sequence */
 #endif
 	do {
@@ -2593,6 +2604,9 @@ static FRESULT dir_register (	/* FR_OK:succeeded, FR_DENIED:no free entry or too
 			fs->wflag = 1;
 		}
 	}
+#if FF_USE_LFN
+	if (res == FR_OK) di_added(dp);	/* Diptyx: into the folder's name index */
+#endif
 
 	return res;
 }
@@ -2615,6 +2629,7 @@ static FRESULT dir_remove (	/* FR_OK:Succeeded, FR_DISK_ERR:A disk error */
 #if FF_USE_LFN		/* LFN configuration */
 	DWORD last = dp->dptr;
 
+	di_removed(dp);	/* Diptyx: out of the folder's name index */
 	res = (dp->blk_ofs == 0xFFFFFFFF) ? FR_OK : dir_sdi(dp, dp->blk_ofs);	/* Goto top of the entry block if LFN is exist */
 	if (res == FR_OK) {
 		do {
@@ -3674,6 +3689,9 @@ static FRESULT mount_volume (	/* FR_OK(0): successful, !=0: an error occurred */
 
 	fs->fs_type = (BYTE)fmt;/* FAT sub-type (the filesystem object gets valid) */
 	fs->id = ++Fsid;		/* Volume mount ID */
+#if FF_USE_LFN
+	di_clear(fs);			/* Diptyx: no name index of what was mounted before */
+#endif
 
 #if FF_USE_LFN == 1			/* Initilize pointers to the static working buffers */
 	fs->lfnbuf = LfnBuf;	/* LFN working buffer */
@@ -3777,6 +3795,9 @@ FRESULT f_mount (
             ff_memfree(cfs->win);   /* Deallocate buffer allocated for the filesystem object */
             cfs->win = NULL;
         }
+#endif
+#if FF_USE_LFN
+		di_clear(cfs);			/* Diptyx: its folders' name index */
 #endif
 		cfs->fs_type = 0;		/* Invalidate the filesystem object to be unregistered */
 	}
@@ -5246,6 +5267,9 @@ FRESULT f_mkdir (
 			if (dcl == 0xFFFFFFFF) res = FR_DISK_ERR;	/* Disk error? */
 			tm = GET_FATTIME();
 			if (res == FR_OK) {
+#if FF_USE_LFN
+				di_forget(fs, dcl);			/* Diptyx: no name index of a folder the cluster held */
+#endif
 				res = dir_clear(fs, dcl);		/* Clear the allocated cluster as new direcotry table */
 				if (res == FR_OK) {
 					if (!FF_FS_EXFAT || fs->fs_type != FS_EXFAT) {	/* Create dot entries (FAT only) */

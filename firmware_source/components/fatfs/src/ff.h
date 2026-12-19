@@ -162,6 +162,7 @@ typedef struct {
 #endif
 #if FF_USE_LFN
 	WCHAR*	lfnbuf;		/* Pointer to LFN working buffer */
+	void*	dindex;		/* Diptyx: the folders' name index (ff_dirindex.inc) */
 #endif
 #if !FF_FS_READONLY
 	DWORD	last_clst;	/* Last allocated cluster (invalid if >=n_fatent) */
@@ -393,6 +394,17 @@ DWORD get_fattime (void);	/* Get current time */
 WCHAR ff_oem2uni (WCHAR oem, WORD cp);	/* OEM code to Unicode conversion */
 WCHAR ff_uni2oem (DWORD uni, WORD cp);	/* Unicode to OEM code conversion */
 DWORD ff_wtoupper (DWORD uni);			/* Unicode upper-case conversion */
+
+/* Diptyx: the folders' name index (ff_dirindex.inc), and what it has done */
+typedef struct {
+	DWORD lookups;	/* names looked up in an index */
+	DWORD found;	/* found by it */
+	DWORD absent;	/* known by it to be absent */
+	DWORD scanned;	/* left to dir_find's scan */
+	DWORD built;	/* folders read into an index */
+} FF_DIRINDEX_STATS;
+extern int ff_dirindex_enabled;
+extern FF_DIRINDEX_STATS ff_dirindex_stats;
 #endif
 
 
