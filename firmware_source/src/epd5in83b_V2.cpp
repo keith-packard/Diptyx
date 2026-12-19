@@ -52,6 +52,21 @@ static int jobDepth = 0;
 static uint8_t skippableInJob = 0;
 
 static const char *TAG = "EPD";
+
+// The planes are compared a word at a time: a byte loop loaded each byte alone and counted its
+// changed pixels with __builtin_popcount, a library call on the S3 (no population count
+// instruction) for every byte. Every plane is allocated whole, so word aligned.
+typedef uint32_t __attribute__((__may_alias__)) Word;
+static_assert(PLANE_BYTES % 4 == 0, "a plane is whole words");
+static const size_t PLANE_WORDS = PLANE_BYTES / 4;
+static inline const Word *words(const unsigned char *bytes) { return reinterpret_cast<const Word *>(bytes); }
+static inline Word *words(unsigned char *bytes) { return reinterpret_cast<Word *>(bytes); }
+static inline int bitCount(uint32_t v)
+{
+    v = v - ((v >> 1) & 0x55555555u);
+    v = (v & 0x33333333u) + ((v >> 2) & 0x33333333u);
+    return (int)((((v + (v >> 4)) & 0x0F0F0F0Fu) * 0x01010101u) >> 24);
+}
 // What the panels show, a frame for each (frame.h): the next turn's starting point. Null until
 // an update has drawn the panel, whose next update is then full.
 static unsigned char *grayShown[2] = {nullptr, nullptr};
@@ -762,15 +777,17 @@ void Epd::draftPicture(bool isLeft, const unsigned char *page)
     // held the next press as long. A pixel whose gray that update may yet skip (grayPending,
     // left white) counts as changed if it is to be on the black side.
     if (updating()) {
-        bool night = Device::getInstance().deviceSettings.nightMode, differs = false, driven = false;
-        const unsigned char *shownPage = grayShown[isLeft];
-        const unsigned char *pending = skippableInJob & (isLeft ? 1 : 2) ? grayPending[isLeft] : nullptr;
-        for (size_t i = 0; i < PLANE_BYTES && !driven; i++) {
-            unsigned char want = night ? ~page[i] : page[i];
-            unsigned char wantHigh = night ? ~page[PLANE_BYTES + i] : page[PLANE_BYTES + i];
-            driven = ((want ^ shownPage[i]) | (pending ? want & pending[i] : 0)) != 0;
-            differs |= ((want ^ shownPage[i]) | (wantHigh ^ shownPage[PLANE_BYTES + i])) != 0;
+        uint32_t invert = Device::getInstance().deviceSettings.nightMode ? ~0u : 0;
+        const Word *pg = words(page), *ph = pg + PLANE_WORDS;
+        const Word *sg = words(grayShown[isLeft]), *sh = sg + PLANE_WORDS;
+        const Word *pending = skippableInJob & (isLeft ? 1 : 2) && grayPending[isLeft] ? words(grayPending[isLeft]) : nullptr;
+        uint32_t drives = 0, differ = 0;
+        for (size_t i = 0; i < PLANE_WORDS && !drives; i++) {
+            uint32_t want = pg[i] ^ invert, wantHigh = ph[i] ^ invert;
+            drives = (want ^ sg[i]) | (pending ? want & pending[i] : 0);
+            differ |= wantHigh ^ sh[i];
         }
+        bool driven = drives != 0, differs = differ != 0;
         if (!driven) {
             recordShown(isLeft, page);
             if (!draftPage[isLeft]) draftPage[isLeft] = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM);
@@ -801,29 +818,35 @@ void Epd::draftPicture(bool isLeft, const unsigned char *page)
     if (Device::getInstance().deviceSettings.nightMode) {
         if (!inverted) inverted = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM);
         if (!inverted) return;
-        for (size_t i = 0; i < FRAME_BYTES; i++) inverted[i] = ~page[i];
+        for (size_t i = 0; i < 2 * PLANE_WORDS; i++) words(inverted)[i] = ~words(page)[i];
         page = inverted;
     }
     // Black for black and dark gray (the low plane), white for white and light gray. A pixel
     // already on the same side of that line is left; the others are driven to black or white
     // and recorded so, and marked for the next gray update.
-    unsigned char *shownPage = grayShown[isLeft], *mask = draftMask[isLeft];
-    bool driven = false, differs = false, ui = uiActive();
-    for (size_t i = 0; i < PLANE_BYTES; i++) {
-        unsigned char want = page[i], have = shownPage[i];
-        unsigned char changed = want ^ have;
-        unsigned char blacken = changed & want, whiten = changed & ~want;
-        old[i] = whiten;
-        fresh[i] = whiten | blacken;
-        shownPage[i] = (shownPage[i] & ~changed) | blacken;
-        shownPage[PLANE_BYTES + i] = (shownPage[PLANE_BYTES + i] & ~changed) | blacken;
+    const Word *pg = words(page), *ph = pg + PLANE_WORDS;
+    Word *sg = words(grayShown[isLeft]), *sh = sg + PLANE_WORDS, *mask = words(draftMask[isLeft]);
+    Word *o = words(old), *f = words(fresh);
+    bool ui = uiActive();
+    uint32_t anyChanged = 0, anyDiffers = 0;
+    long changedBits = 0;
+    for (size_t i = 0; i < PLANE_WORDS; i++) {
+        uint32_t want = pg[i];
+        uint32_t changed = want ^ sg[i];
+        uint32_t blacken = changed & want, whiten = changed & ~want;
+        o[i] = whiten;
+        f[i] = whiten | blacken;
+        sg[i] = want;   // (sg & ~changed) | blacken
+        sh[i] = (sh[i] & ~changed) | blacken;
         mask[i] |= changed;
-        driven |= changed != 0;
-        if (ui) uiChanged += __builtin_popcount(changed);
+        anyChanged |= changed;
+        if (ui && changed) changedBits += bitCount(changed);
         // A gray level a draft leaves standing (a pixel on the same side whose level
         // differs) is the gray update's to set as well.
-        differs |= ((want ^ shownPage[i]) | (page[PLANE_BYTES + i] ^ shownPage[PLANE_BYTES + i])) != 0;
+        anyDiffers |= ph[i] ^ sh[i];
     }
+    uiChanged += changedBits;
+    bool driven = anyChanged != 0, differs = anyDiffers != 0;
     draftedAny[isLeft] |= driven || differs;
     lastDraftAt = esp_timer_get_time();
     if (!driven) return;
@@ -914,7 +937,7 @@ void Epd::runGray(const unsigned char *left, const unsigned char *right, bool fu
             if (!given[side]) continue;
             if (!inverted[side]) inverted[side] = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM);
             if (!inverted[side]) return;
-            for (size_t i = 0; i < FRAME_BYTES; i++) inverted[side][i] = ~given[side][i];
+            for (size_t i = 0; i < 2 * PLANE_WORDS; i++) words(inverted[side])[i] = ~words(given[side])[i];
         }
         if (left) left = inverted[1];
         if (right) right = inverted[0];
@@ -967,11 +990,12 @@ void Epd::runGray(const unsigned char *left, const unsigned char *right, bool fu
     // is a full update: a turn leaves a ghost of it. Text's ink covers far less of a panel.
     if (!full)
         for (bool isLeft : sides) {
-            const unsigned char *page = pages[isLeft], *shownPage = grayShown[isLeft];
+            const Word *pg = words(pages[isLeft]), *ph = pg + PLANE_WORDS;
+            const Word *sg = words(grayShown[isLeft]), *sh = sg + PLANE_WORDS;
             long leaving = 0;
-            for (size_t i = 0; i < PLANE_BYTES; i++) {
-                unsigned char changed = (page[i] ^ shownPage[i]) | (page[PLANE_BYTES + i] ^ shownPage[PLANE_BYTES + i]);
-                leaving += __builtin_popcount(changed & (shownPage[i] | shownPage[PLANE_BYTES + i]));
+            for (size_t i = 0; i < PLANE_WORDS; i++) {
+                uint32_t changed = (pg[i] ^ sg[i]) | (ph[i] ^ sh[i]);
+                leaving += bitCount(changed & (sg[i] | sh[i]));
             }
             if (leaving > (long)PLANE_BYTES * 8 / DENSE_INK) {
                 ESP_LOGI(TAG, "gray turn leaves %ld inked pixels; updating fully", leaving);
@@ -1029,13 +1053,15 @@ void Epd::runGray(const unsigned char *left, const unsigned char *right, bool fu
             if (!draftedAny[isLeft] || !draftMask[isLeft]) continue;
             if (!synth[isLeft]) synth[isLeft] = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM);
             if (!synth[isLeft]) continue;
-            const unsigned char *page = pages[isLeft], *was = grayShown[isLeft], *mask = draftMask[isLeft];
-            for (size_t i = 0; i < PLANE_BYTES; i++) {
-                unsigned char black = page[i] & page[PLANE_BYTES + i];
-                unsigned char fromBlack = mask[i] & ~black, fromWhite = mask[i] & black;
-                synth[isLeft][i] = (was[i] & ~mask[i]) | fromBlack;
-                synth[isLeft][PLANE_BYTES + i] = (was[PLANE_BYTES + i] & ~mask[i]) | fromBlack;
-                (void)fromWhite;   // both planes clear: white
+            const Word *pg = words(pages[isLeft]), *ph = pg + PLANE_WORDS;
+            const Word *wg = words(grayShown[isLeft]), *wh = wg + PLANE_WORDS, *mask = words(draftMask[isLeft]);
+            Word *outg = words(synth[isLeft]), *outh = outg + PLANE_WORDS;
+            for (size_t i = 0; i < PLANE_WORDS; i++) {
+                // A drafted pixel to be black is sent as from white (both planes clear), and
+                // any other as from black.
+                uint32_t fromBlack = mask[i] & ~(pg[i] & ph[i]);
+                outg[i] = (wg[i] & ~mask[i]) | fromBlack;
+                outh[i] = (wh[i] & ~mask[i]) | fromBlack;
             }
             memcpy(grayShown[isLeft], synth[isLeft], FRAME_BYTES);
         }
@@ -1063,20 +1089,26 @@ void Epd::runGray(const unsigned char *left, const unsigned char *right, bool fu
         bool toGray = false;
         bool ui = uiActive();
         for (bool isLeft : sides) {
-            const unsigned char *page = pages[isLeft], *shownPage = grayShown[isLeft];
-            for (size_t i = 0; i < PLANE_BYTES; i++) {
-                unsigned char changed = (page[i] ^ shownPage[i]) | (page[PLANE_BYTES + i] ^ shownPage[PLANE_BYTES + i]);
-                unsigned char toBlack = page[i] & page[PLANE_BYTES + i];
-                unsigned char fromBlack = shownPage[i] & shownPage[PLANE_BYTES + i];
-                unsigned char fromGray = shownPage[i] ^ shownPage[PLANE_BYTES + i];
-                unsigned char whitenBlack = changed & ~toBlack & fromBlack;   // both planes
-                unsigned char whitenGray = changed & ~toBlack & fromGray;     // high only
-                unsigned char blacken = changed & toBlack;                    // low only
-                old[i] = whitenBlack | whitenGray;
-                fresh[i] = whitenBlack | blacken;
-                toGray |= (page[i] ^ page[PLANE_BYTES + i]) & changed;
-                if (ui) uiChanged += __builtin_popcount(changed);
+            const Word *pg = words(pages[isLeft]), *ph = pg + PLANE_WORDS;
+            const Word *sg = words(grayShown[isLeft]), *sh = sg + PLANE_WORDS;
+            Word *o = words(old), *f = words(fresh);
+            uint32_t grays = 0;
+            long changedBits = 0;
+            for (size_t i = 0; i < PLANE_WORDS; i++) {
+                uint32_t changed = (pg[i] ^ sg[i]) | (ph[i] ^ sh[i]);
+                uint32_t toBlack = pg[i] & ph[i];
+                uint32_t fromBlack = sg[i] & sh[i];
+                uint32_t fromGray = sg[i] ^ sh[i];
+                uint32_t whitenBlack = changed & ~toBlack & fromBlack;   // both planes
+                uint32_t whitenGray = changed & ~toBlack & fromGray;     // high only
+                uint32_t blacken = changed & toBlack;                    // low only
+                o[i] = whitenBlack | whitenGray;
+                f[i] = whitenBlack | blacken;
+                grays |= (pg[i] ^ ph[i]) & changed;
+                if (ui && changed) changedBits += bitCount(changed);
             }
+            toGray |= grays != 0;
+            uiChanged += changedBits;
             activateDisplay(isLeft);
             table(0x20, 0, 0);
             table(0x21, 0, 0);
@@ -1093,13 +1125,16 @@ void Epd::runGray(const unsigned char *left, const unsigned char *right, bool fu
         }
         if (toGray)
             for (bool isLeft : sides) {
-                const unsigned char *page = pages[isLeft], *shownPage = grayShown[isLeft];
-                for (size_t i = 0; i < PLANE_BYTES; i++) {
-                    unsigned char changed = (page[i] ^ shownPage[i]) | (page[PLANE_BYTES + i] ^ shownPage[PLANE_BYTES + i]);
-                        unsigned char gray = changed & (page[i] ^ page[PLANE_BYTES + i]);
-                    old[i] = page[PLANE_BYTES + i] & gray;
-                    fresh[i] = page[i] & gray;
-                    if (grayPending[isLeft]) grayPending[isLeft][i] = gray;
+                const Word *pg = words(pages[isLeft]), *ph = pg + PLANE_WORDS;
+                const Word *sg = words(grayShown[isLeft]), *sh = sg + PLANE_WORDS;
+                Word *o = words(old), *f = words(fresh);
+                Word *pending = grayPending[isLeft] ? words(grayPending[isLeft]) : nullptr;
+                for (size_t i = 0; i < PLANE_WORDS; i++) {
+                    uint32_t changed = (pg[i] ^ sg[i]) | (ph[i] ^ sh[i]);
+                    uint32_t gray = changed & (pg[i] ^ ph[i]);
+                    o[i] = ph[i] & gray;
+                    f[i] = pg[i] & gray;
+                    if (pending) pending[i] = gray;
                 }
                 activateDisplay(isLeft);
                 WaitUntilIdle();
