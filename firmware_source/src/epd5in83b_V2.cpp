@@ -48,6 +48,8 @@ static std::vector<uint8_t> jobOps;
 static SemaphoreHandle_t jobReady, jobDone;
 static bool jobInFlight = false;
 static int jobDepth = 0;
+// The panels whose gray pass the job last recorded may skip (bit 1 the left, 2 the right).
+static uint8_t skippableInJob = 0;
 
 static const char *TAG = "EPD";
 // What the panels show, a frame for each (frame.h): the next turn's starting point. Null until
@@ -153,6 +155,7 @@ void Epd::beginJob()
     waitJobs();
     if (inFlight) PROFILE_LOG(TAG, "timing: waited %lld ms for the panels' last update", (long long)((esp_timer_get_time() - waitFrom) / 1000));
     jobOps.clear();
+    skippableInJob = 0;
     EpdIf::job = &jobOps;
 }
 
@@ -741,6 +744,31 @@ void Epd::draftPicture(bool isLeft, const unsigned char *page)
         DisplayPicture(isLeft, page);
         return;
     }
+    // A draft that drives no pixel need not wait for the update in flight: in a menu move the
+    // other page's draft waited out this one's whole update (about 300 ms) to send nothing, and
+    // held the next press as long. A pixel whose gray that update may yet skip (grayPending,
+    // left white) counts as changed if it is to be on the black side.
+    if (updating()) {
+        bool night = Device::getInstance().deviceSettings.nightMode, differs = false, driven = false;
+        const unsigned char *shownPage = grayShown[isLeft];
+        const unsigned char *pending = skippableInJob & (isLeft ? 1 : 2) ? grayPending[isLeft] : nullptr;
+        for (size_t i = 0; i < PLANE_BYTES && !driven; i++) {
+            unsigned char want = night ? ~page[i] : page[i];
+            unsigned char wantHigh = night ? ~page[PLANE_BYTES + i] : page[PLANE_BYTES + i];
+            driven = ((want ^ shownPage[i]) | (pending ? want & pending[i] : 0)) != 0;
+            differs |= ((want ^ shownPage[i]) | (wantHigh ^ shownPage[PLANE_BYTES + i])) != 0;
+        }
+        if (!driven) {
+            recordShown(isLeft, page);
+            if (!draftPage[isLeft]) draftPage[isLeft] = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM);
+            if (draftPage[isLeft]) memcpy(draftPage[isLeft], page, FRAME_BYTES);
+            if (!intended[isLeft]) intended[isLeft] = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM);
+            if (intended[isLeft]) memcpy(intended[isLeft], page, FRAME_BYTES);
+            draftedAny[isLeft] |= differs;
+            lastDraftAt = esp_timer_get_time();
+            return;
+        }
+    }
     finishRefresh();
     Job job(*this);
     recordShown(isLeft, page);
@@ -1064,6 +1092,7 @@ void Epd::runGray(const unsigned char *left, const unsigned char *right, bool fu
                 WaitUntilIdle();
                 // Skipped when the next screen is waiting: its text is shown, its grays wait.
                 size_t skippable = EpdIf::beginSkippable(isLeft ? 1 : 2);
+                skippableInJob |= isLeft ? 1 : 2;
                 tables(0, 0, t.light, t.dark, 0, 0);
                 pulled(0x22, t.light, t.lightBack);
                 pulled(0x23, t.dark, t.darkBack);
