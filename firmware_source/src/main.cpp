@@ -1,4 +1,5 @@
 #include "cacheStats.h"
+#include "console.h"
 #include "stdioFix.h"
 #include "profile.h"
 #include "allocation.h"
@@ -82,9 +83,6 @@ static const int64_t CARD_CHECK_IDLE_US = 10000000;
 static const int64_t WEB_IDLE_US = 15 * 60 * 1000000LL; // the web server stops after this long without a request
 static const int64_t FONT_QUIET_US = 3 * 1000000LL; // fonts sent over Wi-Fi are indexed after this long without a request
 int64_t last_interaction_time = 0;
-// When the console last received a line: a computer driving the device keeps it from standby,
-// as a press does.
-static volatile int64_t consoleLineAt = 0;
 #define POSITION_IDLE_US 3000000 // the reading position is saved after this long without a page turn
 
 // A 4800 bps line coding change enters file transfer mode, which ends when the host ejects
@@ -170,37 +168,9 @@ static volatile bool panelSaveRequested = false;
 static volatile bool consoleRefreshRequested = false;
 // A 38400 bps line coding change dumps the displayed screens from the main loop.
 static volatile bool debugDumpRequested = false;
-// A notice the host asked to see ("show NAME"), which the main loop draws.
-static char showRequest[24];
-// The console's "set NAME=VALUE", for the main loop
-static char setRequest[96];
-static volatile bool setRequested = false;
-// "select NAME": the shown menu's selection moved to the item of that name, which may be a
-// long title in a script of three bytes a letter (164 bytes for a Kannada encyclopedia's,
-// which 96 cut short mid-letter, so it was not found)
-static char selectRequest[256];
-static volatile bool selectRequested = false;
-static volatile bool showRequested = false;
-// A chapter the host asked to open in the book being read ("chapter N", by its place in
-// the book's spine), or -1.
-static volatile int chapterRequested = -1;
-// A book the host asked to open by its path ("open PATH"), and a listing of the library's
-// books it asked for ("library"); the main loop serves both, as it owns the books.
-static char openRequest[256];
-static volatile bool openRequested = false;
-static volatile bool libraryRequested = false;
-// A book whose pages, position, and saved fonts the host asked to forget ("cache forget
-// PATH"), so its next opening is its first.
-static char forgetRequest[256];
-static volatile bool forgetRequested = false;
 // A Wi-Fi scan the host asked for ("wifi scan"), which the main loop runs and logs.
 static volatile bool wifiScanRequested = false;
-// Example networks in the menus ("wifi examples on" or "off"), or -1.
-static volatile int exampleNetworksRequested = -1;
 static char fetchRequest[256]; // "fetch URL" on the console: get it over Wi-Fi and log how it went
-// Whether the main loop has started, for "status": before it, the device is starting up, or
-// asking at boot whether to charge or connect.
-static volatile bool mainLoopRunning = false;
 // What a host about to rewrite or read the flash is doing ("notice install", "backup", or
 // "restore"), drawn before the 1200 bps touch reboots into the ROM bootloader. E-paper keeps
 // it on the screen while the flash is worked on, until the firmware starts again.
@@ -213,10 +183,6 @@ static volatile int rebootNotice = -1;            // the notice asked for, or -1
 static volatile bool rebootNoticeRequested = false; // the reboot task waits for it to be drawn
 static volatile bool rebootNoticeShown = false;
 static void serveRebootNotice();
-// What is on the screen, asked for with "screen": the main loop prints it, as it owns the
-// menus; before the main loop runs, the console task answers itself.
-static volatile bool screenRequested = false;
-static void printScreen();
 // A startup that hangs without a panic would hold the latch for good, as the task watchdog
 // only warns: if startup goes this long without progress (a step done, or a progress bar
 // moved), it aborts, for a core dump and a reset the count above takes. Waiting on the
@@ -239,7 +205,7 @@ static void startupStuckBody(void * a0)
 }
 void Device::startupProgress(const char *step)
 {
-    if (mainLoopRunning) return;
+    if (Console::mainLoopRunning) return;
     if (step) startupStep = step;
     startupCount = startupCount + 1;
     if (startupDeadline) esp_timer_restart(startupDeadline, STARTUP_STALL_US);
@@ -476,7 +442,7 @@ static bool lightStandby(Renderer *renderer)
         int64_t entered = esp_timer_get_time();
         while (gpio_get_level(GPIO_NUM_16)) {
             if (pressed() || consolePress()) return woken();
-            if (consoleLineAt > entered) {
+            if (Console::lastLineAt() > entered) {
                 // A "press" line queues its press just after the line is read: given a moment,
                 // it is taken here, waking the device as a press would, rather than also acting.
                 vTaskDelay(pdMS_TO_TICKS(20));
@@ -880,7 +846,7 @@ void main_task(void *param) {
     memoryCheckpoint("before Bluetooth");
     if(device.deviceSettings.bluetooth) Bluetooth::start();
     memoryCheckpoint("main loop");
-    mainLoopRunning = true;
+    Console::mainLoopRunning = true;
     // From here the chip light-sleeps between passes: before, startup does nothing but work.
     esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "main loop", &loopAwake);
     esp_pm_lock_acquire(loopAwake);
@@ -1098,8 +1064,7 @@ void main_task(void *param) {
         // now, for anything but a page turn in the book.
         if(libraryPending || indexOwed)
         {
-            bool needed = device.state!=Device::State::Reading || libraryRequested || openRequested || selectRequested ||
-                          setRequested || showRequested;
+            bool needed = device.state!=Device::State::Reading || Console::needsLibrary();
             for(gpio_num_t pin : {ARROW_LEFT_BUTTON, MIDDLE_BUTTON, ARROW_UP_BUTTON, ARROW_DOWN_BUTTON, ARROW_RIGHT_BUTTON})
                 needed |= device.buttonLatchedStates[pin] != 0;
             if(needed && libraryPending) listLibraryNow();
@@ -1114,152 +1079,8 @@ void main_task(void *param) {
             dumpDisplayedScreens();
         }
         serveRebootNotice();
-        if(screenRequested)
-        {
-            screenRequested = false;
-            printScreen();
-        }
-        if(setRequested)
-        {
-            setRequested = false;
-            char *equals = strchr(setRequest, '=');
-            // "set NAME=VALUE" sets it; "set NAME" tells its value
-            std::string result = equals ? menuHandler->setByName(std::string(setRequest, equals - setRequest), equals + 1)
-                                        : menuHandler->valueByName(setRequest);
-            ESP_LOGI(TAG, "set %s: %s", setRequest, result.c_str());
-            if(device.state==Device::State::Menu) menuHandler->drawMenu();
-            readyOwed = true;
-        }
-        if(selectRequested)
-        {
-            selectRequested = false;
-            int index = device.state==Device::State::Menu ? menuHandler->selectByName(selectRequest) : -1;
-            if(index >= 0) ESP_LOGI(TAG, "select %s: %d", selectRequest, index);
-            else ESP_LOGI(TAG, "select %s: no such item", selectRequest);
-            readyOwed = true;
-        }
-        if(showRequested)
-        {
-            showRequested = false;
-            bool shown = showNotice(showRequest);
-            noticeShown |= shown;
-            ESP_LOGI(TAG, "show %s: %s", showRequest, shown ? "shown" : "no such notice");
-            readyOwed = true;
-        }
-        if(exampleNetworksRequested >= 0)
-        {
-            bool on = exampleNetworksRequested;
-            exampleNetworksRequested = -1;
-            menuHandler->showExampleNetworks(on);
-            if(device.state==Device::State::Menu) menuHandler->drawMenu();
-            ESP_LOGI(TAG, "wifi examples %s", on ? "on" : "off");
-            readyOwed = true;
-        }
-        if(libraryRequested)
-        {
-            // One line a book, then an end line: a host finds a book's path here and opens it
-            // with "open PATH", without walking the menus to it.
-            libraryRequested = false;
-            for(Book *book : device.bookHandler->bookList)
-            {
-                cJSON *line = cJSON_CreateObject();
-                cJSON_AddStringToObject(line, "path", book->path.c_str());
-                cJSON_AddStringToObject(line, "title", book->title.c_str());
-                cJSON_AddStringToObject(line, "author", book->author.c_str());
-                char *text = cJSON_PrintUnformatted(line);
-                printf("library: %s\n", text ? text : "{}");
-                cJSON_free(text);
-                cJSON_Delete(line);
-            }
-            printf("library: end %u\n", (unsigned)device.bookHandler->bookList.size());
-        }
-        if(openRequested)
-        {
-            // Open a book as the library's Center does, leaving the one being read as Center
-            // leaves it, with its position saved.
-            openRequested = false;
-            noticeShown = false;
-            std::string path = openRequest;
-            if(path.rfind("/sdcard/", 0) != 0) path = "/sdcard" + std::string(path[0] == '/' ? "" : "/") + path;
-            Book *found = nullptr;
-            for(Book *book : device.bookHandler->bookList)
-                if(book->path == path) found = book;
-            const char *outcome = "opened";
-            if(!found) outcome = "no such book";
-            else if(device.state == Device::State::Reading && reader->state != Reader::State::Reading)
-                outcome = "leave the book's menu first";
-            else if(device.state != Device::State::Reading && device.state != Device::State::Menu)
-                outcome = "not in the menus or a book";
-            else
-            {
-                if(device.state == Device::State::Reading && reader->book)
-                {
-                    device.bookHandler->saveBook(reader->book);
-                    device.state = Device::State::Menu;
-                }
-                // The book replaces the notice that memory ran out, if it is shown, and so
-                // its wait for Close, which would otherwise take every press in the book.
-                device.memoryNoticeShown = false;
-                try {
-                    menuHandler->openBook(found);
-                } catch (...) {
-                    // The host waits for an outcome; the main loop's guard recovers.
-                    ESP_LOGI(TAG, "open %s: failed", path.c_str());
-                    throw;
-                }
-            }
-            ESP_LOGI(TAG, "open %s: %s", path.c_str(), outcome);
-            readyOwed = true;
-        }
-        if(forgetRequested)
-        {
-            // As if never opened: no page counts or starts, at its first page, and the books'
-            // fonts gone from the card when the firmware next starts (the host restarts it,
-            // so nothing kept in memory serves the opening either).
-            forgetRequested = false;
-            std::string path = forgetRequest;
-            if(path.rfind("/sdcard/", 0) != 0) path = "/sdcard" + std::string(path[0] == '/' ? "" : "/") + path;
-            Book *found = nullptr;
-            for(Book *book : device.bookHandler->bookList)
-                if(book->path == path) found = book;
-            const char *outcome = "forgotten";
-            if(!found) outcome = "no such book";
-            else if(device.state == Device::State::Reading && reader->book == found) outcome = "leave the book first";
-            else
-            {
-                if(reader->book == found) reader->close();
-                device.bookHandler->complete(found);
-                found->chapterPageCounts.clear();
-                found->chapterEstimated.clear();
-                found->pageStarts.clear();
-                found->tocPages.clear();
-                found->imageSizes.clear();
-                found->locatedPage = -1;
-                found->totalPageCount = 0;
-                found->currentPage = 0;
-                found->currentPageElementIndex = 0;
-                found->currentPageChapterIndex = 0;
-                device.bookHandler->saveBook(found);
-                BookFontCache::forgetAtStart();
-            }
-            ESP_LOGI(TAG, "cache forget %s: %s", path.c_str(), outcome);
-            readyOwed = true;
-        }
-        if(chapterRequested >= 0)
-        {
-            int chapter = chapterRequested;
-            chapterRequested = -1;
-            noticeShown = false;
-            bool reading = device.state==Device::State::Reading && reader->book;
-            int chapters = reading ? (int)reader->book->chapterPageCounts.size() : 0;
-            if(!reading) ESP_LOGI(TAG, "chapter %d: no book is open", chapter);
-            else if(chapter < 0 || chapter >= chapters) ESP_LOGI(TAG, "chapter %d: no such chapter; the book has %d, from 0", chapter, chapters);
-            else {
-                reader->openChapter(chapter);
-                ESP_LOGI(TAG, "chapter %d: opened", chapter);
-            }
-            readyOwed = true;
-        }
+        // What the shared console's lines asked of the main loop (console.cpp).
+        readyOwed |= Console::serve(noticeShown);
         // The web server runs beside everything else. The book last read is kept from it;
         // the books it changed are taken into the library, unless the menu is showing the
         // library, whose items would be replaced under it; and it stops after a while
@@ -1285,7 +1106,7 @@ void main_task(void *param) {
         Ninep::protect(device.activeBookPath);
         for(auto &change : Ninep::takeChanges()) libraryChanges.push_back({change.path, change.removed});
         if(Ninep::attached()) last_interaction_time = std::max(last_interaction_time, Ninep::lastRequest());
-        last_interaction_time = std::max(last_interaction_time, (int64_t)consoleLineAt);
+        last_interaction_time = std::max(last_interaction_time, Console::lastLineAt());
         if(Mtp::attached()) last_interaction_time = std::max(last_interaction_time, Mtp::lastRequest());
         // What the web server is doing shows under its menu item.
         std::string webActivity;
@@ -1897,56 +1718,6 @@ static void printSdDiagnosticsBody(void *param)
     vTaskDelete(NULL);
 }
 
-// Print what the screen shows as one line of JSON, "screen: {...}", for a host navigating
-// without looking: a menu's items (MenuHandler::screenJson), the book and page being read,
-// or the in-book menu and the position in its chapter or bookmark list.
-static void printScreen()
-{
-    Device &device = Device::getInstance();
-    std::string json;
-    if(device.state == Device::State::Menu) json = device.menuHandler->screenJson();
-    else if(device.state == Device::State::Reading && device.reader->book)
-    {
-        Book *book = device.reader->book;
-        cJSON *root = cJSON_CreateObject();
-        bool inMenu = device.reader->state == Reader::State::BookMarkMenu && device.reader->bookMarkMenuHandler;
-        cJSON_AddStringToObject(root, "mode", inMenu ? "book menu" : "reading");
-        cJSON_AddStringToObject(root, "book", book->title.c_str());
-        cJSON_AddNumberToObject(root, "page", book->currentPage + 1);
-        cJSON_AddNumberToObject(root, "pages", book->totalPageCount);
-        if(inMenu)
-        {
-            BookMarkMenuHandler *menu = device.reader->bookMarkMenuHandler;
-            cJSON *items = cJSON_AddArrayToObject(root, "items");
-            for(auto &element : menu->menuElements) cJSON_AddItemToArray(items, cJSON_CreateString(element.text.c_str()));
-            cJSON_AddNumberToObject(root, "selected", menu->currentMenuElementIndex);
-            cJSON_AddNumberToObject(root, "listSelected", menu->currentVerticalElementIndex);
-            cJSON_AddNumberToObject(root, "listLength", menu->maxVerticalElements);
-        }
-        char *text = cJSON_PrintUnformatted(root);
-        json = text ? text : "{}";
-        cJSON_free(text);
-        cJSON_Delete(root);
-    }
-    else if(device.state == Device::State::Notes) json = NoteEditor::instance().screenJson();
-    else json = device.state == Device::State::USB_FileTransfer ? "{\"mode\":\"transfer\"}" : "{\"mode\":\"manual\"}";
-    printf("screen: %s\n", json.c_str());
-}
-
-static void printEarlyScreenBody(void *param);
-// A task, so nothing may be thrown back into FreeRTOS, nor may it return.
-static void printEarlyScreen(void *param) noexcept
-{
-    Memory::guarded("printEarlyScreen", [&] { printEarlyScreenBody(param); });
-    vTaskDelete(nullptr);   // a task may not return, even when its work threw
-}
-
-static void printEarlyScreenBody(void *param)
-{
-    printf("screen: {\"mode\":\"starting\"}\n");
-    vTaskDelete(NULL);
-}
-
 // When app_main started, in microseconds of the RTC counter, which counts from power-on
 // ("status" reports it as boot=): how long startup takes to reach the app.
 static uint64_t appMainAt;
@@ -1979,7 +1750,7 @@ static void printStatusBody(void *param)
     snprintf(step, sizeof step, "%s", startupStep);
     for (char *c = step; *c; c++) if (*c == ' ') *c = '-';
     printf("status: phase=%s state=%s usb=%s web=%s calibre=%s clock=%s reset=%s crashes=%u boot=%u startup=%s:%u version=%s\n",
-           mainLoopRunning ? "running" : "starting", states[(int)device.state], usb[(int)device.usb_state],
+           Console::mainLoopRunning ? "running" : "starting", states[(int)device.state], usb[(int)device.usb_state],
            WebServer::running() ? "on" : "off", Calibre::running() ? "on" : "off",
            Wifi::clockKnown() ? "known" : "unknown",
            reason >= 0 && reason < (int)(sizeof resets / sizeof resets[0]) ? resets[reason] : "other",
@@ -2192,11 +1963,6 @@ static void cdcReceivedBody(int itf, cdcacm_event_t *event)
     static size_t length = 0;
     uint8_t data[64];
     size_t received = 0;
-    static const struct { const char *name; gpio_num_t pin; } buttons[] = {
-        {"pageleft", PAGE_LEFT_BUTTON}, {"pageright", PAGE_RIGHT_BUTTON}, {"up", ARROW_UP_BUTTON},
-        {"down", ARROW_DOWN_BUTTON}, {"left", ARROW_LEFT_BUTTON}, {"right", ARROW_RIGHT_BUTTON},
-        {"middle", MIDDLE_BUTTON},
-    };
     // Read until the FIFO is empty. The callback comes once a transfer, however many bytes it
     // carries, and TinyUSB takes the next transfer only when the FIFO has room for a whole
     // endpoint buffer, as large as the FIFO itself, so a byte left behind stops the console
@@ -2213,41 +1979,8 @@ static void cdcReceivedBody(int itf, cdcacm_event_t *event)
             }
             line[length] = 0;
             length = 0;
-            if(line[0]) consoleLineAt = esp_timer_get_time();
-            if(strncmp(line, "open ", 5) == 0)
-            {
-                strlcpy(openRequest, line + 5, sizeof openRequest);
-                openRequested = true;
-                Device::getInstance().consoleAsked = true;
-                continue;
-            }
-            if(strcmp(line, "library") == 0)
-            {
-                libraryRequested = true;
-                Device::getInstance().consoleAsked = true;
-                continue;
-            }
-            if(strncmp(line, "chapter ", 8) == 0)
-            {
-                chapterRequested = atoi(line + 8);
-                continue;
-            }
-            // Answered at once, from here, to show the console is listening (the first line a
-            // host sends after connecting is sometimes lost)
-            if(strncmp(line, "ping", 4) == 0 && (line[4] == 0 || line[4] == ' '))
-            {
-                printf("pong%s\n", line + 4);
-                continue;
-            }
-            if(strcmp(line, "screen") == 0)
-            {
-                if(mainLoopRunning) {
-                    screenRequested = true;
-                    Device::getInstance().consoleAsked = true;
-                }
-                else xTaskCreate(printEarlyScreen, "printScreen", 3072, NULL, 5, NULL);
-                continue;
-            }
+            // The commands the simulator shares (console.cpp), then the device's own.
+            if(Console::line(line)) continue;
             if(strncmp(line, "heap ", 5) == 0)
             {
                 static char what[16];
@@ -2272,17 +2005,6 @@ static void cdcReceivedBody(int itf, cdcacm_event_t *event)
                 // For fast tests: the panels are left as they are until turned on again.
                 EpdIf::panelsOff = line[8] == 'f';
                 ESP_LOGI(TAG, "panels %s", EpdIf::panelsOff ? "off" : "on");
-                continue;
-            }
-            if(strcmp(line, "wifi examples on") == 0 || strcmp(line, "wifi examples off") == 0)
-            {
-                exampleNetworksRequested = line[15] == 'n';
-                continue;
-            }
-            if(strncmp(line, "type ", 5) == 0 || strncmp(line, "key ", 4) == 0)
-            {
-                // Typed as a keyboard types: into an open note, else an open text box.
-                NoteEditor::instance().console(line);
                 continue;
             }
             if(strncmp(line, "bt ", 3) == 0)
@@ -2344,58 +2066,6 @@ static void cdcReceivedBody(int itf, cdcacm_event_t *event)
                     });
                     vTaskDelete(NULL);
                 }, "stdioCheck", 4096, NULL, 5, NULL);
-                continue;
-            }
-            // "cache stats" prints each cache's counts, "cache reset" zeroes them, and
-            // "cache forget PATH" makes the book's next opening its first (the main loop's).
-            if(strcmp(line, "cache stats") == 0)
-            {
-                // From a task of its own: this callback runs on the USB task, which must be
-                // free to send what is written, or a write longer than the port's buffer waits
-                // for room that never comes and is cut short.
-                xTaskCreate([](void *) noexcept {
-                    Memory::guarded("cacheStats", [] { CacheStats::print(stdout, "cache:"); });
-                    vTaskDelete(NULL);
-                }, "cacheStats", 4096, NULL, 5, NULL);
-                continue;
-            }
-            // "profile": each component's own time since the last asking, with -D DIPTYX_PROFILE.
-            if(strcmp(line, "profile") == 0)
-            {
-#ifdef DIPTYX_PROFILE
-                xTaskCreate([](void *) noexcept {
-                    Memory::guarded("profile", [] { profileReport("profile"); });
-                    vTaskDelete(NULL);
-                }, "profile", 4096, NULL, 5, NULL);
-#else
-                printf("profile: off (build with -D DIPTYX_PROFILE)\n");
-#endif
-                continue;
-            }
-            if(strcmp(line, "cache reset") == 0)
-            {
-                CacheStats::reset();
-                printf("cache: reset\n");
-                continue;
-            }
-            // "cache budget NAME=BYTES...": a cache's budget (chapters, items, dithered) until
-            // the firmware starts again; for measuring.
-            if(strncmp(line, "cache budget", 12) == 0)
-            {
-                std::string out = "cache budget:";
-                char name[32];
-                unsigned long bytes;
-                int used;
-                for(const char *q = line + 12; sscanf(q, " %31[^=]=%lu%n", name, &bytes, &used) == 2; q += used)
-                    out += std::string(" ") + name + (CacheStats::setBudget(name, bytes) ? "=" + std::to_string(bytes) : " unknown");
-                printf("%s\n", out.c_str());
-                continue;
-            }
-            if(strncmp(line, "cache forget ", 13) == 0)
-            {
-                strlcpy(forgetRequest, line + 13, sizeof forgetRequest);
-                forgetRequested = true;
-                Device::getInstance().consoleAsked = true;
                 continue;
             }
             if(strcmp(line, "refresh library") == 0)
@@ -2487,13 +2157,6 @@ static void cdcReceivedBody(int itf, cdcacm_event_t *event)
                 printf("wifi: online=%s connected=%s clock=%s failure=%s\n", Wifi::online() ? "yes" : "no",
                        Wifi::connected() ? "yes" : "no", Wifi::clockKnown() ? "known" : "unknown",
                        why.empty() ? "none" : why.c_str());
-                continue;
-            }
-            if(strncmp(line, "select ", 7) == 0)
-            {
-                strlcpy(selectRequest, line + 7, sizeof selectRequest);
-                selectRequested = true;
-                Device::getInstance().consoleAsked = true;
                 continue;
             }
             if(strncmp(line, "card ", 5) == 0)
@@ -2628,31 +2291,6 @@ static void cdcReceivedBody(int itf, cdcacm_event_t *event)
                 strlcpy(fetchRequest, line + 6, sizeof fetchRequest);
                 continue;
             }
-            if(strncmp(line, "set ", 4) == 0)
-            {
-                strlcpy(setRequest, line + 4, sizeof setRequest);
-                setRequested = true;
-                Device::getInstance().consoleAsked = true;
-                continue;
-            }
-            if(strncmp(line, "show ", 5) == 0)
-            {
-                strlcpy(showRequest, line + 5, sizeof showRequest);
-                showRequested = true;
-                Device::getInstance().consoleAsked = true;
-                continue;
-            }
-            if(strncmp(line, "press ", 6) != 0) continue;
-            bool known = false;
-            uint32_t number = 0;
-            for(const auto &button : buttons)
-                if(strcmp(line + 6, button.name) == 0) {
-                    number = Device::getInstance().queueButton(button.pin, true);
-                    known = true;
-                }
-            // The press's number, which "ready" reports once its action is done
-            if(known) ESP_LOGI(TAG, "%s: queued #%u", line, (unsigned)number);
-            else ESP_LOGI(TAG, "%s: no such button", line);
         }
     }
     // A command may have asked the main loop for something: it looks at once.
