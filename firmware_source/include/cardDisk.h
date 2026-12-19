@@ -39,8 +39,17 @@ namespace CardDisk {
 struct Counts {
     uint32_t reads = 0, readSectors = 0, fatSectors = 0, nonDmaReads = 0, nonDmaSectors = 0;
     uint32_t writes = 0, writeSectors = 0;
+    uint32_t errors = 0;    // transfers the card failed (each tried again once at 20 MHz)
     int64_t readUs = 0, writeUs = 0;
 };
+
+// The card's clock now, in kHz: 40000 once it is switched to high speed, 20000 when it has
+// none, or after an error at 40 MHz, which is remembered for the card (by its CID) in NVS.
+int clockKhz();
+// For testing the fallback: the next read fails as a CRC error would; and the record of a
+// card kept at 20 MHz is erased, so it starts at 40 again at the next mount.
+void fault();
+void forgetSlow();
 
 // Take over the drive FatFS mounted the card on.
 void attach(int drive, sdmmc_card_t *card);

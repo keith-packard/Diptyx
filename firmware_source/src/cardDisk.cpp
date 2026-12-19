@@ -38,6 +38,8 @@
 #include "esp_memory_utils.h"
 #include "esp_timer.h"
 #include "sdmmc_cmd.h"
+#include "driver/sdmmc_host.h"
+#include "nvs.h"
 
 static const char *TAG = "cardDisk";
 
@@ -48,8 +50,52 @@ sdmmc_card_t *card;
 uint32_t fatStart, dataStart;
 // FatFS's calls come from whichever task uses the card, under FatFS's volume lock; the
 // counts are read by the console, so each is kept whole.
-std::atomic<uint32_t> reads, readSectors, fatSectors, nonDmaReads, nonDmaSectors, writes, writeSectors;
+std::atomic<uint32_t> reads, readSectors, fatSectors, nonDmaReads, nonDmaSectors, writes, writeSectors, errors;
 std::atomic<int64_t> readUs, writeUs;
+std::atomic<bool> faultNext;   // the console's "card fault": the next read fails, as a test
+
+// A card that failed a transfer at 40 MHz is kept at 20 from then on: its CID's maker and
+// serial number, in NVS, so a card put in later starts at 40 again.
+const char *NVS_SPACE = "card", *NVS_SLOW = "slow";
+
+uint64_t cardId()
+{
+    return (uint64_t)card->cid.mfg_id << 32 | (uint32_t)card->cid.serial;
+}
+
+bool knownSlow()
+{
+    nvs_handle_t h;
+    uint64_t id = 0;
+    if (nvs_open(NVS_SPACE, NVS_READONLY, &h) != ESP_OK) return false;
+    bool slow = nvs_get_u64(h, NVS_SLOW, &id) == ESP_OK && id == cardId();
+    nvs_close(h);
+    return slow;
+}
+
+void setClock(int khz)
+{
+    if (sdmmc_host_set_card_clk(card->host.slot, khz) == ESP_OK) {
+        card->max_freq_khz = khz;
+        card->real_freq_khz = khz;
+    }
+}
+
+// After a failed transfer: at 40 MHz, drop to 20 and remember the card, and say so, so
+// the transfer is tried again; at 20, nothing more to try.
+bool slowDown()
+{
+    if (card->real_freq_khz <= SDMMC_FREQ_DEFAULT) return false;
+    ESP_LOGW(TAG, "an error at %d kHz: the card stays at 20 MHz from now on", card->real_freq_khz);
+    setClock(SDMMC_FREQ_DEFAULT);
+    nvs_handle_t h;
+    if (nvs_open(NVS_SPACE, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u64(h, NVS_SLOW, cardId());
+        nvs_commit(h);
+        nvs_close(h);
+    }
+    return true;
+}
 
 DSTATUS init(BYTE) { return 0; }
 DSTATUS status(BYTE) { return 0; }
@@ -57,7 +103,11 @@ DSTATUS status(BYTE) { return 0; }
 DRESULT read(BYTE, BYTE *buff, DWORD sector, UINT count)
 {
     int64_t from = esp_timer_get_time();
-    esp_err_t err = sdmmc_read_sectors(card, buff, sector, count);
+    esp_err_t err = faultNext.exchange(false) ? ESP_ERR_INVALID_CRC : sdmmc_read_sectors(card, buff, sector, count);
+    if (err != ESP_OK) {
+        errors++;
+        if (slowDown()) err = sdmmc_read_sectors(card, buff, sector, count);
+    }
     readUs += esp_timer_get_time() - from;
     reads++;
     readSectors += count;
@@ -78,6 +128,10 @@ DRESULT write(BYTE, const BYTE *buff, DWORD sector, UINT count)
 {
     int64_t from = esp_timer_get_time();
     esp_err_t err = sdmmc_write_sectors(card, buff, sector, count);
+    if (err != ESP_OK) {
+        errors++;
+        if (slowDown()) err = sdmmc_write_sectors(card, buff, sector, count);
+    }
     writeUs += esp_timer_get_time() - from;
     writes++;
     writeSectors += count;
@@ -135,9 +189,31 @@ void findFat()
 void CardDisk::attach(int drive, sdmmc_card_t *sd)
 {
     card = sd;
+    if (card->real_freq_khz > SDMMC_FREQ_DEFAULT && knownSlow()) setClock(SDMMC_FREQ_DEFAULT);
     findFat();
     ff_diskio_register(drive, &layer);
-    ESP_LOGI(TAG, "drive %d: the FAT at sectors %u to %u", drive, (unsigned)fatStart, (unsigned)dataStart);
+    ESP_LOGI(TAG, "drive %d: the FAT at sectors %u to %u, the card at %d kHz", drive, (unsigned)fatStart,
+             (unsigned)dataStart, card->real_freq_khz);
+}
+
+int CardDisk::clockKhz()
+{
+    return card ? card->real_freq_khz : 0;
+}
+
+void CardDisk::fault()
+{
+    faultNext = true;
+}
+
+void CardDisk::forgetSlow()
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_SPACE, NVS_READWRITE, &h) == ESP_OK) {
+        nvs_erase_key(h, NVS_SLOW);
+        nvs_commit(h);
+        nvs_close(h);
+    }
 }
 
 CardDisk::Counts CardDisk::counts()
@@ -152,6 +228,7 @@ CardDisk::Counts CardDisk::counts()
     c.writeSectors = writeSectors;
     c.readUs = readUs;
     c.writeUs = writeUs;
+    c.errors = errors;
     return c;
 }
 
@@ -159,6 +236,7 @@ void CardDisk::reset()
 {
     reads = readSectors = fatSectors = nonDmaReads = nonDmaSectors = writes = writeSectors = 0;
     readUs = writeUs = 0;
+    errors = 0;
 }
 
 static CardDisk::Counts since(const CardDisk::Counts &a)
@@ -171,6 +249,7 @@ static CardDisk::Counts since(const CardDisk::Counts &a)
     d.nonDmaSectors = b.nonDmaSectors - a.nonDmaSectors;
     d.writes = b.writes - a.writes;
     d.writeSectors = b.writeSectors - a.writeSectors;
+    d.errors = b.errors - a.errors;
     d.readUs = b.readUs - a.readUs;
     d.writeUs = b.writeUs - a.writeUs;
     return d;
@@ -178,11 +257,12 @@ static CardDisk::Counts since(const CardDisk::Counts &a)
 
 std::string CardDisk::describe(const Counts &c)
 {
-    char line[200];
-    snprintf(line, sizeof line, "reads=%u sectors=%u fat=%u nondma=%u/%u read_ms=%lld writes=%u wsectors=%u write_ms=%lld",
+    char line[240];
+    snprintf(line, sizeof line,
+             "reads=%u sectors=%u fat=%u nondma=%u/%u read_ms=%lld writes=%u wsectors=%u write_ms=%lld errors=%u khz=%d",
              (unsigned)c.reads, (unsigned)c.readSectors, (unsigned)c.fatSectors, (unsigned)c.nonDmaReads,
              (unsigned)c.nonDmaSectors, (long long)(c.readUs / 1000), (unsigned)c.writes, (unsigned)c.writeSectors,
-             (long long)(c.writeUs / 1000));
+             (long long)(c.writeUs / 1000), (unsigned)c.errors, CardDisk::clockKhz());
     return line;
 }
 

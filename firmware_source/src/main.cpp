@@ -2533,6 +2533,15 @@ static void cdcReceivedBody(int itf, cdcacm_event_t *event)
                            (unsigned long)s.absent, (unsigned long)s.scanned, (unsigned long)s.built);
                     continue;
                 }
+                // "card fault": the next read fails, to test the fall back to 20 MHz; "card
+                // forget": erase the record of the card kept at 20 MHz.
+                if(strcmp(rest, "fault") == 0 || strcmp(rest, "forget") == 0)
+                {
+                    if(rest[0] == 'f' && rest[1] == 'a') CardDisk::fault();
+                    else CardDisk::forgetSlow();
+                    printf("card %s: done\n", rest);
+                    continue;
+                }
                 if(strcmp(rest, "index on") == 0 || strcmp(rest, "index off") == 0)
                 {
                     // Turned on again, an index kept while it was off is still current: FatFs

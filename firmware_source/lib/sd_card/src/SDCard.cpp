@@ -35,6 +35,11 @@ SDCard::SDCard(const char *mount_point,
     // Use SDMMC host
     sdmmc_host_t host = SDMMC_HOST_DEFAULT();
     host.flags = SDMMC_HOST_FLAG_1BIT;   // Force 1-bit mode
+    // 40 MHz: the card is switched to high speed (CMD6) and its SCR read back at it, or it
+    // stays at 20 MHz if it has no high speed. A failed switch fails the mount, so the
+    // later attempts below are at 20 MHz; and the disk layer drops to 20 MHz on an error
+    // at 40, remembering the card (CardDisk::attach).
+    host.max_freq_khz = SDMMC_FREQ_HIGHSPEED;
 
     // Slot config
     sdmmc_slot_config_t slot_config = SDMMC_SLOT_CONFIG_DEFAULT();
@@ -52,6 +57,7 @@ SDCard::SDCard(const char *mount_point,
     // from before it, and the first attempt times out; a failed mount releases
     // the host, so each attempt starts from scratch
     for (attempts = 1; attempts <= MAX_MOUNT_ATTEMPTS; attempts++) {
+        if (attempts == 3) host.max_freq_khz = SDMMC_FREQ_DEFAULT;   // two at 40 MHz failed
         ret = esp_vfs_fat_sdmmc_mount(CardFs::UNDER,
                                       &host,
                                       &slot_config,
