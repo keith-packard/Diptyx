@@ -41,6 +41,7 @@
 //              shot FILE.png, type TEXT and key NAME (as the device's console's, into an
 //              open note or text box), quit
 #include "paths.h"
+#include "allocation.h"
 #ifdef HAVE_TLSF
 #include "tlsfHeap.h"
 #endif
@@ -309,6 +310,9 @@ std::string takeCopied()
 
 static void start()
 {
+    // This thread is the firmware's main task, whose caches give way when an allocation
+    // fails, as main_task makes it on the device; until it is named, none ever did.
+    Memory::setMainTask();
     Device &device = Device::getInstance();
     // Keys and typed characters go where the firmware's main loop sends them, and what a note
     // copies is kept for the computer's clipboard.
