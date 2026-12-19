@@ -44,6 +44,9 @@
 //              the console's commands that drive the interface (console.cpp) and "status",
 //              with the firmware's log, so diptyx.harness and the device tests drive the
 //              simulator as they drive the device (pytest --simulator); not on Windows
+//   --model    the device's time, modeled (host/clock.h): presses MS NAME..., wait MS,
+//              scenario NAME, console LINE, and clock as commands; --cpu-ratio R and
+//              --card-costs SPEC adjust it (diptyx-simulator.1)
 #include "paths.h"
 #include "allocation.h"
 #include "console.h"
@@ -52,6 +55,12 @@
 #endif
 #include "systemFonts.h"
 #include "sim.h"
+#include "clock.h"
+#include "cardModel.h"
+#include "response.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
 
 #include "bluetooth.h"
 #include "bookFontCache.h"
@@ -194,6 +203,59 @@ static std::string utf8From(const std::vector<int> &text, size_t from)
     }
     return out;
 }
+// Presses at chosen times ("presses MS BUTTON..."), as a hand moving through a menu makes
+// them, each queued at its time by a model thread of its own, whatever the main task is
+// doing then, as the device's input task queues them.
+namespace {
+struct Scheduled {
+    int64_t at;
+    gpio_num_t pin;
+};
+std::mutex scheduleLock;
+std::deque<Scheduled> scheduled;
+SemaphoreHandle_t scheduleGiven;
+std::atomic<int> pressesScheduled{0};
+
+void injector(void *)
+{
+    for (;;) {
+        xSemaphoreTake(scheduleGiven, portMAX_DELAY);
+        for (;;) {
+            Scheduled s;
+            {
+                std::lock_guard<std::mutex> g(scheduleLock);
+                if (scheduled.empty()) break;
+                s = scheduled.front();
+                scheduled.pop_front();
+            }
+            int64_t wait = s.at - Clock::now();
+            if (wait > 0) Clock::sleepFor(wait);
+            Device::getInstance().queueButton(s.pin, true);
+            Device::wake();
+            pressesScheduled--;
+        }
+    }
+}
+
+void schedulePress(int64_t at, gpio_num_t pin)
+{
+    if (!scheduleGiven) {
+        scheduleGiven = xSemaphoreCreateBinary();
+        xTaskCreate(injector, "presses", 4096, nullptr, 1, nullptr);
+    }
+    {
+        std::lock_guard<std::mutex> g(scheduleLock);
+        scheduled.push_back({at, pin});
+    }
+    pressesScheduled++;
+    xSemaphoreGive(scheduleGiven);
+}
+}
+
+static void pass();
+static void idleStep(int64_t limit);
+static bool paginating = false;   // the last pass counted the book's pages in the background
+
 static bool yielded = false;
 static void putBack(const std::string &command)
 {
@@ -212,7 +274,13 @@ static void run(const std::string &command)
         static int64_t lastPress = 0;
         int64_t window = std::max(device.deviceSettings.doubleTapMs, device.deviceSettings.doubleTapJoystickMs) * 1000LL + 50000;
         int64_t wait = lastPress + window - esp_timer_get_time();
-        if (headlessPresses && wait > 0) usleep(wait);
+        if (headlessPresses && wait > 0) {
+            if (Clock::modeled) Clock::idleUntil(esp_timer_get_time() + wait);
+            else usleep(wait);
+        }
+        // A hand's press comes after the loop has rested, not within the 10 ms after a pass
+        // that holds presses back (Device::resetLatchTimeOut), as a script's would.
+        if (Clock::modeled) Clock::idleUntil(esp_timer_get_time() + 11000);
         lastPress = esp_timer_get_time();
         for (const auto &button : BUTTONS)
             if (command.substr(6) == button.name) {
@@ -240,6 +308,7 @@ static void run(const std::string &command)
         fflush(stdout);
 #endif
     } else if (command.rfind("shot ", 0) == 0) {
+        Clock::Uncounted simulators;
         if (!Sim::savePng(command.substr(5))) fprintf(stderr, "could not write %s\n", command.c_str() + 5);
         else printf("shot %s\n", command.c_str() + 5);
         fflush(stdout);
@@ -288,9 +357,47 @@ static void run(const std::string &command)
     } else if (command == "back") {
         // Escape, as a keyboard's: from a book to its menu, otherwise up a level.
         device.queueButton(device.backButton(), true);
+    } else if (command.rfind("presses ", 0) == 0) {
+        // "presses MS BUTTON...": the buttons pressed MS apart, the first now, each queued at
+        // its time whatever the firmware is doing (with --model, in the device's time).
+        std::vector<std::string> words;
+        size_t at = 8;
+        while (at < command.size()) {
+            size_t end = command.find(' ', at);
+            if (end == std::string::npos) end = command.size();
+            if (end > at) words.push_back(command.substr(at, end - at));
+            at = end + 1;
+        }
+        if (words.size() < 2) fprintf(stderr, "presses MS BUTTON...\n");
+        else {
+            int64_t interval = atoll(words[0].c_str()) * 1000, when = esp_timer_get_time();
+            for (size_t i = 1; i < words.size(); i++, when += interval)
+                for (const auto &button : BUTTONS)
+                    if (words[i] == button.name) schedulePress(when, button.pin);
+        }
+    } else if (command == "clock") {
+        printf("%s\n", Clock::stats().c_str());
+        fflush(stdout);
+    } else if (command.rfind("console ", 0) == 0) {
+        // "console LINE": a line the device's console takes (cache budget, select, set, ...).
+        if (!Console::line(command.c_str() + 8)) fprintf(stderr, "console: not taken: %s\n", command.c_str() + 8);
+    } else if (command.rfind("scenario ", 0) == 0 && command.size() > 9) {
+        // "scenario NAME": a scenario starts, in the log (for the accounts) and the card's trace.
+        ESP_LOGI("sim", "=== scenario %s", command.c_str() + 9);
+        CardModel::mark(command.substr(9));
+    } else if (command.rfind("wait ", 0) == 0) {
+        // "wait MS": as long passes with nothing pressed, the main loop running (with --model,
+        // in the device's time: the book's pages counted meanwhile, the panels powered down).
+        int64_t until = esp_timer_get_time() + atoll(command.c_str() + 5) * 1000;
+        while (esp_timer_get_time() < until && !quitting) {
+            pass();
+            if (Clock::modeled) idleStep(until);
+            else usleep(10000);
+        }
     } else if (command.rfind("sleep ", 0) == 0) {
         // The main loop waits too, so the book's pages are not counted meanwhile.
-        usleep(atoi(command.c_str() + 6) * 1000);
+        if (Clock::modeled) Clock::idleUntil(esp_timer_get_time() + atoll(command.c_str() + 6) * 1000);
+        else usleep(atoi(command.c_str() + 6) * 1000);
     } else if (command == "idle") {
         // The open book's pages counted to the end, as the main loop counts them while
         // nothing is pressed.
@@ -323,8 +430,11 @@ std::string takeCopied()
 static void start()
 {
     // This thread is the firmware's main task, whose caches give way when an allocation
-    // fails, as main_task makes it on the device; until it is named, none ever did.
+    // fails, as main_task makes it on the device; until it is named, none ever did. Its
+    // computing is the device's time, with --model.
     Memory::setMainTask();
+    Clock::setMainThread();
+    Response::cardKinds = CardModel::totals;
     Device &device = Device::getInstance();
     // Keys and typed characters go where the firmware's main loop sends them, and what a note
     // copies is kept for the computer's clipboard.
@@ -356,9 +466,12 @@ static void start()
     menus->updateMenuSize();
     device.saveSettings();
     // Double presses are off: a keyboard's presses come close together, and Page Up and Page
-    // Down jump as a double press does (run, "jump").
-    device.deviceSettings.doubleTapMs = 0;
-    device.deviceSettings.doubleTapJoystickMs = 0;
+    // Down jump as a double press does (run, "jump"). With --model they are as the device
+    // has them, so presses made close together ("presses") are taken as the device takes them.
+    if (!Clock::modeled) {
+        device.deviceSettings.doubleTapMs = 0;
+        device.deviceSettings.doubleTapJoystickMs = 0;
+    }
     device.loadFont();
     books->listBooks();
     menus->updateSettingsValues();
@@ -410,13 +523,31 @@ static void pass()
     }
     device.resetLatchTimeOut(10000);
     device.clearButtonLatches();
-    if (device.drawOwed && !device.pressWaiting()) device.drawOwedNow();
+    // As the device's main loop: what the presses owe is drawn once none waits and the
+    // panels show the last update; then the refresh in flight is let finish, and the grays a
+    // press skipped, or the drafts a second after the last, are finished.
+    Epd &epd = device.renderer->epd;
+    if (device.drawOwed && !device.pressWaiting() && !epd.updating()) device.drawOwedNow();
     device.consoleAsked = false;
     readyOwed |= Console::serve(noticeShown);
-    if (readyOwed && !device.inputPending() && !device.pressWaiting() && !device.drawOwed) {
+    if (!epd.updating() && !device.drawOwed && NoteEditor::instance().finishDue() == INT64_MAX) {
+        epd.finishRefresh();
+        if (epd.graysPending() && !device.pressWaiting()) epd.finishGrays();
+        else if (device.state != Device::State::Notes && esp_timer_get_time() >= epd.draftsFinishDue() &&
+                 !device.pressWaiting())
+            epd.finishDrafts();
+    }
+    if (readyOwed && !device.inputPending() && !device.pressWaiting() && !device.drawOwed && !epd.updating() &&
+        !epd.graysPending() && (device.state == Device::State::Notes || !epd.draftsPending())) {
         ESP_LOGI("EPD_MAIN", "ready %u", (unsigned)device.lastPress);
+        Response::ready(device.lastPress);
         readiedPress = device.lastPress;
         readyOwed = false;
+    }
+    // The panels powered down once an update's hold has passed without another.
+    if (esp_timer_get_time() - epd.DisplayPowerTimer > epd.holdUs() && epd.displaysPoweredOn && !epd.updating()) {
+        ESP_LOGI("EPD_MAIN", "Powering down still active displays...");
+        epd.SleepBoth();
     }
     last_interaction_time = std::max(last_interaction_time, Console::lastLineAt());
     if (device.state == Device::State::Menu) {
@@ -424,19 +555,60 @@ static void pass()
         device.menuHandler->pollWifiScan();
         if (!noticeShown && device.menuHandler->tickClock()) device.menuHandler->drawMenu();
     }
+    paginating = false;
     if (device.state == Device::State::Reading && device.reader->book && !device.inputPending() && !device.drawOwed)
-        device.reader->paginateInBackground();
+        paginating = device.reader->paginateInBackground();
 }
 
-// Passes until the presses queued are acted on and what they owe is drawn.
+// With --model, the main loop's wait between passes, in the device's time: briefly (20 ms)
+// while a press is being taken or the book is counted; else until the next thing due (an
+// update's end, the drafts' finish, the panels' power down, a press scheduled), at most a
+// second, and never past limit.
+static void idleStep(int64_t limit)
+{
+    Device &device = Device::getInstance();
+    Epd &epd = device.renderer->epd;
+    int64_t now = esp_timer_get_time(), due = now + 1000000;
+    auto dueBy = [&due](int64_t at) { if (at < due) due = at; };
+    if (device.inputPending() || device.drawOwed || paginating) dueBy(now + 20000);
+    if (epd.displaysPoweredOn) dueBy(epd.DisplayPowerTimer + epd.holdUs() + 100000);
+    if (device.state != Device::State::Notes) dueBy(epd.draftsFinishDue());
+    dueBy(limit);
+    // As the device's loop waits: until then, or input first (a press the injector queues).
+    Device::waitForInput(std::max<int64_t>(due - now, 1000));
+    Response::idle(now);
+}
+
+// Passes until the presses queued are acted on and what they owe is drawn; with --model,
+// until "ready" as the device says it: the panels done with every update, gray pass, and
+// draft, and the presses scheduled all made.
 static void settle()
 {
     Device &device = Device::getInstance();
+    if (Clock::modeled) {
+        Epd &epd = device.renderer->epd;
+        int64_t until = esp_timer_get_time() + 600000000LL;
+        while (esp_timer_get_time() < until && !quitting) {
+            pass();
+            if (!pressesScheduled && !device.inputPending() && !device.pressWaiting() && !device.drawOwed &&
+                !epd.updating() && !epd.graysPending() && (device.state == Device::State::Notes || !epd.draftsPending()))
+                return;
+            idleStep(until);
+        }
+        return;
+    }
     for (int i = 0; i < 1000; i++) {
         usleep(11000);
         pass();
-        if (!device.inputPending() && !device.pressWaiting() && !device.drawOwed) return;
+        if (!device.inputPending() && !device.pressWaiting() && !device.drawOwed) break;
     }
+    // Shown whole, as the panels show it once the drafts and grays are finished, before a
+    // picture is taken.
+    Epd &epd = device.renderer->epd;
+    epd.finishRefresh();
+    if (epd.graysPending()) epd.finishGrays();
+    if (epd.draftsPending()) epd.finishDrafts();
+    epd.finishRefresh();
 }
 
 #ifdef HAVE_SDL3
@@ -496,9 +668,24 @@ static bool openConsole(const std::string &path)
     return true;
 }
 
+// With --model, what the console asked the main loop to let pass: a "wait MS", and whether
+// "presses" owes a "presses: done".
+static std::atomic<int64_t> consoleWaitMs{0};
+static std::atomic<bool> consolePressesOwed{false};
+
 static void consoleLine(const char *line)
 {
     if (Console::line(line)) return;
+    if (Clock::modeled && strncmp(line, "presses ", 8) == 0) {
+        // As the headless "presses", in the device's time; "presses: done" once settled.
+        consolePressesOwed = true;
+        simCommand(line);
+        return;
+    }
+    if (Clock::modeled && strncmp(line, "wait ", 5) == 0) {
+        consoleWaitMs = atoll(line + 5);
+        return;
+    }
     if (strcmp(line, "status") == 0) printStatus();
     else if (strcmp(line, "heap map") == 0) {
         // The emulated heap's free space and largest block, as the device's map ends with
@@ -584,10 +771,13 @@ int main(int argc, char **argv)
             if (!tlsfHeapStart((size_t)size)) { fprintf(stderr, "no TLSF heap\n"); return 2; }
         }
 #endif
+        else if (a == "--model") Clock::modeled = true;
+        else if (a == "--cpu-ratio" && i + 1 < argc) Clock::cpuRatio = atof(argv[++i]);
+        else if (a == "--card-costs" && i + 1 < argc) CardModel::configure(argv[++i]);
         else if (a == "-v") Sim::verbose = true;
         else if (a == "--soft-keyboard") Sim::softKeyboard = true;
         else {
-            fprintf(stderr, "usage: %s [--card DIR] [--state DIR] [--assets DIR] [--scale N] [--soft-keyboard] [--headless] [--console PATH] [--no-system-fonts] [-v]\n", argv[0]);
+            fprintf(stderr, "usage: %s [--card DIR] [--state DIR] [--assets DIR] [--scale N] [--soft-keyboard] [--headless] [--console PATH] [--no-system-fonts] [--model [--cpu-ratio R]] [-v]\n", argv[0]);
             return 2;
         }
     }
@@ -613,10 +803,50 @@ int main(int argc, char **argv)
     start();
     Console::mainLoopRunning = true;
     if (Sim::console) {
-        // Driven through the console alone: the main loop's passes, as the device's run.
+        // Driven through the console alone: the main loop's passes, as the device's run. With
+        // --model, the device's time passes while there is something to do (a press being
+        // taken, an update, the drafts' finish, the book counted, a "wait"), and stands still
+        // while the simulator only waits for the console's next line.
         while (!quitting) {
+            // The simulator's own commands the console passed on ("presses").
+            for (std::string command; takeCommand(command);) run(command);
             pass();
+#ifndef _WIN32
+            if (!Clock::modeled) {
+                usleep(10000);
+                continue;
+            }
+            Device &device = Device::getInstance();
+            Epd &epd = device.renderer->epd;
+            if (int64_t ms = consoleWaitMs.exchange(0)) {
+                int64_t until = esp_timer_get_time() + ms * 1000;
+                while (esp_timer_get_time() < until && !quitting) {
+                    pass();
+                    idleStep(until);
+                }
+                printf("wait: done\n");
+                continue;
+            }
+            bool busy = pressesScheduled || device.inputPending() || device.pressWaiting() || device.drawOwed ||
+                        epd.updating() || epd.graysPending() || paginating ||
+                        (device.state != Device::State::Notes && epd.draftsPending());
+            static bool rested = false;
+            if (busy) {
+                idleStep(esp_timer_get_time() + 1000000);
+                rested = false;
+                continue;
+            }
+            if (consolePressesOwed.exchange(false)) printf("presses: done\n");
+            // Resting, as the device does between a hand's presses, past the 10 ms after a
+            // pass that holds presses back (Device::resetLatchTimeOut).
+            if (!rested) {
+                Clock::idleUntil(esp_timer_get_time() + 11000);
+                rested = true;
+            }
+            usleep(1000);
+#else
             usleep(10000);
+#endif
         }
         return 0;
     }
@@ -628,12 +858,18 @@ int main(int argc, char **argv)
             simCommand("quit");
         }).detach();
         // A command at a time, each when the last one's work is done: a press is latched
-        // and acted on, and what it drew is shown, before a picture is taken of it.
+        // and acted on, and what it drew is shown, before a picture is taken of it. With
+        // --model, the device's time passes only as the commands make it pass (settle, wait).
         while (!quitting) {
             std::string command;
             if (takeCommand(command)) {
                 run(command);
                 settle();
+            }
+            if (Clock::modeled) {
+                if (!takeCommand(command)) usleep(1000);
+                else putBack(command);
+                continue;
             }
             pass();
             usleep(10000);

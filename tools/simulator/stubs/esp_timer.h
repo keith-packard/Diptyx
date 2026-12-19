@@ -20,14 +20,15 @@
  * DEALINGS IN THE SOFTWARE.
  */
 
-// Host stand-in for ESP-IDF's esp_timer: microseconds from a monotonic clock
+// Host stand-in for ESP-IDF's esp_timer: microseconds from a monotonic clock, or from the
+// modeled device's clock (host/clock.h, --model).
 #pragma once
 #include <stdint.h>
-#include <time.h>
 
-static inline int64_t esp_timer_get_time(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
+#ifdef __cplusplus
+extern "C" {
+#endif
+int64_t esp_timer_get_time(void);
+#ifdef __cplusplus
 }
+#endif

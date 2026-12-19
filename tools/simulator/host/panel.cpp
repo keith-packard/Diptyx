@@ -1,0 +1,142 @@
+/*
+ * SPDX-License-Identifier: MIT
+ *
+ * Copyright © 2026 Keith Packard
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of this
+ * software and associated documentation files (the "Software"), to deal in the Software
+ * without restriction, including without limitation the rights to use, copy, modify, merge,
+ * publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+ * to whom the Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all copies or
+ * substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+ * PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+ * FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+ * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+ * DEALINGS IN THE SOFTWARE.
+ */
+// The panels, as the firmware's own driver (epd5in83b_V2.cpp, edpif.cpp) drives them: its
+// chip selects and data/command lines, and the bytes it sends over SPI, are read as the
+// panels' controllers read them (panelDecoder.h), so each refresh's waveform is known, and
+// with the modeled time (--model) each panel's busy line stays low for as long as the
+// device's does: a refresh by its waveform's frames at its PLL's rate, the boosters coming up
+// at power on. Transfers take the bus's time. Without --model, the panels are never busy.
+//
+// The times are fitted to the device's (2026-12-19, its "panel wait" and job lines with
+// -D DIPTYX_PROFILE): 27 us a transaction and 0.478 us a byte at the bus's 20 MHz; a refresh's
+// waits, less the driver's 20 ms polling, by the frames seen, else 10 ms a frame at 100 Hz
+// and 60 ms more; and 150 ms for the boosters.
+#include "driver/gpio.h"
+#include "driver/spi_master.h"
+#include "epdif.h"
+#include "panelDecoder.h"
+#include "clock.h"
+#include "device.h"
+#include "renderer.h"
+#include "sim.h"
+
+#include <mutex>
+
+namespace {
+
+struct Panel {
+    PanelDecoder decoder;
+    bool selected = false;
+    int64_t busyUntil = 0;
+};
+Panel panels[2];   // left, right
+std::mutex lock;
+
+const double TRANSACTION_US = 27, BYTE_US = 0.478;
+const int64_t POWER_ON_US = 150000, POWER_OFF_US = 40000;
+
+int64_t refreshUs(int frames, int hertz)
+{
+    // Measured on the device, by the frames the waveform computes to (at 100 Hz).
+    static const struct { int frames; int64_t us; } MEASURED[] = {
+        {15, 218000}, {17, 238000}, {36, 377000}, {118, 1204000},
+    };
+    if (hertz == 100)
+        for (const auto &m : MEASURED)
+            if (m.frames == frames) return m.us;
+    return (int64_t)frames * 1000000 / std::max(hertz, 1) + 60000;
+}
+
+int sideOf(int pin)
+{
+    if (pin == CS_PIN_LEFT || pin == DC_PIN_LEFT || pin == BUSY_PIN_LEFT || pin == RST_PIN_LEFT) return 0;
+    if (pin == CS_PIN_RIGHT || pin == DC_PIN_RIGHT || pin == BUSY_PIN_RIGHT || pin == RST_PIN_RIGHT) return 1;
+    return -1;
+}
+
+}
+
+esp_err_t gpio_set_level(gpio_num_t pin, uint32_t level)
+{
+    int side = sideOf(pin);
+    if (side < 0) return ESP_OK;
+    std::lock_guard<std::mutex> g(lock);
+    Panel &p = panels[side];
+    if (pin == CS_PIN_LEFT || pin == CS_PIN_RIGHT) p.selected = level == 0;
+    else if (pin == DC_PIN_LEFT || pin == DC_PIN_RIGHT) p.decoder.data = level != 0;
+    return ESP_OK;
+}
+
+namespace Panels {
+// A panel's busy line, as gpio_get_level reads it (host/platform.cpp): low while busy; -1
+// for a pin that is not one.
+int busyLevel(gpio_num_t pin)
+{
+    if (pin != BUSY_PIN_LEFT && pin != BUSY_PIN_RIGHT) return -1;
+    if (!Clock::modeled) return 1;
+    std::lock_guard<std::mutex> g(lock);
+    return Clock::now() >= panels[sideOf(pin)].busyUntil ? 1 : 0;
+}
+}
+
+esp_err_t spi_bus_initialize(spi_host_device_t, const spi_bus_config_t *, int) { return ESP_OK; }
+esp_err_t spi_bus_add_device(spi_host_device_t, const spi_device_interface_config_t *, spi_device_handle_t *handle)
+{
+    static int device;
+    *handle = reinterpret_cast<spi_device_handle_t>(&device);
+    return ESP_OK;
+}
+esp_err_t spi_bus_remove_device(spi_device_handle_t) { return ESP_OK; }
+esp_err_t spi_bus_free(spi_host_device_t) { return ESP_OK; }
+
+esp_err_t spi_device_transmit(spi_device_handle_t, spi_transaction_t *t)
+{
+    size_t bytes = (t->length + 7) / 8;
+    const uint8_t *data = static_cast<const uint8_t *>(t->tx_buffer);
+    int64_t at = Clock::now();
+    bool shown[2] = {false, false};
+    {
+        std::lock_guard<std::mutex> g(lock);
+        for (int side = 0; side < 2; side++) {
+            Panel &p = panels[side];
+            if (!p.selected) continue;
+            for (size_t i = 0; i < bytes; i++) {
+                switch (p.decoder.byte(data[i])) {
+                case PanelDecoder::REFRESH:
+                    p.busyUntil = at + refreshUs(p.decoder.frames(), p.decoder.hertz());
+                    shown[side] = true;
+                    break;
+                case PanelDecoder::POWER_ON: p.busyUntil = at + POWER_ON_US; break;
+                case PanelDecoder::POWER_OFF: p.busyUntil = at + POWER_OFF_US; break;
+                default: break;
+                }
+            }
+        }
+    }
+    // A refresh shows the page the driver records as shown on that panel.
+    for (int side = 0; side < 2; side++)
+        if (shown[side])
+            if (Renderer *r = Device::getInstance().renderer)
+                if (const unsigned char *page = r->epd.shown(side == 0)) Sim::showPage(side == 0, page);
+    Clock::spend((int64_t)(TRANSACTION_US + BYTE_US * bytes));
+    return ESP_OK;
+}

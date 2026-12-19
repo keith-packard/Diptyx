@@ -33,6 +33,11 @@ diptyx-simulator \- the Diptyx e-reader's interface, on a computer
 .RB [ \-\-headless ]
 .RB [ \-\-console
 .IR path ]
+.RB [ \-\-model ]
+.RB [ \-\-cpu\-ratio
+.IR r ]
+.RB [ \-\-card\-costs
+.IR costs ]
 .RB [ \-v ]
 .SH DESCRIPTION
 .B diptyx-simulator
@@ -145,8 +150,61 @@ test harness, and the reader's tests with
 drive the simulator as they drive a reader.
 Not on Windows.
 .TP
+.B \-\-model
+the reader's time, modeled: the firmware's clock and its waits follow a model of the
+reader's own, so it says how long the reader takes to answer each press.
+Its computing is the computer's times a factor for each part of the firmware, its card
+calls cost what the reader's do (each file buffered as the reader's C library buffers it),
+and its panels take as long to update as the reader's, by the waveforms the firmware sends
+them; the firmware's decisions by the clock (presses coming while the panels update,
+drafts finished a second later, the panels powered down) come out as the reader's do.
+Built with the firmware's profile
+.RB ( \-DPROFILE=ON ),
+each press logs an account of its time.
+With
+.BR \-\-headless ,
+time passes only as the commands make it: these are added:
+.BI "presses " "ms name" ...
+(the buttons pressed
+.I ms
+apart, as a hand moving through a menu presses them),
+.BI "wait " ms
+(as long passes with nothing pressed),
+.BI "scenario " name
+(names what follows, in the log),
+.BI "console " line
+(a line the reader's console takes), and
+.B clock
+(the clock's time).
+With
+.BR \-\-console ,
+the console takes
+.BI "presses " "ms name" ...
+and
+.BI "wait " ms
+too, answering
+.B "presses: done"
+and
+.BR "wait: done" .
+Not on Windows.
+.TP
+.BI \-\-cpu\-ratio " r"
+with
+.BR \-\-model ,
+the reader's computing time over the computer's outside the profile's parts
+.TP
+.BI \-\-card\-costs " name" = value ,...
+with
+.BR \-\-model ,
+the card calls' costs in microseconds (open, close, read, readbyte, write, writebyte, seek,
+stat, folder, entry, other) and the block size the reader's files are buffered by (blksize)
+.TP
 .B \-v
 print the firmware's log on standard error
+.SH ENVIRONMENT
+.TP
+.B DIPTYX_CARD_TRACE
+a file for a line for each call reaching the card, for studying its pattern
 .SH FILES
 .TP
 .I ~/.config/diptyx/nvs.bin

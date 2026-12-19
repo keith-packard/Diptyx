@@ -26,6 +26,7 @@
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "clock.h"
 
 #include <chrono>
 #include <condition_variable>
@@ -45,21 +46,49 @@ struct Counter {
     std::mutex lock;
     std::condition_variable changed;
     uint32_t count = 0, max = UINT32_MAX;
+    // In the modeled time (--model), the count is kept under the clock's lock, and waits
+    // follow its time (host/clock.h): the model threads waiting, and when it was last given.
+    void *waiters = nullptr;
+    int64_t givenAt = 0;
     bool take(TickType_t wait, bool clear, uint32_t *taken)
     {
-        std::unique_lock<std::mutex> guard(lock);
         auto ready = [&] { return count > 0; };
-        if (wait == portMAX_DELAY) changed.wait(guard, ready);
-        else if (!changed.wait_for(guard, std::chrono::milliseconds(wait), ready)) return false;
+        if (Clock::modeled) {
+            // The deadline first: the clock's time is read under its lock.
+            int64_t deadline = wait == portMAX_DELAY ? INT64_MAX : Clock::now() + (int64_t)wait * 1000;
+            std::unique_lock<std::mutex> held = Clock::lock();
+            if (!Clock::wait(held, ready, deadline, waiters, givenAt)) return false;
+        } else {
+            std::unique_lock<std::mutex> guard(lock);
+            if (wait == portMAX_DELAY) changed.wait(guard, ready);
+            else if (!changed.wait_for(guard, std::chrono::milliseconds(wait), ready)) return false;
+        }
         if (taken) *taken = count;
         count = clear ? 0 : count - 1;
         return true;
     }
     void give()
     {
+        if (Clock::modeled) {
+            std::unique_lock<std::mutex> held = Clock::lock();
+            if (count < max) count++;
+            givenAt = Clock::give(held, waiters);
+            return;
+        }
         std::lock_guard<std::mutex> guard(lock);
         if (count < max) count++;
         changed.notify_all();
+    }
+    uint32_t value()
+    {
+        if (Clock::modeled) {
+            // What the main task sees once the model threads due have run.
+            if (Clock::onMainThread()) Clock::catchUp();
+            std::unique_lock<std::mutex> held = Clock::lock();
+            return count;
+        }
+        std::lock_guard<std::mutex> guard(lock);
+        return count;
     }
 };
 
@@ -72,10 +101,15 @@ struct HostSemaphore : Counter {};
 static thread_local HostTask *currentTask = nullptr;
 static HostTask mainTask;
 
-void vTaskDelay(TickType_t ticks) { std::this_thread::sleep_for(std::chrono::milliseconds(ticks)); }
+void vTaskDelay(TickType_t ticks)
+{
+    if (Clock::modeled) Clock::sleepFor((int64_t)ticks * 1000);
+    else std::this_thread::sleep_for(std::chrono::milliseconds(ticks));
+}
 
 TickType_t xTaskGetTickCount(void)
 {
+    if (Clock::modeled) return (TickType_t)(Clock::now() / 1000);
     return (TickType_t)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
 }
 
@@ -86,10 +120,25 @@ BaseType_t xTaskCreatePinnedToCore(TaskFunction_t code, const char *, uint32_t, 
 {
     HostTask *task = new HostTask;
     if (created) *created = task;
-    task->thread = std::thread([task, code, argument] {
+    // In the modeled time, the task is a model thread from its start, before its creator
+    // goes on to give it anything.
+    std::mutex startLock;
+    std::condition_variable startCv;
+    bool joined = false;
+    task->thread = std::thread([&, task, code, argument] {
         currentTask = task;
+        Clock::joinModel();
+        {
+            std::lock_guard<std::mutex> g(startLock);
+            joined = true;
+            startCv.notify_all();
+        }
         code(argument);
     });
+    {
+        std::unique_lock<std::mutex> g(startLock);
+        startCv.wait(g, [&] { return joined; });
+    }
     task->thread.detach();
     return pdPASS;
 }
@@ -153,6 +202,8 @@ BaseType_t xSemaphoreGive(SemaphoreHandle_t s)
 }
 BaseType_t xSemaphoreGiveFromISR(SemaphoreHandle_t s, BaseType_t *) { return xSemaphoreGive(s); }
 void vSemaphoreDelete(SemaphoreHandle_t s) { delete s; }
+UBaseType_t uxSemaphoreGetCount(SemaphoreHandle_t s) { return s->value(); }
+UBaseType_t uxTaskPriorityGet(TaskHandle_t) { return 1; }
 
 struct HostQueue {
     std::mutex lock;

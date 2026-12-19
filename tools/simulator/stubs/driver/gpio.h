@@ -20,7 +20,7 @@
  * DEALINGS IN THE SOFTWARE.
  */
 // The simulator's GPIO: the buttons' pins read as the window's keys hold them (host/buttons),
-// everything else as idle; writes do nothing.
+// the panels' busy lines as their model says (host/panel.cpp), everything else as idle.
 #pragma once
 #include <stdint.h>
 #include "esp_err.h"
@@ -40,8 +40,11 @@ typedef enum { GPIO_INTR_DISABLE, GPIO_INTR_POSEDGE, GPIO_INTR_NEGEDGE, GPIO_INT
 typedef enum { GPIO_PULLUP_ONLY, GPIO_PULLDOWN_ONLY, GPIO_PULLUP_PULLDOWN, GPIO_FLOATING } gpio_pull_mode_t;
 typedef struct { uint64_t pin_bit_mask; gpio_mode_t mode; gpio_pullup_t pull_up_en; gpio_pulldown_t pull_down_en; gpio_int_type_t intr_type; } gpio_config_t;
 typedef void (*gpio_isr_t)(void *);
+typedef enum { GPIO_DRIVE_CAP_0, GPIO_DRIVE_CAP_1, GPIO_DRIVE_CAP_2, GPIO_DRIVE_CAP_3 } gpio_drive_cap_t;
 int gpio_get_level(gpio_num_t pin);
-static inline esp_err_t gpio_set_level(gpio_num_t, uint32_t) { return ESP_OK; }
+// The panels' lines go to their model (host/panel.cpp); the rest do nothing.
+esp_err_t gpio_set_level(gpio_num_t pin, uint32_t level);
+static inline esp_err_t gpio_set_drive_capability(gpio_num_t, gpio_drive_cap_t) { return ESP_OK; }
 static inline esp_err_t gpio_hold_dis(gpio_num_t) { return ESP_OK; }
 static inline esp_err_t gpio_hold_en(gpio_num_t) { return ESP_OK; }
 static inline esp_err_t gpio_config(const gpio_config_t *) { return ESP_OK; }

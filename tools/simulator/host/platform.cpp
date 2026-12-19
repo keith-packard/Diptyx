@@ -35,6 +35,7 @@
 #include "esp_timer.h"
 #include "mtp.h"
 #include "ninep.h"
+#include "clock.h"
 
 #include <cstdarg>
 #include <cstdio>
@@ -46,10 +47,17 @@
 #endif
 #include <unistd.h>
 
+namespace Panels {
+int busyLevel(gpio_num_t pin);
+}
+
 // The buttons read released (high: they pull to ground when pressed), USB power absent, and
-// the power button up; presses arrive through Device's queue (host/sim.cpp).
+// the power button up; presses arrive through Device's queue (host/sim.cpp). The panels' busy
+// lines are their model's (host/panel.cpp).
 int gpio_get_level(gpio_num_t pin)
 {
+    int busy = Panels::busyLevel(pin);
+    if (busy >= 0) return busy;
     return pin == GPIO_NUM_16 || pin == GPIO_NUM_42 ? 0 : 1;
 }
 
@@ -109,6 +117,7 @@ esp_err_t esp_vfs_fat_info(const char *, uint64_t *total, uint64_t *free)
 
 extern "C" void host_log(char level, const char *tag, const char *fmt, ...)
 {
+    Clock::Uncounted simulators;   // the device's log costs it little; the host's is not its
     // With a console (--console), the log goes there as the device's goes to its port, its
     // lines formatted as ESP-IDF formats them, which a host reads (diptyx.harness); debug
     // lines are left out, as the device's log level leaves them out.

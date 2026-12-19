@@ -25,6 +25,8 @@
 #include "SDCard.h"
 #include "paths.h"
 #include "systemFonts.h"
+#include "cardModel.h"
+#include "clock.h"
 
 #include <dirent.h>
 #include <set>
@@ -56,8 +58,13 @@ bool SDCard::readDirectory(const std::string &path, uint32_t &cluster, std::vect
         }
         closedir(dir);
     };
-    list(Paths::mapWrite(path.c_str()));
-    list(Paths::sharedFolder(path.c_str()));
+    {
+        Clock::Uncounted host;   // the card's cost is the model's, below
+        list(Paths::mapWrite(path.c_str()));
+        list(Paths::sharedFolder(path.c_str()));
+    }
+    // The device lists the folder once through FatFS, an entry at a time.
+    CardModel::folder(entries.size());
     // The fonts folder is there whether the card has one or not, with the computer's fonts,
     // those of names it lacks.
     if (!any && !fonts) return false;

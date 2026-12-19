@@ -23,6 +23,7 @@
 // /littlefs and NVS are kept in the simulator's state folder, and /assets is the firmware's
 // data/ folder. Every call that takes a path goes through here (the linker's --wrap).
 #include "paths.h"
+#include "cardModel.h"
 #include "systemFonts.h"
 
 #include <cstdarg>
@@ -166,7 +167,7 @@ void useDefaults()
 }
 
 // A path under the card, after /sdcard (or /fat), or null.
-static const char *onCard(const char *path)
+const char *onCard(const char *path)
 {
     for (const char *root : {"/sdcard", "/fat"}) {
         size_t n = strlen(root);
@@ -259,6 +260,8 @@ FILE *__wrap_fopen(const char *path, const char *mode)
     if (binary.find('b') == std::string::npos) binary += 'b';
     return __real_fopen(writes(mode) ? mapWrite(path).c_str() : map(path).c_str(), binary.c_str());
 #else
+    // A card file's calls reach the card as the device's do (host/cardModel.cpp).
+    if (Paths::onCard(path)) return CardModel::open(writes(mode) ? mapWrite(path) : map(path), path, mode);
     return __real_fopen(writes(mode) ? mapWrite(path).c_str() : map(path).c_str(), mode);
 #endif
 }
@@ -277,9 +280,17 @@ int __wrap_open(const char *path, int flags, ...)
     bool write = flags & (O_WRONLY | O_RDWR | O_CREAT | O_TRUNC | O_APPEND);
     return __real_open(write ? mapWrite(path).c_str() : map(path).c_str(), flags, mode);
 }
-DIR *__wrap_opendir(const char *path) { return __real_opendir(map(path).c_str()); }
+DIR *__wrap_opendir(const char *path)
+{
+    if (Paths::onCard(path)) CardModel::folder(0);
+    return __real_opendir(map(path).c_str());
+}
 #ifndef _WIN32
-int __wrap_stat(const char *path, struct stat *st) { return __real_stat(map(path).c_str(), st); }
+int __wrap_stat(const char *path, struct stat *st)
+{
+    if (Paths::onCard(path)) CardModel::lookup();
+    return __real_stat(map(path).c_str(), st);
+}
 #endif
 #ifdef _WIN32
 #undef mkdir
@@ -288,10 +299,26 @@ int sim_mkdir(const char *path, int) { return _mkdir(mapWrite(path).c_str()); }
 int sim_stat(const char *path, struct stat *st) { return stat(map(path).c_str(), st); }
 #else
 int __wrap_lstat(const char *path, struct stat *st) { return __real_lstat(map(path).c_str(), st); }
-int __wrap_mkdir(const char *path, mode_t mode) { return __real_mkdir(mapWrite(path).c_str(), mode); }
+int __wrap_mkdir(const char *path, mode_t mode)
+{
+    if (Paths::onCard(path)) CardModel::other();
+    return __real_mkdir(mapWrite(path).c_str(), mode);
+}
 #endif
-int __wrap_remove(const char *path) { return __real_remove(mapWrite(path).c_str()); }
-int __wrap_unlink(const char *path) { return __real_unlink(mapWrite(path).c_str()); }
+int __wrap_remove(const char *path)
+{
+#ifndef _WIN32
+    if (Paths::onCard(path)) CardModel::other();
+#endif
+    return __real_remove(mapWrite(path).c_str());
+}
+int __wrap_unlink(const char *path)
+{
+#ifndef _WIN32
+    if (Paths::onCard(path)) CardModel::other();
+#endif
+    return __real_unlink(mapWrite(path).c_str());
+}
 // A rename replaces the file it is given, as POSIX's does and the firmware's saves rely on
 // (writing NAME.part, then renaming it to NAME); Windows' C library refuses one whose target
 // exists, which left every save after a file's first as its .part.
@@ -302,16 +329,31 @@ int __wrap_rename(const char *from, const char *to)
     errno = GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND ? ENOENT : EACCES;
     return -1;
 #else
+    if (Paths::onCard(from)) CardModel::other();
     return __real_rename(mapWrite(from).c_str(), mapWrite(to).c_str());
 #endif
 }
-int __wrap_access(const char *path, int mode) { return __real_access(map(path).c_str(), mode); }
+int __wrap_access(const char *path, int mode)
+{
+#ifndef _WIN32
+    if (Paths::onCard(path)) CardModel::lookup();
+#endif
+    return __real_access(map(path).c_str(), mode);
+}
 int __wrap_rmdir(const char *path) { return __real_rmdir(mapWrite(path).c_str()); }
 #ifndef _WIN32
 FILE *__real_fopen64(const char *, const char *);
 int __real_stat64(const char *, struct stat64 *);
-FILE *__wrap_fopen64(const char *path, const char *mode) { return __real_fopen64(writes(mode) ? mapWrite(path).c_str() : map(path).c_str(), mode); }
-int __wrap_stat64(const char *path, struct stat64 *st) { return __real_stat64(map(path).c_str(), st); }
+FILE *__wrap_fopen64(const char *path, const char *mode)
+{
+    if (Paths::onCard(path)) return CardModel::open(writes(mode) ? mapWrite(path) : map(path), path, mode);
+    return __real_fopen64(writes(mode) ? mapWrite(path).c_str() : map(path).c_str(), mode);
+}
+int __wrap_stat64(const char *path, struct stat64 *st)
+{
+    if (Paths::onCard(path)) CardModel::lookup();
+    return __real_stat64(map(path).c_str(), st);
+}
 int __wrap_truncate(const char *path, off_t length) { return __real_truncate(mapWrite(path).c_str(), length); }
 int __wrap_statvfs(const char *path, struct statvfs *st) { return __real_statvfs(map(path).c_str(), st); }
 #endif

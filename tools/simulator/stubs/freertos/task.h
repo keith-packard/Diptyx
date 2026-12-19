@@ -34,4 +34,5 @@ void vTaskDelete(TaskHandle_t task);
 BaseType_t xTaskNotifyGive(TaskHandle_t task);
 void vTaskNotifyGiveFromISR(TaskHandle_t task, BaseType_t *woken);
 uint32_t ulTaskNotifyTake(BaseType_t clear, TickType_t wait);
+UBaseType_t uxTaskPriorityGet(TaskHandle_t task);
 #include "freertos/semphr.h" // as ESP-IDF's headers bring it

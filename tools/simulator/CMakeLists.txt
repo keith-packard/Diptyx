@@ -27,6 +27,9 @@ project(diptyx-simulator C CXX ASM)
 
 set(FW "${CMAKE_CURRENT_SOURCE_DIR}/../../firmware_source" CACHE PATH "The firmware's source folder")
 option(SANITIZE "Build with AddressSanitizer and UBSan" OFF)
+# The firmware's profile (profile.h) and per-press accounts (response.h), as the device's
+# -D DIPTYX_PROFILE build gives them, for --model's predictions.
+option(PROFILE "Build with the firmware's profile and per-press accounts" OFF)
 if(WIN32)
     # SDL3's MinGW release (SDL3-devel-*-mingw), its x86_64-w64-mingw32 folder; HTTP is
     # WinHTTP's, and cJSON is built from source.
@@ -74,6 +77,9 @@ target_include_directories(sim-settings INTERFACE
 target_compile_definitions(sim-settings INTERFACE __LINUX__ DIPTYX_SIMULATOR NO_SIMD CFF_CONFIG_OPTION_OLD_ENGINE
     T1_CONFIG_OPTION_OLD_ENGINE "FT_CONFIG_MODULES_H=\"diptyx_ftmodule.h\"")
 target_compile_options(sim-settings INTERFACE -g ${OPT} $<$<COMPILE_LANGUAGE:CXX>:-Wno-deprecated-declarations>)
+if(PROFILE)
+    target_compile_definitions(sim-settings INTERFACE DIPTYX_PROFILE)
+endif()
 if(WIN32)
     # MinGW's gaps in POSIX (windows/compat.h), read first everywhere, and the headers it
     # wants of expat and TJpgDec.
@@ -139,7 +145,7 @@ set(FIRMWARE_SOURCES pageShowcase fileParser byteSource choiceBar orthography Tx
     softKeyboard ZipFile localTime hyphenator notificationHandler bidi styleHandler translation
     note miniCSS opds UIElements xmlTree reader outlineFont device imageHandler contentParser
     htmlParser noteEditor renderer fontHandler Epub bookHandler menuHandler buttons keyMap console
-    debugShow)
+    debugShow epd5in83b_V2 edpif response)
 list(TRANSFORM FIRMWARE_SOURCES PREPEND "${FW}/src/")
 list(TRANSFORM FIRMWARE_SOURCES APPEND ".cpp")
 set(PNG_ZLIB adler32 crc32 zutil inftrees inffast inflate infback)
@@ -239,6 +245,8 @@ else()
     # opens them itself (ZipFile, note.cpp), so no path reaches miniz on any system.
     set_source_files_properties("${FW}/lib/miniz/miniz_custom.c" PROPERTIES COMPILE_DEFINITIONS _LARGEFILE64_SOURCE)
     set(WRAPPED fopen fopen64 open opendir stat stat64 lstat mkdir remove unlink rename access rmdir truncate statvfs)
+    # A card stream's reads, seeks, and flushes, as picolibc takes them (host/cardModel.cpp).
+    list(APPEND WRAPPED fread fseek fseeko fseeko64 ftell ftello ftello64 rewind fflush)
 endif()
 foreach(call ${WRAPPED})
     target_link_options(diptyx-simulator PRIVATE "-Wl,--wrap=${call}")
