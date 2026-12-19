@@ -210,6 +210,19 @@ void closeAll();
 void onChange(void (*hook)(const std::string &path, bool removed));
 // The FatFS drive the card is, once mounted.
 void setDrive(int drive);
+// The card's calls by the kind of file they go to (by its name), and the most descriptors
+// open at once since the last reset, for the per-press accounts (response.h).
+static constexpr int KINDS = 5;   // Response::Kind's
+struct KindTotals {
+    uint32_t calls = 0;
+    uint64_t bytes = 0, us = 0;
+};
+KindTotals kindTotal(int kind);
+int openPeakSince(bool reset);
+// The block size fstat reports, which stdio sizes each file's buffer by at its first read
+// or write; 0 leaves FatFS's (CONFIG_FATFS_VFS_FSTAT_BLKSIZE, whose 0 gives picolibc's
+// 128 bytes). The console's "card blksize N" sets it, for measuring.
+extern int blockSize;
 // Check the card (cardCheck.h) with every task kept off it, freeing lost clusters if repair.
 // False, with why, when it could not be checked at all.
 bool check(bool repair, CardCheck::Report &report, std::string &why);

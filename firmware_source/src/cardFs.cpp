@@ -285,7 +285,10 @@ int SharedFiles::fstat(int fd, struct stat *st)
     // From the open handle, without the directory entry's lookup: stdio asks at each fopen.
     Node *node = h->node;
     if (!ensure(node, false)) return -1;
-    return ::fstat(node->real, st);
+    int r = ::fstat(node->real, st);
+    // The block size stdio sizes the file's buffer by (CardFs::blockSize, for measuring).
+    if (r == 0 && CardFs::blockSize > 0) st->st_blksize = CardFs::blockSize;
+    return r;
 }
 
 int SharedFiles::fsync(int fd)
@@ -569,9 +572,12 @@ int SharedFiles::realOpen()
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "cacheStats.h"
+#include "response.h"
 #include "ff.h"
 #include "diskio.h"
+#include <atomic>
 #include <cstring>
+#include <strings.h>
 
 static const char *TAG = "cardFs";
 static SharedFiles *files;
@@ -599,26 +605,67 @@ CacheStats::Counter cOpen("card open"), cClose("card close"), cRead("card read")
     cUnlink("card unlink"), cRename("card rename"), cTruncate("card truncate"), cOpendir("card folder open"),
     cReaddir("card folder entry"), cDirSeek("card folder seek"), cClosedir("card folder close"),
     cMkdir("card mkdir"), cRmdir("card rmdir"), cAccess("card access"), cUtime("card utime");
+// The kind of file each descriptor reads or writes, by its name, for the per-press accounts
+// (response.h): which files the card's calls go to, and how many descriptors are open.
+CardFs::KindTotals kindTotals[CardFs::KINDS];
+uint8_t fdKind[CARD_OPENS];
+std::atomic<int> openNow{0}, openPeak{0};
+
+using Response::kindOf;
+
 struct Timed {
     CacheStats::Counter &counter;
     int64_t from = esp_timer_get_time();
     size_t bytes = 0;
-    explicit Timed(CacheStats::Counter &counter) : counter(counter) {}
+    int fd = -1;
+    explicit Timed(CacheStats::Counter &counter, int fd = -1) : counter(counter), fd(fd) {}
     ~Timed()
     {
+        int64_t spent = esp_timer_get_time() - from;
         counter.miss(bytes);
-        counter.micros += esp_timer_get_time() - from;
+        counter.micros += spent;
+        if (fd >= 0 && fd < CARD_OPENS) {
+            CardFs::KindTotals &k = kindTotals[fdKind[fd]];
+            k.calls++;
+            k.bytes += bytes;
+            k.us += spent;
+        }
     }
 };
 }
 
-static int vOpen(void *ctx, const char *path, int flags, int mode) { Timed t(cOpen); return static_cast<SharedFiles *>(ctx)->open(path, flags, mode); }
-static int vClose(void *ctx, int fd) { Timed t(cClose); return static_cast<SharedFiles *>(ctx)->close(fd); }
-static ssize_t vRead(void *ctx, int fd, void *dst, size_t size) { Timed t(cRead); ssize_t n = static_cast<SharedFiles *>(ctx)->read(fd, dst, size); if (n > 0) t.bytes = n; return n; }
-static ssize_t vWrite(void *ctx, int fd, const void *src, size_t size) { Timed t(cWrite); ssize_t n = static_cast<SharedFiles *>(ctx)->write(fd, src, size); if (n > 0) t.bytes = n; return n; }
-static ssize_t vPread(void *ctx, int fd, void *dst, size_t size, off_t offset) { Timed t(cRead); ssize_t n = static_cast<SharedFiles *>(ctx)->pread(fd, dst, size, offset); if (n > 0) t.bytes = n; return n; }
-static ssize_t vPwrite(void *ctx, int fd, const void *src, size_t size, off_t offset) { Timed t(cWrite); ssize_t n = static_cast<SharedFiles *>(ctx)->pwrite(fd, src, size, offset); if (n > 0) t.bytes = n; return n; }
-static off_t vLseek(void *ctx, int fd, off_t offset, int whence) { Timed t(cSeek); return static_cast<SharedFiles *>(ctx)->lseek(fd, offset, whence); }
+CardFs::KindTotals CardFs::kindTotal(int kind) { return kindTotals[kind]; }
+int CardFs::openPeakSince(bool reset)
+{
+    int peak = openPeak;
+    if (reset) openPeak = openNow.load();
+    return peak;
+}
+int CardFs::blockSize = 0;
+
+static int vOpen(void *ctx, const char *path, int flags, int mode)
+{
+    Timed t(cOpen);
+    int fd = static_cast<SharedFiles *>(ctx)->open(path, flags, mode);
+    if (fd >= 0 && fd < CARD_OPENS) {
+        fdKind[fd] = kindOf(path);
+        int n = ++openNow;
+        if (n > openPeak) openPeak = n;
+    }
+    return fd;
+}
+static int vClose(void *ctx, int fd)
+{
+    Timed t(cClose);
+    int r = static_cast<SharedFiles *>(ctx)->close(fd);
+    if (r == 0) openNow--;
+    return r;
+}
+static ssize_t vRead(void *ctx, int fd, void *dst, size_t size) { Timed t(cRead, fd); ssize_t n = static_cast<SharedFiles *>(ctx)->read(fd, dst, size); if (n > 0) t.bytes = n; return n; }
+static ssize_t vWrite(void *ctx, int fd, const void *src, size_t size) { Timed t(cWrite, fd); ssize_t n = static_cast<SharedFiles *>(ctx)->write(fd, src, size); if (n > 0) t.bytes = n; return n; }
+static ssize_t vPread(void *ctx, int fd, void *dst, size_t size, off_t offset) { Timed t(cRead, fd); ssize_t n = static_cast<SharedFiles *>(ctx)->pread(fd, dst, size, offset); if (n > 0) t.bytes = n; return n; }
+static ssize_t vPwrite(void *ctx, int fd, const void *src, size_t size, off_t offset) { Timed t(cWrite, fd); ssize_t n = static_cast<SharedFiles *>(ctx)->pwrite(fd, src, size, offset); if (n > 0) t.bytes = n; return n; }
+static off_t vLseek(void *ctx, int fd, off_t offset, int whence) { Timed t(cSeek, fd); return static_cast<SharedFiles *>(ctx)->lseek(fd, offset, whence); }
 static int vFstat(void *ctx, int fd, struct stat *st) { Timed t(cFstat); return static_cast<SharedFiles *>(ctx)->fstat(fd, st); }
 static int vFsync(void *ctx, int fd) { Timed t(cSync); return static_cast<SharedFiles *>(ctx)->fsync(fd); }
 static int vFcntl(void *ctx, int fd, int cmd, int arg) { Timed t(cFcntl); return static_cast<SharedFiles *>(ctx)->fcntl(fd, cmd, arg); }

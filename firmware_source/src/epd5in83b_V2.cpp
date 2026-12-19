@@ -29,6 +29,7 @@
 #include "allocation.h"
 #include "esp_pm.h"
 #include "profile.h"
+#include "response.h"
 #include "frame.h"
 #include <stdlib.h>
 #include "epd5in83b_V2.h"
@@ -144,6 +145,7 @@ void Epd::endJob()
                     EpdIf::runJob(jobOps);
                     esp_pm_lock_release(drawing);
                     PROFILE_LOG(TAG, "timing: update done in %lld ms", (long long)((esp_timer_get_time() - from) / 1000));
+                    Response::update(from, esp_timer_get_time(), EpdIf::lastSpiUs, EpdIf::lastBusyUs);
                     xSemaphoreGive(jobDone);
                     Device::wake();   // the main loop says "ready" once the panels show it
                 }
@@ -163,7 +165,9 @@ void Epd::endJob()
 void Epd::waitJobs()
 {
     if (!jobInFlight || xTaskGetCurrentTaskHandle() == EpdIf::displayTask) return;
+    int64_t waitFrom = esp_timer_get_time();
     xSemaphoreTake(jobDone, portMAX_DELAY);
+    Response::panelWait(waitFrom);
     jobInFlight = false;
     settleSkipped();
 }

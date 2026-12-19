@@ -82,6 +82,7 @@ int64_t profileUs[PROFILE_COUNT];
 int64_t profileSelfUs[PROFILE_COUNT];
 uint32_t profileCalls[PROFILE_COUNT];
 int64_t *profileInner;
+int profileCurrent = -1;
 const char *const profileNames[PROFILE_COUNT] = {"card", "zip", "font reads", "glyphs", "text", "styles",
                                                  "pictures", "picture sizes", "visits", "measuring", "hyphens",
                                                  "lines", "chapter reads", "parse", "engravings", "shaping", "bidi"};

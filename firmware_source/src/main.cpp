@@ -49,6 +49,7 @@
 #include "mtp.h"
 #include "cardFs.h"
 #include "cardDisk.h"
+#include "response.h"
 #include "ff.h"
 
 // USB power is charging, and the device goes on as it was: a computer uses the card while it
@@ -935,6 +936,7 @@ void main_task(void *param) {
            !renderer->epd.graysPending() && (device.state == Device::State::Notes || !renderer->epd.draftsPending())) {
             if(readyOwed) {
                 ESP_LOGI(TAG, "ready %u", (unsigned)device.lastPress);
+                Response::ready(device.lastPress);
                 readiedPress = device.lastPress;
                 readyOwed = false;
             }
@@ -1046,7 +1048,9 @@ void main_task(void *param) {
         // The chip may light-sleep while the loop waits, woken by a button, USB power, the
         // power button, a Bluetooth event, or the wait's end.
         if(mayRest) esp_pm_lock_release(loopAwake);
+        int64_t idleFrom = esp_timer_get_time();
         Device::waitForInput(wait);
+        Response::idle(idleFrom);
         if(mayRest) esp_pm_lock_acquire(loopAwake);
         // Between passes nothing holds a face the last one was given, so it may be closed.
         if(device.renderer) device.renderer->fontHandler.betweenPasses();
@@ -2187,6 +2191,15 @@ static void cdcReceivedBody(int itf, cdcacm_event_t *event)
                 // may hold spaces, so they are parted by semicolons). "card index on|off":
                 // FatFs's folder name index (components/fatfs/src/ff_dirindex.inc), for
                 // measuring without it; "card io" also gives what it has done.
+                // "card blksize [N]": the block size the card's files report, which stdio sizes
+                // each file's buffer by when it is first read or written (0: FatFS's, which
+                // gives picolibc's 128 bytes), for files opened after.
+                if(strncmp(rest, "blksize", 7) == 0)
+                {
+                    if(rest[7] == ' ') CardFs::blockSize = atoi(rest + 8);
+                    printf("card blksize: %d\n", CardFs::blockSize);
+                    continue;
+                }
                 if(strcmp(rest, "io") == 0)
                 {
                     printf("card io: %s\n", CardDisk::describe(CardDisk::counts()).c_str());
@@ -2411,6 +2424,29 @@ extern "C" void app_main(void)
 {
     appMainAt = rtc_time_slowclk_to_us(rtc_time_get(), esp_clk_slowclk_cal_get());
     memoryCheckpoint("app_main");
+    // The card's sector traffic, for the per-press accounts (response.h).
+    Response::cardTotals = []() {
+        CardDisk::Counts c = CardDisk::counts();
+        Response::Card card;
+        card.reads = c.reads;
+        card.readSectors = c.readSectors;
+        card.writes = c.writes;
+        card.writeSectors = c.writeSectors;
+        card.readUs = c.readUs;
+        card.writeUs = c.writeUs;
+        return card;
+    };
+    Response::cardKinds = [](bool resetPeak) {
+        Response::Kinds kinds;
+        for (int k = 0; k < Response::KINDS; k++) {
+            CardFs::KindTotals t = CardFs::kindTotal(k);
+            kinds.calls[k] = t.calls;
+            kinds.bytes[k] = t.bytes;
+            kinds.us[k] = t.us;
+        }
+        kinds.peakOpen = CardFs::openPeakSince(resetPeak);
+        return kinds;
+    };
 #ifdef CONFIG_HEAP_TRACING
     // The trace's records first, at the bottom of PSRAM, so they don't split the heap they measure
     heapTraceRecords = (heap_trace_record_t *)heap_caps_calloc(HEAP_TRACE_RECORDS, sizeof(heap_trace_record_t), MALLOC_CAP_SPIRAM);

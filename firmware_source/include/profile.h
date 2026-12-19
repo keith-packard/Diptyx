@@ -62,6 +62,11 @@ extern uint32_t profileCalls[PROFILE_COUNT];
 extern const char *const profileNames[PROFILE_COUNT];
 // The time of spans within the innermost open span, which a span adds itself to as it ends.
 extern int64_t *profileInner;
+// The innermost open span's component, or -1 outside every span: the simulator's model of
+// the device's time (--model) scales the time in each by its own factor. Set after a span's
+// start reads the clock and put back after its end does, so each reading closes a stretch
+// spent in the component then current.
+extern int profileCurrent;
 #ifdef DIPTYX_PROFILE
 static inline void profileAdd(int which, int64_t from)
 {
@@ -88,7 +93,12 @@ struct ProfileSpan {
     int64_t from;
     int64_t inner = 0;   // the time of spans within this one
     int64_t *outer;
-    explicit ProfileSpan(int which) : which(which), from(esp_timer_get_time()), outer(profileInner) { profileInner = &inner; }
+    int outerWhich;
+    explicit ProfileSpan(int which) : which(which), from(esp_timer_get_time()), outer(profileInner), outerWhich(profileCurrent)
+    {
+        profileInner = &inner;
+        profileCurrent = which;
+    }
     ~ProfileSpan()
     {
         int64_t spent = esp_timer_get_time() - from;
@@ -96,6 +106,7 @@ struct ProfileSpan {
         profileSelfUs[which] += spent - inner;
         profileCalls[which]++;
         profileInner = outer;
+        profileCurrent = outerWhich;
         if (outer) *outer += spent;
     }
 };

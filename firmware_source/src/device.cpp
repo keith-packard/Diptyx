@@ -5,6 +5,7 @@
 #include "cJSON.h"
 #include "esp_log.h"
 #include "device.h"
+#include "response.h"
 #include "translation.h"
 #include "localTime.h"
 #include "frame.h"
@@ -835,6 +836,7 @@ void Device::latchPress(gpio_num_t pin, bool jump, uint32_t number, int64_t time
     buttonLatchedStates[pin] = true;
     lastPress = number;
     pressesTaken++;
+    Response::latched(number, time);
     ESP_LOGI("Device", "Button press %u: %d, %lld ms ago%s", (unsigned)number, pin,
              (long long)((esp_timer_get_time() - time) / 1000), doubleTapDetected ? ", a double press" : "");
     buzz();

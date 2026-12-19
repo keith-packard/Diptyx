@@ -81,6 +81,7 @@ public:
     static void recordWait(gpio_num_t first, gpio_num_t second, int blinks);
     static void (*waitHook)(gpio_num_t first, gpio_num_t second, int blinks);
     static void runJob(const std::vector<uint8_t> &ops);
+    static int64_t lastSpiUs, lastBusyUs;   // the last job's SPI and busy-wait time (with -D DIPTYX_PROFILE)
     // A part of a job the display task may skip, recorded between beginSkippable and
     // endSkippable: as the task comes to it, it asks skipHook, and when told to, goes on after
     // it and sets the part's bit in skipped, for the recording code to account for.

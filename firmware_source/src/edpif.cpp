@@ -28,6 +28,9 @@
 #include "epdif.h"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
+#include "esp_timer.h"
+#include "panelDecoder.h"
+#include <stdio.h>
 #include <string.h>
 #include <algorithm>
 
@@ -232,7 +235,27 @@ void EpdIf::runJob(const std::vector<uint8_t> &ops)
     static const size_t CHUNK = 4096;
     static uint8_t *dma = (uint8_t *)heap_caps_malloc(CHUNK, MALLOC_CAP_DMA);
     const uint8_t *p = ops.data(), *end = p + ops.size();
+#ifdef DIPTYX_PROFILE
+    // The job's SPI and busy-wait time, for the press's account (response.h), and what each
+    // wait waited for, read from the commands, for the simulator's model of the panels.
+    static PanelDecoder panels[2];
+    static int refreshing[2] = {-1, -1};   // the frames of a refresh started since the last wait
+    static bool poweringOn[2];
+    auto sideOf = [](int pin) { return pin == CS_PIN_LEFT || pin == DC_PIN_LEFT ? 0 : 1; };
+    int64_t spiUs = 0, busyUs = 0;
+#endif
     while (p < end) {
+#ifdef DIPTYX_PROFILE
+        int64_t opFrom = esp_timer_get_time();
+        uint8_t op = *p;
+        if (op == OP_WRITE && (p[1] == DC_PIN_LEFT || p[1] == DC_PIN_RIGHT)) panels[sideOf(p[1])].data = p[2] != 0;
+        if (op == OP_BYTE) {
+            int side = sideOf(p[1]);
+            PanelDecoder::Event e = panels[side].byte(p[2]);
+            if (e == PanelDecoder::REFRESH) refreshing[side] = panels[side].frames();
+            if (e == PanelDecoder::POWER_ON) poweringOn[side] = true;
+        }
+#endif
         switch (*p++) {
         case OP_WRITE: DigitalWrite((gpio_num_t)p[0], p[1]); p += 2; break;
         case OP_BYTE: SpiTransfer(p[1], (gpio_num_t)p[0]); p += 2; break;
@@ -250,7 +273,29 @@ void EpdIf::runJob(const std::vector<uint8_t> &ops)
             break;
         }
         case OP_DELAY: DelayMs(get32(p)); p += 4; break;
-        case OP_WAIT: waitHook((gpio_num_t)(int8_t)p[0], (gpio_num_t)(int8_t)p[1], p[2]); p += 3; break;
+        case OP_WAIT:
+            waitHook((gpio_num_t)(int8_t)p[0], (gpio_num_t)(int8_t)p[1], p[2]);
+#ifdef DIPTYX_PROFILE
+            {
+                char what[96] = "";
+                size_t at = 0;
+                for (int side = 0; side < 2; side++) {
+                    gpio_num_t busy = side == 0 ? BUSY_PIN_LEFT : BUSY_PIN_RIGHT;
+                    if ((gpio_num_t)(int8_t)p[0] != busy && (gpio_num_t)(int8_t)p[1] != busy) continue;
+                    const char *name = side ? "right" : "left";
+                    if (refreshing[side] >= 0)
+                        at += snprintf(what + at, sizeof what - at, " %s refresh %d frames at %d Hz", name, refreshing[side],
+                                       panels[side].hertz());
+                    else if (poweringOn[side]) at += snprintf(what + at, sizeof what - at, " %s power on", name);
+                    else at += snprintf(what + at, sizeof what - at, " %s idle", name);
+                    refreshing[side] = -1;
+                    poweringOn[side] = false;
+                }
+                ESP_LOGI("EPD", "panel wait %lld us:%s", (long long)(esp_timer_get_time() - opFrom), what);
+            }
+#endif
+            p += 3;
+            break;
         case OP_INIT: initSPI(); break;
         case OP_SHUTDOWN: shutDownSPI(); break;
         case OP_SKIPPABLE: {
@@ -264,5 +309,16 @@ void EpdIf::runJob(const std::vector<uint8_t> &ops)
             break;
         }
         }
+#ifdef DIPTYX_PROFILE
+        int64_t spent = esp_timer_get_time() - opFrom;
+        if (op == OP_BLOCK || op == OP_BYTE) spiUs += spent;
+        else if (op == OP_WAIT) busyUs += spent;
+#endif
     }
+#ifdef DIPTYX_PROFILE
+    lastSpiUs = spiUs;
+    lastBusyUs = busyUs;
+#endif
 }
+
+int64_t EpdIf::lastSpiUs = 0, EpdIf::lastBusyUs = 0;
