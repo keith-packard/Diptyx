@@ -177,7 +177,41 @@ static uint32_t streamUse = 0;
 struct StreamSource {
     FT_StreamRec rec;
     std::string path;
+    uint64_t file;   // the file's key in the block cache: its path and size, hashed
 };
+
+// Streamed fonts' file blocks, the most recently read kept in a fixed table. FreeType reads a
+// glyph's metrics from hmtx each time it loads the glyph (tt_face_get_metrics), then its
+// outline from glyf: through one 128-byte stdio buffer, each read threw the other's bytes
+// away, so every glyph cost the card two or three reads, of the same hmtx sectors again and
+// again (2026-12-19: 1,664 card reads of VeraSe.ttf in opening two books). Blocks are read
+// whole, aligned, a card command each; reads larger than two blocks (whole tables) go
+// straight to the file, so they do not push out what is reused.
+static const size_t FONT_BLOCK = 1024;
+struct FontBlock {
+    uint64_t file = 0;
+    uint32_t block = 0;
+    uint32_t length = 0;   // 0: nothing kept
+    unsigned char data[FONT_BLOCK];
+};
+// 64 blocks, 65 KB: in a trace of two books opened and read and the menus, 64 blocks of 1 KB
+// left 230 of 1,679 card reads, 32 left 281, and 128 left 174.
+static FixedCache<FontBlock, 6> fontBlocks;
+static CacheStats::Counter fontBlockStats("font blocks", sizeof(FontBlock) << 6);
+
+static bool releaseFontBlocks()
+{
+    if (!fontBlocks.allocated()) return false;
+    fontBlocks.release();
+    return true;
+}
+
+static uint64_t fileKey(const std::string &path, uint64_t size)
+{
+    uint64_t h = 1469598103934665603ull;   // FNV-1a
+    for (unsigned char c : path) h = (h ^ c) * 1099511628211ull;
+    return (h ^ size) * 1099511628211ull | 1;   // never 0, which marks a slot empty
+}
 
 static FILE *streamFile(const std::string &path)
 {
@@ -206,12 +240,60 @@ static unsigned long streamRead(FT_Stream stream, unsigned long offset, unsigned
     return Memory::guarded("streamRead", (unsigned long)(0), [&] { return streamReadBody(stream, offset, buffer, count); });
 }
 
+// A read straight from the file.
+static unsigned long streamReadFile(StreamSource *source, unsigned long offset, unsigned char *buffer, unsigned long count)
+{
+    FILE *file = streamFile(source->path);
+    if (!file || fseek(file, offset, SEEK_SET) != 0) return 0;
+    return fread(buffer, 1, count, file);
+}
+
+// The block of the file kept, or read into the table; null if the table cannot be had.
+static const FontBlock *streamBlock(StreamSource *source, uint32_t block)
+{
+    static bool registered = false;
+    if (!registered) {
+        Memory::onShortage(releaseFontBlocks);
+        registered = true;
+    }
+    uint64_t key = source->file * 31 + block;
+    FontBlock *b = fontBlocks.find(key);
+    if (b && b->length && b->file == source->file && b->block == block) {
+        fontBlockStats.hit();
+        return b;
+    }
+    b = fontBlocks.claim(key);
+    if (!b) return nullptr;
+    b->file = source->file;
+    b->block = block;
+    b->length = streamReadFile(source, (unsigned long)block * FONT_BLOCK, b->data, FONT_BLOCK);
+    fontBlockStats.miss(b->length);
+    return b;
+}
+
 static unsigned long streamReadBody(FT_Stream stream, unsigned long offset, unsigned char *buffer, unsigned long count)
 {
     ProfileSpan span(PROFILE_FONT_READ);
-    FILE *file = streamFile(static_cast<StreamSource *>(stream->descriptor.pointer)->path);
-    if (!file || fseek(file, offset, SEEK_SET) != 0) return count ? 0 : 1;
-    return count ? fread(buffer, 1, count, file) : 0;
+    StreamSource *source = static_cast<StreamSource *>(stream->descriptor.pointer);
+    // A count of 0 is a seek, which FreeType checks against the stream's size itself.
+    if (!count) return offset <= stream->size ? 0 : 1;
+    // Without a budget ("cache budget font blocks 0", for measuring), every read goes to the file.
+    if (count > 2 * FONT_BLOCK || !fontBlockStats.budget) return streamReadFile(source, offset, buffer, count);
+    // The table kept while a block is filled and copied from: a miss's fopen may allocate,
+    // and its releaser would free the block being read into.
+    Memory::Busy reading;
+    unsigned long done = 0;
+    while (done < count) {
+        unsigned long at = offset + done;
+        const FontBlock *b = streamBlock(source, at / FONT_BLOCK);
+        if (!b) return done + streamReadFile(source, at, buffer + done, count - done);
+        size_t within = at % FONT_BLOCK;
+        if (within >= b->length) break;   // the file's end
+        size_t take = std::min<size_t>(count - done, b->length - within);
+        memcpy(buffer + done, b->data + within, take);
+        done += take;
+    }
+    return done;
 }
 
 static void streamCloseBody(FT_Stream stream);
@@ -246,6 +328,7 @@ bool OutlineFont::openStream(const std::string &path)
     }
     StreamSource *source = new StreamSource();
     source->path = file;
+    source->file = fileKey(file, st.st_size);
     source->rec.size = st.st_size;
     source->rec.descriptor.pointer = source;
     source->rec.read = streamRead;
