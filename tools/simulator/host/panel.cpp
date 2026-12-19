@@ -215,6 +215,20 @@ esp_err_t spi_device_transmit(spi_device_handle_t, spi_transaction_t *t)
     size_t bytes = (t->length + 7) / 8;
     const uint8_t *data = static_cast<const uint8_t *>(t->tx_buffer);
     int64_t at = Clock::now();
+    // Every byte sent, with the panel and data/command line it went to ($DIPTYX_PANEL_TRACE),
+    // for comparing what two builds of the driver send.
+    static FILE *trace = getenv("DIPTYX_PANEL_TRACE") ? fopen(getenv("DIPTYX_PANEL_TRACE"), "wb") : nullptr;
+    if (trace) {
+        Clock::Uncounted uncounted;
+        std::lock_guard<std::mutex> g(lock);
+        for (int side = 0; side < 2; side++)
+            if (panels[side].selected) {
+                uint8_t head[2] = {(uint8_t)side, (uint8_t)panels[side].decoder.data};
+                fwrite(head, 1, 2, trace);
+                fwrite(data, 1, bytes, trace);
+            }
+        fflush(trace);
+    }
     bool shown[2] = {false, false};
     int64_t busy[2] = {0, 0};
     {
