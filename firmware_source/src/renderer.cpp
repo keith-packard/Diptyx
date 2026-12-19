@@ -1272,10 +1272,11 @@ struct EngravingDraw {
 };
 
 static void drawEngravingRowBody(PNGDRAW *row);
-// Called from C, so nothing may be thrown back into it.
-static void drawEngravingRow(PNGDRAW *row) noexcept
+// Called from C, so nothing may be thrown back into it. Nonzero tells PNGdec to go on.
+static int drawEngravingRow(PNGDRAW *row) noexcept
 {
     Memory::guarded("drawEngravingRow", [&] { drawEngravingRowBody(row); });
+    return 1;
 }
 
 static void drawEngravingRowBody(PNGDRAW *row)

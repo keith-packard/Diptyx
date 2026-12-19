@@ -419,10 +419,12 @@ static uint8_t pngPixel(const PNGDRAW* d, const PNGContext* ctx, int x, bool wan
 
 // Each row goes to the resampler as it is decoded, so the picture is never held whole.
 void pngLineCallbackBody(PNGDRAW* pDraw);
-// Called from C, so nothing may be thrown back into it.
-void pngLineCallback(PNGDRAW* pDraw) noexcept
+// Called from C, so nothing may be thrown back into it. Nonzero tells PNGdec to go on: every
+// row is taken.
+int pngLineCallback(PNGDRAW* pDraw) noexcept
 {
     Memory::guarded("pngLineCallback", [&] { pngLineCallbackBody(pDraw); });
+    return 1;
 }
 
 void pngLineCallbackBody(PNGDRAW* pDraw)
