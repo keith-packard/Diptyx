@@ -150,6 +150,9 @@ public:
     unsigned ElementIndex() const { return index; }
     // Whether white space alone came just before its start tag (and so was not kept as text).
     bool hasPrecedingWhitespace = false;
+    // Where its start tag begins in the input, in bytes from the start (ParseVisiting), for a
+    // later reading to resume there (XMLDocument::resuming).
+    long long StartOffset() const { return startOffset; }
 
     bool Accept(XMLVisitor *visitor) const override;
 
@@ -160,6 +163,7 @@ private:
     XMLAttribute *attributes = nullptr;
     unsigned index = 0;
     unsigned elements = 0;   // child elements seen, kept or not
+    long long startOffset = -1;
 };
 
 class XMLText : public XMLNode {
@@ -198,6 +202,9 @@ public:
     virtual bool VisitExit(const XMLElement &) { return true; }
     virtual bool Visit(const XMLText &) { return true; }
     virtual bool Visit(const XMLComment &) { return true; }
+    // A reading that resumes (XMLDocument::resuming) is given the processing instruction
+    // diptyx-resume here, where its own text ends and the document's resumes.
+    virtual void Resumed(const char *) {}
 };
 
 // Where ParseVisiting's input comes from: each call fills buffer with up to size bytes and
@@ -251,11 +258,23 @@ public:
     // Earlier siblings ParseVisiting keeps of each element (for CSS's + and ~).
     static constexpr unsigned KEPT_SIBLINGS = 8;
 
+    // A reading resumed partway through a document is given, after the document's text up to
+    // the element its open elements begin with, start tags reopening those elements, with the
+    // last few earlier siblings of each as empty elements, then the document from where it
+    // resumes. Set, two processing instructions in that text are taken as the firmware's own:
+    // <?diptyx-index N?> gives the element open there N earlier child elements than it has
+    // seen, so ElementIndex counts the siblings let go; <?diptyx-resume DATA?> is passed to
+    // the visitor's Resumed, where the document's own text begins again.
+    bool resuming = false;
+    // Whether the reading's input is UTF-16, which a resumed reading's text cannot join.
+    bool Utf16() const { return utf16; }
+
 private:
     friend class Reader;
     bool processEntities;
     Whitespace whitespace;
     bool streaming = false;
+    bool utf16 = false;
     int wholeDepth = 0;
     void *reading = nullptr;   // the Expat parser, while reading
     XMLError error = XML_SUCCESS;

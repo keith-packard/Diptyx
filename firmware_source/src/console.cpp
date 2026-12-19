@@ -62,6 +62,9 @@ static volatile bool selectRequested = false;
 // A chapter the host asked to open in the book being read ("chapter N", by its place in
 // the book's spine), or -1.
 static volatile int chapterRequested = -1;
+// The open book's chapters to check resuming partway in ("resume check [CHAPTER|all]"):
+// -1 all, -2 none, -3 the reading position's.
+static volatile int resumeCheckRequested = -2;
 // A book the host asked to open by its path ("open PATH"), and a listing of the library's
 // books it asked for ("library"); the main loop serves both, as it owns the books.
 static char openRequest[256];
@@ -121,6 +124,13 @@ bool Console::line(const char *line)
     if(strncmp(line, "chapter ", 8) == 0)
     {
         chapterRequested = atoi(line + 8);
+        return true;
+    }
+    if(strncmp(line, "resume check", 12) == 0)
+    {
+        const char *which = line + 12;
+        while(*which == ' ') which++;
+        resumeCheckRequested = !*which ? -3 : strcmp(which, "all") == 0 ? -1 : atoi(which);
         return true;
     }
     // Answered at once, from here, to show the console is listening (the first line a host
@@ -417,6 +427,33 @@ bool Console::serve(bool &noticeShown)
         else {
             reader->openChapter(chapter);
             ESP_LOGI(TAG, "chapter %d: opened", chapter);
+        }
+        served = true;
+    }
+    if(resumeCheckRequested != -2)
+    {
+        int which = resumeCheckRequested;
+        resumeCheckRequested = -2;
+        bool reading = device.state==Device::State::Reading && reader->book && reader->fileParser;
+        if(!reading) ESP_LOGI(TAG, "resume check: no book is open");
+        else {
+            Book *book = reader->book;
+            int chapters = (int)book->chapterPageCounts.size();
+            int first = which == -1 ? 0 : which == -3 ? reader->fileParser->getCurrentChapter(book->currentPage) : which;
+            int last = which == -1 ? chapters - 1 : first;
+            int total = 0, resumed = 0, differ = 0;
+            int64_t began = esp_timer_get_time();
+            for(int chapter = first; chapter <= last && chapter < chapters; chapter++)
+            {
+                int s, r, d;
+                reader->fileParser->checkResumes(chapter, s, r, d);
+                if(s) ESP_LOGI(TAG, "resume check: chapter %d: %d spreads, %d resumed, %d differ", chapter, s, r, d);
+                total += s; resumed += r; differ += d;
+            }
+            ESP_LOGI(TAG, "resume check: done: %d spreads, %d resumed, %d differ, %lld ms", total, resumed, differ,
+                     (long long)((esp_timer_get_time() - began) / 1000));
+            // The spreads drawn over the reader's own buffers are drawn again.
+            reader->openPage();
         }
         served = true;
     }

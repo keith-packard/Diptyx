@@ -33,6 +33,9 @@ public:
     // pages are that chapter's (a spread beside the reading position): 1 when drawn, 0 when
     // the chapter must be counted first (it ended before, or the spread is not its), and -1
     // when a press waiting stopped it (giveWayToInput).
+    // Draw every spread of a chapter with and without resuming partway, counting the spreads,
+    // those resumed, and those that differ (the console's "resume check").
+    virtual void checkResumes(int chapter, int &spreads, int &resumed, int &differ) { spreads = resumed = differ = 0; }
     virtual int renderInEstimatedChapter(int pageNumber, unsigned char *leftScreenBuffer, unsigned char *rightScreenBuffer,
                                          int pageCacheIndex, int chapter) { return 0; }
     // The part of the opening notice's bar (from, and how many percent wide) that the next

@@ -371,12 +371,18 @@ private:
             reader->child(comment.release());
         });
     }
-    static void XMLCALL onProcessingInstruction(void *r, const XML_Char *, const XML_Char *)
+    static void XMLCALL onProcessingInstruction(void *r, const XML_Char *target, const XML_Char *data)
     {
         guard(r, [&] {
             Reader *reader = static_cast<Reader *>(r);
             reader->flushText();
             reader->precedingWhitespace = false;
+            if (!reader->doc.resuming) return;
+            if (!strcmp(target, "diptyx-index")) {
+                if (XMLElement *element = reader->current->ToElement()) element->elements = (unsigned)strtoul(data, nullptr, 10);
+            } else if (!strcmp(target, "diptyx-resume")) {
+                if (reader->visitor && !reader->levels.back().keep) reader->visitor->Resumed(data);
+            }
         });
     }
     void addText(const char *s, int length);
@@ -462,6 +468,7 @@ void Reader::startElement(const XML_Char *name, const XML_Char **attributes)
     std::unique_ptr<XMLElement> made(new XMLElement(&doc));
     XMLElement *element = made.get();
     element->name = name;
+    element->startOffset = (long long)XML_GetCurrentByteIndex(parser);
     element->hasPrecedingWhitespace = precedingWhitespace;
     precedingWhitespace = false;
     XMLAttribute **tail = &element->attributes;
@@ -527,6 +534,7 @@ XMLError Reader::run(Source source, void *context)
     doc.error = XML_SUCCESS;
     doc.errorText.clear();
     doc.errorLine = 0;
+    doc.utf16 = false;
     parser = XML_ParserCreate(nullptr);
     if (!parser) {
         doc.error = XML_ERROR_PARSING;
@@ -570,6 +578,7 @@ XMLError Reader::run(Source source, void *context)
         if (!any && n >= 2) {
             const unsigned char *b = static_cast<unsigned char *>(buffer);
             utf16 = (b[0] == 0xFE && b[1] == 0xFF) || (b[0] == 0xFF && b[1] == 0xFE);
+            doc.utf16 = utf16;
         }
         // Control characters XML forbids (a form feed between chapters of a scanned book)
         // are spaces, as HTML has form feed: TinyXML-2 took them, and a book should not end

@@ -719,7 +719,7 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
     if ((matches(tag_name, EMPTY_LINE_TAGS) || block) && !floatCapture.text.empty() && floatCapture.text.back() != '\n')
       floatCapture.text.push_back('\n');
     styleHierarchy.push_back(style);
-    openElements.push_back({&element, false, false, false, false});
+    openElements.push_back({&element, false, false, false, false, std::string()});
     return true;
   }
 
@@ -800,6 +800,7 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
   }
   else if (strcasecmp(tag_name, "style") == 0) // a style sheet in the chapter
   {
+    if (!styleHierarchy.empty()) noResumes = true;
     for (const xml::XMLNode *child = element.FirstChild(); child; child = child->NextSibling())
       if (child->ToText()) {
         inlineStyleStats.miss(strlen(child->Value()));
@@ -888,6 +889,7 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
   }
   else if (matches(tag_name, LINK_TAGS))
   {
+    if (!styleHierarchy.empty()) noResumes = true;
     const char *rel = element.Attribute("rel");
     if (rel)
     {
@@ -943,6 +945,7 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
   {
     // Any other element in the body is styled by the style sheet, and laid out as a block
     // or as text in its parent's lines.
+    std::string resumeState = resumeStateHere(element);
     bool block;
     Style style = elementStyle(element, block);
     const char* hiddenAttr = element.Attribute("hidden");
@@ -1001,7 +1004,7 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
       block = false;
       if (!floatCapture.block) precedingWhiteSpace = element.hasPrecedingWhitespace;
       styleHierarchy.push_back(style);
-      openElements.push_back({&element, false, false, false, false});
+      openElements.push_back({&element, false, false, false, false, std::string()});
       return true;
     }
     if (!hidden)
@@ -1091,7 +1094,8 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
       }
     }
     styleHierarchy.push_back(style);
-    openElements.push_back({&element, block && !hidden, matches(tag_name, HEADER_TAGS), list && !hidden, table && !hidden});
+    openElements.push_back({&element, block && !hidden, matches(tag_name, HEADER_TAGS), list && !hidden, table && !hidden,
+                            block && !hidden && !table ? std::move(resumeState) : std::string()});
     if (hidden) return false;
   }
 
@@ -1167,6 +1171,21 @@ bool HtmlParser::visitText(std::string_view textValue)
   const Style &style = styleHierarchy.back();
   bool keepSpaces = style.whiteSpace == WHITE_SPACE_PRE;
   bool keepNewlines = style.whiteSpace != WHITE_SPACE_NORMAL;
+  // Skipping to a page, the pages' starts passed on the way are places reading may resume.
+  if(resumes && knownStarts && previewElement >= 0 && !previewStarted)
+  {
+    int next = textNodeIndex + 1;
+    while(knownAt < knownStarts->size() && (*knownStarts)[knownAt].element < next) knownAt++;
+    auto covered = [&](int page) {
+      if(!resumes->empty() && page - resumes->back().page < resumeGap) return true;
+      if(resumesHave)
+        for(const Book::Resume &r : *resumesHave)
+          if(r.page <= page && page - r.page < resumeGap) return true;
+      return false;
+    };
+    for(; knownAt < knownStarts->size() && (*knownStarts)[knownAt].element == next; knownAt++)
+      if((*knownStarts)[knownAt].usable && knownAt > 0 && !covered((int)knownAt)) recordResume((int)knownAt);
+  }
   // A whole text node before a preview's page is skipped without decoding it, as all it
   // sets is whether it is white space alone; a spread late in a chapter decoded all the
   // chapter's text before it, a tenth of drawing it. Not preformatted text (its columns
@@ -1669,6 +1688,7 @@ void HtmlParser::fitFigure(const xml::XMLElement &element)
 void HtmlParser::parse()
 {
   xml::XMLDocument doc(false, xml::PEDANTIC_WHITESPACE);
+  doc.resuming = resuming;
   // Expat gives every chapter's text as UTF-8, converted from the encoding it declares.
   encoding = UTF8;
   // A chapter is laid out as it is parsed, holding only the open elements and their
@@ -1737,6 +1757,7 @@ void HtmlParser::nextPage(int remaining)
                    contentParser->pageFloats.empty() && !contentParser->hasFloats() && !settingCapturedFloat &&
                    !settingInlinePicture && !blockifiedInlineBlock;
     pageStarts->push_back(start);
+    if(start.usable && resumes) recordResume(currentPage);
   }
   struct PlaceFloats {
     HtmlParser *parser;
@@ -1773,6 +1794,156 @@ void HtmlParser::nextPage(int remaining)
     }
   }
   if(this->currentPage>this->targetPage + (singlePage ? 0 : 1) && !this->indexingMode) endLayout();
+}
+
+// Reading may resume at a block's start tag only where nothing then in hand would be lost: no
+// float, first letter, figure, or table being set, no break waiting, no line begun, the
+// element read as it streams (not inside one read whole), and no style sheet in the body
+// before it. The state is the walk's counters and line state, and the open elements' count.
+std::string HtmlParser::resumeStateHere(const xml::XMLElement &element) const
+{
+  // While counting, or skipping to a page from its start (the state a resumed reading skips on
+  // from, as it was).
+  if (!resumes || !(indexingMode || (previewElement >= 0 && !previewStarted)) || measuring || noResumes || drawingAhead)
+    return std::string();
+  // Resuming, the elements reopened come before the walk's state is put back.
+  if (resuming && !resumed) return std::string();
+  const xml::XMLDocument *doc = element.GetDocument();
+  if (floatCapture.element || firstLetterBlock || boxFloatElement || blockifiedInlineBlock || settingCapturedFloat ||
+      settingInlinePicture || figure || breakPending || !tableColumns.empty() || !contentParser->line.empty() ||
+      !doc || doc->SiblingsComplete() || doc->Utf16() || element.StartOffset() < 0)
+    return std::string();
+  char state[160];
+  snprintf(state, sizeof state, "t=%d e=%d i=%d a=%d p=%d n=%d c=%d h=%d d=%u l=", textNodeIndex, currentElementIndex,
+           isNewLine, afterBreak, preStart, precedingWhiteSpace, preColumn, contentParser->afterHeading,
+           (unsigned)openElements.size());
+  std::string out(state);
+  for (size_t i = 0; i < listCounters.size(); i++) out += (i ? "," : "") + std::to_string(listCounters[i]);
+  return out;
+}
+
+// An element's start tag, its attributes escaped as XML asks; false for a character other
+// than ASCII, which the chapter's declared encoding might read otherwise.
+static bool startTag(std::string &out, const xml::XMLElement &element, bool empty)
+{
+  auto ascii = [](const char *s) {
+    for (; *s; s++)
+      if ((unsigned char)*s >= 0x80) return false;
+    return true;
+  };
+  if (!ascii(element.Name())) return false;
+  out += '<';
+  out += element.Name();
+  for (const xml::XMLAttribute *a = element.FirstAttribute(); a; a = a->Next()) {
+    if (!ascii(a->Name()) || !ascii(a->Value())) return false;
+    out += ' ';
+    out += a->Name();
+    out += "=\"";
+    for (const char *v = a->Value(); *v; v++) {
+      if (*v == '&') out += "&amp;";
+      else if (*v == '<') out += "&lt;";
+      else if (*v == '"') out += "&quot;";
+      else out += *v;
+    }
+    out += '"';
+  }
+  out += empty ? "/>" : ">";
+  return true;
+}
+
+// An element's earlier siblings still kept, as empty elements, after the instruction that
+// makes them its parent's last ones before it, so it comes out at its own place.
+static bool siblingsBefore(std::string &out, const xml::XMLElement &element)
+{
+  std::vector<const xml::XMLElement *> before;
+  for (const xml::XMLElement *e = element.PreviousSiblingElement(); e; e = e->PreviousSiblingElement()) before.push_back(e);
+  if (before.size() > element.ElementIndex()) return false;
+  out += "<?diptyx-index " + std::to_string(element.ElementIndex() - before.size()) + "?>";
+  for (auto e = before.rbegin(); e != before.rend(); ++e)
+    if (!startTag(out, **e, true)) return false;
+  return true;
+}
+
+std::string HtmlParser::reopeningText(const xml::XMLElement &element, const std::string &state)
+{
+  std::vector<const xml::XMLElement *> open;
+  const xml::XMLElement *body = nullptr;
+  for (const xml::XMLNode *n = element.Parent(); n && n->ToElement(); n = n->Parent()) {
+    open.push_back(n->ToElement());
+    if (matches(n->ToElement()->Name(), BODY_TAGS)) { body = n->ToElement(); break; }
+  }
+  if (!body) return std::string();
+  std::string out;
+  for (auto e = open.rbegin(); e != open.rend(); ++e) {
+    if (*e != body && !siblingsBefore(out, **e)) return std::string();
+    if (!startTag(out, **e, false)) return std::string();
+  }
+  if (!siblingsBefore(out, element)) return std::string();
+  out += "<?diptyx-resume " + state + "?>";
+  if (element.hasPrecedingWhitespace) out += ' ';
+  return out;
+}
+
+void HtmlParser::recordResume(int page)
+{
+  const OpenElement *at = nullptr;
+  for (auto open = openElements.rbegin(); open != openElements.rend() && !at; ++open)
+    if (!open->resumeState.empty()) at = &*open;
+  if (!at) return;
+  long long offset = at->element->StartOffset() + offsetShift;
+  if (!resumes->empty() && resumes->back().offset == offset) return;
+  const xml::XMLElement *body = nullptr;
+  for (const xml::XMLNode *n = at->element->Parent(); n && n->ToElement() && !body; n = n->Parent())
+    if (matches(n->ToElement()->Name(), BODY_TAGS)) body = n->ToElement();
+  if (!body || body->StartOffset() < 0) return;
+  std::string reopen = reopeningText(*at->element, at->resumeState);
+  if (reopen.empty()) return;
+  resumes->push_back({page, offset, body->StartOffset(), std::move(reopen)});
+  // Kept evenly through the chapter, a few: past four times as many as are kept, every other
+  // one goes.
+  if (resumes->size() > 4 * Book::RESUMES_PER_CHAPTER) {
+    std::vector<Book::Resume> half;
+    for (size_t i = 0; i < resumes->size(); i += 2) half.push_back(std::move((*resumes)[i]));
+    resumes->swap(half);
+  }
+}
+
+// The walk's state at the start tag where reading resumed, as resumeStateHere wrote it.
+void HtmlParser::Resumed(const char *state)
+{
+  int t, e, i, a, p, n, c, h;
+  unsigned d;
+  int used = 0;
+  if (sscanf(state, "t=%d e=%d i=%d a=%d p=%d n=%d c=%d h=%d d=%u l=%n", &t, &e, &i, &a, &p, &n, &c, &h, &d, &used) < 9 ||
+      d != openElements.size())
+  {
+    doneParsing = true;   // not as recorded: laid out again from the chapter's start
+    return;
+  }
+  std::vector<int> counters;
+  for (const char *s = state + used; *s; ) {
+    char *end;
+    counters.push_back((int)strtol(s, &end, 10));
+    if (end == s) break;
+    s = *end == ',' ? end + 1 : end;
+  }
+  if (counters.size() != listCounters.size())
+  {
+    doneParsing = true;
+    return;
+  }
+  listCounters = counters;
+  textNodeIndex = t;
+  currentElementIndex = e;
+  isNewLine = i;
+  afterBreak = a;
+  preStart = p;
+  precedingWhiteSpace = n;
+  preColumn = c;
+  contentParser->afterHeading = h;
+  breakPending = false;
+  firstLetterBlock = nullptr;
+  resumed = true;
 }
 
 void HtmlParser::endLayout()

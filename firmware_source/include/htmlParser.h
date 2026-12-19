@@ -40,7 +40,24 @@ private:
     struct OpenElement {
         const xml::XMLElement *element;
         bool block, heading, list, table;
+        // While counting, a block where reading may resume (resumes): the walk's state just
+        // before its start tag, which resuming there puts back (Resumed), as the data of the
+        // reopening text's diptyx-resume.
+        std::string resumeState;
     };
+    // The state the walk has before an element's start tag, as resumeState holds it; empty
+    // when reading cannot resume there.
+    std::string resumeStateHere(const xml::XMLElement &element) const;
+    // The text that reopens the elements open around element, from the body down, with their
+    // earlier siblings kept, then element's own earlier siblings, ending with diptyx-resume
+    // and state; empty if it cannot be written (a character other than ASCII).
+    static std::string reopeningText(const xml::XMLElement &element, const std::string &state);
+    // Record where reading may resume for a page beginning now, if anywhere.
+    void recordResume(int page);
+    size_t knownAt = 0;   // the next of knownStarts to pass
+    // A style sheet in the body (a style or link element there) is read where it comes, so
+    // reading cannot resume after it.
+    bool noResumes = false;
     // Each open table's column positions, empty when its columns do not fit a line.
     std::vector<TableColumns> tableColumns;
     TableColumns measureColumns(const xml::XMLElement &table, const Style &style);
@@ -236,6 +253,24 @@ public:
     bool reachedStop = false;
     // While counting, where each page begins is added here; see Book::pageStarts.
     std::vector<Book::PageStart> *pageStarts = nullptr;
+    // While counting, where reading may resume, for pages' starts; see Book::resumes.
+    std::vector<Book::Resume> *resumes = nullptr;
+    // Skipping to a page from its start: the chapter's pages' starts, those passed recorded as
+    // places reading may resume (with resumes), where none is within resumeGap pages before,
+    // among those found here and resumesHave, the chapter's already.
+    const std::vector<Book::PageStart> *knownStarts = nullptr;
+    const std::vector<Book::Resume> *resumesHave = nullptr;
+    int resumeGap = 1;
+    // Reading resumes partway through the chapter (Book::Resume): its source gives the
+    // reopening text, whose diptyx-resume (Resumed) puts the walk's state back. resumed says
+    // it was reached and taken, so the layout stands; otherwise it is laid out again from the
+    // chapter's start.
+    bool resuming = false;
+    bool resumed = false;
+    // Where the chapter's text resumed is, less where the resumed reading has it (after the
+    // reopening text): elements' offsets from there on, made the chapter's.
+    long long offsetShift = 0;
+    void Resumed(const char *state) override;
     // A spread drawn from its left page's start, as a preview of two pages.
     bool previewSpread = false;
     // The page a preview's start begins, when it is earlier than the page to draw (a spread

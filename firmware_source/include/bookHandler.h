@@ -158,6 +158,26 @@ public:
         int paragraph = -1;         // the text node its paragraph began in (ContentParser::paragraphStart)
     };
     std::vector<std::vector<PageStart>> pageStarts;
+    // Where reading a chapter may resume partway through, rather than from its start, to lay
+    // out a page from its start (HtmlParser::resuming): a block's start tag at offset in the
+    // chapter's text, open at the start of page within the chapter (and so before every page
+    // after it), with the text that reopens the elements open there (after the chapter's text
+    // up to its body, at bodyOffset). Found as a chapter is counted, and as a page is laid out
+    // from its start, at the pages' starts it passes on the way; a few a chapter, within a
+    // fixed budget for the book (RESUME_BUDGET); not saved.
+    struct Resume {
+        int page = 0;
+        long long offset = 0, bodyOffset = 0;
+        std::string reopen;
+    };
+    std::vector<std::vector<Resume>> resumes;
+    static constexpr size_t RESUME_BUDGET = 96 * 1024;
+    static constexpr size_t RESUMES_PER_CHAPTER = 32;
+    // Keep a chapter's resume points, letting go of those of the chapters farthest from
+    // nearChapter (the reading position's) to stay within the budget.
+    void keepResumes(int chapter, std::vector<Resume> &&points, int nearChapter);
+    // Add resume points found to a chapter's, keeping a few, evenly spread through it.
+    void addResumes(int chapter, std::vector<Resume> &&found, int nearChapter);
     // The page within its chapter of each entry of the table of contents, found while the
     // chapter is counted: -1 not yet looked for, -2 its element not found (its chapter's
     // start stands for it). Saved with the page starts, and made again with them.

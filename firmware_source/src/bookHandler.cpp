@@ -518,6 +518,57 @@ bool Book::pagesKnownBefore(int chapter) const
     return true;
 }
 
+void Book::keepResumes(int chapter, std::vector<Resume> &&points, int nearChapter)
+{
+    if (chapter < 0) return;
+    if ((int)resumes.size() <= chapter) resumes.resize(chapter + 1);
+    resumes[chapter] = std::move(points);
+    auto bytes = [](const std::vector<Resume> &list) {
+        size_t n = 0;
+        for (const Resume &r : list) n += sizeof r + r.reopen.capacity();
+        return n;
+    };
+    size_t total = 0;
+    for (const auto &list : resumes) total += bytes(list);
+    while (total > RESUME_BUDGET) {
+        int farthest = -1;
+        for (int c = 0; c < (int)resumes.size(); c++)
+            if (c != chapter && !resumes[c].empty() &&
+                (farthest < 0 || std::abs(c - nearChapter) > std::abs(farthest - nearChapter)))
+                farthest = c;
+        if (farthest < 0) {
+            // This chapter's alone are over the budget: keep every other one until they fit.
+            if (resumes[chapter].size() < 2) break;
+            std::vector<Resume> half;
+            for (size_t i = 0; i < resumes[chapter].size(); i += 2) half.push_back(std::move(resumes[chapter][i]));
+            total -= bytes(resumes[chapter]);
+            resumes[chapter] = std::move(half);
+            total += bytes(resumes[chapter]);
+            continue;
+        }
+        total -= bytes(resumes[farthest]);
+        decltype(resumes)::value_type().swap(resumes[farthest]);
+    }
+}
+
+void Book::addResumes(int chapter, std::vector<Resume> &&found, int nearChapter)
+{
+    if (chapter < 0 || found.empty()) return;
+    std::vector<Resume> all;
+    if (chapter < (int)resumes.size()) all = std::move(resumes[chapter]);
+    for (Resume &r : found) all.push_back(std::move(r));
+    std::sort(all.begin(), all.end(), [](const Resume &a, const Resume &b) { return a.offset < b.offset; });
+    all.erase(std::unique(all.begin(), all.end(), [](const Resume &a, const Resume &b) { return a.offset == b.offset; }),
+              all.end());
+    if (all.size() > RESUMES_PER_CHAPTER) {
+        std::vector<Resume> kept;
+        size_t n = all.size(), want = RESUMES_PER_CHAPTER;
+        for (size_t k = 0; k < want; k++) kept.push_back(std::move(all[(k * (n - 1) + (want - 1) / 2) / (want - 1)]));
+        all.swap(kept);
+    }
+    keepResumes(chapter, std::move(all), nearChapter);
+}
+
 bool Book::matchesRenderSettings(const RenderSettings &current) const {
     return renderSettings.fontSize == current.fontSize &&
            renderSettings.fontBold == current.fontBold &&
@@ -782,6 +833,7 @@ void BookHandler::summarize(Book *book)
     decltype(book->chapterLastPages)().swap(book->chapterLastPages);
     decltype(book->bookMarks)().swap(book->bookMarks);
     decltype(book->pageStarts)().swap(book->pageStarts);
+    decltype(book->resumes)().swap(book->resumes);
     decltype(book->tocPages)().swap(book->tocPages);
     book->imageSizes.clear();
     book->locatedPage = -1;

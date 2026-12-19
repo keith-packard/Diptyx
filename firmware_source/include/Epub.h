@@ -150,6 +150,22 @@ public:
     std::unique_ptr<ByteSource> stream;   // a chapter not kept
     size_t length = 0, position = 0;
   };
+  // A chapter's reading resumed at a resume point (Book::Resume): its text up to its body,
+  // the text reopening the elements open there, then its text from the resume point on, what
+  // lies between read and passed over (inflating is cheap beside parsing). An xml::Source.
+  struct ResumeReader {
+    ChapterReader *text;
+    const Book::Resume *resume;
+    long long given = 0;     // the chapter's bytes given or passed over
+    size_t reopened = 0;     // the reopening text's bytes given
+    static long read(void *reader, char *buffer, size_t size);
+  };
+  // Whether spreads are laid out from resume points where there are; off, for checking them.
+  static bool useResumes;
+  int resumesTaken = 0;   // spreads laid out from a resume point
+  // Draw every spread of a chapter with and without its resume points, as the console's
+  // "resume check" asks, counting the spreads, those resumed, and those that differ.
+  void checkResumes(int chapter, int &spreads, int &resumed, int &differ) override;
   const std::vector<size_t> &chapterSizes();
   // Set a chapter's page count, moving the reading position and the bookmarks after it.
   void setChapterPages(int chapter, int pages);

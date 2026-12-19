@@ -609,6 +609,7 @@ bool Reader::paginateInBackground()
         Memory::report("background pagination", "out of memory; the rest of the book stays estimated");
         givenUp = book;
         if(book) for(auto &starts : book->pageStarts) decltype(book->pageStarts)::value_type().swap(starts);
+        if(book) decltype(book->resumes)().swap(book->resumes);
         if(reported == book && book) ESP_LOGI(TAG, "done: paginating %s", book->title.c_str());
         reported = nullptr;
         return false;

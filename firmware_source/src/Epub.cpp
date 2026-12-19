@@ -18,6 +18,7 @@
 #include "Epub.h"
 #include "bookFontCache.h"
 #include "device.h"
+#include "frame.h"
 #include "hyphenator.h"
 #include "styleHandler.h"
 
@@ -897,6 +898,38 @@ bool EpubParser::drawFromPageStarts = true;
 static CacheStats::Counter spreadStartStats("spread starts"), skippedStats("pages laid out to reach a spread"),
     parsedStats("chapter text parsed");
 
+// Spreads laid out from a resume point (hits), or, with a page start to lay out from, from the
+// chapter's start (misses).
+static CacheStats::Counter resumeStats("spreads resumed partway");
+bool EpubParser::useResumes = true;
+
+long EpubParser::ResumeReader::read(void *reader, char *buffer, size_t size)
+{
+  ResumeReader &r = *static_cast<ResumeReader *>(reader);
+  // The text up to the body.
+  if (r.given < r.resume->bodyOffset) {
+    long n = ChapterReader::read(r.text, buffer, (size_t)std::min<long long>(size, r.resume->bodyOffset - r.given));
+    if (n > 0) r.given += n;
+    return n;
+  }
+  // The elements open at the resume point, reopened.
+  if (r.reopened < r.resume->reopen.size()) {
+    size_t n = std::min(size, r.resume->reopen.size() - r.reopened);
+    memcpy(buffer, r.resume->reopen.data() + r.reopened, n);
+    r.reopened += n;
+    return (long)n;
+  }
+  // The text between, passed over.
+  while (r.given < r.resume->offset) {
+    long n = ChapterReader::read(r.text, buffer, (size_t)std::min<long long>(size, r.resume->offset - r.given));
+    if (n <= 0) return n;
+    r.given += n;
+  }
+  long n = ChapterReader::read(r.text, buffer, size);
+  if (n > 0) r.given += n;
+  return n;
+}
+
 bool EpubParser::renderPageToBuffers(int pageNumber, unsigned char *leftScreenBuffer, unsigned char *rightScreenBuffer, int pageCacheIndex)
 {
   int leftChapter = getCurrentChapter(pageNumber);
@@ -969,8 +1002,16 @@ bool EpubParser::renderChapterPages(int pageNumber, unsigned char *leftScreenBuf
     spreadStartStats.miss();
     for(int page = start ? startPage : 0; page < currentPageInChapter; page++) skippedStats.miss();
   }
+  // Reading resumes at the latest resume point before the start, where one was found.
+  const Book::Resume *resume = nullptr;
+  if(start && useResumes && currentChapter < (int)activeBook->resumes.size())
+    for(const Book::Resume &r : activeBook->resumes[currentChapter])
+      if(r.page > 0 && r.page <= startPage && (!resume || r.page > resume->page)) resume = &r;
+  for(int attempt = 0; attempt < 2; attempt++, resume = nullptr)
+  {
   std::string currentChapterPath = get_spine_item(currentChapter);
   ChapterReader text(this, currentChapterPath);
+  ResumeReader resuming{&text, resume};
   // Counted however the reading ends.
   struct Parsed {
     ChapterReader &text;
@@ -985,7 +1026,18 @@ bool EpubParser::renderChapterPages(int pageNumber, unsigned char *leftScreenBuf
         }
         HtmlParser *parser = nullptr;
         Style::bookLanguage = m_language;
-        parser = new HtmlParser(ChapterReader::read, &text, text.size(), currentChapterPath,currentPageInChapter,this,leftScreenBuffer,rightScreenBuffer);
+        if(resume)
+        {
+            resumeStats.hit();
+            parser = new HtmlParser(ResumeReader::read, &resuming, text.size(), currentChapterPath,currentPageInChapter,this,leftScreenBuffer,rightScreenBuffer);
+            parser->resuming = true;
+            parser->offsetShift = resume->offset - resume->bodyOffset - (long long)resume->reopen.size();
+        }
+        else
+        {
+            if(start) resumeStats.miss();
+            parser = new HtmlParser(ChapterReader::read, &text, text.size(), currentChapterPath,currentPageInChapter,this,leftScreenBuffer,rightScreenBuffer);
+        }
         auto unwindParser = Memory::onUnwind([&] { delete parser; });
         parser->parseInPlace = true;
         parser->startSide = chapterStartSide(currentChapter);
@@ -1008,12 +1060,32 @@ bool EpubParser::renderChapterPages(int pageNumber, unsigned char *leftScreenBuf
         parser->zip = &(this->zip);
         Device::getInstance().renderer->imagePixels = 0;
         parser->abandonOnInput = giveWayToInput;
+        // The pages' starts passed on the way to the page are places a later reading may
+        // resume.
+        std::vector<Book::Resume> found;
+        if(start && currentChapter < (int)activeBook->pageStarts.size())
+        {
+            parser->resumes = &found;
+            parser->knownStarts = &activeBook->pageStarts[currentChapter];
+            if(currentChapter < (int)activeBook->resumes.size()) parser->resumesHave = &activeBook->resumes[currentChapter];
+            int pages = (int)activeBook->pageStarts[currentChapter].size();
+            parser->resumeGap = std::max(1, (pages + (int)Book::RESUMES_PER_CHAPTER - 1) / (int)Book::RESUMES_PER_CHAPTER);
+        }
         parser->parse();
         if(parser->abandoned)
         {
             delete parser; parser = nullptr;
             return false;
         }
+        if(resume && !parser->resumed)
+        {
+            // The reading did not resume as recorded: laid out again from the chapter's start.
+            ESP_LOGW(TAG, "chapter %d: reading could not resume for page %d", currentChapter, currentPageInChapter);
+            delete parser; parser = nullptr;
+            continue;
+        }
+        if(resume) resumesTaken++;
+        if(!found.empty()) activeBook->addResumes(currentChapter, std::move(found), getCurrentChapter(activeBook->currentPage));
         pageImagePixels[pageCacheIndex] = Device::getInstance().renderer->imagePixels;
         pageElementIndex[pageCacheIndex] = parser->currentElementIndex;
         pageChapterIndex[pageCacheIndex] = currentChapter;
@@ -1029,7 +1101,8 @@ bool EpubParser::renderChapterPages(int pageNumber, unsigned char *leftScreenBuf
         delete parser; parser = nullptr;
         return true;
     }
-
+  break;
+  }
   return false;
 }
 
@@ -1119,6 +1192,7 @@ void EpubParser::beginIndexing()
     activeBook->chapterEstimated.clear();
     activeBook->chapterSides.clear();
     activeBook->pageStarts.clear();
+    activeBook->resumes.clear();
     activeBook->tocPages.assign(m_toc.size(), -1);
     activeBook->imageSizes.clear();
     activeBook->totalPageCount = 0;
@@ -1178,6 +1252,8 @@ bool EpubParser::countChapter(int chapter, bool abandonOnInput)
         parser->bookMarks.push_back(Book::BookMark(book->currentPage, book->currentPageChapterIndex, book->currentPageElementIndex));
         std::vector<Book::PageStart> starts(1);
         parser->pageStarts = &starts;
+        std::vector<Book::Resume> resumePoints;
+        parser->resumes = &resumePoints;
         if(!anchors.empty()) parser->tocAnchors = &anchors;
         parser->parse();
         if(parser->abandoned)
@@ -1214,6 +1290,10 @@ bool EpubParser::countChapter(int chapter, bool abandonOnInput)
         }
         if((int)book->pageStarts.size() < (int)book->chapterPageCounts.size()) book->pageStarts.resize(book->chapterPageCounts.size());
         book->pageStarts[chapter] = std::move(starts);
+        // A few of the places reading may resume, evenly through the chapter, in place of any
+        // found before.
+        if(chapter < (int)book->resumes.size()) decltype(book->resumes)::value_type().swap(book->resumes[chapter]);
+        book->addResumes(chapter, std::move(resumePoints), getCurrentChapter(book->currentPage));
         // The entries' pages: the first place each was found, else not found.
         parser->placeTocEntries();
         if(book->tocPages.size() != m_toc.size()) book->tocPages.assign(m_toc.size(), -1);
@@ -1346,6 +1426,44 @@ int EpubParser::renderInEstimatedChapter(int pageNumber, unsigned char *leftScre
         return 0;
     }
     return 1;
+}
+
+void EpubParser::checkResumes(int chapter, int &spreads, int &resumed, int &differ)
+{
+    spreads = resumed = differ = 0;
+    Book *book = activeBook;
+    if(chapter < 0 || chapter >= (int)book->chapterPageCounts.size()) return;
+    bool estimated = chapter < (int)book->chapterEstimated.size() && book->chapterEstimated[chapter];
+    if(estimated) countChapter(chapter, false);
+    int start = getCurrentPageAbsolute(chapter, 0), pages = book->chapterPageCounts[chapter];
+    unsigned char *buffers[4];
+    for(unsigned char *&b : buffers) b = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM);
+    struct Free {
+        unsigned char **b;
+        ~Free() { for(int i = 0; i < 4; i++) heap_caps_free(b[i]); }
+    } freeing{buffers};
+    for(unsigned char *b : buffers) if(!b) return;
+    // Each spread both of whose pages are the chapter's.
+    for(int page = start + ((start & 1) ? 1 : 0); page + 1 < start + pages; page += 2)
+    {
+        useResumes = false;
+        bool plain = renderChapterPages(page, buffers[0], buffers[1], 1, false);
+        int element = pageElementIndex[1], rightElement = pageRightElement[1], rightOffset = pageRightOffset[1];
+        useResumes = true;
+        int taken = resumesTaken;
+        bool from = renderChapterPages(page, buffers[2], buffers[3], 1, false);
+        if(!plain || !from) continue;
+        spreads++;
+        if(resumesTaken == taken) continue;
+        resumed++;
+        bool same = !memcmp(buffers[0], buffers[2], FRAME_BYTES) && !memcmp(buffers[1], buffers[3], FRAME_BYTES);
+        if(same && element == pageElementIndex[1] && rightElement == pageRightElement[1] && rightOffset == pageRightOffset[1]) continue;
+        differ++;
+        ESP_LOGW(TAG, "resume check: chapter %d, page %d of it, differs: %s; element %d, %d; right page at %d.%d, %d.%d",
+                 chapter, page - start, same ? "same pixels" : "pixels differ", element, pageElementIndex[1],
+                 rightElement, rightOffset, pageRightElement[1], pageRightOffset[1]);
+    }
+    useResumes = true;
 }
 
 // Every chapter at once, with the progress shown: for the manual's reader.
