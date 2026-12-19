@@ -25,6 +25,8 @@ without one:
 
     pytest tests                         # host tests only
     pytest tests --device -m smoke       # and the device's quick checks
+    pytest tests --simulator PROGRAM     # the device's checks on the simulator, but for those
+                                         # marked hardware (--simulator-card DIR: its card)
 
 The device's console is found as the other commands find it ($DIPTYX_PORT overrides), and
 $DIPTYX_LOG names a file for everything it prints during the session.
@@ -37,9 +39,21 @@ import pytest
 
 def pytest_addoption(parser):
     parser.addoption("--device", action="store_true", help="run the tests that need a connected Diptyx")
+    parser.addoption("--simulator", metavar="PROGRAM",
+                     help="run the device's tests against the simulator (diptyx-simulator, built with a console), "
+                          "but for those needing the hardware")
+    parser.addoption("--simulator-card", metavar="DIR",
+                     help="the card the simulator starts each session from, copied (default: an empty card, "
+                          "which has the sample book the simulator's build carries)")
 
 
 def pytest_collection_modifyitems(config, items):
+    if config.getoption("--simulator"):
+        skip = pytest.mark.skip(reason="needs the device itself, not the simulator")
+        for item in items:
+            if "hardware" in item.keywords:
+                item.add_marker(skip)
+        return
     if config.getoption("--device"):
         return
     skip = pytest.mark.skip(reason="needs a connected Diptyx (--device)")
@@ -48,17 +62,53 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(skip)
 
 
+def _simulator(program, card, folder):
+    """The simulator started on a copy of card (and fresh settings) in folder, with its console
+    at folder/console; returns the process and the console's path. Its emulated heap is the
+    device's PSRAM's size, so memory is measured as on the device."""
+    import os
+    import shutil
+    import subprocess
+    import time
+    work = folder / "card"
+    if card:
+        shutil.copytree(card, work, symlinks=True)   # copy2 keeps the times the indexes check
+    else:
+        work.mkdir()
+    (folder / "state").mkdir()
+    port = folder / "console"
+    process = subprocess.Popen([program, "--console", str(port), "--card", str(work), "--state", str(folder / "state"),
+                                "--tlsf", "8M", "--no-system-fonts"],
+                               stdout=subprocess.DEVNULL, stderr=open(folder / "simulator.err", "w"))
+    deadline = time.monotonic() + 30
+    while not os.path.exists(port):
+        if process.poll() is not None or time.monotonic() > deadline:
+            raise RuntimeError(f"the simulator did not open its console: {(folder / 'simulator.err').read_text()}")
+        time.sleep(0.1)
+    return process, str(port)
+
+
 @pytest.fixture(scope="session")
-def device():
-    """The device's console, held open for the session; with DIPTYX_LOG set, every line it
-    prints goes to that file too, for a failure's context."""
+def device(request, tmp_path_factory):
+    """The device's console, held open for the session, or the simulator's (--simulator), started
+    for it; with DIPTYX_LOG set, every line it prints goes to that file too, for a failure's
+    context."""
     import os
     from diptyx.harness import Device
     path = os.environ.get("DIPTYX_LOG")
-    d = Device(log=open(path, "a") if path else None)
+    program = request.config.getoption("--simulator")
+    process = None
+    port = None
+    if program:
+        process, port = _simulator(program, request.config.getoption("--simulator-card"),
+                                   tmp_path_factory.mktemp("simulator"))
+    d = Device(port=port, log=open(path, "a") if path else None)
     d.open()
     yield d
     d.close()
+    if process:
+        process.terminate()
+        process.wait(10)
 
 
 @pytest.fixture

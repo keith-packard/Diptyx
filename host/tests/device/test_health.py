@@ -56,6 +56,7 @@ def test_no_crash_since_the_last_start(booted):
 
 
 @pytest.mark.smoke
+@pytest.mark.hardware
 def test_wifi_reports_no_failure_to_start(booted):
     """Wi-Fi's last failure, if any, is not the radio failing to start (out of memory)."""
     wifi = booted.wifi_status()
@@ -64,6 +65,7 @@ def test_wifi_reports_no_failure_to_start(booted):
 
 
 @pytest.mark.smoke
+@pytest.mark.hardware
 def test_internal_ram_is_left_for_wifi(booted):
     steps = dict((step, free) for step, free, _ in booted.status()["startup"])
     assert "main loop" in steps, "firmware before startup memory checkpoints"
@@ -72,12 +74,14 @@ def test_internal_ram_is_left_for_wifi(booted):
 
 
 @pytest.mark.smoke
+@pytest.mark.hardware
 def test_a_dma_block_is_left_for_wifi(booted):
     memory = booted.status()["memory"]
     assert memory["dma_largest"] >= DMA_BLOCK, memory
 
 
 @pytest.mark.smoke
+@pytest.mark.hardware
 def test_every_task_keeps_stack_headroom(booted):
     stacks = booted.status()["stacks"]
     assert stacks, "firmware before stack reports"
@@ -105,6 +109,7 @@ def test_menu_text_fits_at_the_default_size(booted):
 
 
 @pytest.mark.functional
+@pytest.mark.hardware
 def test_wifi_starts_and_scans(booted):
     """Opening the Wi-Fi menu starts the radio and scans: networks are listed, or, where
     none is in range, no failure to start or scan is reported."""
@@ -121,6 +126,7 @@ def test_wifi_starts_and_scans(booted):
 
 
 @pytest.mark.functional
+@pytest.mark.hardware
 def test_startup_is_quick_and_leaves_internal_ram(device):
     """A restart reaches the main loop within its budget, with the library index current,
     and leaves internal RAM for Wi-Fi."""
@@ -133,6 +139,7 @@ def test_startup_is_quick_and_leaves_internal_ram(device):
 
 
 @pytest.mark.functional
+@pytest.mark.hardware
 def test_standby_resumes_in_place(booted):
     """Standby keeps the page in memory: a press brings back the same screen at once, with
     no restart and no library reload (on USB power, the stand-in standby; on battery, light
@@ -153,7 +160,7 @@ def test_standby_resumes_in_place(booted):
 
 
 
-
+@pytest.mark.hardware
 def test_a_console_line_wakes_standby(booted):
     """On USB power, any line on the console wakes the device from standby, as a press does,
     so a computer reaching it need not press first; the line's request is then answered."""

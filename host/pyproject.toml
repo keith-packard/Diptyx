@@ -33,7 +33,8 @@ version = {attr = "diptyx.__version__"}
 
 [tool.pytest.ini_options]
 markers = [
-    "device: needs a connected Diptyx (run with --device)",
+    "device: needs a connected Diptyx (run with --device), or the simulator (--simulator)",
+    "hardware: needs the device itself, not the simulator: its memory, radios, standby, or restarts",
     "smoke: quick checks of the device, minutes",
     "functional: longer checks of the device, tens of minutes",
     "corpus: every book of a corpus, hours",

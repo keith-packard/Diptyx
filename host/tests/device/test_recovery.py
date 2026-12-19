@@ -38,7 +38,7 @@ import serial
 
 from diptyx import console, rom
 
-pytestmark = [pytest.mark.device, pytest.mark.functional, pytest.mark.destructive]
+pytestmark = [pytest.mark.device, pytest.mark.functional, pytest.mark.destructive, pytest.mark.hardware]
 
 CRASHES = 3          # the guard's CRASH_BOOTS_MAX
 
