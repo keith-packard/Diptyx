@@ -78,7 +78,7 @@ add_custom_target(firmware-headers DEPENDS ${COPIED_HEADERS})
 add_library(host-settings INTERFACE)
 target_include_directories(host-settings INTERFACE
     "${INCLUDE_COPY}" "${CMAKE_CURRENT_SOURCE_DIR}/stubs"
-    "${FW}/lib/tinyxml2_local" "${FW}/components/expat/lib" "${FW}/lib/miniz-2.2.0"
+    "${FW}/lib/tinyxml2_local" "${FW}/components/expat/lib" "${FW}/lib/miniz"
     "${FW}/lib/JPEGDEC-master/src" "${FW}/lib/png/PNGdec/src" "${FW}/lib/tjpgd3/src"
     "${FW}/lib/stb_image/src" "${FREETYPE}/include")
 target_compile_definitions(host-settings INTERFACE __LINUX__ NO_SIMD CFF_CONFIG_OPTION_OLD_ENGINE
@@ -177,7 +177,7 @@ endif()
 
 add_executable(layout-check main.cpp host.cpp "${CMAKE_CURRENT_BINARY_DIR}/embedded.S"
     ${FIRMWARE_SOURCES} ${EXTRACTED} ${XML_SOURCES}
-    "${FW}/lib/miniz-2.2.0/miniz_custom.c" "${FW}/lib/JPEGDEC-master/src/JPEGDEC.cpp"
+    "${FW}/lib/miniz/miniz_custom.c" "${FW}/lib/JPEGDEC-master/src/JPEGDEC.cpp"
     "${FW}/lib/png/PNGdec/src/PNGdec.cpp" ${PNG_ZLIB} "${FW}/lib/tjpgd3/src/tjpgd.c"
     "${FW}/lib/stb_image/src/stb_image.c" ${TLSF_SOURCES})
 if(TLSF_SOURCES)

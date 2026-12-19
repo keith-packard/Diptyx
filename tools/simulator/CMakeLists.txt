@@ -68,7 +68,7 @@ endif()
 add_library(sim-settings INTERFACE)
 target_include_directories(sim-settings INTERFACE
     "${CMAKE_CURRENT_SOURCE_DIR}/stubs" "${FW}/include" "${FW}/src"
-    "${FW}/lib/tinyxml2_local" "${FW}/components/expat/lib" "${FW}/lib/miniz-2.2.0"
+    "${FW}/lib/tinyxml2_local" "${FW}/components/expat/lib" "${FW}/lib/miniz"
     "${FW}/lib/JPEGDEC-master/src" "${FW}/lib/png/PNGdec/src" "${FW}/lib/tjpgd3/src"
     "${FW}/lib/stb_image/src" "${FREETYPE}/include")
 target_compile_definitions(sim-settings INTERFACE __LINUX__ DIPTYX_SIMULATOR NO_SIMD CFF_CONFIG_OPTION_OLD_ENGINE
@@ -149,7 +149,7 @@ file(GLOB HOST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/host/*.cpp
 add_executable(diptyx-simulator ${HOST_SOURCES} "${CMAKE_CURRENT_BINARY_DIR}/embedded.S" ${FIRMWARE_SOURCES}
     "${FW}/components/expat/lib/xcs.c" "${FW}/components/expat/lib/xmlparse.c"
     "${FW}/components/expat/lib/xmlrole.c" "${FW}/components/expat/lib/xmltok.c"
-    "${FW}/lib/miniz-2.2.0/miniz_custom.c" "${FW}/lib/JPEGDEC-master/src/JPEGDEC.cpp"
+    "${FW}/lib/miniz/miniz_custom.c" "${FW}/lib/JPEGDEC-master/src/JPEGDEC.cpp"
     "${FW}/lib/png/PNGdec/src/PNGdec.cpp" ${PNG_ZLIB} "${FW}/lib/tjpgd3/src/tjpgd.c"
     "${FW}/lib/stb_image/src/stb_image.c")
 target_link_libraries(diptyx-simulator PRIVATE sim-freetype sim-harfbuzz sim-settings)
@@ -213,9 +213,6 @@ if(WIN32)
     # JPEGDEC's source reads its header by its own folder, past windows/JPEGDEC.h.
     set_source_files_properties("${FW}/lib/JPEGDEC-master/src/JPEGDEC.cpp" PROPERTIES COMPILE_OPTIONS
         "-include;${CMAKE_CURRENT_SOURCE_DIR}/windows/jpegdec-source.h")
-    # miniz opens files with fopen_s on MinGW-w64, which is imported from the C runtime by
-    # its import table, past the linker's --wrap; its MinGW branch otherwise uses fopen.
-    set_source_files_properties("${FW}/lib/miniz-2.2.0/miniz_custom.c" PROPERTIES COMPILE_OPTIONS "-U__MINGW64__")
 endif()
 if(SDL3_FOUND)
     target_link_libraries(diptyx-simulator PRIVATE SDL3::SDL3)
@@ -237,8 +234,9 @@ if(WIN32)
     # mkdir and stat are mapped by windows/compat.h; the rest by the linker, as on Linux.
     set(WRAPPED fopen open opendir remove unlink rename access rmdir)
 else()
-    # miniz reads books through its large-file branch, fopen64 and stat64.
-    set_source_files_properties("${FW}/lib/miniz-2.2.0/miniz_custom.c" PROPERTIES COMPILE_DEFINITIONS _LARGEFILE64_SOURCE)
+    # miniz seeks in books through its large-file branch (ftello64, fseeko64); the firmware
+    # opens them itself (ZipFile, note.cpp), so no path reaches miniz on any system.
+    set_source_files_properties("${FW}/lib/miniz/miniz_custom.c" PROPERTIES COMPILE_DEFINITIONS _LARGEFILE64_SOURCE)
     set(WRAPPED fopen fopen64 open opendir stat stat64 lstat mkdir remove unlink rename access rmdir truncate statvfs)
 endif()
 foreach(call ${WRAPPED})

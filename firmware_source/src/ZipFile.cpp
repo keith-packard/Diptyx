@@ -58,11 +58,12 @@ ZipFile::ZipFile(const char *filename)
     memset(&m_zip_archive, 0, sizeof(m_zip_archive));
    // vTaskDelay(5);
 //ESP_LOGE(TAG, "OPENING A NEW ZIP FILE");
-    bool status = mz_zip_reader_init_file(&m_zip_archive, m_filename.c_str(), 0);
+    m_file = fopen(m_filename.c_str(), "rb");
+    bool status = m_file && mz_zip_reader_init_cfile(&m_zip_archive, m_file, 0, 0);
     if (!status)
     {
-      ESP_LOGE(TAG, "mz_zip_reader_init_file() failed!\n");
-      ESP_LOGE(TAG, "Error %s\n", mz_zip_get_error_string(m_zip_archive.m_last_error));
+      ESP_LOGE(TAG, "cannot read %s as a zip: %s", m_filename.c_str(),
+               m_file ? mz_zip_get_error_string(m_zip_archive.m_last_error) : "cannot open it");
     }
 
 }
@@ -70,6 +71,7 @@ ZipFile::ZipFile(const char *filename)
 ZipFile::~ZipFile()
 {
   mz_zip_reader_end(&m_zip_archive);
+  if (m_file) fclose(m_file);
   //ESP_LOGE(TAG, "CLOSING A NEW ZIP FILE");
   //vTaskDelay(5);
 }

@@ -11,11 +11,16 @@ class ZipFile
 {
 private:
   std::string m_filename;
+  // The archive, opened here rather than by miniz, which on Windows opens files by its own
+  // wide-character path, past the simulator's card mapping; closed with the reader.
+  FILE *m_file = nullptr;
   mz_zip_archive m_zip_archive = {};
 
 public:
   ZipFile(const char *filename);
   ~ZipFile();
+  ZipFile(const ZipFile &) = delete;              // it owns its file
+  ZipFile &operator=(const ZipFile &) = delete;
   // read a file from the zip file allocating the required memory for the data
   uint8_t *read_file_to_memory(const char *filename, size_t *size = nullptr);
   bool read_file_to_file(const char *filename, const char *dest);

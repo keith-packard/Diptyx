@@ -373,8 +373,15 @@ bool Note::save() const
     std::string partial = path + ".part";
     mz_zip_archive zip;
     memset(&zip, 0, sizeof zip);
-    if (!mz_zip_writer_init_file(&zip, partial.c_str(), 0)) {
+    // Opened here rather than by miniz, as ZipFile does, so the simulator's card mapping
+    // sees it on Windows too.
+    FILE *file = fopen(partial.c_str(), "wb");
+    if (!file || !mz_zip_writer_init_cfile(&zip, file, 0)) {
         ESP_LOGE(TAG, "cannot create %s", partial.c_str());
+        if (file) {
+            fclose(file);
+            remove(partial.c_str());
+        }
         return false;
     }
     static const char mimetype[] = "application/epub+zip";
@@ -385,7 +392,8 @@ bool Note::save() const
               mz_zip_writer_add_mem(&zip, "OEBPS/toc.ncx", ncx.data(), ncx.size(), MZ_DEFAULT_LEVEL) &&
               mz_zip_writer_add_mem(&zip, CHAPTER, chapter.data(), chapter.size(), MZ_DEFAULT_LEVEL) &&
               mz_zip_writer_finalize_archive(&zip);
-    mz_zip_writer_end(&zip);
+    ok = mz_zip_writer_end(&zip) && ok;
+    ok = fclose(file) == 0 && ok;   // the last of the file reaches the card here
     if (!ok) {
         ESP_LOGE(TAG, "cannot write %s", partial.c_str());
         remove(partial.c_str());
