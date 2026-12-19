@@ -315,7 +315,11 @@ bool wait(std::unique_lock<std::mutex> &held, const std::function<bool()> &ready
             list.push_back(self);
             block(held, deadline);
             list.erase(std::remove(list.begin(), list.end(), self), list.end());
-            self->local = std::max(self->local, V);
+            // It goes on from the deadline it woke at, or the event's time (below): the clock
+            // may have gone past either, by as much as the main task's computing between its
+            // calls to it, and the device's display task runs on its own core meanwhile. Waits
+            // ran late by that much (a 36-frame refresh 510 ms where it takes 377).
+            if (!ready()) self->local = std::max(self->local, std::min(V, deadline));
         }
         self->local = std::max(self->local, givenAt);
         return true;
