@@ -813,6 +813,10 @@ bool OutlineFont::shape(const std::vector<int> &text, int contextFrom, int conte
             if (h->hash != hash || h->keyBytes != key.size() || memcmp(keyAt, key.data(), key.size()) != 0) continue;
             shapedStats.hit();
             const Shaped *kept = reinterpret_cast<const Shaped *>(keyAt + ((h->keyBytes + 3) & ~3u));
+            // The words are not given up while one is copied out of them and moved: should
+            // the copy's allocation run short, releaseShapedWords would free the block it
+            // reads from.
+            Memory::Busy copying;
             glyphs.assign(kept, kept + h->count);
             // A word found in the half to be emptied next is copied into the half being
             // filled, so the words in use stay as the halves turn over.
