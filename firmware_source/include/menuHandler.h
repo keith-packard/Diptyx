@@ -94,6 +94,11 @@ class MenuHandler
         void showMenu();
         void showValue();
         void showSelection();
+        // The menu whose pages were last sent, and the panels' update count just after: while
+        // nothing else has been sent, the pages are still the menu's (showSelection).
+        void sentPages() { sentMenu = currentElement.get(); menuSent = renderer->epd.updates; }
+        const UIElement *sentMenu = nullptr;
+        unsigned menuSent = ~0u;
         std::string showcasePage();
     public:
         std::shared_ptr<UIElement> currentElement;

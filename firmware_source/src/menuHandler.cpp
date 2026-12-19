@@ -2851,6 +2851,7 @@ void MenuHandler::showMenu()
         renderer->epd.draftPicture(false, rightPageFrameBuffer);
     }
     else renderer->epd.DisplayPictureBoth(leftPageFrameBuffer,rightPageFrameBuffer);
+    sentPages();
 
 }
 
@@ -2895,12 +2896,18 @@ void MenuHandler::showSelection()
     Device::getInstance().setLatchTimeOut(100000);
     auto menu = std::static_pointer_cast<MenuElement>(currentElement);
     int pageBefore = menu->pageStart;
-    renderMenu();
+    // Within the page shown, and with the pages as the menu last sent them (no other screen
+    // sent since, which would have drawn over them), only the two rows the move changes are
+    // drawn again.
+    bool rowsOnly = menuSent == renderer->epd.updates && sentMenu == menu.get() &&
+                    menu->renderSelection(leftPageFrameBuffer, spread() ? rightPageFrameBuffer : nullptr);
+    if (!rowsOnly) renderMenu();
     bool newPage = menu->pageStart != pageBefore;
     if (drafting()) {
         // The selection moves in drafts, finished in gray after a pause.
         renderer->epd.draftPicture(true, leftPageFrameBuffer);
         if (spread()) renderer->epd.draftPicture(false, rightPageFrameBuffer);
+        sentPages();
         if (newPage) Device::getInstance().restartRepeatTiming();
         return;
     }
@@ -2908,6 +2915,7 @@ void MenuHandler::showSelection()
     if (spread()) renderer->epd.DisplayPictureBoth(leftPageFrameBuffer, rightPageFrameBuffer);
     else renderer->epd.DisplayPicturePartial(true, leftPageFrameBuffer, 0, 0, EPD_HEIGHT, EPD_WIDTH);
     renderer->epd.deferFullRefresh = false;
+    sentPages();
     if (newPage) Device::getInstance().restartRepeatTiming();
 
 }
@@ -2948,6 +2956,7 @@ void MenuHandler::showValue()
     if (drafting()) renderer->epd.draftPicture(!activeValueElement->onRight, page);
     else renderer->epd.DisplayPicturePartial(!activeValueElement->onRight, page,
                                 x,y,x+width,y+height);
+    sentPages();
 
 
 }

@@ -146,7 +146,16 @@ class MenuElement : public UIElement {
     std::vector<int> pageStarts; // the first item of each page or spread, up to the one last drawn
     const Engraving *inset = ENGRAVING_MENU_INSET; // the engraving on an otherwise empty right page
     bool rules = true; // a rule between items; the font picker's names stand without them
+    // A move of the selection within the page last drawn redraws only the rows it changes, the
+    // item left and the item selected, over the pages as renderElement left them; false when
+    // the whole menu must be drawn again (another page, an item changed, an open dropdown or
+    // picker drawn over others).
+    bool renderSelection(unsigned char *leftPage, unsigned char *rightPage);
     private:
+    // Where renderElement drew each item of the page, from pageStart, and which it selected.
+    struct Row { const UIElement *item; int y; unsigned char *page; };
+    std::vector<Row> rows;
+    int drawnSelection = -1;
 
 };
 

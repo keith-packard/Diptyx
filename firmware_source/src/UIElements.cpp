@@ -122,6 +122,8 @@ void MenuElement::renderElement(unsigned char *rightPage)
     unsigned char *leftPage = renderer->framebuffer;
     renderer->clearScreenBuffer();
     if (rightPage) renderer->clearScreenBuffer(rightPage);
+    rows.clear();
+    drawnSelection = -1;
     // A spread begins on the page its language reads first: the right, in a right-to-left
     // interface, the items going on to the left, as the pages of a book in its script do.
     unsigned char *firstPage = leftPage, *secondPage = rightPage;
@@ -227,6 +229,7 @@ void MenuElement::renderElement(unsigned char *rightPage)
             y -= children[i]->getElementHeight();
             children[i]->onRight = renderer->framebuffer == rightPage;
             children[i]->renderIcon(y, selectedChildIndex == i);
+            rows.push_back({children[i].get(), y, renderer->framebuffer});
             if (children[i]->getType() == UIElementType::HorizontalMenu) controls.push_back({i, y});
         }
     }
@@ -249,8 +252,49 @@ void MenuElement::renderElement(unsigned char *rightPage)
 
     pageStart = start;
     pageEnd = end;
+    drawnSelection = selectedChildIndex;
     firstElementOnPage = (selectedChildIndex==start);
     lastElementOnPage = (selectedChildIndex==end-1);
+}
+
+// Redrawing the whole menu for a move took 94 ms in the main menu on the device, and 173 in the
+// library; the two rows take a fraction of it.
+bool MenuElement::renderSelection(unsigned char *leftPage, unsigned char *rightPage)
+{
+    int from = drawnSelection, to = selectedChildIndex;
+    if (from < 0 || pageStart < 0 || (int)rows.size() != pageEnd - pageStart) return false;
+    if (to < pageStart || to >= pageEnd || from < pageStart || from >= pageEnd) return false;
+    if (pageEnd > (int)children.size()) return false;
+    for (int i = pageStart; i < pageEnd; i++) {
+        const Row &row = rows[i - pageStart];
+        if (row.item != children[i].get()) return false;
+        if (row.page != leftPage && row.page != rightPage) return false;
+        // An open dropdown or picker is drawn over the items around it.
+        if (children[i]->getType() == UIElementType::HorizontalMenu) {
+            auto control = std::static_pointer_cast<HorizontalMenuElement>(children[i]);
+            for (auto &choice : control->children)
+                if (choice->getType() == UIElementType::DropdownSub && std::static_pointer_cast<DropdownElement>(choice)->selected)
+                    return false;
+        }
+        if (children[i]->getType() == UIElementType::Value) {
+            auto value = std::static_pointer_cast<ValueElement>(children[i]);
+            if (value->picker && value->selected) return false;
+        }
+    }
+    unsigned char *framebuffer = renderer->framebuffer;
+    for (int i : {from, to}) {
+        if (i == from && from == to) continue;
+        const Row &row = rows[i - pageStart];
+        renderer->framebuffer = row.page;
+        // An item draws within its own rows; the rules between items are outside them.
+        renderer->drawUiRectangle(0, row.y, EPD_HEIGHT, children[i]->getElementHeight(), false);
+        children[i]->renderIcon(row.y, i == to);
+    }
+    renderer->framebuffer = framebuffer;
+    drawnSelection = to;
+    firstElementOnPage = (to == pageStart);
+    lastElementOnPage = (to == pageEnd - 1);
+    return true;
 }
 
 // A double press of down selects the first item of the next page, or the last item on the
