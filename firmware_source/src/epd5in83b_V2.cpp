@@ -182,7 +182,7 @@ void Epd::endJob()
                     EpdIf::runJob(jobOps);
                     esp_pm_lock_release(drawing);
                     PROFILE_LOG(TAG, "timing: update done in %lld ms", (long long)((esp_timer_get_time() - from) / 1000));
-                    Response::update(from, esp_timer_get_time(), EpdIf::lastSpiUs, EpdIf::lastBusyUs);
+                    Response::update(from, esp_timer_get_time(), EpdIf::lastSpiUs, EpdIf::lastBusyUs, EpdIf::lastRefreshed);
                     xSemaphoreGive(jobDone);
                     Device::wake();   // the main loop says "ready" once the panels show it
                 }

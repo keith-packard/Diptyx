@@ -113,17 +113,18 @@ void idle(int64_t from)
     if (open) idleUs += esp_timer_get_time() - from;
 }
 
-void update(int64_t start, int64_t end, int64_t spiUs, int64_t busyUs)
+void update(int64_t start, int64_t end, int64_t spiUs, int64_t busyUs, bool refreshed)
 {
     std::lock_guard<std::mutex> g(lock);
     if (!open || end < latchedAt) return;
+    spiTotal += spiUs;
+    busyTotal += busyUs;
+    if (!refreshed) return;
     if (!updates++) {
         firstStart = start;
         firstEnd = end;
     }
     lastEnd = end;
-    spiTotal += spiUs;
-    busyTotal += busyUs;
 }
 
 void ready(unsigned number)

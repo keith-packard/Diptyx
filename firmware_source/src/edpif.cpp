@@ -243,6 +243,7 @@ void EpdIf::runJob(const std::vector<uint8_t> &ops)
     static bool poweringOn[2];
     auto sideOf = [](int pin) { return pin == CS_PIN_LEFT || pin == DC_PIN_LEFT ? 0 : 1; };
     int64_t spiUs = 0, busyUs = 0;
+    lastRefreshed = false;
 #endif
     while (p < end) {
 #ifdef DIPTYX_PROFILE
@@ -252,7 +253,10 @@ void EpdIf::runJob(const std::vector<uint8_t> &ops)
         if (op == OP_BYTE) {
             int side = sideOf(p[1]);
             PanelDecoder::Event e = panels[side].byte(p[2]);
-            if (e == PanelDecoder::REFRESH) refreshing[side] = panels[side].frames();
+            if (e == PanelDecoder::REFRESH) {
+                refreshing[side] = panels[side].frames();
+                lastRefreshed = true;
+            }
             if (e == PanelDecoder::POWER_ON) poweringOn[side] = true;
         }
 #endif
@@ -322,3 +326,4 @@ void EpdIf::runJob(const std::vector<uint8_t> &ops)
 }
 
 int64_t EpdIf::lastSpiUs = 0, EpdIf::lastBusyUs = 0;
+bool EpdIf::lastRefreshed = false;

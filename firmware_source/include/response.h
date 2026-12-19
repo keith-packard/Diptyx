@@ -69,14 +69,15 @@ extern Kinds (*cardKinds)(bool resetPeak);
 void latched(unsigned number, int64_t queuedAt);
 void panelWait(int64_t from);          // the main task waited for the panels since from
 void idle(int64_t from);               // the main loop waited for input since from
-// An update the display task did: from start to end, its SPI and busy-wait time.
-void update(int64_t start, int64_t end, int64_t spiUs, int64_t busyUs);
+// An update the display task did: from start to end, its SPI and busy-wait time, and whether
+// it refreshed a panel (a job that only powers the panels up shows nothing).
+void update(int64_t start, int64_t end, int64_t spiUs, int64_t busyUs, bool refreshed);
 void ready(unsigned number);
 #else
 static inline void latched(unsigned, int64_t) {}
 static inline void panelWait(int64_t) {}
 static inline void idle(int64_t) {}
-static inline void update(int64_t, int64_t, int64_t, int64_t) {}
+static inline void update(int64_t, int64_t, int64_t, int64_t, bool) {}
 static inline void ready(unsigned) {}
 #endif
 
