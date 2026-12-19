@@ -1026,7 +1026,72 @@ int FontHandler::characterFamily(int c, int fontClass)
         ESP_LOGI(TAG, "No font has U+%04X", c);
     }
     characterFamilies.put(key, found);
+    keepCharacterFamily(c, fontClass, found);
     return found;
+}
+
+// fonts.chars, beside the font index: a line naming its format and the families it was made
+// for (a hash of each family's name, faces, and its regular face's size and time, in order),
+// then a line for each search characterFamily made: the character in hexadecimal, the class,
+// and the family's index, or -1 for none. A search's line is added as it is made, so a
+// search is made once on a card whatever restarts and books come between; other families
+// start the file again.
+#define CHARACTER_FAMILIES_MAGIC "DIPTYX-CHARS 1"
+static const int CHARACTER_FAMILIES_KEPT = 16384;   // lines read at most, past which searches repeat
+
+static std::string characterFamiliesPath()
+{
+    return std::string(Device::getInstance().deviceSettings.storeDataOnSD ? "/sdcard/book_data" : "/littlefs/books") + "/fonts.chars";
+}
+
+void FontHandler::readCharacterFamilies()
+{
+    uint32_t hash = 2166136261u;
+    auto mix = [&hash](const std::string &text) {
+        for (unsigned char c : text) hash = (hash ^ c) * 16777619u;
+        hash = (hash ^ 0xff) * 16777619u;
+    };
+    for (const auto &fam : families) {
+        mix(fam.name);
+        for (const auto &path : fam.stylePaths) mix(path);
+        auto file = fontFiles.find(fam.stylePaths[0]);
+        if (file != fontFiles.end()) mix(std::to_string(file->second.first) + " " + std::to_string(file->second.second));
+    }
+    char header[48];
+    snprintf(header, sizeof header, "%s %08x\n", CHARACTER_FAMILIES_MAGIC, (unsigned)hash);
+    characterFamiliesHeader = header;
+    characterFamiliesStale = true;
+    FILE *f = fopen(characterFamiliesPath().c_str(), "r");
+    auto unwind_f = Memory::onUnwind([&] { if (f) fclose(f); });
+    if (!f) return;
+    char line[64];
+    int read = 0;
+    if (fgets(line, sizeof line, f) && characterFamiliesHeader == line) {
+        characterFamiliesStale = false;
+        unsigned c;
+        int fontClass, family;
+        while (read < CHARACTER_FAMILIES_KEPT && fgets(line, sizeof line, f) &&
+               sscanf(line, "%x %d %d", &c, &fontClass, &family) == 3) {
+            if (family < -1 || family >= (int)families.size()) continue;
+            characterFamilies.put((uint64_t)c << 3 | (fontClass & 7), family);
+            if (family < 0) uncoverable.put(c, true);
+            read++;
+        }
+    }
+    Memory::released(f, fclose);
+    ESP_LOGI(TAG, "Read %d characters' families%s", read, characterFamiliesStale ? " (the fonts changed)" : "");
+}
+
+void FontHandler::keepCharacterFamily(int c, int fontClass, int family)
+{
+    if (characterFamiliesHeader.empty()) return;   // before the families are indexed
+    FILE *f = fopen(characterFamiliesPath().c_str(), characterFamiliesStale ? "w" : "a");
+    auto unwind_f = Memory::onUnwind([&] { if (f) fclose(f); });
+    if (!f) return;
+    bool ok = !characterFamiliesStale || fputs(characterFamiliesHeader.c_str(), f) >= 0;
+    ok = ok && fprintf(f, "%x %d %d\n", (unsigned)c, fontClass, family) > 0;
+    ok = Memory::released(f, fclose) == 0 && ok;
+    if (ok) characterFamiliesStale = false;
 }
 
 int FontHandler::partialFamily(const std::vector<int> &text, int from, int to, int fontClass)
@@ -1523,6 +1588,8 @@ void FontHandler::indexFonts() {
     std::sort(families.begin(), families.end(),
               [](const fontFamily &a, const fontFamily &b) { return strcasecmp(a.label.c_str(), b.label.c_str()) < 0; });
     familyByName.clear();
+    // The searches for characters' families made before, with these families.
+    readCharacterFamilies();
 
     int64_t t4 = esp_timer_get_time();
     snprintf(indexTimings, sizeof indexTimings, "%d files listed in %lld ms, indexed in %lld ms (%s), built-in %lld ms, names %lld ms",

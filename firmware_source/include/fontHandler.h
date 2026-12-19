@@ -194,8 +194,17 @@ public:
     std::unordered_map<int, int> partialFamilies;
     std::unordered_map<int, std::vector<int>> langFamilies;
     // characterFamily's choices, by character and class. They depend only on the card's
-    // families, so they are kept from book to book.
+    // families, so they are kept from book to book, and on the card (fonts.chars) from start
+    // to start while its fonts are the same: a search asks every family whose Unicode ranges
+    // name the character's block whether it has it, opening each from the card, and the
+    // mathematical symbols of MacKay's Information Theory asked about 37 families each, 2,200
+    // faces opened, 32 of the 59 seconds the book took to open on the device.
     FixedCache<int, 12> characterFamilies;
+    // fonts.chars' first line for these families, and whether the file holds another's.
+    std::string characterFamiliesHeader;
+    bool characterFamiliesStale = true;
+    void readCharacterFamilies();
+    void keepCharacterFamily(int c, int fontClass, int family);
     // TextSetter::chooseFace's choices, by character, style family, and context. A book's own
     // families are numbered anew for each book, so they are forgotten when the book changes.
     FixedCache<int, 12> faceChoices;
