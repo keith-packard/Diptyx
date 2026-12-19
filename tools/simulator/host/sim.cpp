@@ -534,6 +534,8 @@ static void pass()
     // panels show the last update; then the refresh in flight is let finish, and the grays a
     // press skipped, or the drafts a second after the last, are finished.
     Epd &epd = device.renderer->epd;
+    if (device.drawOwed && !device.pressWaiting() && epd.updating() && device.state == Device::State::Reading)
+        device.reader->prepareOwed();
     if (device.drawOwed && !device.pressWaiting() && !epd.updating()) device.drawOwedNow();
     if (!device.drawOwed) device.bookHandler->saveOwed();
     device.consoleAsked = false;

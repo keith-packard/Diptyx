@@ -241,6 +241,21 @@ void Reader::settle()
     if (owed != Owed::None) drawOwed();
 }
 
+// A turn pressed while the panels showed the last one stopped that turn's prerendering of the
+// spread beyond, and was drawn once they were done: laid out (0.47 s for prose on the device)
+// only then, its update after. Its spread is laid out while they update instead. The reading
+// position has already moved by the turns owed; the spread is the one beside the shown.
+void Reader::prepareOwed()
+{
+    if (!book || state != State::Reading || owed != Owed::Turn || shownStale) return;
+    if (turnsOwed != 1 && turnsOwed != -1) return;
+    if (turnsOwed > 0 ? nextReady : previousReady) return;
+    int offset = 2 * turnsOwed;
+    book->currentPage -= offset;
+    prerender(offset);
+    book->currentPage += offset;
+}
+
 void Reader::dropOwed()
 {
     shownStale |= turnsOwed != 0;

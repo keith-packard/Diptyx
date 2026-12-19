@@ -79,6 +79,9 @@ public:
     // Draw what is owed now, before an action that draws over the spread shown or saves the
     // reading position.
     void settle();
+    // While the panels still show the last turn, lay out the spread a turn owed comes to, so
+    // only its update waits for them (the main loop, while they update).
+    void prepareOwed();
     // Whether the spreads beside the one shown are laid out in the next and previous buffers.
     bool nextReady = false, previousReady = false;
     std::vector<int> chapterStops();

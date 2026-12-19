@@ -891,6 +891,8 @@ void main_task(void *param) {
         // show the last update: presses that came while they updated have all been taken,
         // and the screen shows where they ended. The display task wakes the loop as it
         // finishes an update.
+        if(device.drawOwed && !device.pressWaiting() && renderer->epd.updating() && device.state==Device::State::Reading)
+            reader->prepareOwed();
         if(device.drawOwed && !device.pressWaiting() && !renderer->epd.updating()) device.drawOwedNow();
         // A record a press left to save once its screen was on its way.
         if(!device.drawOwed) bookHandler->saveOwed();
