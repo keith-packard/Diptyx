@@ -39,7 +39,9 @@
 #include "renderer.h"
 #include "sim.h"
 
+#include <condition_variable>
 #include <mutex>
+#include <thread>
 
 namespace {
 
@@ -73,7 +75,107 @@ int sideOf(int pin)
     return -1;
 }
 
+// The busy lines' interrupts (with --model): each panel's line rises when its busyUntil comes,
+// which a model thread of its own (edges) waits for on the clock, calling the handler the
+// firmware added if its interrupt is enabled for a rising edge. All of it is under the clock's
+// lock.
+struct Edge {
+    gpio_isr_t handler = nullptr;
+    void *argument = nullptr;
+    bool rising = false, enabled = false;
+    int64_t at = INT64_MAX;   // the next rise, or INT64_MAX
+};
+Edge edges[2];
+void *edgeWaiters = nullptr;
+int64_t edgeGivenAt = 0;
+bool edgesChanged = false;
+
+void watchEdges()
+{
+    for (;;) {
+        std::unique_lock<std::mutex> held = Clock::lock();
+        int64_t at = std::min(edges[0].at, edges[1].at);
+        edgesChanged = false;
+        if (Clock::wait(held, [] { return edgesChanged; }, at, edgeWaiters, edgeGivenAt)) continue;
+        std::pair<gpio_isr_t, void *> fire[2];
+        int fired = 0;
+        for (Edge &e : edges)
+            if (e.at <= at) {
+                e.at = INT64_MAX;
+                if (e.handler && e.rising && e.enabled) fire[fired++] = {e.handler, e.argument};
+            }
+        held.unlock();
+        for (int i = 0; i < fired; i++) fire[i].first(fire[i].second);
+    }
 }
+
+// A panel's line falls now, rising at until.
+void busyFrom(int side, int64_t until)
+{
+    if (!Clock::modeled) return;
+    std::unique_lock<std::mutex> held = Clock::lock();
+    edges[side].at = until;
+    edgesChanged = true;
+    edgeGivenAt = Clock::give(held, edgeWaiters);
+}
+
+int busySide(gpio_num_t pin)
+{
+    return pin == BUSY_PIN_LEFT ? 0 : pin == BUSY_PIN_RIGHT ? 1 : -1;
+}
+
+}
+
+esp_err_t gpio_isr_handler_add(gpio_num_t pin, gpio_isr_t handler, void *argument)
+{
+    int side = busySide(pin);
+    if (side < 0 || !Clock::modeled) return ESP_OK;
+    static bool started = false;
+    {
+        std::unique_lock<std::mutex> held = Clock::lock();
+        edges[side].handler = handler;
+        edges[side].argument = argument;
+        if (started) return ESP_OK;
+        started = true;
+    }
+    // A model thread from its start, as a task is (host/freertos.cpp).
+    std::mutex startLock;
+    std::condition_variable startCv;
+    bool joined = false;
+    std::thread([&] {
+        Clock::joinModel();
+        {
+            std::lock_guard<std::mutex> g(startLock);
+            joined = true;
+            startCv.notify_all();
+        }
+        watchEdges();
+    }).detach();
+    std::unique_lock<std::mutex> g(startLock);
+    startCv.wait(g, [&] { return joined; });
+    return ESP_OK;
+}
+
+esp_err_t gpio_set_intr_type(gpio_num_t pin, gpio_int_type_t type)
+{
+    int side = busySide(pin);
+    if (side < 0 || !Clock::modeled) return ESP_OK;
+    std::unique_lock<std::mutex> held = Clock::lock();
+    edges[side].rising = type == GPIO_INTR_POSEDGE || type == GPIO_INTR_ANYEDGE;
+    return ESP_OK;
+}
+
+static esp_err_t enableEdge(gpio_num_t pin, bool on)
+{
+    int side = busySide(pin);
+    if (side < 0 || !Clock::modeled) return ESP_OK;
+    std::unique_lock<std::mutex> held = Clock::lock();
+    edges[side].enabled = on;
+    return ESP_OK;
+}
+
+esp_err_t gpio_intr_enable(gpio_num_t pin) { return enableEdge(pin, true); }
+esp_err_t gpio_intr_disable(gpio_num_t pin) { return enableEdge(pin, false); }
 
 esp_err_t gpio_set_level(gpio_num_t pin, uint32_t level)
 {
@@ -114,11 +216,13 @@ esp_err_t spi_device_transmit(spi_device_handle_t, spi_transaction_t *t)
     const uint8_t *data = static_cast<const uint8_t *>(t->tx_buffer);
     int64_t at = Clock::now();
     bool shown[2] = {false, false};
+    int64_t busy[2] = {0, 0};
     {
         std::lock_guard<std::mutex> g(lock);
         for (int side = 0; side < 2; side++) {
             Panel &p = panels[side];
             if (!p.selected) continue;
+            int64_t before = p.busyUntil;
             for (size_t i = 0; i < bytes; i++) {
                 switch (p.decoder.byte(data[i])) {
                 case PanelDecoder::REFRESH:
@@ -130,8 +234,11 @@ esp_err_t spi_device_transmit(spi_device_handle_t, spi_transaction_t *t)
                 default: break;
                 }
             }
+            if (p.busyUntil != before) busy[side] = p.busyUntil;
         }
     }
+    for (int side = 0; side < 2; side++)
+        if (busy[side]) busyFrom(side, busy[side]);
     // A refresh shows the page the driver records as shown on that panel.
     for (int side = 0; side < 2; side++)
         if (shown[side])

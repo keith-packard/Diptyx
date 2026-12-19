@@ -89,21 +89,55 @@ Epd::Epd() {
     tmpBuf = (uint8_t *)heap_caps_malloc(SEND_CHUNK, MALLOC_CAP_DMA);
 }
 
-// A busy wait, for one panel or both (second is GPIO_NUM_NC for one); after 100 s the
-// panels are taken to be stuck, and the device restarts after blinking `blinks` times.
+// A panel's busy line rising (its update done) gives busyEdge, so a wait ends as the update
+// does. Polling every 20 ms, as before, overran each wait by 10 ms on average, and a turn
+// waits two or three times.
+static SemaphoreHandle_t busyEdge;
+
+static void IRAM_ATTR busyInterrupt(void *)
+{
+    BaseType_t woken = pdFALSE;
+    xSemaphoreGiveFromISR(busyEdge, &woken);
+    portYIELD_FROM_ISR(woken);
+}
+
+// Arm the interrupt on a busy line; initSPI's gpio_reset_pin disarms it, so each wait arms it
+// again.
+static void armBusy(gpio_num_t pin)
+{
+    static bool added[GPIO_NUM_MAX];
+    if (!busyEdge) {
+        busyEdge = xSemaphoreCreateBinary();
+        gpio_install_isr_service(0);   // or already installed, for the buttons
+    }
+    gpio_set_intr_type(pin, GPIO_INTR_POSEDGE);
+    if (!added[pin]) added[pin] = gpio_isr_handler_add(pin, busyInterrupt, nullptr) == ESP_OK;
+    gpio_intr_enable(pin);
+}
+
+// A wait for one panel or both (second is GPIO_NUM_NC for one), woken by their busy lines and
+// checking them every 10 ms besides; after 100 s the panels are taken to be stuck, and the
+// device restarts after blinking `blinks` times.
 static void waitIdle(gpio_num_t first, gpio_num_t second, int blinks)
 {
     ESP_LOGD(TAG, "%s", second == GPIO_NUM_NC ? "e-Paper busy..." : "e-Papers busy...");
-    int idleTimer = 0;
-    while (!(EpdIf::DigitalRead(first) == 1 && (second == GPIO_NUM_NC || EpdIf::DigitalRead(second) == 1))) {
-        EpdIf::DelayMs(20);
-        idleTimer += 20;
-        if (idleTimer > 100000) {
-            Device::getInstance().errorBlinkLED(blinks);
-            esp_restart();
+    auto idle = [&] { return EpdIf::DigitalRead(first) == 1 && (second == GPIO_NUM_NC || EpdIf::DigitalRead(second) == 1); };
+    if (!idle()) {
+        armBusy(first);
+        if (second != GPIO_NUM_NC) armBusy(second);
+        int64_t since = esp_timer_get_time();
+        // An edge before the arming is seen by the check; one after it, by the semaphore.
+        while (!idle()) {
+            if (busyEdge) xSemaphoreTake(busyEdge, pdMS_TO_TICKS(10));
+            else EpdIf::DelayMs(10);
+            if (esp_timer_get_time() - since > 100000000LL) {
+                Device::getInstance().errorBlinkLED(blinks);
+                esp_restart();
+            }
         }
+        gpio_intr_disable(first);
+        if (second != GPIO_NUM_NC) gpio_intr_disable(second);
     }
-    if (second != GPIO_NUM_NC) EpdIf::DelayMs(20);
     ESP_LOGD(TAG, "%s", second == GPIO_NUM_NC ? "e-Paper ready." : "e-Papers ready.");
 }
 

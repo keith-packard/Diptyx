@@ -52,10 +52,11 @@ static inline esp_err_t gpio_set_direction(gpio_num_t, gpio_mode_t) { return ESP
 static inline esp_err_t gpio_set_pull_mode(gpio_num_t, gpio_pull_mode_t) { return ESP_OK; }
 static inline esp_err_t gpio_reset_pin(gpio_num_t) { return ESP_OK; }
 static inline esp_err_t gpio_install_isr_service(int) { return ESP_OK; }
-static inline esp_err_t gpio_isr_handler_add(gpio_num_t, gpio_isr_t, void *) { return ESP_OK; }
+// Interrupts come only from the panels' busy lines, which their model raises (host/panel.cpp).
+esp_err_t gpio_isr_handler_add(gpio_num_t pin, gpio_isr_t handler, void *argument);
 static inline esp_err_t gpio_isr_handler_remove(gpio_num_t) { return ESP_OK; }
-static inline esp_err_t gpio_set_intr_type(gpio_num_t, gpio_int_type_t) { return ESP_OK; }
-static inline esp_err_t gpio_intr_enable(gpio_num_t) { return ESP_OK; }
-static inline esp_err_t gpio_intr_disable(gpio_num_t) { return ESP_OK; }
+esp_err_t gpio_set_intr_type(gpio_num_t pin, gpio_int_type_t type);
+esp_err_t gpio_intr_enable(gpio_num_t pin);
+esp_err_t gpio_intr_disable(gpio_num_t pin);
 static inline esp_err_t gpio_wakeup_enable(gpio_num_t, gpio_int_type_t) { return ESP_OK; }
 static inline esp_err_t gpio_wakeup_disable(gpio_num_t) { return ESP_OK; }
