@@ -377,6 +377,7 @@ static void start()
 static void pass()
 {
     Device &device = Device::getInstance();
+    if (device.renderer) device.renderer->fontHandler.betweenPasses();
     device.deferDraws = true;
     device.latchQueued();
     device.deferDraws = false;

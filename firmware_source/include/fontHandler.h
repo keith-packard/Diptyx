@@ -125,6 +125,9 @@ public:
     OutlineFont &textFace(const TextStyle &style, bool &realBold, bool &realItalic, int &drawScale);
     // Forget the face textFace last chose, when the faces it chooses among change.
     void forgetTextFace() { lastFace.face = nullptr; }
+    // The main loop between its passes, when nothing holds a face textFace gave out: the
+    // families' faces given out before may be closed from now on.
+    void betweenPasses() { facePass++; }
     // This says whether text in a style has its own glyph for a character, rather than
     // Unifont's.
     bool hasTextGlyph(int index, const TextStyle &style);
@@ -199,12 +202,17 @@ public:
     // Code points no family with their range has, found as a search fails, so text holding
     // one is not searched for again: each search opens the range's faces on the card.
     FixedCache<bool, 8> uncoverable;
+    // familyHas's answers for the card's and the built-in families, by family and code point,
+    // so asking again opens no face: a search for a character's family asks dozens, more than
+    // the faces kept open (familyFaces), for each character. They depend only on the card's
+    // families, so they are kept from book to book; a book's own families are not kept.
+    FixedCache<bool, 10> familyCoverage;
     // Allocate the tables kept as long as the firmware runs, at startup, so they lie at the
     // bottom of the heap rather than wherever it had room when a book first needed them.
     void reserveCaches();
     // A book's own fonts (@font-face), read from the book font cache while it is read, are
     // families numbered from EMBEDDED_FAMILY, which the font menu does not list.
-    static const int EMBEDDED_FAMILY = 10000;
+    static constexpr int EMBEDDED_FAMILY = 10000;
     std::vector<fontFamily> embeddedFamilies;
     // Record the book being read. Another book's faces are released; those this one loads
     // are kept.
@@ -328,13 +336,28 @@ private:
         std::string paths[4];
         std::unique_ptr<OutlineFont> styles[4];
         std::map<std::pair<int, int>, std::unique_ptr<OutlineFont>> scaled;
+        uint32_t used = 0;        // faceUse when last asked for, the least recent closed first
+        uint32_t handedOut = 0;   // the pass (facePass) in which textFace last gave one out
+        int asking = 0;           // being opened or asked now
     };
     Faces mono;                           // the card's monospace faces or the built-in ones
-    std::map<int, Faces> familyFaces;     // other families text is set in, by index
-    OutlineFont probe;                    // the last family asked for a character, if not open otherwise
-    int probeFamily = -1;
+    // The other families text is set in and the families asked whether they have a character,
+    // by index: the faces kept open, by a book and the menus, until another book is opened
+    // (useBook), so a page drawn again for each press uses the faces it opened before instead
+    // of opening them again from the card. At most FAMILIES_KEPT, the least recently used closed first, and all they can
+    // give up closed when memory runs short (releaseFaces); never those textFace gave out in
+    // this pass of the main loop, whose callers may still hold them, nor those being asked.
+    std::map<int, Faces> familyFaces;
+    static const size_t FAMILIES_KEPT = 8;
+    uint32_t faceUse = 0, facePass = 1;
+    // A family's entry, its use stamped and its paths filled, other families closed to keep
+    // within FAMILIES_KEPT.
+    Faces &familyEntry(int family);
+    bool closable(const Faces &faces) const { return faces.handedOut != facePass && !faces.asking; }
+    // Close the families that can be closed, beyond keep of them; whether any was.
+    bool closeFamilies(size_t keep);
+    static bool releaseFaces();
     bool familyHas(int family, int codepoint);
-    void forgetProbe();
     int bookFamily = -1;                  // the book font's index in families
     std::string currentBook;              // the book familyFaces and the embedded fonts were loaded for
     OutlineFont *setFace(Faces &faces, bool bold, bool italic, bool &realBold, bool &realItalic);

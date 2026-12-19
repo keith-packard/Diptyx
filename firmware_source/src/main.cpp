@@ -1082,6 +1082,8 @@ void main_task(void *param) {
         if(mayRest) esp_pm_lock_release(loopAwake);
         Device::waitForInput(wait);
         if(mayRest) esp_pm_lock_acquire(loopAwake);
+        // Between passes nothing holds a face the last one was given, so it may be closed.
+        if(device.renderer) device.renderer->fontHandler.betweenPasses();
         Memory::serveRequests();
         // The input task reads the buttons as they change; the next press it queued is
         // latched here, if it has not been already.

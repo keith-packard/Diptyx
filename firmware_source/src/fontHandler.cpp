@@ -678,9 +678,9 @@ OutlineFont &FontHandler::chooseTextFace(const TextStyle &text, bool &realBold, 
     Faces *faces = nullptr;
     if (text.family == MONO_FAMILY) faces = &mono;
     else if (text.family >= 0 && text.family != bookFamily && familyAt(text.family)) {
-        faces = &familyFaces[text.family];
-        if (faces->paths[0].empty())
-            for (int style = 0; style < 4; style++) faces->paths[style] = familyAt(text.family)->stylePaths[style];
+        // Given out, so kept open for the rest of this pass of the main loop.
+        faces = &familyEntry(text.family);
+        faces->handedOut = facePass;
     }
     OutlineFont *base = faces ? setFace(*faces, text.bold, text.italic, realBold, realItalic) : nullptr;
     if (!base) faces = nullptr;
@@ -763,16 +763,18 @@ static bool specialStyle(const FontHandler::fontFamily &fam)
     return false;
 }
 
-// Whether a family's regular face has a character, leaving open only what was open. A
-// search for a character's family may ask dozens of families, as the OS/2 ranges they are
-// chosen by are coarse (one minus sign claims Mathematical Operators), and every face opened
-// for the asking used to stay open until the next book: 89 for Nick Lane's Oxygen, 2.6 MB
-// left wherever free memory was. The book's family and families text is set in are asked
-// through their open faces; any other through one face kept for asking.
+// Whether a family's regular face has a character. A search for a character's family may ask
+// dozens of families, as the OS/2 ranges they are chosen by are coarse (one minus sign claims
+// Mathematical Operators), and every face opened for the asking used to stay open until the
+// next book: 89 for Nick Lane's Oxygen, 2.6 MB left wherever free memory was. The book's
+// family is asked through its face; any other through its regular face among the families
+// kept open (familyFaces), at most FAMILIES_KEPT of them, and a card family's answer is kept
+// (familyCoverage): with one face kept for asking, opening MacKay's Information Theory opened
+// 1,620 faces from the card for its mathematical symbols, 93 for each, which took 32 of its
+// 59 seconds, and the library opened six for each press.
 bool FontHandler::familyHas(int family, int codepoint)
 {
-    auto open = familyFaces.find(family);
-    if (family == bookFamily || (open != familyFaces.end() && open->second.styles[0])) {
+    if (family == bookFamily) {
         TextStyle style;
         style.family = family;
         bool realBold, realItalic;
@@ -780,13 +782,78 @@ bool FontHandler::familyHas(int family, int codepoint)
         OutlineFont &face = textFace(style, realBold, realItalic, scale);
         return face.isScalable() && face.hasGlyph(codepoint);
     }
-    if (family != probeFamily) {
-        probe.close();
-        probeFamily = family;
-        const fontFamily *fam = familyAt(family);
-        if (!fam || fam->stylePaths[0].empty() || !openFontPath(probe, fam->stylePaths[0])) probe.close();
+    if (!familyAt(family)) return false;
+    // A card family's answer, once known, is kept, whether or not its face stays open.
+    bool kept = family < EMBEDDED_FAMILY;
+    uint64_t key = (uint64_t)family << 32 | (uint32_t)codepoint;
+    if (kept)
+        if (const bool *known = familyCoverage.find(key)) return *known;
+    Faces &faces = familyEntry(family);
+    // Not closed while it is opened and asked, should memory run short meanwhile.
+    faces.asking++;
+    struct Asked {
+        Faces &faces;
+        ~Asked() { faces.asking--; }
+    } asked{faces};
+    bool realBold, realItalic;
+    OutlineFont *face = setFace(faces, false, false, realBold, realItalic);
+    bool has = face && face->isScalable() && face->hasGlyph(codepoint);
+    if (kept) familyCoverage.put(key, has);
+    return has;
+}
+
+FontHandler::Faces &FontHandler::familyEntry(int family)
+{
+    static bool registered = false;
+    if (!registered) {
+        Memory::onShortage(releaseFaces);
+        registered = true;
     }
-    return probe.isOpen() && probe.isScalable() && probe.hasGlyph(codepoint);
+    // Nothing is closed while the entry is added: the map's insertion keeps a place in it
+    // across allocating the entry, which closing another family's would take away.
+    Faces *made;
+    {
+        Memory::Busy adding;
+        made = &familyFaces[family];
+    }
+    Faces &faces = *made;
+    faces.used = ++faceUse;
+    // Not closed while it is being made, as copying its paths allocates, nor by keeping the
+    // others within FAMILIES_KEPT.
+    faces.asking++;
+    struct Made {
+        Faces &faces;
+        ~Made() { faces.asking--; }
+    } making{faces};
+    if (faces.paths[0].empty())
+        if (const fontFamily *fam = familyAt(family))
+            for (int style = 0; style < 4; style++) faces.paths[style] = fam->stylePaths[style];
+    closeFamilies(FAMILIES_KEPT);
+    return faces;
+}
+
+bool FontHandler::closeFamilies(size_t keep)
+{
+    bool closed = false;
+    while (familyFaces.size() > keep) {
+        auto oldest = familyFaces.end();
+        for (auto it = familyFaces.begin(); it != familyFaces.end(); ++it)
+            if (closable(it->second) && (oldest == familyFaces.end() || it->second.used < oldest->second.used)) oldest = it;
+        if (oldest == familyFaces.end()) break;
+        familyFaces.erase(oldest);
+        closed = true;
+    }
+    // textFace's last face may have been one of them.
+    if (closed) forgetTextFace();
+    return closed;
+}
+
+// Memory has run short: the families' faces that can be closed are, to be opened again when
+// next asked for.
+bool FontHandler::releaseFaces()
+{
+    Renderer *renderer = Device::getInstance().renderer;
+    return renderer && renderer->fontHandler.closeFamilies(0);
 }
 
 // The card's fallback fonts close with the book that opened them, as its other faces do, and
@@ -796,12 +863,6 @@ void FontHandler::closeCardFallbacks()
 {
     fallbacks.erase(fallbacks.begin(), fallbacks.end() - embeddedFallbacks);
     cardFallbacksOpen = false;
-}
-
-void FontHandler::forgetProbe()
-{
-    probe.close();
-    probeFamily = -1;
 }
 
 static bool blank(int c)
@@ -1119,18 +1180,19 @@ const FontHandler::fontFamily *FontHandler::familyAt(int index) const
     return nullptr;
 }
 
-// Each card family a book sets text in is read whole into PSRAM. Families kept for every
-// book would fill PSRAM, so a book's faces, from the card and from the book, are released
-// when another book is opened, along with the files the book's own faces read from. So are
-// the book font's faces at the other sizes the book's styles asked for: kept for every book,
-// they grew with each new size across a library.
+// A book's faces, the card's and its own, are released when another book is opened, along
+// with the files its own read from (the next book numbers its own anew), and so are the book
+// font's faces at the other sizes its styles asked for: kept for every book, they grew with
+// each new size across a library. The card's families' faces kept open from book to book
+// left their tables wherever free memory was as each book opened them, and PSRAM's largest
+// block fell by a third over 24 books (test_opening_books_holds_memory); what they know of
+// their characters is kept instead (familyCoverage), so asking again opens nothing.
 void FontHandler::useBook(const std::string &book)
 {
     forgetTextFace();
     statusFamily = BOOK_FAMILY;
     if (book == currentBook) return;
     familyFaces.clear();
-    forgetProbe();
     closeCardFallbacks();
     scaledFaces.clear();
     mono.scaled.clear();
@@ -1183,8 +1245,7 @@ void FontHandler::addEmbeddedFace(const std::string &book, const std::string &fa
     if (known->stylePaths[0].empty()) known->stylePaths[0] = path;
     // A face replacing another in this family's slots is opened again when next used, and
     // a new regular face is asked for anew.
-    familyFaces.erase(EMBEDDED_FAMILY + (int)(known - embeddedFamilies.begin()));
-    if (probeFamily == EMBEDDED_FAMILY + (int)(known - embeddedFamilies.begin())) forgetProbe();
+    if (familyFaces.erase(EMBEDDED_FAMILY + (int)(known - embeddedFamilies.begin()))) forgetTextFace();
     if (style == 0) known->bookFontState = 0;
     ESP_LOGI(TAG, "The book's font %s: %s %d%s", path.c_str(), family.c_str(), weight, italic ? " italic" : "");
 }
@@ -1348,18 +1409,21 @@ void FontHandler::reserveCaches()
     characterFamilies.reserve();
     faceChoices.reserve();
     uncoverable.reserve();
+    familyCoverage.reserve();
 }
 
 void FontHandler::indexFonts() {
     reserveCaches();
     forgetTextFace();
     families.clear();
+    familyFaces.clear();   // by the old families' numbers
     scriptFamilies.clear();
     partialFamilies.clear();
     langFamilies.clear();
     characterFamilies.clear();
     faceChoices.clear();
     uncoverable.clear();
+    familyCoverage.clear();
     familyByName.clear();
     // Indexing again, after fonts arrive while the device runs, replaces the card's fallbacks,
     // which come before the built-in ones in the chain.
@@ -1792,7 +1856,6 @@ void FontHandler::loadFont(int family, int pixels) {
     scaledFaces.clear();
     mono.scaled.clear();
     familyFaces.clear();
-    forgetProbe();
     outline.close();
     for (auto &style : outlineStyles) style.reset();
     for (auto &style : mono.styles) style.reset();
