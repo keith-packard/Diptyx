@@ -46,6 +46,9 @@
 // Fonts from the card and from books are for later (decided 2026-12-19): the built-in Vera
 // faces alone, read in place from flash.
 #define BOARD_CARD_FONTS 0
+// The caches of content share this (cachePool.h), each up to its own cap, the glyphs keeping
+// a page's.
+#define BOARD_CACHE_POOL (48 * 1024)
 #define EPD_WIDTH    792
 #define EPD_HEIGHT   528
 
@@ -58,6 +61,9 @@
 #define BOARD_PSRAM  1
 // Fonts from the card's fonts folder, and books' own.
 #define BOARD_CARD_FONTS 1
+// The caches of content share this (cachePool.h): their caps together (chapters 1 MB, items
+// 256 KB, dithered pictures 3 MB, glyphs 1 MB), so none takes from another.
+#define BOARD_CACHE_POOL ((1024 + 256 + 3 * 1024 + 1024) * 1024)
 #define EPD_WIDTH    648
 #define EPD_HEIGHT   480
 #define BOARD_DPI    138.3

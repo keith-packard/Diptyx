@@ -153,7 +153,7 @@ set(FIRMWARE_SOURCES pageShowcase fileParser byteSource choiceBar orthography Tx
     bookMarkMenuHandler textEntry allocation CbzParser textSetter bookFontCache jsonReader
     softKeyboard ZipFile localTime hyphenator notificationHandler bidi styleHandler translation
     note miniCSS opds UIElements xmlTree reader outlineFont device imageHandler contentParser
-    htmlParser noteEditor renderer fontHandler Epub bookHandler menuHandler buttons keyMap console catalog
+    htmlParser noteEditor renderer fontHandler Epub bookHandler menuHandler buttons keyMap console catalog cachePool
     debugShow epd5in83b_V2 epdUc8279 edpif response)
 list(TRANSFORM FIRMWARE_SOURCES PREPEND "${FW}/src/")
 list(TRANSFORM FIRMWARE_SOURCES APPEND ".cpp")

@@ -1,4 +1,5 @@
 #include "cacheStats.h"
+#include "cachePool.h"
 #include "allocation.h"
 #include "profile.h"
 /*
@@ -425,15 +426,35 @@ void OutlineFont::close()
 // what its entry in the font's map and in the order of use take. 1 MB holds the 4,100
 // characters of 紅樓夢 (Gutenberg 24264) in Unifont, about 525 KB, or in a CJK outline font
 // at book size, about twice the bitmaps; a Latin book uses a few hundred glyphs. Without a budget, every CJK book opened added its
-// characters to the fallback's cache for as long as the device ran. Without PSRAM, 24 KB: a
-// page of Latin text, a few hundred glyphs at about 100 bytes.
-static CacheStats::Counter glyphStats("glyphs", BOARD_PSRAM ? 1024 * 1024 : 24 * 1024), advanceStats("advances"),
+// characters to the fallback's cache for as long as the device ran. Without PSRAM, the glyphs
+// share the cache pool (cachePool.h), keeping at least 8 KB, about a page of Latin text.
+static CacheStats::Counter glyphStats("glyphs", BOARD_PSRAM ? 1024 * 1024 : BOARD_CACHE_POOL), advanceStats("advances"),
     indexStats("glyph indexes");
 static size_t glyphBytes, glyphCount;
 static const size_t GLYPH_ENTRY_BYTES = 96;
 static std::list<UsedGlyph> glyphsUsed;   // most recently used first
 
 static size_t glyphsHeld() { return glyphBytes + glyphCount * GLYPH_ENTRY_BYTES; }
+
+// The glyphs in the cache pool: the least recently used of every font's, which give way for
+// any member's addition. What they hold is brought up to date as they are trimmed and forgotten,
+// as a glyph's bitmap is counted when it is rendered, after its entry is made.
+static void syncGlyphs();
+static struct GlyphMember : CachePool::Member {
+    GlyphMember() : CachePool::Member(glyphStats, BOARD_PSRAM ? 0 : 8 * 1024) {}
+    uint64_t oldest() override { return glyphsUsed.size() > 1 ? glyphsUsed.back().used : UINT64_MAX; }
+    void evictOldest() override
+    {
+        UsedGlyph oldest = glyphsUsed.back();
+        oldest.font->forget(oldest.key);
+    }
+} glyphMember;
+static void syncGlyphs()
+{
+    size_t now = glyphsHeld();
+    if (now > glyphMember.held) CachePool::added(glyphMember, now - glyphMember.held);
+    else if (now < glyphMember.held) CachePool::removed(glyphMember, glyphMember.held - now);
+}
 
 // FreeType's cache of CFF subroutines read from streamed fonts (cffload.c), which counts in C.
 extern "C" unsigned long diptyx_cff_subr_counts[6];
@@ -463,6 +484,7 @@ void OutlineFont::clearCache()
     glyphCount -= cache.size();
     glyphStats.holds(glyphBytes, glyphCount);
     cache.clear();
+    syncGlyphs();
     // The glyph indexes stay right at any size; the advances do not.
     codes.forEach([](CodeInfo &c) { c.known &= ~ADVANCE_KNOWN; });
 }
@@ -587,20 +609,17 @@ void OutlineFont::forget(int key)
     glyphsUsed.erase(glyph.used);
     cache.erase(found);
     glyphStats.holds(glyphBytes, --glyphCount);
+    syncGlyphs();
 }
 
-// The least recently used glyphs, of whatever font, give way until those kept fit the
-// budget, all but the one just made (keeping, key). Callers use each glyph before asking for
-// the next, so the least recently used are none that a caller still holds.
-void OutlineFont::trim(const OutlineFont *keeping, int key)
+// Before a glyph is made, the least recently used glyphs, of whatever font, give way until
+// those kept fit their cap, and the cache pool's least recently used, of any member, until it
+// fits its budget (cachePool.h); the last glyph used stays. Callers use each glyph before
+// asking for the next, so the least recently used are none that a caller still holds.
+void OutlineFont::trim(const OutlineFont *, int)
 {
-    size_t budget = glyphStats.budget;
-    while (glyphsHeld() > budget && glyphsUsed.size() > 1) {
-        UsedGlyph oldest = glyphsUsed.back();
-        if (oldest.font == keeping && oldest.key == key) break;
-        oldest.font->forget(oldest.key);
-        glyphStats.evicted();
-    }
+    syncGlyphs();
+    CachePool::makeRoom(glyphMember, 0);
 }
 
 const OutlineFont::Glyph &OutlineFont::glyph(int codepoint, bool gray)
@@ -611,6 +630,7 @@ const OutlineFont::Glyph &OutlineFont::glyph(int codepoint, bool gray)
     if (found != cache.end()) {
         glyphStats.hit();
         glyphsUsed.splice(glyphsUsed.begin(), glyphsUsed, found->second.used);
+        glyphsUsed.front().used = CachePool::tick();
         return found->second;
     }
     glyphStats.miss();
@@ -628,6 +648,7 @@ const OutlineFont::Glyph &OutlineFont::glyphById(uint32_t index, bool gray)
     if (found != cache.end()) {
         glyphStats.hit();
         glyphsUsed.splice(glyphsUsed.begin(), glyphsUsed, found->second.used);
+        glyphsUsed.front().used = CachePool::tick();
         return found->second;
     }
     glyphStats.miss();
@@ -646,7 +667,7 @@ const OutlineFont::Glyph &OutlineFont::render(int key, uint32_t index, bool gray
 {
     trim(this, key);
     Glyph &glyph = cache[key];
-    glyphsUsed.push_front({this, key});
+    glyphsUsed.push_front({this, key, CachePool::tick()});
     glyph.used = glyphsUsed.begin();
     glyphStats.holds(glyphBytes, ++glyphCount);
     if (!face) return glyph;

@@ -1682,12 +1682,35 @@ std::string EpubParser::cache_font(const std::string &item_href, int &fontClass)
 
 // The cache holds at most this much, the least recently used file going first.
 // Other files read whole (style sheets), now that chapters are read through ChapterReader.
-static CacheStats::Counter itemStats("items", 256 * 1024);   // its budget
+// Without PSRAM, up to the cache pool's budget, which the other caches of content share.
+static CacheStats::Counter itemStats("items", BOARD_PSRAM ? 256 * 1024 : BOARD_CACHE_POOL);   // its cap
 
 EpubParser::~EpubParser()
 {
   Device::getInstance().renderer->fontHandler.withdrawBookFonts(this);
   releaseCaches();
+  CachePool::leave(m_itemMember);
+  CachePool::leave(m_chapterMember);
+}
+
+EpubParser::ItemMember::ItemMember(EpubParser *epub) : CachePool::Member(itemStats, 0), epub(epub) {}
+
+uint64_t EpubParser::ItemMember::oldest()
+{
+  uint64_t when = UINT64_MAX;
+  for (const CachedItem &item : epub->m_itemCache) when = std::min(when, item.used);
+  return when;
+}
+
+void EpubParser::ItemMember::evictOldest()
+{
+  auto &cache = epub->m_itemCache;
+  auto oldest = std::min_element(cache.begin(), cache.end(), [](const CachedItem &a, const CachedItem &b) { return a.used < b.used; });
+  if (oldest == cache.end()) return;
+  CachePool::removed(*this, oldest->size + 1);
+  heap_caps_free(oldest->data);
+  cache.erase(oldest);
+  itemStats.holds(held, cache.size());
 }
 
 bool EpubParser::releaseCaches()
@@ -1696,6 +1719,7 @@ bool EpubParser::releaseCaches()
   for (auto &item : m_itemCache) heap_caps_free(item.data);
   if (!m_itemCache.empty()) itemStats.dropped();
   std::vector<CachedItem>().swap(m_itemCache);
+  CachePool::removed(m_itemMember, m_itemMember.held);
   itemStats.holds(0, 0);
   // Chapters being read are let go when their reading ends.
   for (size_t i = 0; i < m_chapterCache.size();)
@@ -1721,12 +1745,33 @@ static const int CHAPTER_STREAMS = 2;
 // Hits are readings of a chapter kept, whole or in part; misses, those of one not kept, and
 // missBytes every byte inflated, for a kept chapter's rest too; drops, chapters let go before
 // all was kept (memory short, or a stream given up), or all at once.
-// Without PSRAM none is kept: each reading inflates its chapter from the book.
-static CacheStats::Counter chapterStats("chapters", BOARD_PSRAM ? 1024 * 1024 : 0);   // its budget
+// Without PSRAM, up to the cache pool's budget, which the other caches of content share: a
+// chapter is kept while they leave room for it.
+static CacheStats::Counter chapterStats("chapters", BOARD_PSRAM ? 1024 * 1024 : BOARD_CACHE_POOL);   // its cap
+
+EpubParser::ChapterMember::ChapterMember(EpubParser *epub) : CachePool::Member(chapterStats, 0), epub(epub) {}
+
+// The least recently read chapter no reading holds.
+uint64_t EpubParser::ChapterMember::oldest()
+{
+  uint64_t when = UINT64_MAX;
+  for (ChapterText *chapter : epub->m_chapterCache)
+    if (!chapter->readers) when = std::min(when, chapter->used);
+  return when;
+}
+
+void EpubParser::ChapterMember::evictOldest()
+{
+  ChapterText *found = nullptr;
+  for (ChapterText *chapter : epub->m_chapterCache)
+    if (!chapter->readers && (!found || chapter->used < found->used)) found = chapter;
+  if (found) epub->dropChapter(found);
+}
 
 void EpubParser::dropChapter(ChapterText *chapter)
 {
   for (uint8_t *block : chapter->blocks) heap_caps_free(block);
+  CachePool::removed(m_chapterMember, chapter->size);
   m_chapterBytes -= chapter->size;   // reserved whole as it was first kept
   m_chapterCache.erase(std::find(m_chapterCache.begin(), m_chapterCache.end(), chapter));
   delete chapter;
@@ -1745,7 +1790,7 @@ EpubParser::ChapterReader::ChapterReader(EpubParser *epub, const std::string &it
       kept = chapter;
       chapterStats.hit();
       chapter->readers++;
-      chapter->used = ++epub->m_itemUse;
+      chapter->used = CachePool::tick();
       length = chapter->size;
       return;
     }
@@ -1770,13 +1815,9 @@ EpubParser::ChapterReader::ChapterReader(EpubParser *epub, const std::string &it
       if (!chapter->readers && (!streaming || chapter->rest) && (!found || chapter->used < found->used)) found = chapter;
     return found;
   };
-  while (epub->m_chapterBytes + need > chapterStats.budget)
-  {
-    ChapterText *chapter = oldest(false);
-    if (!chapter) return;
-    epub->dropChapter(chapter);
-    chapterStats.evicted();
-  }
+  // The chapters read least recently past the cap, and the cache pool's least recently used
+  // past its budget, give way.
+  if (!CachePool::makeRoom(epub->m_chapterMember, need)) return;
   int streams = 0;
   for (ChapterText *chapter : epub->m_chapterCache) streams += chapter->rest != nullptr;
   if (streams >= CHAPTER_STREAMS)
@@ -1793,8 +1834,9 @@ EpubParser::ChapterReader::ChapterReader(EpubParser *epub, const std::string &it
   // Its whole size counts against the budget from now, so a chapter kept in part cannot
   // grow past it as it is read on.
   epub->m_chapterBytes += length;
+  CachePool::added(epub->m_chapterMember, length);
   kept->readers = 1;
-  kept->used = ++epub->m_itemUse;
+  kept->used = CachePool::tick();
   epub->m_chapterCache.push_back(kept);
   chapterStats.holds(epub->m_chapterBytes, epub->m_chapterCache.size());
 }
@@ -1895,7 +1937,7 @@ uint8_t *EpubParser::get_item_contents(const std::string &item_href, size_t *siz
       uint8_t *copy = (uint8_t *)malloc(item.size + 1);
       if (!copy) break;
       memcpy(copy, item.data, item.size + 1);
-      item.used = ++m_itemUse;
+      item.used = CachePool::tick();
       if (size) *size = item.size;
       itemStats.hit();
       return copy;
@@ -1911,26 +1953,17 @@ uint8_t *EpubParser::get_item_contents(const std::string &item_href, size_t *siz
   // Returned to the caller, but freed should keeping a copy of it throw.
   auto unwindContent = Memory::onUnwind([&] { free(content); });
   if (size) *size = length;
-  size_t budget = itemStats.budget;
-  if (length + 1 <= budget)
+  // The items used least recently past the cap, and the cache pool's past its budget, give
+  // way.
+  if (CachePool::makeRoom(m_itemMember, length + 1))
   {
-    size_t held = 0;
-    for (auto &item : m_itemCache) held += item.size + 1;
-    while (!m_itemCache.empty() && held + length + 1 > budget)
-    {
-      auto oldest = std::min_element(m_itemCache.begin(), m_itemCache.end(),
-                                     [](const CachedItem &a, const CachedItem &b) { return a.used < b.used; });
-      held -= oldest->size + 1;
-      heap_caps_free(oldest->data);
-      m_itemCache.erase(oldest);
-      itemStats.evicted();
-    }
     if (uint8_t *kept = (uint8_t *)heap_caps_malloc(length + 1, MALLOC_CAP_SPIRAM))
     {
       auto unwindKept = Memory::onUnwind([&] { heap_caps_free(kept); });
       memcpy(kept, content, length + 1);
-      m_itemCache.push_back({path, kept, length, ++m_itemUse});
-      itemStats.holds(held + length + 1, m_itemCache.size());
+      m_itemCache.push_back({path, kept, length, CachePool::tick()});
+      CachePool::added(m_itemMember, length + 1);
+      itemStats.holds(m_itemMember.held, m_itemCache.size());
     }
   }
   return content;

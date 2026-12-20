@@ -8,6 +8,7 @@
 #include <functional>
 #include "fileParser.h"
 #include "byteSource.h"
+#include "cachePool.h"
 #include "miniCSS.h"
 
 class ZipFile;
@@ -109,10 +110,23 @@ public:
   std::vector<size_t> m_chapterSizes;
   // The files read last, inflated, for get_item_contents to copy rather than read and inflate
   // again: a chapter's style sheets, read again with it.
-  struct CachedItem { std::string path; uint8_t *data; size_t size; uint32_t used; };
+  struct CachedItem { std::string path; uint8_t *data; size_t size; uint64_t used; };
   std::vector<CachedItem> m_itemCache;
-  uint32_t m_itemUse = 0;
   bool releaseCaches() override;
+  // The items' and the chapters' places in the cache pool (cachePool.h), whose order of use
+  // their entries take.
+  struct ItemMember : CachePool::Member {
+    EpubParser *epub;
+    explicit ItemMember(EpubParser *epub);
+    uint64_t oldest() override;
+    void evictOldest() override;
+  } m_itemMember{this};
+  struct ChapterMember : CachePool::Member {
+    EpubParser *epub;
+    explicit ChapterMember(EpubParser *epub);
+    uint64_t oldest() override;
+    void evictOldest() override;
+  } m_chapterMember{this};
   // Chapters' text, inflated, kept for the next reading of them (a spread laid out again, or
   // the next, reads its chapter again from its start): in blocks, so no chapter needs one
   // large allocation, within a fixed budget, the least recently read going first. A reading
@@ -127,7 +141,7 @@ public:
     size_t filled = 0;                  // the bytes kept, from the start
     std::vector<uint8_t *> blocks;
     std::unique_ptr<ByteSource> rest;   // inflates on from filled, until all is kept
-    uint32_t used = 0;
+    uint64_t used = 0;                  // in the cache pool's order of use
     int readers = 0;
     bool discard = false;
     bool complete() const { return filled == size; }

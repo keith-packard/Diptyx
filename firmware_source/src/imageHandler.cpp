@@ -1,4 +1,5 @@
 #include "cacheStats.h"
+#include "cachePool.h"
 #include "allocation.h"
 #include "byteSource.h"
 #include "profile.h"
@@ -1301,14 +1302,30 @@ struct DitheredPicture {
     std::string key;
     std::vector<uint8_t> data;
     int width, height;
-    uint32_t used;
+    uint64_t used;   // in the cache pool's order of use
 };
 std::vector<DitheredPicture> ditheredPictures;
-uint32_t ditheredUse = 0;
 // At most this much, least recently used first out: 3 MB, where the sweep of the library's
 // reading on the host found larger gained nothing but for one graphic novel, and 1.5 MB cost
-// books of pictures 4 to 5% reopened (ISSUES.md, cache sizes).
-CacheStats::Counter ditheredStats("dithered pictures", 3 * 1024 * 1024);   // its budget
+// books of pictures 4 to 5% reopened (ISSUES.md, cache sizes). Without PSRAM, as much as the
+// cache pool, which they share with the other caches of content (cachePool.h).
+CacheStats::Counter ditheredStats("dithered pictures", BOARD_PSRAM ? 3 * 1024 * 1024 : BOARD_CACHE_POOL);   // its cap
+struct DitheredMember : CachePool::Member {
+    DitheredMember() : CachePool::Member(ditheredStats, 0) {}
+    std::vector<DitheredPicture>::iterator oldestPicture()
+    {
+        return std::min_element(ditheredPictures.begin(), ditheredPictures.end(),
+                                [](const DitheredPicture &a, const DitheredPicture &b) { return a.used < b.used; });
+    }
+    uint64_t oldest() override { return ditheredPictures.empty() ? UINT64_MAX : oldestPicture()->used; }
+    void evictOldest() override
+    {
+        auto oldest = oldestPicture();
+        CachePool::removed(*this, oldest->data.size());
+        ditheredPictures.erase(oldest);
+        ditheredStats.holds(held, ditheredPictures.size());
+    }
+} ditheredMember;
 
 std::string ditheredKey(const std::string &book, const std::string &picture, int width, int height, bool page)
 {
@@ -1336,7 +1353,7 @@ bool Image::takeDithered(int width, int height, bool page)
             ditheredStats.hit();
             imageWidth = picture.width;
             imageHeight = picture.height;
-            picture.used = ++ditheredUse;
+            picture.used = CachePool::tick();
             return true;
         }
     ditheredStats.miss();
@@ -1347,32 +1364,25 @@ void Image::keepDithered(int width, int height, bool page)
 {
     Memory::Busy changing;   // nor underneath an addition
     size_t bytes = imageData.size();
-    size_t budget = ditheredStats.budget;
-    if (!bytes || bytes > budget) return;
-    size_t held = 0;
-    for (auto &picture : ditheredPictures) held += picture.data.size();
-    while (!ditheredPictures.empty() && held + bytes > budget) {
-        auto oldest = std::min_element(ditheredPictures.begin(), ditheredPictures.end(),
-                                       [](const DitheredPicture &a, const DitheredPicture &b) { return a.used < b.used; });
-        held -= oldest->data.size();
-        ditheredPictures.erase(oldest);
-        ditheredStats.evicted();
-        ditheredStats.holds(held, ditheredPictures.size());
-    }
+    // The least recently used pictures past the cap, and of the pool's caches past its budget,
+    // give way.
+    if (!bytes || !CachePool::makeRoom(ditheredMember, bytes)) return;
     // A copy that cannot be had (PSRAM can have room in all but no block that large after a
     // chapter of pictures) is not kept; the picture was drawn all the same.
     try {
-        ditheredPictures.push_back({ditheredKey(basePath, imagePath, width, height, page), imageData, imageWidth, imageHeight, ++ditheredUse});
+        ditheredPictures.push_back({ditheredKey(basePath, imagePath, width, height, page), imageData, imageWidth, imageHeight, CachePool::tick()});
     } catch (const std::bad_alloc &) {
         return;
     }
-    ditheredStats.holds(held + bytes, ditheredPictures.size());
+    CachePool::added(ditheredMember, bytes);
+    ditheredStats.holds(ditheredMember.held, ditheredPictures.size());
 }
 
 bool Image::forgetDithered()
 {
     bool held = !ditheredPictures.empty();
     std::vector<DitheredPicture>().swap(ditheredPictures);
+    CachePool::removed(ditheredMember, ditheredMember.held);
     if (held) ditheredStats.dropped();
     ditheredStats.holds(0, 0);
     return held;

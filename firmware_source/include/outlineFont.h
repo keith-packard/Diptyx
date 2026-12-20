@@ -44,6 +44,7 @@ class OutlineFont;
 struct UsedGlyph {
     OutlineFont *font;
     int key;
+    uint64_t used = 0;   // when, in the order of the cache pool's uses (cachePool.h)
 };
 
 class OutlineFont {
@@ -173,6 +174,7 @@ private:
     static const uint32_t GLYPH_ID_KEY = 1u << 29;
     void forget(int key);
     static void trim(const OutlineFont *keeping, int key);
+    friend struct GlyphMember;
     int outlineAdvance(int codepoint);
     void activate();
     FT_FaceRec_ *face = nullptr;
