@@ -113,10 +113,11 @@ public:
     // monospace one, or another), in a style, at a size in pixels per em.
     // ICON_FAMILY is the interface's icons (ui-icons.ttf), which any text may fall back to.
     static const int BOOK_FAMILY = -1, MONO_FAMILY = -2, ICON_FAMILY = -3;
+    // Each character carries one (TextCharacter), so its sizes are short.
     struct TextStyle {
-        int pixels = 0;
+        int16_t pixels = 0;
+        int16_t family = BOOK_FAMILY; // an index into families, BOOK_FAMILY, or MONO_FAMILY
         bool bold = false, italic = false;
-        int family = BOOK_FAMILY; // an index into families, BOOK_FAMILY, or MONO_FAMILY
         bool operator==(const TextStyle &) const = default;
     };
     // This returns the face setting text in a style: an outline face at its real size, or a
