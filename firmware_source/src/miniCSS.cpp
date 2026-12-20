@@ -369,8 +369,39 @@ void StyleSheet::parse(const std::string &rawCss, int origin, const std::string 
 // card.
 static const size_t RULE_BUDGET = 4 * 1024;
 
+uint32_t StyleSheet::NamePool::add(const std::string &text)
+{
+    std::string name = text.size() < 1000 ? text : text.substr(0, 1000);
+    uint32_t need = (uint32_t)name.size() + 1;
+    if (blocks.empty() || used == UINT32_MAX || used + need > sizes.back()) {
+        uint32_t size = std::max<uint32_t>(1024, need);
+        blocks.push_back(std::shared_ptr<char[]>(new char[size]));
+        sizes.push_back(size);
+        used = 0;
+    }
+    uint32_t place = (uint32_t)((blocks.size() - 1) << 16) | used;
+    memcpy(blocks.back().get() + used, name.c_str(), need);
+    used += need;
+    return place;
+}
+
+// The hash the index files a rule by (FNV-1a), of its last compound's key.
+static uint32_t keyHash(const char *key, size_t length)
+{
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < length; i++) h = (h ^ (unsigned char)key[i]) * 16777619u;
+    return h;
+}
+
 void StyleSheet::addRule(const std::string &selectors, const StyleMap &declarations, int origin)
 {
+    // A selector's compound as it is read, before it is kept (Compound).
+    struct Parsed {
+        std::string tag, id;
+        std::vector<std::string> classes;
+        char combinator = ' ';
+        bool firstChild = false, lastChild = false;
+    };
     if (declarations.empty()) return;
     // !important declarations make a rule of their own, which outranks the others.
     StyleMap normal, important;
@@ -404,14 +435,14 @@ void StyleSheet::addRule(const std::string &selectors, const StyleMap &declarati
         // Attribute selectors and pseudo-classes but :first-child, :last-child, and
         // :only-child are not matched; their rules are left out.
         if (text.empty() || text.find('[') != std::string::npos) continue;
-        std::vector<Compound> selector;
+        std::vector<Parsed> selector;
         char combinator = ' ';
         size_t i = 0;
         bool valid = true;
         while (i < text.size() && valid) {
             if (isspace((unsigned char)text[i])) { i++; continue; }
             if (text[i] == '>' || text[i] == '+' || text[i] == '~') { combinator = text[i]; i++; continue; }
-            Compound compound;
+            Parsed compound;
             compound.combinator = combinator;
             combinator = ' ';
             size_t end = text.find_first_of(" \t\r\n>+~", i);
@@ -449,8 +480,12 @@ void StyleSheet::addRule(const std::string &selectors, const StyleMap &declarati
             specificity += (compound.id.empty() ? 0 : 10000) +
                            100 * (compound.classes.size() + (compound.firstChild || compound.lastChild) + (compound.firstChild && compound.lastChild)) +
                            !compound.tag.empty();
-        const Compound &last = selector.back();
+        const Parsed &last = selector.back();
         std::string key = !last.id.empty() ? "#" + last.id : !last.classes.empty() ? "." + last.classes[0] : last.tag.empty() ? "*" : last.tag;
+        uint32_t hash = keyHash(key.data(), key.size());
+        bool contextual = selector.size() > 1 || last.firstChild || last.lastChild;
+        Data *kept = nullptr;   // the sheet its compounds are kept in, once
+        uint32_t first = 0;
         for (int pass = 0; pass < 2; pass++) {
             if (!shared[pass]) continue;
             if (!BOARD_PSRAM && parseStartFree && parseStartFree > heap_caps_get_free_size(MALLOC_CAP_8BIT) + RULE_BUDGET) {
@@ -459,48 +494,67 @@ void StyleSheet::addRule(const std::string &selectors, const StyleMap &declarati
                 held.full = true;
                 return;
             }
+            Data &sheet = writable();
+            if (!kept) {
+                kept = &sheet;
+                first = (uint32_t)sheet.compounds.size();
+                for (const Parsed &parsed : selector) {
+                    Compound compound;
+                    if (!parsed.tag.empty()) compound.tag = sheet.names.add(parsed.tag);
+                    if (!parsed.id.empty()) compound.id = sheet.names.add(parsed.id);
+                    compound.classFirst = (uint32_t)sheet.classNames.size();
+                    compound.classCount = (uint16_t)parsed.classes.size();
+                    for (const std::string &name : parsed.classes) sheet.classNames.push_back(sheet.names.add(name));
+                    compound.combinator = parsed.combinator;
+                    compound.firstChild = parsed.firstChild;
+                    compound.lastChild = parsed.lastChild;
+                    sheet.compounds.push_back(compound);
+                }
+            }
             Rule rule;
-            rule.selector = selector;
+            rule.compoundFirst = first;
+            rule.compoundCount = (uint16_t)selector.size();
+            rule.contextual = contextual;
             rule.declarations = shared[pass];
             rule.priority = (pass ? 3 * 1000000 : origin * 1000000) + specificity;
             rule.firstLetter = firstLetter;
-            Data &sheet = writable();
             rule.order = sheet.baseRules + sheet.rules.size();
-            if (firstLetter) sheet.firstLetterRules.push_back(sheet.rules.size());
-            else sheet.index[key].push_back(sheet.rules.size());
+            uint32_t number = (uint32_t)sheet.rules.size();
+            if (firstLetter) sheet.firstLetterRules.push_back(number);
+            else sheet.index.insert(std::upper_bound(sheet.index.begin(), sheet.index.end(), std::make_pair(hash, UINT32_MAX)),
+                                    std::make_pair(hash, number));
             sheet.rules.push_back(std::move(rule));
         }
     }
 }
 
-static bool hasClass(const xml::XMLElement &element, const std::string &name)
+// Whether the element's class attribute lists the name, among its words; read in place, as
+// it is asked for every class of every rule an element is matched against.
+static bool hasClass(const xml::XMLElement &element, const char *name)
 {
     const char *classes = element.Attribute("class");
     if (!classes) return false;
-    std::istringstream in(classes);
-    std::string one;
-    while (in >> one)
-        if (one == name) return true;
+    size_t length = strlen(name);
+    for (const char *p = classes; *p;) {
+        while (*p && isspace((unsigned char)*p)) p++;
+        const char *start = p;
+        while (*p && !isspace((unsigned char)*p)) p++;
+        if ((size_t)(p - start) == length && memcmp(start, name, length) == 0) return true;
+    }
     return false;
 }
 
-static bool compoundMatches(const std::vector<std::string> &classes, const std::string &tag, const std::string &id,
-                            const xml::XMLElement &element)
+bool StyleSheet::matches(const Data &layer, const Rule &rule, int last, const xml::XMLElement *element)
 {
-    if (!tag.empty() && strcasecmp(tag.c_str(), element.Name()) != 0) return false;
-    if (!id.empty()) {
-        const char *elementId = element.Attribute("id");
-        if (!elementId || id != elementId) return false;
+    if (!element) return false;
+    const Compound &compound = layer.compounds[rule.compoundFirst + last];
+    if (compound.tag != NamePool::NONE && strcasecmp(layer.names.at(compound.tag), element->Name()) != 0) return false;
+    if (compound.id != NamePool::NONE) {
+        const char *elementId = element->Attribute("id");
+        if (!elementId || strcmp(layer.names.at(compound.id), elementId) != 0) return false;
     }
-    for (const auto &name : classes)
-        if (!hasClass(element, name)) return false;
-    return true;
-}
-
-bool StyleSheet::matches(const std::vector<Compound> &selector, int last, const xml::XMLElement *element)
-{
-    const Compound &compound = selector[last];
-    if (!element || !compoundMatches(compound.classes, compound.tag, compound.id, *element)) return false;
+    for (uint16_t k = 0; k < compound.classCount; k++)
+        if (!hasClass(*element, layer.names.at(layer.classNames[compound.classFirst + k]))) return false;
     // By its index, as a chapter read as it is parsed keeps only a few earlier siblings.
     if (compound.firstChild && element->ElementIndex() > 0) return false;
     // An element's later siblings are known only once its parent is complete: in a chapter
@@ -509,17 +563,17 @@ bool StyleSheet::matches(const std::vector<Compound> &selector, int last, const 
     if (compound.lastChild && (!element->GetDocument()->SiblingsComplete() || element->NextSiblingElement())) return false;
     if (last == 0) return true;
     // A sibling combinator matches the element just before this one (+), or any before it (~).
-    if (compound.combinator == '+') return matches(selector, last - 1, element->PreviousSiblingElement());
+    if (compound.combinator == '+') return matches(layer, rule, last - 1, element->PreviousSiblingElement());
     if (compound.combinator == '~') {
         for (const xml::XMLElement *sibling = element->PreviousSiblingElement(); sibling; sibling = sibling->PreviousSiblingElement())
-            if (matches(selector, last - 1, sibling)) return true;
+            if (matches(layer, rule, last - 1, sibling)) return true;
         return false;
     }
     const xml::XMLNode *parent = element->Parent();
     const xml::XMLElement *ancestor = parent ? parent->ToElement() : nullptr;
-    if (compound.combinator == '>') return matches(selector, last - 1, ancestor);
+    if (compound.combinator == '>') return matches(layer, rule, last - 1, ancestor);
     for (; ancestor; ancestor = ancestor->Parent() ? ancestor->Parent()->ToElement() : nullptr)
-        if (matches(selector, last - 1, ancestor)) return true;
+        if (matches(layer, rule, last - 1, ancestor)) return true;
     return false;
 }
 
@@ -549,14 +603,14 @@ const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
 
     // Find the rules whose last compound could match: by id, by each class, by tag, and any.
     // Each layer's: the book's, and the defaults below them.
-    std::vector<const Rule *> &candidates = work.candidates;
+    std::vector<Found> &candidates = work.candidates;
     candidates.clear();
     auto gather = [&](const std::string &key) {
-        for (const Data *layer = data.get(); layer; layer = layer->base.get()) {
-            auto found = layer->index.find(key);
-            if (found != layer->index.end())
-                for (int i : found->second) candidates.push_back(&layer->rules[i]);
-        }
+        uint32_t hash = keyHash(key.data(), key.size());
+        for (const Data *layer = data.get(); layer; layer = layer->base.get())
+            for (auto at = std::lower_bound(layer->index.begin(), layer->index.end(), std::make_pair(hash, 0u));
+                 at != layer->index.end() && at->first == hash; ++at)
+                candidates.push_back({layer, &layer->rules[at->second]});
     };
     auto lookup = [&](char prefix, const char *name, size_t length) {
         std::string &key = work.key;
@@ -586,20 +640,19 @@ const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
 
     std::vector<const Rule *> &matching = work.matching;
     matching.clear();
-    for (const Rule *candidate : candidates)
-        if (matches(candidate->selector, candidate->selector.size() - 1, &element)) matching.push_back(candidate);
+    for (const Found &candidate : candidates)
+        if (matches(*candidate.layer, *candidate.rule, candidate.rule->compoundCount - 1, &element)) matching.push_back(candidate.rule);
     // Rules' orders differ, so this orders them fully, as a stable sort would.
     std::sort(matching.begin(), matching.end(), [](const Rule *a, const Rule *b) {
         return a->priority != b->priority ? a->priority < b->priority : a->order < b->order;
     });
 
     bool contextFree = true;
-    for (const Rule *candidate : candidates)
+    for (const Found &candidate : candidates)
     {
         // A combinator, or a position among siblings, makes the match depend on where the
         // element is.
-        const Rule &rule = *candidate;
-        if (rule.selector.size() > 1 || rule.selector.back().firstChild || rule.selector.back().lastChild) contextFree = false;
+        if (candidate.rule->contextual) contextFree = false;
     }
     if (!contextFree) contextStats.miss();
     if (memoized == data->memo.end()) {
@@ -637,7 +690,7 @@ const StyleMap &StyleSheet::firstLetter(const xml::XMLElement &element) const
     matching.clear();
     for (const Data *layer = data.get(); layer; layer = layer->base.get())
         for (int index : layer->firstLetterRules)
-            if (matches(layer->rules[index].selector, layer->rules[index].selector.size() - 1, &element))
+            if (matches(*layer, layer->rules[index], layer->rules[index].compoundCount - 1, &element))
                 matching.push_back(&layer->rules[index]);
     if (matching.empty()) return styles;
     std::sort(matching.begin(), matching.end(), [](const Rule *a, const Rule *b) {

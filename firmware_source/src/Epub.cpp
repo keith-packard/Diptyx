@@ -1193,9 +1193,7 @@ bool EpubParser::renderChapterPages(int pageNumber, unsigned char *leftScreenBuf
         std::vector<Book::Resume> found;
         if(start && currentChapter < (int)activeBook->pageStarts.size())
         {
-            // Without PSRAM, none are kept: each held its reopening text, and a book's came to
-            // tens of KB; a page is laid out from its chapter's start instead.
-            parser->resumes = BOARD_PSRAM ? &found : nullptr;
+            parser->resumes = &found;
             parser->knownStarts = &activeBook->pageStarts[currentChapter];
             if(currentChapter < (int)activeBook->resumes.size()) parser->resumesHave = &activeBook->resumes[currentChapter];
             int pages = (int)activeBook->pageStarts[currentChapter].size();
@@ -1385,7 +1383,7 @@ bool EpubParser::countChapter(int chapter, bool abandonOnInput)
         std::vector<Book::PageStart> starts(1);
         parser->pageStarts = &starts;
         std::vector<Book::Resume> resumePoints;
-        parser->resumes = BOARD_PSRAM ? &resumePoints : nullptr;   // none without PSRAM, as above
+        parser->resumes = &resumePoints;
         if(!anchors.empty()) parser->tocAnchors = &anchors;
         parser->parse();
         if(parser->abandoned)
