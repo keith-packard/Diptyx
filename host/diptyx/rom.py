@@ -58,6 +58,49 @@ def usb_products():
     return products
 
 
+# The Diptyx's USB device (its sysfs folder), once its port has been found: it keeps its
+# place on the bus as it restarts between the firmware and the ROM bootloader, so it is
+# followed there, rather than taking any 303a:1001 for it: another Espressif board, such
+# as an ESP32-C3's USB-Serial/JTAG, is always one.
+_device = None
+
+
+def _usb_device(port):
+    """The sysfs folder of the USB device behind a serial port, or None (not Linux)."""
+    try:
+        tty = os.path.basename(os.path.realpath(port))
+        return os.path.dirname(os.path.realpath(f"/sys/class/tty/{tty}/device"))
+    except OSError:
+        return None
+
+
+def _product(device):
+    try:
+        with open(f"{device}/idProduct") as f:
+            return f.read().strip()
+    except OSError:
+        return None
+
+
+def diptyx_product():
+    """The Diptyx's USB product ID ("4003" running, "1001" in the ROM bootloader), or None
+    when it is not on the bus; "" when it cannot be told apart from other Espressif
+    devices (no sysfs), when callers go by usb_products alone."""
+    global _device
+    port = console.find_port()
+    device = _usb_device(port) if port and os.path.exists(port) else None
+    if device and _product(device):
+        _device = device
+    elif _device is None:
+        return "" if port else None
+    return _product(_device)
+
+
+def in_bootloader():
+    product = diptyx_product()
+    return ROM_PRODUCT in usb_products() if product == "" else product == ROM_PRODUCT
+
+
 def wait_for(predicate, timeout):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -68,18 +111,20 @@ def wait_for(predicate, timeout):
 
 
 def firmware_running():
-    products = usb_products()
-    return bool(products) and ROM_PRODUCT not in products
+    product = diptyx_product()
+    if product == "":
+        products = usb_products()
+        return bool(products) and ROM_PRODUCT not in products
+    return product is not None and product != ROM_PRODUCT
 
 
 def enter_bootloader(notice=None):
     """Reboot the running firmware into the ROM bootloader, first naming the notice it shows
     while the flash is worked on ("install", "backup", or "restore"; firmware without
     notices ignores it). Does nothing when the bootloader is already running."""
-    products = usb_products()
-    if ROM_PRODUCT in products:
+    if in_bootloader():
         return
-    if not products:
+    if not usb_products() or diptyx_product() is None:
         sys.exit("no Diptyx found on USB: connect it and turn it on")
     port = console.require_port()
     if notice:
@@ -93,7 +138,7 @@ def enter_bootloader(notice=None):
             serial.Serial(port, 1200).close()
         except serial.SerialException as e:
             print(e, file=sys.stderr)
-        if wait_for(lambda: ROM_PRODUCT in usb_products(), 10):
+        if wait_for(in_bootloader, 10):
             break
     else:
         sys.exit("the Diptyx did not enter its ROM bootloader. Start it there by hand: with the "

@@ -155,10 +155,9 @@ def catch_bootloader(wait):
     away again."""
     deadline = time.monotonic() + wait
     while True:
-        products = rom.usb_products()
-        if rom.ROM_PRODUCT in products:
+        if rom.in_bootloader():
             break
-        if products and console.find_port():
+        if rom.usb_products() and console.find_port():
             try:
                 rom.enter_bootloader()
                 break
