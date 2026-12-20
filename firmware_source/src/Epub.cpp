@@ -178,27 +178,223 @@ std::string normalise_path(const std::string &path)
   return result;
 }
 
+static long readByteSource(void *source, char *buffer, size_t size)
+{
+  return (long)static_cast<ByteSource *>(source)->read(reinterpret_cast<uint8_t *>(buffer), size);
+}
+
 // Read a file of the book's zip into doc as it inflates, rather than inflating it whole
-// first (MacKay's content.opf is 436 KB). False when the file is not in the zip.
-static bool parseZipItem(ZipFile &zip, const std::string &path, xml::XMLDocument &doc, xml::XMLError &result)
+// first (MacKay's content.opf is 436 KB), leaving out what is within the elements prune
+// chooses. False when the file is not in the zip.
+static bool parseZipItem(ZipFile &zip, const std::string &path, xml::XMLDocument &doc, xml::XMLError &result,
+                         bool (*prune)(const xml::XMLElement &) = nullptr)
 {
   std::unique_ptr<ByteSource> stream = zip.open_stream(path.c_str());
   if (!stream) return false;
-  result = doc.Parse([](void *source, char *buffer, size_t size) -> long {
-    return (long)static_cast<ByteSource *>(source)->read(reinterpret_cast<uint8_t *>(buffer), size);
-  }, stream.get());
+  result = doc.Parse(readByteSource, stream.get(), prune);
   return true;
+}
+
+static const char *localName(const char *name)
+{
+  const char *colon = strchr(name, ':');
+  return colon ? colon + 1 : name;
+}
+
+// The package's children other than its metadata: the manifest and spine, read as a stream
+// (OpfStream), and the guide and the like, unused.
+static bool pruneOutsideMetadata(const xml::XMLElement &element)
+{
+  const xml::XMLNode *parent = element.Parent();
+  const xml::XMLElement *parentElement = parent ? parent->ToElement() : nullptr;
+  return parentElement && strcmp(localName(parentElement->Name()), "package") == 0 &&
+         strcmp(localName(element.Name()), "metadata") != 0;
+}
+
+namespace {
+// The manifest and spine of a package, read as they stream past rather than held as a tree:
+// a manifest can list hundreds of files, at about 300 bytes each as elements with their
+// attributes. Each item keeps its id and path, packed one after another.
+struct OpfStream : xml::XMLVisitor {
+  std::string base;          // the package's folder, which its paths are relative to
+  const char *coverId;       // the cover's item, from the metadata
+  std::vector<const char *> path;  // the open elements' local names, alive while they are open
+  std::string items;         // each item's id and path, each ended by a null
+  std::string spine;         // each itemref's idref, ended by a null
+  std::vector<int> sides;    // and its page-spread side
+  std::string toc;           // the spine's toc attribute
+  std::string cover, nav, ncxByMediaType;
+  std::vector<std::string> styleSheets;   // its CSS files, for a board without PSRAM to cache
+
+  bool VisitEnter(const xml::XMLElement &element, const xml::XMLAttribute *) override
+  {
+    const char *name = localName(element.Name());
+    const char *parent = path.empty() ? "" : path.back();
+    path.push_back(name);
+    if (path.size() == 1) return true;   // the package
+    if (strcmp(parent, "package") == 0) {
+      if (strcmp(name, "spine") == 0 && element.Attribute("toc")) toc = element.Attribute("toc");
+      return strcmp(name, "manifest") == 0 || strcmp(name, "spine") == 0;
+    }
+    if (strcmp(parent, "manifest") == 0 && strcmp(name, "item") == 0) {
+      const char *id = element.Attribute("id");
+      std::string href = base + decodePercent20(element.Attribute("href"));
+      if (id) {
+        items.append(id).push_back(0);
+        items.append(href).push_back(0);
+        if (coverId && strcmp(id, coverId) == 0) cover = href;
+      }
+      // EPUB 2 names the NCX in the spine's toc attribute, which many books omit. Without
+      // it, the NCX is found by its media type.
+      const char *mediaType = element.Attribute("media-type");
+      if (mediaType && strcmp(mediaType, "application/x-dtbncx+xml") == 0 && ncxByMediaType.empty()) ncxByMediaType = href;
+      if (!BOARD_PSRAM && mediaType && strcmp(mediaType, "text/css") == 0) styleSheets.push_back(href);
+      // The properties attribute is a space-separated list, such as "nav scripted".
+      if (const char *value = element.Attribute("properties")) {
+        std::string properties = std::string(" ") + value + " ";
+        if (properties.find(" nav ") != std::string::npos) nav = href;
+      }
+    } else if (strcmp(parent, "spine") == 0 && strcmp(name, "itemref") == 0) {
+      if (const char *idref = element.Attribute("idref")) {
+        spine.append(idref).push_back(0);
+        const char *value = element.Attribute("properties");
+        std::string properties = std::string(" ") + (value ? value : "") + " ";
+        sides.push_back(properties.find("page-spread-left ") != std::string::npos ? 1
+                        : properties.find("page-spread-right ") != std::string::npos ? 2 : 0);
+      }
+    }
+    return false;
+  }
+  bool VisitExit(const xml::XMLElement &) override
+  {
+    path.pop_back();
+    return true;
+  }
+  // The path of the item id, or null.
+  const char *find(const char *id) const
+  {
+    for (size_t at = 0; at < items.size();) {
+      const char *itemId = items.c_str() + at;
+      const char *href = itemId + strlen(itemId) + 1;
+      if (strcmp(itemId, id) == 0) return href;
+      at = href + strlen(href) + 1 - items.c_str();
+    }
+    return nullptr;
+  }
+};
+}
+
+namespace {
+// An NCX's navMap read as it streams past, each navPoint an entry of the table of contents in
+// the order a walk of the tree takes them, each given when its start tag is read and filled
+// in as its label and content follow: its title, the first text of its first navLabel's first
+// text element; its target, its first content's src.
+struct NcxStream : xml::XMLVisitor {
+  enum Kind { OTHER, NCX, NAVMAP, NAVPOINT, NAVLABEL, TEXT };
+  struct Open {
+    Kind kind;
+    int entry;              // a navPoint's entry
+    int depth;              // a navPoint's, from 0 at the navMap's
+    bool label, content;    // a navPoint's first navLabel and content seen; a navLabel's text
+    bool first;             // a text element's first child seen
+  };
+  std::vector<EpubTocEntry> &toc;
+  std::string base;
+  std::vector<Open> open;
+  bool ncxSeen = false, navMapSeen = false;
+
+  NcxStream(std::vector<EpubTocEntry> &toc, const std::string &base) : toc(toc), base(base) {}
+
+  Open *top() { return open.empty() ? nullptr : &open.back(); }
+
+  // The text element's first child, whatever it is, names the entry, as Value() would.
+  void titled(const char *value)
+  {
+    Open *t = top();
+    if (!t || t->kind != TEXT || t->first) return;
+    t->first = true;
+    for (size_t i = open.size(); i-- > 0;)
+      if (open[i].kind == NAVPOINT) {
+        toc[open[i].entry].title = value ? value : "";
+        break;
+      }
+  }
+
+  bool VisitEnter(const xml::XMLElement &element, const xml::XMLAttribute *) override
+  {
+    const char *name = localName(element.Name());
+    titled(element.Name());
+    Open *parent = top();
+    Kind kind = OTHER;
+    Open made = { OTHER, -1, 0, false, false, false };
+    if (!parent) {
+      if (strcmp(name, "ncx") == 0 && !ncxSeen) kind = NCX, ncxSeen = true;
+    } else if (parent->kind == NCX) {
+      if (strcmp(name, "navMap") == 0 && !navMapSeen) kind = NAVMAP, navMapSeen = true;
+    } else if (parent->kind == NAVMAP || parent->kind == NAVPOINT) {
+      if (strcmp(name, "navPoint") == 0) {
+        kind = NAVPOINT;
+        made.depth = parent->kind == NAVPOINT ? parent->depth + 1 : 0;
+        made.entry = (int)toc.size();
+        toc.push_back(EpubTocEntry("", base, "", 0));
+      } else if (parent->kind == NAVPOINT && strcmp(name, "navLabel") == 0 && !parent->label) {
+        parent->label = true;
+        kind = NAVLABEL;
+      } else if (parent->kind == NAVPOINT && strcmp(name, "content") == 0 && !parent->content) {
+        parent->content = true;
+        // Split the target on # into its file and anchor.
+        std::string href = base + decodePercent20(element.Attribute("src"));
+        size_t pos = href.find('#');
+        EpubTocEntry &entry = toc[parent->entry];
+        if (pos != std::string::npos) {
+          entry.anchor = href.substr(pos + 1);
+          href.resize(pos);
+        }
+        entry.href = href;
+      }
+    } else if (parent->kind == NAVLABEL) {
+      if (strcmp(name, "text") == 0 && !parent->label) {
+        parent->label = true;
+        kind = TEXT;
+      }
+    }
+    made.kind = kind;
+    open.push_back(made);
+    return kind != OTHER;
+  }
+  bool VisitExit(const xml::XMLElement &) override
+  {
+    Open closed = open.back();
+    open.pop_back();
+    // Subchapters are marked with a leading dot.
+    if (closed.kind == NAVPOINT && closed.depth > 0) toc[closed.entry].title.insert(0, "·");
+    return true;
+  }
+  bool Visit(const xml::XMLText &text) override
+  {
+    titled(text.Value());
+    return true;
+  }
+  bool Visit(const xml::XMLComment &comment) override
+  {
+    titled(comment.Value());
+    return true;
+  }
+};
 }
 
 bool EpubParser::parse_content_opf(std::string &content_opf_file)
 {
-  xml::XMLDocument doc;
-  xml::XMLError result = xml::XML_ERROR_PARSING;
-  if (!parseZipItem(zip, content_opf_file, doc, result))
+  // Read twice from one stream: its metadata as a tree, then its manifest and spine as they
+  // stream past (OpfStream). A small package is inflated once, and read again from memory.
+  std::unique_ptr<ByteSource> stream = zip.open_stream(content_opf_file.c_str());
+  if (!stream)
   {
     ESP_LOGE(TAG, "Could not find %s", content_opf_file.c_str());
     return false;
   }
+  xml::XMLDocument doc;
+  xml::XMLError result = doc.Parse(readByteSource, stream.get(), pruneOutsideMetadata);
   if (result != xml::XML_SUCCESS)
   {
     ESP_LOGE(TAG, "Error parsing content.opf - %s", doc.ErrorIDToName(result));
@@ -365,96 +561,57 @@ while (cover)
     ESP_LOGI(TAG, "Missing cover");
   }
   auto cover_item = cover ? cover->Attribute("content") : nullptr;
-  // read the manifest and spine
-  // the manifest gives us the names of the files
-  // the spine gives us the order of the files
-  // we can then read the files in the order they are in the spine
-  auto manifest = package->FirstChildElementIgnoreNamespace("manifest");
-  if (!manifest)
+  // The manifest gives the names of the files, and the spine their order. Both are read as
+  // a stream, a second reading of the package, as the tree above was read without them.
+  OpfStream opf;
+  opf.base = m_base_path;
+  opf.coverId = cover_item;
+  if (!stream->seek(0))
+  {
+    ESP_LOGE(TAG, "Could not read %s again", content_opf_file.c_str());
+    return false;
+  }
+  xml::XMLDocument streamed;
+  result = streamed.ParseVisiting(readByteSource, stream.get(), &opf);
+  stream.reset();
+  if (result != xml::XML_SUCCESS)
+  {
+    ESP_LOGE(TAG, "Error reading content.opf's manifest - %s", streamed.ErrorIDToName(result));
+    return false;
+  }
+  if (opf.items.empty())
   {
     ESP_LOGE(TAG, "Missing manifest");
     return false;
   }
-  // create a mapping from id to file name
-  auto item = manifest->FirstChildElementIgnoreNamespace("item");
-  std::map<std::string, std::string> items;
-  // EPUB 2 names the NCX in the spine's toc attribute, which many books omit. Without it,
-  // the NCX is found by its media type.
-  std::string ncxByMediaType;
-
-  while (item)
+  m_cover_image_item = opf.cover;
+  m_styleSheetItems = std::move(opf.styleSheets);
+  if (!opf.nav.empty()) m_nav_item = opf.nav;
+  if (!opf.toc.empty())
   {
-    std::string item_id = item->Attribute("id");
-    std::string hrefRaw = decodePercent20(item ? item->Attribute("href") : nullptr);
-    std::string href = m_base_path + hrefRaw;
-    // grab the cover image
-    if (cover_item && item_id == cover_item)
-    {
-      m_cover_image_item = href;
-    }
-    // grab the ncx file
-    // if (item_id == "ncx"  || item_id == "ncx_toc" || item_id == "toc")
-    // {
-    //   m_toc_ncx_item = href;
-    // }
-    items[item_id] = href;
-
-    const char* mediaType = item->Attribute("media-type");
-    if (mediaType && strcmp(mediaType, "application/x-dtbncx+xml") == 0 && ncxByMediaType.empty())
-    {
-        ncxByMediaType = href;
-    }
-
-    // The properties attribute is a space-separated list, such as "nav scripted".
-    const char* value = item->Attribute("properties");
-    if (value)
-    {
-        std::string properties = std::string(" ") + value + " ";
-        if (properties.find(" nav ") != std::string::npos) m_nav_item = href;
-    }
-
-    item = item->NextSiblingElementIgnoreNamespace("item");
+    if (const char *href = opf.find(opf.toc.c_str())) m_toc_ncx_item = href;
   }
-  // find the spine
-  auto spine = package->FirstChildElementIgnoreNamespace("spine");
-  if (!spine)
+  if (m_toc_ncx_item.empty())
+  {
+    m_toc_ncx_item = opf.ncxByMediaType;
+  }
+  // The spine, its files found in the manifest.
+  size_t side = 0;
+  for (size_t at = 0; at < opf.spine.size(); side++)
+  {
+    const char *id = opf.spine.c_str() + at;
+    at += strlen(id) + 1;
+    if (const char *href = opf.find(id))
+    {
+      m_spine.push_back(std::make_pair(std::string(id), std::string(href)));
+      m_spineSides.push_back(opf.sides[side]);
+    }
+  }
+  if (opf.spine.empty())
   {
     ESP_LOGE(TAG, "Missing spine");
     return false;
   }
-
-  const char* tocAttr = spine->Attribute("toc");
-
-  if (tocAttr)
-  {
-      auto it = items.find(tocAttr);
-
-      if (it != items.end())
-      {
-          m_toc_ncx_item = it->second;
-      }
-  }
-  if (m_toc_ncx_item.empty())
-  {
-    m_toc_ncx_item = ncxByMediaType;
-  }
-  
-  // read the spine
-  auto itemref = spine->FirstChildElementIgnoreNamespace("itemref");
-  while (itemref)
-  {
-    auto id = itemref->Attribute("idref");
-    if (items.find(id) != items.end())
-    {
-      m_spine.push_back(std::make_pair(id, items[id]));
-      const char *value = itemref->Attribute("properties");
-      std::string properties = std::string(" ") + (value ? value : "") + " ";
-      m_spineSides.push_back(properties.find("page-spread-left ") != std::string::npos ? 1
-                             : properties.find("page-spread-right ") != std::string::npos ? 2 : 0);
-    }
-    itemref = itemref->NextSiblingElementIgnoreNamespace("itemref");
-  }
-  
   return true;
 }
 
@@ -469,97 +626,33 @@ bool EpubParser::parse_toc_ncx_file()
 
     ESP_LOGI(TAG, "toc path: %s\n", m_toc_ncx_item.c_str());
 
-    xml::XMLDocument doc;
-    xml::XMLError result = xml::XML_ERROR_PARSING;
-    if (!parseZipItem(zip, m_toc_ncx_item, doc, result))
+    // Read as a stream (NcxStream): a long table of contents, as a tree, held too much.
+    NcxStream ncx(m_toc, m_base_path);
+    size_t before = m_toc.size();
+    std::unique_ptr<ByteSource> stream = zip.open_stream(m_toc_ncx_item.c_str());
+    if (!stream)
     {
         ESP_LOGE(TAG, "Could not find %s", m_toc_ncx_item.c_str());
         return false;
     }
-
+    xml::XMLDocument doc;
+    xml::XMLError result = doc.ParseVisiting(readByteSource, stream.get(), &ncx);
     if (result != xml::XML_SUCCESS)
     {
         ESP_LOGE(TAG, "Error parsing toc %s", doc.ErrorIDToName(result));
+        m_toc.erase(m_toc.begin() + before, m_toc.end());   // as the tree, unread, gave none
         return false;
     }
-
-    auto ncx = doc.FirstChildElementIgnoreNamespace("ncx");
-    if (!ncx)
+    if (!ncx.ncxSeen)
     {
         ESP_LOGE(TAG, "Could not find first child ncx in toc");
         return false;
     }
-
-    auto navMap = ncx->FirstChildElementIgnoreNamespace("navMap");
-    if (!navMap)
+    if (!ncx.navMapSeen)
     {
         ESP_LOGE(TAG, "Could not find navMap child in ncx");
         return false;
     }
-
-    // Recursive function to process navPoints and their children
-    std::function<void(xml::XMLElement*, int)> processNavPoint;
-
-    processNavPoint = [&](xml::XMLElement *navPoint, int depth)
-    {
-        while (navPoint)
-        {
-            auto navLabelElement = navPoint->FirstChildElementIgnoreNamespace("navLabel");
-            auto textElement = navLabelElement
-                ? navLabelElement->FirstChildElementIgnoreNamespace("text")
-                : nullptr;
-
-            auto navLabel = textElement ? textElement->FirstChild() : nullptr;
-
-            std::string title = "";
-            if (navLabel && navLabel->Value())
-            {
-                title = navLabel->Value();
-            }
-
-            // Indent subchapters with a leading space
-            if (depth > 0)
-            {
-                title.insert(0, "·");
-            }
-
-            auto content = navPoint->FirstChildElementIgnoreNamespace("content");
-            std::string src = decodePercent20(
-                content ? content->Attribute("src") : nullptr
-            );
-
-            std::string href = m_base_path + src;
-
-            // Split the href on # to get the href and anchor
-            size_t pos = href.find('#');
-            std::string anchor = "";
-
-            if (pos != std::string::npos)
-            {
-                anchor = href.substr(pos + 1);
-                href = href.substr(0, pos);
-            }
-
-            m_toc.push_back(EpubTocEntry(title, href, anchor, 0));
-
-            ESP_LOGD(TAG, "%s -> %s#%s",
-                     title.c_str(), href.c_str(), anchor.c_str());
-
-            // Process nested navPoints (subchapters)
-            auto childNavPoint = navPoint->FirstChildElementIgnoreNamespace("navPoint");
-            if (childNavPoint)
-            {
-                processNavPoint(childNavPoint, depth + 1);
-            }
-
-            navPoint = navPoint->NextSiblingElementIgnoreNamespace("navPoint");
-        }
-    };
-
-    // Process top-level chapters
-    auto navPoint = navMap->FirstChildElementIgnoreNamespace("navPoint");
-    processNavPoint(navPoint, 0);
-
     return true;
 }
 
@@ -784,6 +877,12 @@ bool EpubParser::content_encrypted()
 bool EpubParser::load(Book *activeBook)
 {
   ESP_LOGI(TAG, "loading EPUB: %s", m_path.c_str());
+  // Nothing is drawn while the package and table of contents are read: their inflating
+  // takes its windows from the frame on a board without PSRAM.
+  FrameLoan loan;
+#if defined(DIPTYX_X3_HARDWARE)
+  { extern void heapCensus(const char *); heapCensus("load"); }   // TEMPORARY
+#endif
   FontHandler &fonts = Device::getInstance().renderer->fontHandler;
   fonts.useBook(m_path);
   // This book's fonts are written out as they are needed, by this parser, on a board that
@@ -792,8 +891,8 @@ bool EpubParser::load(Book *activeBook)
     fonts.offerBookFonts(this, [this](const std::string &path, int &fontClass) { return cache_font(path, fontClass); });
   Hyphenator::forget(); // the patterns of the books before; this one's load as its text needs them
   ESP_LOGI(TAG, "memory: %u internal, %u PSRAM free, largest block %u",
-           (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
-           (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
+           (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_CONTENT),
+           (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_CONTENT));
   this->activeBook = activeBook;
   std::string content_opf_file;
   if (!find_content_opf_file(content_opf_file))
@@ -844,8 +943,18 @@ bool EpubParser::load(Book *activeBook)
   activeBook->seriesRead = true;
   activeBook->metadataVersion = Book::METADATA_VERSION;
   activeBook->path = get_path();
-
-
+  // Without PSRAM, the chapters and style sheets are inflated onto the card now, while the
+  // frame is lent for the window, so laying them out later reads them as files
+  // (ZipFile::cache_item). Once a book's are there, this only finds them.
+  if (!BOARD_PSRAM)
+  {
+    int64_t from = esp_timer_get_time();
+    int cached = 0;
+    for (const auto &item : m_spine) cached += zip.cache_item(item.second.c_str());
+    for (const auto &sheet : m_styleSheetItems) cached += zip.cache_item(sheet.c_str());
+    std::vector<std::string>().swap(m_styleSheetItems);
+    ESP_LOGI(TAG, "%d chapters inflated on the card, in %lld ms", cached, (long long)((esp_timer_get_time() - from) / 1000));
+  }
   return true;
 }
 
@@ -1084,7 +1193,9 @@ bool EpubParser::renderChapterPages(int pageNumber, unsigned char *leftScreenBuf
         std::vector<Book::Resume> found;
         if(start && currentChapter < (int)activeBook->pageStarts.size())
         {
-            parser->resumes = &found;
+            // Without PSRAM, none are kept: each held its reopening text, and a book's came to
+            // tens of KB; a page is laid out from its chapter's start instead.
+            parser->resumes = BOARD_PSRAM ? &found : nullptr;
             parser->knownStarts = &activeBook->pageStarts[currentChapter];
             if(currentChapter < (int)activeBook->resumes.size()) parser->resumesHave = &activeBook->resumes[currentChapter];
             int pages = (int)activeBook->pageStarts[currentChapter].size();
@@ -1274,7 +1385,7 @@ bool EpubParser::countChapter(int chapter, bool abandonOnInput)
         std::vector<Book::PageStart> starts(1);
         parser->pageStarts = &starts;
         std::vector<Book::Resume> resumePoints;
-        parser->resumes = &resumePoints;
+        parser->resumes = BOARD_PSRAM ? &resumePoints : nullptr;   // none without PSRAM, as above
         if(!anchors.empty()) parser->tocAnchors = &anchors;
         parser->parse();
         if(parser->abandoned)
@@ -1458,7 +1569,7 @@ void EpubParser::checkResumes(int chapter, int &spreads, int &resumed, int &diff
     if(estimated) countChapter(chapter, false);
     int start = getCurrentPageAbsolute(chapter, 0), pages = book->chapterPageCounts[chapter];
     unsigned char *buffers[4];
-    for(unsigned char *&b : buffers) b = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM);
+    for(unsigned char *&b : buffers) b = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_CONTENT);
     struct Free {
         unsigned char **b;
         ~Free() { for(int i = 0; i < 4; i++) heap_caps_free(b[i]); }
@@ -1905,7 +2016,7 @@ long EpubParser::ChapterReader::readSome(char *buffer, size_t size)
       if (block == kept->blocks.size())
       {
         size_t bytes = blockBytes(kept->size, block);
-        uint8_t *more = (uint8_t *)heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM);
+        uint8_t *more = (uint8_t *)heap_caps_malloc(bytes, MALLOC_CAP_CONTENT);
         if (!more)
         {
           kept->discard = true;
@@ -1957,7 +2068,7 @@ uint8_t *EpubParser::get_item_contents(const std::string &item_href, size_t *siz
   // way.
   if (CachePool::makeRoom(m_itemMember, length + 1))
   {
-    if (uint8_t *kept = (uint8_t *)heap_caps_malloc(length + 1, MALLOC_CAP_SPIRAM))
+    if (uint8_t *kept = (uint8_t *)heap_caps_malloc(length + 1, MALLOC_CAP_CONTENT))
     {
       auto unwindKept = Memory::onUnwind([&] { heap_caps_free(kept); });
       memcpy(kept, content, length + 1);
@@ -1967,6 +2078,20 @@ uint8_t *EpubParser::get_item_contents(const std::string &item_href, size_t *siz
     }
   }
   return content;
+}
+
+long EpubParser::parseStyleSheet(const std::string &item_href, StyleSheet &sheet, const std::string &base)
+{
+  std::unique_ptr<ByteSource> stream = zip.open_stream(normalise_path(item_href).c_str());
+  if (!stream)
+  {
+    ESP_LOGE(TAG, "Failed to read item %s", item_href.c_str());
+    return -1;
+  }
+  itemStats.miss(stream->size());
+  ByteSource *source = stream.get();
+  sheet.parseStream([source](char *buffer, size_t size) { return source->read(reinterpret_cast<uint8_t *>(buffer), size); }, base);
+  return (long)stream->size();
 }
 
 int EpubParser::get_spine_items_count()

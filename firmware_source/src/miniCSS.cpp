@@ -1,11 +1,57 @@
 #include "profile.h"
 #include "cacheStats.h"
 #include "miniCSS.h"
+#include "board.h"
+#include "esp_log.h"
+#include "esp_heap_caps.h"
+#include <cstdint>
 #include "xmlTree.h"
 #include <sstream>
 #include <algorithm>
 #include <strings.h>
 #include <string.h>
+
+// The properties books' sheets and the reader's give most, and those the layout reads, sorted,
+// kept in flash; a name not among them is kept once, in others.
+static const char *const CSS_PROPERTIES[] = {
+    "-epub-hyphens", "-moz-hyphens", "-ms-hyphens", "-webkit-hyphens", "-webkit-initial-letter",
+    "-webkit-shape-margin", "-webkit-shape-outside", "adobe-hyphenate", "background", "background-color",
+    "border", "border-bottom", "border-bottom-color", "border-bottom-style", "border-bottom-width",
+    "border-collapse", "border-color", "border-left", "border-left-color", "border-left-style",
+    "border-left-width", "border-radius", "border-right", "border-right-color", "border-right-style",
+    "border-right-width", "border-spacing", "border-style", "border-top", "border-top-color",
+    "border-top-style", "border-top-width", "border-width", "bottom", "break-after", "break-before",
+    "break-inside", "caption-side", "clear", "color", "content", "direction", "display", "float",
+    "float-defer", "float-offset", "float-reference", "font", "font-family", "font-feature-settings",
+    "font-kerning", "font-size", "font-stretch", "font-style", "font-variant", "font-variant-caps",
+    "font-variant-ligatures", "font-variant-numeric", "font-weight", "height", "hyphens",
+    "initial-letter", "left", "letter-spacing", "line-height", "list-style", "list-style-image",
+    "list-style-position", "list-style-type", "margin", "margin-bottom", "margin-inline-end",
+    "margin-inline-start", "margin-left", "margin-right", "margin-top", "max-height", "max-width",
+    "min-height", "min-width", "orphans", "outline", "overflow", "padding", "padding-bottom",
+    "padding-inline-end", "padding-inline-start", "padding-left", "padding-right", "padding-top",
+    "page-break-after", "page-break-before", "page-break-inside", "position", "right",
+    "shape-image-threshold", "shape-margin", "shape-outside", "src", "text-align", "text-align-last",
+    "text-decoration", "text-indent", "text-rendering", "text-shadow", "text-transform", "top",
+    "unicode-bidi", "vertical-align", "visibility", "white-space", "widows", "width", "word-break",
+    "word-spacing", "word-wrap", "writing-mode", "z-index",
+};
+
+std::string_view cssProperty(std::string_view name)
+{
+    auto first = std::begin(CSS_PROPERTIES), last = std::end(CSS_PROPERTIES);
+    auto found = std::lower_bound(first, last, name, [](const char *a, std::string_view b) { return std::string_view(a) < b; });
+    if (found != last && name == *found) return *found;
+    // Others are kept once, for as long as the firmware runs; a book names only a few.
+    static std::vector<std::unique_ptr<char[]>> others;
+    for (const auto &other : others)
+        if (name == other.get()) return other.get();
+    std::unique_ptr<char[]> copy(new char[name.size() + 1]);
+    memcpy(copy.get(), name.data(), name.size());
+    copy[name.size()] = 0;
+    others.push_back(std::move(copy));
+    return others.back().get();
+}
 
 std::string trim(const std::string& str) {
     const auto begin = str.find_first_not_of(" \t\r\n");
@@ -144,7 +190,13 @@ StyleMap parse_declarations(const std::string &block)
 StyleSheet::Data &StyleSheet::writable()
 {
     if (!data) data = std::make_shared<Data>();
-    else if (data.use_count() > 1) data = std::make_shared<Data>(*data);
+    else if (data->defaults) {
+        // A book's first rule: a layer of its own over the defaults, shared, not copied.
+        auto layer = std::make_shared<Data>();
+        layer->base = data;
+        layer->baseRules = data->rules.size();
+        data = layer;
+    } else if (data.use_count() > 1) data = std::make_shared<Data>(*data);
     Data &sheet = const_cast<Data &>(*data);
     sheet.memo.clear();
     return sheet;
@@ -153,6 +205,7 @@ StyleSheet::Data &StyleSheet::writable()
 StyleSheet::StyleSheet(Defaults)
 {
     parse(USER_AGENT_CSS, ORIGIN_READER, "");
+    writable().defaults = true;
 }
 
 // A sheet starts as the reader's defaults, which every chapter of every book shares, so they
@@ -238,6 +291,47 @@ static StyleMap withSheetUrls(StyleMap declarations, const std::string &base)
     return declarations;
 }
 
+void StyleSheet::parseStream(const std::function<size_t(char *, size_t)> &read, const std::string &base)
+{
+    // A piece ends where a block closes at the sheet's top level, outside comments and
+    // quoted strings, once it holds a kilobyte or more.
+    parseStartFree = heap_caps_get_free_size(MALLOC_CAP_8BIT);
+    auto unset = [this] { parseStartFree = 0; };
+    struct Unset { decltype(unset) f; ~Unset() { f(); } } unsetAtEnd{unset};
+    std::string piece;
+    char buffer[512];
+    int depth = 0;
+    bool comment = false;
+    char quote = 0, previous = 0;
+    for (size_t n; (n = read(buffer, sizeof buffer)) > 0;) {
+        for (size_t i = 0; i < n; i++) {
+            char c = buffer[i];
+            piece += c;
+            if (comment) {
+                if (previous == '*' && c == '/') {
+                    comment = false;
+                    c = 0;   // not the start of another comment
+                }
+            } else if (quote) {
+                if (c == quote && previous != '\\') quote = 0;
+                else if (c == '\\' && previous == '\\') c = 0;   // an escaped backslash escapes nothing after it
+            } else if (previous == '/' && c == '*') {
+                comment = true;
+                c = 0;
+            } else if (c == '"' || c == '\'') {
+                quote = c;
+            } else if (c == '{') {
+                depth++;
+            } else if (c == '}' && depth > 0 && --depth == 0 && piece.size() >= 1024) {
+                parse(piece, ORIGIN_BOOK, base);
+                piece.clear();
+            }
+            previous = c;
+        }
+    }
+    if (!piece.empty()) parse(piece, ORIGIN_BOOK, base);
+}
+
 void StyleSheet::parse(const std::string &rawCss, int origin, const std::string &base)
 {
     std::string css = withoutComments(rawCss);
@@ -269,6 +363,12 @@ void StyleSheet::parse(const std::string &rawCss, int origin, const std::string 
     }
 }
 
+// Without PSRAM, a book's sheet's rules stop once they hold this many bytes of the heap, and
+// the rest of it is left out: a long sheet of a publisher's (Penguin Random House's standard
+// sheet, 11 KB of text) held more than the whole heap. TEMPORARY, until rules are kept on the
+// card.
+static const size_t RULE_BUDGET = 4 * 1024;
+
 void StyleSheet::addRule(const std::string &selectors, const StyleMap &declarations, int origin)
 {
     if (declarations.empty()) return;
@@ -279,6 +379,12 @@ void StyleSheet::addRule(const std::string &selectors, const StyleMap &declarati
         if (bang == std::string::npos) normal[property] = value;
         else important[property] = trim(value.substr(0, bang));
     }
+    // One copy of each, which every selector of the list shares.
+    normal.shrink();
+    important.shrink();
+    std::shared_ptr<const StyleMap> shared[2];
+    if (!normal.empty()) shared[0] = std::make_shared<const StyleMap>(std::move(normal));
+    if (!important.empty()) shared[1] = std::make_shared<const StyleMap>(std::move(important));
 
     std::istringstream list(selectors);
     std::string text;
@@ -346,15 +452,20 @@ void StyleSheet::addRule(const std::string &selectors, const StyleMap &declarati
         const Compound &last = selector.back();
         std::string key = !last.id.empty() ? "#" + last.id : !last.classes.empty() ? "." + last.classes[0] : last.tag.empty() ? "*" : last.tag;
         for (int pass = 0; pass < 2; pass++) {
-            const StyleMap &styles = pass ? important : normal;
-            if (styles.empty()) continue;
+            if (!shared[pass]) continue;
+            if (!BOARD_PSRAM && parseStartFree && parseStartFree > heap_caps_get_free_size(MALLOC_CAP_8BIT) + RULE_BUDGET) {
+                Data &held = writable();
+                if (!held.full) ESP_LOGW("css", "a style sheet's rules past %u bytes are left out", (unsigned)RULE_BUDGET);
+                held.full = true;
+                return;
+            }
             Rule rule;
             rule.selector = selector;
-            rule.declarations = styles;
+            rule.declarations = shared[pass];
             rule.priority = (pass ? 3 * 1000000 : origin * 1000000) + specificity;
             rule.firstLetter = firstLetter;
             Data &sheet = writable();
-            rule.order = sheet.rules.size();
+            rule.order = sheet.baseRules + sheet.rules.size();
             if (firstLetter) sheet.firstLetterRules.push_back(sheet.rules.size());
             else sheet.index[key].push_back(sheet.rules.size());
             sheet.rules.push_back(std::move(rule));
@@ -437,23 +548,29 @@ const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
     memoStats.miss();
 
     // Find the rules whose last compound could match: by id, by each class, by tag, and any.
-    std::vector<int> &candidates = work.candidates;
+    // Each layer's: the book's, and the defaults below them.
+    std::vector<const Rule *> &candidates = work.candidates;
     candidates.clear();
+    auto gather = [&](const std::string &key) {
+        for (const Data *layer = data.get(); layer; layer = layer->base.get()) {
+            auto found = layer->index.find(key);
+            if (found != layer->index.end())
+                for (int i : found->second) candidates.push_back(&layer->rules[i]);
+        }
+    };
     auto lookup = [&](char prefix, const char *name, size_t length) {
         std::string &key = work.key;
         key.clear();
         if (prefix) key += prefix;
         key.append(name, length);
-        auto found = data->index.find(key);
-        if (found != data->index.end()) candidates.insert(candidates.end(), found->second.begin(), found->second.end());
+        gather(key);
     };
     lookup(0, "*", 1);
     {
         std::string &tag = work.key;
         tag = element.Name();
         for (char &c : tag) c = tolower((unsigned char)c);
-        auto found = data->index.find(tag);
-        if (found != data->index.end()) candidates.insert(candidates.end(), found->second.begin(), found->second.end());
+        gather(tag);
     }
     if (id) lookup('#', id, strlen(id));
     if (classes) {
@@ -469,20 +586,19 @@ const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
 
     std::vector<const Rule *> &matching = work.matching;
     matching.clear();
-    for (int candidate : candidates)
-        if (matches(data->rules[candidate].selector, data->rules[candidate].selector.size() - 1, &element))
-            matching.push_back(&data->rules[candidate]);
+    for (const Rule *candidate : candidates)
+        if (matches(candidate->selector, candidate->selector.size() - 1, &element)) matching.push_back(candidate);
     // Rules' orders differ, so this orders them fully, as a stable sort would.
     std::sort(matching.begin(), matching.end(), [](const Rule *a, const Rule *b) {
         return a->priority != b->priority ? a->priority < b->priority : a->order < b->order;
     });
 
     bool contextFree = true;
-    for (int candidate : candidates)
+    for (const Rule *candidate : candidates)
     {
         // A combinator, or a position among siblings, makes the match depend on where the
         // element is.
-        const Rule &rule = data->rules[candidate];
+        const Rule &rule = *candidate;
         if (rule.selector.size() > 1 || rule.selector.back().firstChild || rule.selector.back().lastChild) contextFree = false;
     }
     if (!contextFree) contextStats.miss();
@@ -501,14 +617,14 @@ const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
     // rules override.
     if (role && strcasecmp(role, "figure") == 0) styles["break-inside"] = "avoid";
     for (const Rule *rule : matching)
-        for (const auto &[property, value] : rule->declarations) styles[property] = value;
+        for (const auto &[property, value] : *rule->declarations) styles[property] = value;
     // The style attribute outranks the rules, other than !important ones.
     if (attribute) {
         for (const auto &[property, value] : parse_declarations(attribute))
             if (value.find("!important") == std::string::npos) styles[property] = value;
         for (const Rule *rule : matching)
             if (rule->priority >= 3 * 1000000)
-                for (const auto &[property, value] : rule->declarations) styles[property] = value;
+                for (const auto &[property, value] : *rule->declarations) styles[property] = value;
     }
     return styles;
 }
@@ -517,16 +633,17 @@ const StyleMap &StyleSheet::firstLetter(const xml::XMLElement &element) const
 {
     StyleMap &styles = work.firstLetter;
     styles.clear();
-    if (data->firstLetterRules.empty()) return styles;
     std::vector<const Rule *> &matching = work.matching;
     matching.clear();
-    for (int index : data->firstLetterRules)
-        if (matches(data->rules[index].selector, data->rules[index].selector.size() - 1, &element))
-            matching.push_back(&data->rules[index]);
+    for (const Data *layer = data.get(); layer; layer = layer->base.get())
+        for (int index : layer->firstLetterRules)
+            if (matches(layer->rules[index].selector, layer->rules[index].selector.size() - 1, &element))
+                matching.push_back(&layer->rules[index]);
+    if (matching.empty()) return styles;
     std::sort(matching.begin(), matching.end(), [](const Rule *a, const Rule *b) {
         return a->priority != b->priority ? a->priority < b->priority : a->order < b->order;
     });
     for (const Rule *rule : matching)
-        for (const auto &[property, value] : rule->declarations) styles[property] = value;
+        for (const auto &[property, value] : *rule->declarations) styles[property] = value;
     return styles;
 }

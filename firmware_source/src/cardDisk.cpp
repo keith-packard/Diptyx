@@ -38,7 +38,7 @@
 #include "esp_memory_utils.h"
 #include "esp_timer.h"
 #include "sdmmc_cmd.h"
-#include "driver/sdmmc_host.h"
+#include "driver/sdmmc_types.h"
 #include "nvs.h"
 
 static const char *TAG = "cardDisk";
@@ -75,7 +75,8 @@ bool knownSlow()
 
 void setClock(int khz)
 {
-    if (sdmmc_host_set_card_clk(card->host.slot, khz) == ESP_OK) {
+    // Through the host's own hook, the SDMMC host's or the SPI host's (the X3's).
+    if (card->host.set_card_clk && card->host.set_card_clk(card->host.slot, khz) == ESP_OK) {
         card->max_freq_khz = khz;
         card->real_freq_khz = khz;
     }

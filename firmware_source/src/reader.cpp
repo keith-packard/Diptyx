@@ -22,6 +22,56 @@ unsigned char *boardFrame()
     return frame;
 }
 
+// The loan's frame and how much of it is taken: blocks are taken from its start in turn, and
+// all of it is free again once every one is given back.
+static unsigned char *loaned = nullptr;
+static size_t loanUsed = 0;
+static int loanBlocks = 0;
+
+FrameLoan::FrameLoan()
+{
+    if (BOARD_PAGES != 1 || BOARD_PSRAM || loaned) return;
+    unsigned char *frame = boardFrame();
+    if (!frame) return;
+    // A draft's grays are sent from the frame when it is finished: finish it first.
+    Device::getInstance().renderer->epd.finishDrafts();
+    loaned = frame;
+    loanUsed = 0;
+    loanBlocks = 0;
+    lent = true;
+}
+
+FrameLoan::~FrameLoan()
+{
+    if (!lent) return;
+    if (loanBlocks) ESP_LOGE(TAG, "frame loan: %d blocks not given back", loanBlocks);
+    memset(loaned, 0, FRAME_BYTES);
+    loaned = nullptr;
+}
+
+void *FrameLoan::take(size_t size)
+{
+    if (!loaned) return nullptr;
+    size_t at = (loanUsed + 7) & ~(size_t)7;
+    if (at + size > FRAME_BYTES) return nullptr;
+    loanUsed = at + size;
+    loanBlocks++;
+    return loaned + at;
+}
+
+bool FrameLoan::holds(const void *pointer)
+{
+    const unsigned char *p = static_cast<const unsigned char *>(pointer);
+    return loaned && p >= loaned && p < loaned + FRAME_BYTES;
+}
+
+bool FrameLoan::give(void *pointer)
+{
+    if (!holds(pointer)) return false;
+    if (--loanBlocks == 0) loanUsed = 0;
+    return true;
+}
+
 Reader::Reader()
 {
     // A board of one page has the one frame: no right pages, and no spreads laid out ahead,

@@ -22,6 +22,7 @@
 
 // One budget for the caches of content (cachePool.h).
 #include "cachePool.h"
+#include "allocation.h"
 #include "board.h"
 
 namespace CachePool {
@@ -36,8 +37,38 @@ uint64_t tick()
     return ++uses;
 }
 
+// When an allocation fails, the members' least recently used entries above their floors give
+// way, a quarter of the pool or what there is, before it is tried again (Memory::onShortage).
+static bool giveWay()
+{
+    size_t goal = total > budget() / 4 ? total - budget() / 4 : 0;
+    bool freed = false;
+    while (total > goal) {
+        Member *chosen = nullptr;
+        uint64_t when = UINT64_MAX;
+        for (Member *m = members; m; m = m->next) {
+            if (m->held <= m->floor) continue;
+            uint64_t o = m->oldest();
+            if (o < when) {
+                when = o;
+                chosen = m;
+            }
+        }
+        if (!chosen) break;
+        chosen->evictOldest();
+        chosen->stats.evicted();
+        freed = true;
+    }
+    return freed;
+}
+
 void join(Member &member)
 {
+    static bool giving = false;
+    if (!giving) {
+        giving = true;
+        Memory::onShortage(giveWay);
+    }
     for (Member *m = members; m; m = m->next)
         if (m == &member) return;
     member.next = members;

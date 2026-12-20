@@ -82,6 +82,13 @@ gpio_num_t button_pins[] = {
 };
 
 
+#if defined(DIPTYX_X3_HARDWARE)
+#include "x3Io.h"
+// A button's state: the X3's from its ladders (x3Io.h).
+static bool pressed(gpio_num_t pin) { return X3Io::buttonDown(pin); }
+#else
+static bool pressed(gpio_num_t pin) { return !gpio_get_level(pin); }
+
 // The battery's divided voltage, on ADC2 channel 2, read one sample at a time, and the
 // calibration of its readings from the chip's eFuse (curve fitting, as ESP-IDF's legacy
 // calibration also used on the ESP32-S3); null if the chip has none.
@@ -101,6 +108,7 @@ static const batt_table_t batt_table[] = {
     {3.70,  25},
     {3.55,  0},
 };
+#endif
 
 std::string Device::savedLanguage()
 {
@@ -397,6 +405,32 @@ void Device::loadFont()
     renderSettings.fontPoints = renderer->fontHandler.currentFont.pixels;
 }
 
+#if defined(DIPTYX_X3_HARDWARE)
+// The X3's fuel gauge says the charge itself.
+void Device::initADC()
+{
+    X3Io::begin();
+}
+
+float Device::getBatteryVoltage()
+{
+    float volts = X3Io::batteryVolts();
+    lastVolts = volts;
+    lastVoltsAt = esp_timer_get_time();
+    if (!X3Io::externalPower()) {
+        lastBatteryVolts = volts;
+        lastBatteryVoltsAt = lastVoltsAt;
+    }
+    return volts;
+}
+
+int Device::getBatteryPercentage()
+{
+    getBatteryVoltage();
+    int percent = X3Io::batteryPercent();
+    return percent < 0 ? 0 : percent;
+}
+#else
 void Device::initADC()
 {
     adc_oneshot_unit_init_cfg_t unit = {};
@@ -470,6 +504,7 @@ int Device::getBatteryPercentage()
     }
     return 0; // below lowest entry
 }
+#endif
 
 // The buttons interrupt rather than being polled. Light sleep wakes only on a level, and a
 // pin's wakeup level is its interrupt's type, so each pin interrupts on the level opposite to
@@ -482,6 +517,7 @@ static TaskHandle_t inputTask = nullptr;
 // stays awake meanwhile, as light sleep would stop the input task with a change unread.
 static volatile bool inputSettling = false;
 
+#if !defined(DIPTYX_X3_HARDWARE)   // the X3's buttons are on ladders, read by polling
 static void IRAM_ATTR buttonInterrupt(void *pin)
 {
     inputSettling = true;
@@ -506,6 +542,7 @@ static void armButtons()
         gpio_intr_enable(pin);
     }
 }
+#endif
 
 static void inputTaskMainBody(void * a0);
 // A task, so nothing may be thrown back into FreeRTOS, nor may it return.
@@ -515,6 +552,18 @@ static void inputTaskMain(void * a0) noexcept
     vTaskDelete(nullptr);   // a task may not return, even when its work threw
 }
 
+#if defined(DIPTYX_X3_HARDWARE)
+// The X3's ladders are read every 10 ms: a press is a voltage, which no interrupt follows.
+static void inputTaskMainBody(void *)
+{
+    Device &device = Device::getInstance();
+    while (true) {
+        X3Io::readButtons();
+        device.pollButtons();
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+}
+#else
 static void inputTaskMainBody(void * a0)
 {
     Device &device = Device::getInstance();
@@ -531,7 +580,7 @@ static void inputTaskMainBody(void * a0)
             int64_t now = esp_timer_get_time();
             for (int i = 0; i < NUM_BUTTONS; i++) {
                 gpio_num_t pin = button_pins[i];
-                settling |= (!gpio_get_level(pin)) != device.buttonDown[pin] || now - device.buttonEdgeAt[pin] < 30000;
+                settling |= pressed(pin) != device.buttonDown[pin] || now - device.buttonEdgeAt[pin] < 30000;
             }
             if (!settling) break;
             vTaskDelay(pdMS_TO_TICKS(5));
@@ -541,6 +590,7 @@ static void inputTaskMainBody(void * a0)
         esp_pm_lock_release(settlingLock);
     }
 }
+#endif
 
 void Device::rearmButtons()
 {
@@ -565,13 +615,15 @@ static SemaphoreHandle_t inputArrived()
 // input events. USB power's pin (GPIO16) is TinyUSB's to watch (vbus_monitor_io), whose own
 // interrupt handler another would replace, leaving USB never connecting: USB power arriving
 // wakes the chip from light sleep (USB_POWER_TRIGGER), and leaving resets TinyUSB's drivers,
-// whose 9P reset wakes the loop.
+// whose 9P reset wakes the loop. The X3's input task wakes it instead.
+#if !defined(DIPTYX_X3_HARDWARE)
 static void IRAM_ATTR wakeInterrupt(void *)
 {
     BaseType_t woken = pdFALSE;
     xSemaphoreGiveFromISR(inputArrived(), &woken);
     portYIELD_FROM_ISR(woken);
 }
+#endif
 
 void Device::waitForInput(int64_t microseconds)
 {
@@ -584,6 +636,14 @@ void Device::wake()
     xSemaphoreGive(inputArrived());
 }
 
+#if defined(DIPTYX_X3_HARDWARE)
+void Device::configureButtons()
+{
+    if (inputTask) return;
+    inputArrived();
+    xTaskCreate(inputTaskMain, "input", 3072, NULL, 5, &inputTask);
+}
+#else
 void Device::configureButtons()
 {
     for (int i = 0; i < NUM_BUTTONS; i++) {
@@ -607,6 +667,7 @@ void Device::configureButtons()
     xTaskCreatePinnedToCore(inputTaskMain, "input", 3072, NULL, 5, &inputTask, 0);
     xTaskNotifyGive(inputTask);   // where the buttons are now, and their interrupts armed
 }
+#endif
 
 void Device::waitForDisplays()
 {
@@ -648,11 +709,11 @@ void Device::pollButtons()
     // The first reading is where the buttons are, not a change: a button held at power on
     // chooses a boot mode rather than pressing.
     static bool started = false;
-    for (int i = 0; i < NUM_BUTTONS && !started; i++) buttonDown[button_pins[i]] = !gpio_get_level(button_pins[i]);
+    for (int i = 0; i < NUM_BUTTONS && !started; i++) buttonDown[button_pins[i]] = pressed(button_pins[i]);
     started = true;
     for (int i = 0; i < NUM_BUTTONS; i++) {
         gpio_num_t pin = button_pins[i];
-        bool down = !gpio_get_level(pin);
+        bool down = pressed(pin);
         if (down != buttonDown[pin] && now - buttonEdgeAt[pin] >= 25000) {
             buttonDown[pin] = down;
             buttonEdgeAt[pin] = now;
@@ -920,7 +981,7 @@ void Device::resetLatchTimeOut(int duration)
 // of the right page, above the power button that enters standby and leaves it.
 static unsigned char *standbyRightPage(Renderer *renderer)
 {
-    static unsigned char *page = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM);
+    static unsigned char *page = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_CONTENT);
     renderer->epd.finishRefresh();
     const unsigned char *shown = renderer->epd.shown(false);
     if (!page) return nullptr;
@@ -1009,6 +1070,9 @@ void Device::displayOffScreen(std::string message)
 
 void Device::errorBlinkLED(int count)
 {
+#if defined(DIPTYX_X3_HARDWARE)
+    (void)count;   // the X3 has no LED of ours
+#else
     for(int i=0;i<count;i++)
     {
         vTaskDelay(pdMS_TO_TICKS(300));
@@ -1016,6 +1080,7 @@ void Device::errorBlinkLED(int count)
         vTaskDelay(pdMS_TO_TICKS(30));
         gpio_set_level(GPIO_NUM_48, 1);
     }
+#endif
 }
 
 

@@ -1,0 +1,9 @@
+# The X3's partition table as its community firmware (CrossPoint, CrossInk) installs it,
+# read from a unit's flash on 2026-12-19.
+# Name,   Type, SubType,  Offset,   Size
+nvs,      data, nvs,      0x9000,   20K,
+otadata,  data, ota,      0xe000,   8K,
+app0,     app,  ota_0,    0x10000,  7616K,
+app1,     app,  ota_1,    0x780000, 7616K,
+spiffs,   data, spiffs,   0xef0000, 1M,
+coredump, data, coredump, 0xff0000, 64K,

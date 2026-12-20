@@ -23,6 +23,7 @@
 #pragma once
 
 #include "board.h"
+#include <stddef.h>
 
 // A page's frame: two bit planes of a page's pixels (board.h), the low plane first. A pixel's two
 // bits are its level of ink: white 00, light gray 10 (high, low), dark gray 01, black 11, as
@@ -34,3 +35,25 @@
 
 // The frame every screen is drawn in on a board of one page (reader.cpp).
 unsigned char *boardFrame();
+
+// The frame lent as scratch while nothing is drawn, on a board of one page without PSRAM:
+// its 104 KB holds the inflate windows, tables, and read buffers of a book's zip while the
+// book loads (EpubParser::load), which the heap, smaller than a window and a frame
+// together, could not give without breaking itself apart. The panel's controller keeps
+// what it shows, so the frame need hold nothing between updates, but whatever is drawn next
+// starts afresh: the loan leaves the frame white. Loans do not nest; one taken while another
+// is held, or on another board, lends nothing.
+class FrameLoan {
+public:
+    FrameLoan();
+    ~FrameLoan();
+    FrameLoan(const FrameLoan &) = delete;
+    FrameLoan &operator=(const FrameLoan &) = delete;
+    // Size bytes of the loan, or null when there is none or no room; given back with give.
+    static void *take(size_t size);
+    // True when pointer was the loan's, given back here; false when it is the heap's.
+    static bool give(void *pointer);
+    static bool holds(const void *pointer);
+private:
+    bool lent = false;
+};

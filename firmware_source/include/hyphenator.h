@@ -53,9 +53,18 @@ public:
 private:
     struct Source;
     bool parse(Source &source);
-    // The packed digits of the pattern with these letters, or nullptr; and whether a longer
-    // pattern begins with them, so a longer key can match.
-    const uint8_t *find(const char *key, size_t length, bool &longer) const;
+    // A built-in file, read where it is, in flash: its patterns' lines are searched as they
+    // are, and its exceptions read along, so it takes no memory (useBuiltIn).
+    bool useBuiltIn(const char *begin, const char *end);
+    const char *rawPatterns = nullptr, *rawPatternsEnd = nullptr;
+    const char *rawExceptions = nullptr, *rawExceptionsEnd = nullptr;
+    // Whether a pattern has these letters, its digits (one a gap, from before its first
+    // letter) then in digits; and whether a longer pattern begins with them, so a longer key
+    // can match.
+    bool find(const char *key, size_t length, bool &longer, uint8_t *digits) const;
+    bool findBuiltIn(const char *key, size_t length, bool &longer, uint8_t *digits) const;
+    // An exception word's marks (exceptions), or false.
+    bool exception(const std::string &letters, std::string &marks) const;
     // The patterns, sorted by their letters' bytes as the file lists them: each a length byte,
     // its letters (UTF-8), and a digit a nibble for each gap, low nibble first. Every 16th
     // pattern's offset is kept, and a search finds its block, then reads along it.

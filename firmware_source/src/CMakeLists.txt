@@ -1,11 +1,22 @@
-# Gather source files
-FILE(GLOB_RECURSE app_sources ${CMAKE_SOURCE_DIR}/src/*.cpp ${CMAKE_SOURCE_DIR}/src/*.c)
+# Gather source files: the firmware's, then each board's own (board/NAME), the ones for the
+# board built for (include/board.h).
+FILE(GLOB app_sources ${CMAKE_SOURCE_DIR}/src/*.cpp ${CMAKE_SOURCE_DIR}/src/*.c)
+if(IDF_TARGET STREQUAL "esp32c3")
+    # The Xteink X3: no USB OTG (MTP, 9P, drive mode), and for now no radios; its own start
+    # and main loop, card, buttons, and stand-ins for what it lacks.
+    list(FILTER app_sources EXCLUDE REGEX "/(main|mtp|ninep|usbMassStorage|wifi|webServer|calibre|http|bluetooth|sdDiagnostics)\\.cpp$")
+    FILE(GLOB board_sources ${CMAKE_SOURCE_DIR}/src/board/x3/*.cpp)
+    list(APPEND app_sources ${board_sources})
+    set(board_requires esp_adc esp_driver_i2c esp_driver_spi esp_driver_sdspi esp_driver_usb_serial_jtag)
+else()
+    set(board_requires esp_tinyusb esp_adc esp_wifi esp_netif esp_http_server esp_http_client mbedtls bt http_parser)
+endif()
 
 # Register component and declare dependencies
 idf_component_register(
     SRCS ${app_sources}
     INCLUDE_DIRS "." "../include"
-    REQUIRES harfbuzz esp_tinyusb esp_adc esp_wifi esp_netif esp_http_server esp_http_client mbedtls bt http_parser
+    REQUIRES harfbuzz ${board_requires}
 )
 
 # Every fwrite is the one in fwrite.c, for picolibc 1.8.10's issue 1374.

@@ -1,0 +1,3 @@
+# Shared by every board, read only where a board's sdkconfig is made afresh: the Diptyx's
+# (sdkconfig.esp32-s3-devkitm-1) is kept whole; the X3's comes from these and
+# sdkconfig.defaults.esp32c3, which ESP-IDF reads only beside this file.

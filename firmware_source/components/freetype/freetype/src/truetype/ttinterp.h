@@ -175,6 +175,10 @@ FT_BEGIN_HEADER
 
     FT_Long            stackSize;  /* ! size of exec. stack */
     FT_Long*           stack;      /* ! current exec. stack */
+#if TT_SHARED_STACK
+    FT_Long*           kept;       /* Diptyx: storage and CVT, which   */
+                                   /* stay with the size (ttobjs.h)    */
+#endif
 
     FT_Long            args;
     FT_Long            new_top;    /* new top after exec. */

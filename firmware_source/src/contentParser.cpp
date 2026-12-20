@@ -416,7 +416,8 @@ void ContentParser::finishLine(bool draw, int align, bool wrapped)
     bidiAfter = -1;
     this->currentLine++;
     line.clear();
-    line.reserve(100);
+    // A line's characters, at 60 bytes each: without PSRAM, room for a typical line, not a long one.
+    line.reserve(BOARD_PSRAM ? 100 : 64);
     lineBufferWidth=0;
     lineIndent=0;
     lineHeight = 0;

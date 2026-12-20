@@ -22,6 +22,8 @@
 
 
 #include "xmlTree.h"
+#include "allocation.h"
+#include "board.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -254,8 +256,12 @@ public:
     {
     }
     XMLError run(Source source, void *context);
+    // Building the whole tree, the elements for which it returns true are kept without their
+    // content (XMLDocument::Parse).
+    bool (*prune)(const XMLElement &) = nullptr;
 
 private:
+    int pruned = 0;   // within a pruned element: how deep, counting it
     // Each level of ParseVisiting is the document or an open element: whether its children
     // are visited, whether it was entered and so is owed an exit, whether it has already
     // been exited (a child's walk returned false), and whether it is in, or is the root
@@ -364,6 +370,7 @@ private:
     {
         guard(r, [&] {
             Reader *reader = static_cast<Reader *>(r);
+            if (reader->pruned) return;
             reader->flushText();
             reader->precedingWhitespace = false;
             std::unique_ptr<XMLComment> comment(new XMLComment(&reader->doc));
@@ -375,6 +382,7 @@ private:
     {
         guard(r, [&] {
             Reader *reader = static_cast<Reader *>(r);
+            if (reader->pruned) return;
             reader->flushText();
             reader->precedingWhitespace = false;
             if (!reader->doc.resuming) return;
@@ -392,6 +400,7 @@ private:
 
 void Reader::addText(const char *s, int length)
 {
+    if (pruned) return;
     // Line ends become newlines, as XML says (the default handler sees them as written).
     for (int i = 0; i < length; i++) {
         if (s[i] == '\r') {
@@ -413,7 +422,7 @@ void Reader::flushText()
 // element's content (closing, with nothing before it).
 void Reader::flushText(bool cdata, bool closing)
 {
-    if (text.empty() && !cdata) return;
+    if (pruned || (text.empty() && !cdata)) return;
     precedingWhitespace = false;
     if (!cdata && text.find_first_not_of(" \t\n\r") == std::string::npos &&
         !(closing && doc.whitespace == PEDANTIC_WHITESPACE && !current->hadChild && current != &doc)) {
@@ -462,6 +471,10 @@ void Reader::childFailed()
 
 void Reader::startElement(const XML_Char *name, const XML_Char **attributes)
 {
+    if (pruned) {
+        pruned++;
+        return;
+    }
     flushText();
     // Owned here until it joins the tree, so its name or an attribute that cannot be
     // allocated does not leave it behind.
@@ -503,10 +516,16 @@ void Reader::startElement(const XML_Char *name, const XML_Char **attributes)
         levels.push_back(level);
     }
     current = element;
+    if (!visitor && prune && prune(*element)) pruned = 1;
 }
 
 void Reader::endElement()
 {
+    if (pruned > 1) {
+        pruned--;
+        return;
+    }
+    pruned = 0;
     flushText(false, true);
     precedingWhitespace = false;
     XMLElement *element = current->ToElement();
@@ -535,7 +554,9 @@ XMLError Reader::run(Source source, void *context)
     doc.errorText.clear();
     doc.errorLine = 0;
     doc.utf16 = false;
-    parser = XML_ParserCreate(nullptr);
+    // Expat's memory through the firmware's allocator, so the caches give way to it.
+    static const XML_Memory_Handling_Suite memory = { memoryAllocate, memoryReallocate, memoryFree };
+    parser = XML_ParserCreate_MM(nullptr, &memory, nullptr);
     if (!parser) {
         doc.error = XML_ERROR_PARSING;
         doc.errorText = "out of memory";
@@ -565,7 +586,9 @@ XMLError Reader::run(Source source, void *context)
         levels.push_back({ &doc, visitor->VisitEnter(doc), true, false, false, false });
     }
 
-    static constexpr size_t PIECE = 8192;
+    // Expat keeps what it has not parsed yet beside each piece, so its buffer grows to about
+    // twice the piece: 16 KB for 8 KB pieces, too much without PSRAM.
+    static constexpr size_t PIECE = BOARD_PSRAM ? 8192 : 2048;
     bool any = false, utf16 = false;
     for (;;) {
         void *buffer = XML_GetBuffer(parser, PIECE);
@@ -652,9 +675,10 @@ XMLError XMLDocument::Parse(const char *xml, size_t nBytes)
     return reader.run(readMemory, &memory);
 }
 
-XMLError XMLDocument::Parse(Source source, void *context)
+XMLError XMLDocument::Parse(Source source, void *context, bool (*prune)(const XMLElement &))
 {
     Reader reader(*this, nullptr, nullptr);
+    reader.prune = prune;
     return reader.run(source, context);
 }
 

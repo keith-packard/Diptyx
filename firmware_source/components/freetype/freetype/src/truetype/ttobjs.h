@@ -240,6 +240,23 @@ FT_BEGIN_HEADER
    *
    * TrueType driver class.
    */
+  /* Diptyx: on a board without PSRAM, every size's execution context  */
+  /* borrows one interpreter stack, kept by the driver, in place of a  */
+  /* stack of its own (`maxStackElements` and half again, 6 to 9 KB a  */
+  /* size for the Vera faces).  The stack holds nothing between runs:  */
+  /* each run starts it empty, and `TT_Load_Context` points the        */
+  /* context at it before every run.  The storage area and the scaled  */
+  /* CVT, which do last between runs, stay with the size.  This needs  */
+  /* the driver's glyphs loaded one at a time, as FreeType asks of one */
+  /* library anyway.                                                   */
+#if !defined( TT_SHARED_STACK )
+#if defined( DIPTYX_BOARD_X3 )
+#define TT_SHARED_STACK  1
+#else
+#define TT_SHARED_STACK  0
+#endif
+#endif
+
   typedef struct  TT_DriverRec_
   {
     FT_DriverRec  root;
@@ -247,6 +264,11 @@ FT_BEGIN_HEADER
     TT_GlyphZoneRec  zone;     /* glyph loader points zone */
 
     FT_UInt  interpreter_version;
+
+#if TT_SHARED_STACK
+    FT_Long*  stack;           /* Diptyx: the stack every size borrows */
+    FT_Long   stackSize;       /* Diptyx: its size, in elements        */
+#endif
 
   } TT_DriverRec;
 

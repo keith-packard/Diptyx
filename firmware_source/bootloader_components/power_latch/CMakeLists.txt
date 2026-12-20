@@ -18,5 +18,10 @@
 # OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 # DEALINGS IN THE SOFTWARE.
 
-idf_component_register(SRCS "power_latch.c"
-                       PRIV_REQUIRES hal soc esp_rom)
+# The Diptyx's power latch (GPIO38), set at power-on; the X3 (an ESP32-C3) has none.
+if(IDF_TARGET STREQUAL "esp32c3")
+    idf_component_register()
+else()
+    idf_component_register(SRCS "power_latch.c"
+                           PRIV_REQUIRES hal soc esp_rom)
+endif()

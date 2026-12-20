@@ -21,6 +21,7 @@
  */
 
 #include "cardFs.h"
+#include "board.h"
 
 #include <algorithm>
 #include <cctype>
@@ -858,7 +859,9 @@ void CardFs::setDrive(int number)
 {
     drive = number;
     fatDrive = number;
-    if (files) files->cacheFolders(listFolder, FOLDER_CACHE_BYTES);
+    // Without PSRAM, folders are not cached: a listing of a folder of fifty files is 7 KB in
+    // one block, which such a heap often lacks; FatFs looks each name up instead.
+    if (files) files->cacheFolders(BOARD_PSRAM ? listFolder : SharedFiles::Lister(), BOARD_PSRAM ? FOLDER_CACHE_BYTES : 0);
 }
 
 namespace {

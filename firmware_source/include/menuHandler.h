@@ -24,6 +24,9 @@ class MenuHandler
 {
     public:
         MenuHandler(Renderer *renderer);
+        // Make the menus' items, once: at once on a board with PSRAM, else when first used.
+        void build();
+        bool built = false;
 
         void middleButtonAction();
         void rightButtonAction();

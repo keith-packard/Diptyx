@@ -14,6 +14,7 @@
 #include "bookHandler.h"
 #include "engravings.h"
 #include "translation.h"
+#include "label.h"
 
 // Menu layout at the menu text size, in pixels.
 struct MenuMetrics {
@@ -42,7 +43,7 @@ public:
     // UIElement(Renderer* renderer,std::string name = "", std::string desc = "")
     //     : renderer(renderer), elementName(std::move(name)), elementDescription(std::move(desc)) {}
 
-    UIElement(Renderer* renderer,std::string name = "", std::string desc = "",std::string extraDesc="")
+    UIElement(Renderer* renderer,Label name = "", Label desc = "",Label extraDesc="")
 : renderer(renderer), elementName(std::move(name)), elementDescription(std::move(desc)), elementExtraDescription(std::move(extraDesc)) {}
 
     void setParent(std::shared_ptr<UIElement> p) { parent = p; }
@@ -64,15 +65,15 @@ public:
     virtual void renderIcon(int y,bool Highlight);
 
     // In English, as written (N_), which the console and settings go by; drawn translated.
-    std::string elementName;
-    std::string elementDescription;
-    std::string elementExtraDescription;
+    Label elementName;
+    Label elementDescription;
+    Label elementExtraDescription;
     // Whether its name is interface text to translate, or data (a book's title, a folder's
     // or font's name) shown as it is.
     virtual bool translated() const { return true; }
-    std::string shownName() const { return translated() ? Translation::text(elementName) : elementName; }
-    std::string shownDescription() const { return Translation::text(elementDescription); }
-    std::string shownExtra() const { return Translation::text(elementExtraDescription); }
+    std::string shownName() const { return translated() ? Translation::text(elementName.c_str()) : elementName.c_str(); }
+    std::string shownDescription() const { return Translation::text(elementDescription.c_str()); }
+    std::string shownExtra() const { return Translation::text(elementExtraDescription.c_str()); }
     bool onRight = false; // last drawn on the right page, in a menu spread across both
 
 protected:
@@ -184,8 +185,11 @@ class HorizontalMenuElement : public UIElement {
 class ValueElement : public UIElement {
 
     public:
-    ValueElement(Renderer* renderer,std::string name, std::string desc, std::vector<int> vals,std::vector<std::string> valDescriptions, int *valueAdress)
+    ValueElement(Renderer* renderer,Label name, Label desc, std::vector<int> vals,std::vector<Label> valDescriptions, int *valueAdress)
         : UIElement(renderer,std::move(name), std::move(desc)), values(std::move(vals)),valueDescriptions(std::move(valDescriptions)),valueAdress(valueAdress) {}
+    // Choices made as the firmware runs (font names, sizes), each copied.
+    ValueElement(Renderer* renderer,Label name, Label desc, std::vector<int> vals,const std::vector<std::string> &valDescriptions, int *valueAdress)
+        : ValueElement(renderer, std::move(name), std::move(desc), std::move(vals), std::vector<Label>(valDescriptions.begin(), valDescriptions.end()), valueAdress) {}
     UIElementType getType() const override { return UIElementType::Value; }
 
     bool selected = false;
@@ -198,14 +202,14 @@ class ValueElement : public UIElement {
     void ReadValue();
     int selectedValueIndex = 0;
     std::vector<int> values;
-    std::vector<std::string> valueDescriptions;
+    std::vector<Label> valueDescriptions;
     int *valueAdress;
     bool infinitescrolling = false;
     // When selected, a picker shows a list of values over the menu, moved through with up
     // and down, rather than stepping through them in place with left and right.
     bool picker = false;
     void renderPicker();
-    std::string shownValue(int i) const { return Translation::text(valueDescriptions[i]); }
+    std::string shownValue(int i) const { return Translation::text(valueDescriptions[i].c_str()); }
     int textLines() const override;
     int pickerX = 0, pickerY = 0, pickerWidth = 0, pickerHeight = 0; // the list's area, for partial updates
     int valueWidth() const; // pixels: the widest value, as drawn while selected
@@ -224,11 +228,11 @@ public:
     BookElement(Renderer* renderer, Book* book)
         : UIElement(
             renderer,
-            book ? book->title : "",
-            book ? std::to_string(book->currentPage + 1) + "/" +
+            book ? Label(book->title) : Label(),
+            book ? Label(std::to_string(book->currentPage + 1) + "/" +
                 (book->totalPageCount > 0
-                    ? std::to_string(book->totalPageCount) : "?") : "",
-            book && book->favorite ? "❤" : ""
+                    ? std::to_string(book->totalPageCount) : "?")) : Label(),
+            book && book->favorite ? Label("❤") : Label()
         ),
         book(book) {}
 
@@ -322,10 +326,10 @@ public:
     using ActionCallback = std::function<void()>;
 
     ActionElement(Renderer* renderer,
-                  std::string name,
-                  std::string desc,
+                  Label name,
+                  Label desc,
                   ActionCallback callback,
-                  std::string extraDesc = "")
+                  Label extraDesc = "")
         : UIElement(renderer,
                     std::move(name),
                     std::move(desc),

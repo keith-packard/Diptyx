@@ -1076,7 +1076,12 @@
 
     if ( exec )
     {
+#if TT_SHARED_STACK
+      FT_FREE( exec->kept );   /* Diptyx: the stack is the driver's */
+      exec->stack = NULL;
+#else
       FT_FREE( exec->stack );
+#endif
       FT_FREE( exec->FDefs );
 
       TT_Done_Context( exec );
@@ -1145,10 +1150,31 @@
     exec->storeSize = maxp->maxStorage;
     exec->cvtSize   = face->cvt_size;
 
+#if TT_SHARED_STACK
+    /* Diptyx: the size keeps only its storage and CVT; the driver's */
+    /* stack grows to the deepest any size needs (ttobjs.h).         */
+    {
+      TT_Driver  driver = (TT_Driver)face->root.driver;
+
+
+      if ( driver->stackSize < exec->stackSize )
+      {
+        if ( FT_QREALLOC( driver->stack,
+                          driver->stackSize * (FT_Long)sizeof ( FT_Long ),
+                          exec->stackSize * (FT_Long)sizeof ( FT_Long ) ) )
+          goto Fail;
+        driver->stackSize = exec->stackSize;
+      }
+      if ( FT_NEW_ARRAY( exec->kept,
+                         (FT_Long)( exec->storeSize + exec->cvtSize ) ) )
+        goto Fail;
+    }
+#else
     if ( FT_NEW_ARRAY( exec->stack,
                        exec->stackSize +
                          (FT_Long)( exec->storeSize + exec->cvtSize ) ) )
       goto Fail;
+#endif
 
     /* reserve twilight zone and set GS before fpgm is executed, */
     /* just in case, even though fpgm should not touch them      */
@@ -1413,7 +1439,17 @@
   FT_LOCAL_DEF( void )
   tt_driver_done( FT_Module  ttdriver )     /* TT_Driver */
   {
+#if TT_SHARED_STACK
+    /* Diptyx: the stack the sizes shared (ttobjs.h). */
+    TT_Driver  driver = (TT_Driver)ttdriver;
+    FT_Memory  memory = ttdriver->memory;
+
+
+    FT_FREE( driver->stack );
+    driver->stackSize = 0;
+#else
     FT_UNUSED( ttdriver );
+#endif
   }
 
 
