@@ -73,6 +73,13 @@ bool replaying();
 // raw areas are left as they are. A spoiled list leaves the frame as it is.
 void replay(Renderer &renderer, unsigned char *frame, int threshold);
 
+// Where the list has got to, to come back to (-1 if spoiled); rewind forgets what was
+// recorded after it, so replaying draws the frame as it was there: the page under the
+// in-book menu, drawn again under each of the menu's changes rather than kept in a second
+// frame. False, and nothing changed, if the mark cannot be come back to.
+int mark();
+bool rewind(int mark);
+
 // The list's use, for the log.
 int used();
 int capacity();

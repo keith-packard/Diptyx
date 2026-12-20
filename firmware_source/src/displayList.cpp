@@ -256,9 +256,20 @@ void replay(Renderer &renderer, unsigned char *frame, int threshold)
     inReplay = false;
 }
 
+int mark() { return isSpoiled ? -1 : count; }
+
+bool rewind(int at)
+{
+    if (isSpoiled || at < 0 || at > count) return false;
+    count = at;
+    return true;
+}
+
 int used() { return count; }
 int capacity() { return OPS; }
 #else
+int mark() { return -1; }
+bool rewind(int) { return false; }
 bool recording(const unsigned char *) { return false; }
 void clear() {}
 void spoil(const char *) {}
