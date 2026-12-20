@@ -233,6 +233,12 @@ foreach(call ${WRAPPED})
     target_link_options(diptyx-simulator PRIVATE "-Wl,--wrap=${call}")
 endforeach()
 
+# Host test of the LED policy and the simulator GPIO stub. It does not need SDL3, the
+# full firmware, or a device; it exercises the same policy and GPIO model the app will use.
+add_executable(led-policy-test led_policy_test.cpp)
+target_link_libraries(led-policy-test PRIVATE sim-settings)
+target_compile_options(led-policy-test PRIVATE -g ${OPT})
+
 # Installed on Linux, as a package does: the program, its manual and the firmware's other
 # assets in share/diptyx-simulator/assets (where host/paths.cpp looks, beside the program's
 # folder), its man page, and its desktop entry.

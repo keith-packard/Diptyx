@@ -45,12 +45,8 @@
 #endif
 #include <unistd.h>
 
-// The buttons read released (high: they pull to ground when pressed), USB power absent, and
-// the power button up; presses arrive through Device's queue (host/sim.cpp).
-int gpio_get_level(gpio_num_t pin)
-{
-    return pin == GPIO_NUM_16 || pin == GPIO_NUM_42 ? 0 : 1;
-}
+// The simulator's GPIO stub (driver/gpio.h) models levels, outputs, and a change trace;
+// the host queues button presses through Device rather than driving button pins.
 
 // The battery reads as a full one: 2.1 V at the divider, 4.2 V at the cell.
 // Handles the firmware only checks are set: it reads nothing through a null one.

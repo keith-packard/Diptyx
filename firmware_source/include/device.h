@@ -1,5 +1,6 @@
 // Device stores global information and variables
 #pragma once
+#include <atomic>
 #include <string>
 #include "reader.h"
 #include "bookHandler.h"
@@ -7,6 +8,7 @@
 #include "notificationHandler.h"
 #include "menuHandler.h"
 #include "SDCard.h"
+#include "ledPolicy.h"
 
 #define PAGE_LEFT_BUTTON GPIO_NUM_5
 #define ARROW_LEFT_BUTTON GPIO_NUM_1
@@ -62,6 +64,7 @@ public:
         int displayRefresh = 5;
         int buzzerEnabled = 1;
         int buzzerIntensity = 5;
+        int ledBehaviour = static_cast<int>(kLedDefaultBehaviour); // Constant or OnActivity
         int nightMode = 0;
         int displayBattery = 1;
         int standbyTimeout = 10;
@@ -123,6 +126,9 @@ public:
     // Global settings instance
     RenderSettings renderSettings;
     DeviceSettings deviceSettings;
+    LedActivityState ledActivity;
+    std::atomic<bool> ledForced{false};
+    std::atomic<bool> ledOutputOn{true};
     Reader *reader = nullptr;
     MenuHandler *menuHandler = nullptr;
     BookHandler *bookHandler = nullptr;
@@ -238,12 +244,22 @@ public:
         Device::buzz();
     }
 
+    // The blue LED's pin and its input-driven policy.
+    void ledWrite(bool on);
+    void noteLedActivity();
+    void updateLedActivity();
+    int64_t ledActivityDue() const;
+    void prepareLedForSleep();
+    void setLedOverride(bool forced) { ledForced.store(forced, std::memory_order_relaxed); }
+    // Apply the chosen LED behaviour immediately when the setting changes.
+    void applyLedBehaviourSetting();
+
     static void waitForDisplays(); // let a refresh in flight finish before cutting power
     static void shutdown() {
         waitForDisplays();
         gpio_hold_dis(GPIO_NUM_38); //disable the hold on the power pin
         gpio_set_level(GPIO_NUM_38, 0); //set the led and power to low
-        gpio_set_level(GPIO_NUM_48, 0);
+        Device::getInstance().ledWrite(false);
         while(gpio_get_level(GPIO_NUM_42)) //this loops if the button is still being pressed
         {
             vTaskDelay(1);

@@ -261,10 +261,11 @@ static void holdTickBody(void * a0)
 {
     if (!gpio_get_level(GPIO_NUM_42)) return;   // let go: the LED stays as it was
     int64_t held = esp_timer_get_time() - holdPressedAt;
-    gpio_set_level(GPIO_NUM_48, held >= POWER_OFF_HOLD_US ? 0 : (held / 250000) % 2);   // dark first, then lit
+    Device::getInstance().ledWrite(held >= POWER_OFF_HOLD_US ? 0 : (held / 250000) % 2);   // dark first, then lit
 }
 static void startHold(int64_t pressedAt)
 {
+    Device::getInstance().setLedOverride(true);
     holdPressedAt = pressedAt;
     if (!holdTimer) {
         esp_timer_create_args_t args = {};
@@ -291,7 +292,10 @@ static bool finishHold()
     }
     if (holdTimer) esp_timer_stop(holdTimer);
     bool off = esp_timer_get_time() - holdPressedAt >= POWER_OFF_HOLD_US;
-    gpio_set_level(GPIO_NUM_48, off ? 0 : 1);
+    Device &device = Device::getInstance();
+    device.ledWrite(off ? 0 : 1);
+    device.setLedOverride(false);
+    if (!off) device.noteLedActivity();
     return off;
 }
 static bool heldForPowerOff()
@@ -448,12 +452,14 @@ static bool lightStandby(Renderer *renderer)
         if (gpio_get_level(GPIO_NUM_42)) {
             startHold(esp_timer_get_time());
             if (finishHold()) {
+                Device::getInstance().prepareLedForSleep();
                 renderer->deepSleep();
                 Device::shutdown();
             }
         }
         int64_t since = esp_timer_get_time();
         while (pressed() && esp_timer_get_time() - since < 2000000) vTaskDelay(pdMS_TO_TICKS(10));
+        Device::getInstance().noteLedActivity();
         return true;
     };
     while (pressed()) vTaskDelay(pdMS_TO_TICKS(10));   // what entered standby
@@ -478,6 +484,7 @@ static bool lightStandby(Renderer *renderer)
         int64_t left = deadline - esp_timer_get_time();
         if (left <= 0) return false;
         esp_sleep_enable_timer_wakeup(left);
+        Device::getInstance().prepareLedForSleep();
         esp_light_sleep_start();
         if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER) return false;
         if (pressed() || gpio_get_level(GPIO_NUM_16)) return woken();
@@ -720,6 +727,7 @@ void main_task(void *param) {
     unlink(Ninep::REPLACED_COPY);   // an open book replaced before a crash or a pulled cable
     device.initADC();
     device.loadSettings();
+    device.applyLedBehaviourSetting();
     device.applyMenuFont();
     menuHandler->updateMenuSize();
     device.saveSettings();
@@ -832,6 +840,7 @@ void main_task(void *param) {
     {
         Device::dubbleBuzz();
         device.notificationHandler->drawPowerOffNotification();
+        device.prepareLedForSleep();
         renderer->deepSleep();
         Device::shutdown();
     }
@@ -897,6 +906,7 @@ void main_task(void *param) {
             Device::getInstance().resetLatchTimeOut(10000);
             Device::getInstance().clearButtonLatches();
         }
+        device.updateLedActivity();
         // Draw what the presses and keys acted on left owed, once none waits and the panels
         // show the last update: presses that came while they updated have all been taken,
         // and the screen shows where they ended. The display task wakes the loop as it
@@ -909,6 +919,7 @@ void main_task(void *param) {
         // awake or in light sleep, unless input comes first.
         int64_t due = INT64_MAX;
         auto dueBy = [&due](int64_t at) { if(at < due) due = at; };
+        if (int64_t ledDue = device.ledActivityDue()) dueBy(ledDue);
         if(renderer->epd.displaysPoweredOn) dueBy(renderer->epd.DisplayPowerTimer + renderer->epd.holdUs() + 100000);
         // The menus list the libraries and networks found as their searches answer.
         if(device.state==Device::State::Menu)
@@ -1403,6 +1414,7 @@ void main_task(void *param) {
             device.displayOffScreen(N_("Standby"));
             if(finishHold())
             {
+                device.prepareLedForSleep();
                 renderer->deepSleep();
                 Device::shutdown();
             }
@@ -1603,6 +1615,7 @@ void main_task(void *param) {
             // standby, and starts again on resuming if it ran.
             bool bluetoothRan = Bluetooth::running();
             if(bluetoothRan) Bluetooth::stop();
+            device.prepareLedForSleep();
             renderer->deepSleep();
             // On USB power the wake line is held low, so deep sleep would wake at once, and the
             // power button's own line cannot wake the chip (GPIO42 is no RTC pin); light
@@ -1639,6 +1652,7 @@ void main_task(void *param) {
                 debugStandbyMagic = DEBUG_STANDBY_MAGIC;
                 esp_sleep_enable_timer_wakeup(3 * 1000000ULL);
             }
+            device.prepareLedForSleep();
             esp_deep_sleep_start();
         }
         last_interaction_time = now;

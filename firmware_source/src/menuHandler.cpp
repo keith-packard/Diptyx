@@ -142,6 +142,9 @@ MenuHandler::MenuHandler(Renderer *renderer)
     auto buzzerIntensityBox = std::make_shared<ValueElement>(renderer, std::string(N_("Buzzer intensity")),std::string(N_("Strength of buzzes")),
     std::vector<int> {1,2,3,4,5,6,7,8,9}, std::vector<std::string> {std::string("1"),std::string("2"),std::string("3"),std::string("4"),std::string("5"),std::string("6"),std::string("7"),std::string("8"),std::string("9")},&(Device::getInstance().deviceSettings.buzzerIntensity));
 
+    auto ledBehaviourBox = std::make_shared<ValueElement>(renderer, std::string(N_("LED behaviour")), std::string(N_("When the device LED blinks")),
+    std::vector<int> {0, 1}, std::vector<std::string> {std::string(N_("Constant")), std::string(N_("On activity"))}, &Device::getInstance().deviceSettings.ledBehaviour);
+
     auto nightModeBox = std::make_shared<ValueElement>(renderer, std::string(N_("Dark mode")),std::string(N_("Invert all colors")),
     std::vector<int> {0,1}, std::vector<std::string> {std::string(N_("Off")),std::string(N_("On"))},&(Device::getInstance().deviceSettings.nightMode));
 
@@ -358,6 +361,7 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
     readSettingsMenu->addChild(restoreBookSettingsButton);
     deviceSettingsMenu->addChild(buzzerBox);
     deviceSettingsMenu->addChild(buzzerIntensityBox);
+    deviceSettingsMenu->addChild(ledBehaviourBox);
     deviceSettingsMenu->addChild(doubleTapBox);
     deviceSettingsMenu->addChild(doubleTapJoystickBox);
     deviceSettingsMenu->addChild(nightModeBox);
@@ -845,6 +849,8 @@ void MenuHandler::applyValue(const std::shared_ptr<ValueElement> &valueElement)
         else Bluetooth::stop();
         layoutBluetoothMenu();
     }
+    if(valueElement->valueAdress==&(Device::getInstance().deviceSettings.ledBehaviour))
+        Device::getInstance().applyLedBehaviourSetting();
     updateFontSize();
     updateFont();
     Device::getInstance().saveSettings();

@@ -24,9 +24,8 @@ if not FS_TARGETS & set(COMMAND_LINE_TARGETS):
     env.Depends("$BUILD_DIR/${PROGNAME}.bin", image)
 
 merge_cmd = (
-    '"$PYTHONEXE" "$PROJECT_PACKAGES_DIR/tool-esptoolpy/esptool.py" '
-    '--chip esp32s3 merge_bin -o "$BUILD_DIR/merged.bin" '
-    '--flash_mode dio --flash_freq 80m --flash_size 16MB '
+    '"$OBJCOPY" --chip esp32s3 merge-bin -o "$BUILD_DIR/merged.bin" '
+    '--flash-mode dio --flash-freq 80m --flash-size 16MB '
     '0x0 "$BUILD_DIR/bootloader.bin" '
     '0x8000 "$BUILD_DIR/partitions.bin" '
     '0x10000 "$BUILD_DIR/${PROGNAME}.bin" '

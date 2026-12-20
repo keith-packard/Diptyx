@@ -74,7 +74,7 @@ std::string Device::clockText()
 static const char *TAG = "DEVICE_SETTINGS";
 
 
-#define NO_OF_SAMPLES   32         
+#define NO_OF_SAMPLES   32
 
 gpio_num_t button_pins[] = {
     PAGE_LEFT_BUTTON, ARROW_LEFT_BUTTON, MIDDLE_BUTTON, ARROW_UP_BUTTON, ARROW_DOWN_BUTTON, ARROW_RIGHT_BUTTON, PAGE_RIGHT_BUTTON
@@ -119,6 +119,66 @@ void Device::saveLanguage(const std::string &tag)
     nvs_set_str(nvs, "language", tag.substr(0, 35).c_str());
     nvs_commit(nvs);
     nvs_close(nvs);
+}
+
+void Device::ledWrite(bool on)
+{
+    gpio_hold_dis(GPIO_NUM_48);
+    gpio_set_level(GPIO_NUM_48, on ? 1 : 0);
+    if (deviceSettings.ledBehaviour == static_cast<int>(LedBehaviour::OnActivity))
+        gpio_hold_en(GPIO_NUM_48);
+    ledOutputOn.store(on, std::memory_order_relaxed);
+}
+
+void Device::noteLedActivity()
+{
+    ledActivity.noteInput(esp_timer_get_time());
+    updateLedActivity();
+}
+
+void Device::updateLedActivity()
+{
+    if (deviceSettings.ledBehaviour != static_cast<int>(LedBehaviour::OnActivity)) return;
+    const int64_t now = esp_timer_get_time();
+    const bool inputHeld = buttonHeld() || NoteEditor::instance().keyHeld();
+    ledActivity.update(now, inputHeld);
+
+    const bool forced = ledForced.load(std::memory_order_relaxed);
+    if (forced) return;
+
+    const bool on = ledShouldBeOn(LedBehaviour::OnActivity, now, ledActivity.untilUs,
+                                  inputHeld, false, false);
+    if (ledOutputOn.load(std::memory_order_relaxed) != on) ledWrite(on);
+}
+
+int64_t Device::ledActivityDue() const
+{
+    if (deviceSettings.ledBehaviour != static_cast<int>(LedBehaviour::OnActivity) ||
+        ledForced.load(std::memory_order_relaxed)) return 0;
+    return ledActivity.untilUs;
+}
+
+void Device::prepareLedForSleep()
+{
+    if (deviceSettings.ledBehaviour != static_cast<int>(LedBehaviour::OnActivity)) return;
+    ledActivity.clear();
+    if (!ledForced.load(std::memory_order_relaxed)) ledWrite(false);
+}
+
+void Device::applyLedBehaviourSetting()
+{
+    if (ledForced.load(std::memory_order_relaxed)) return;
+    if (deviceSettings.ledBehaviour == static_cast<int>(LedBehaviour::Constant)) {
+        ledWrite(true);
+        return;
+    }
+    // Re-apply even if already low: this enables GPIO hold for On activity across sleep.
+    const int64_t now = esp_timer_get_time();
+    const bool inputHeld = buttonHeld() || NoteEditor::instance().keyHeld();
+    ledActivity.update(now, inputHeld);
+    const bool on = ledShouldBeOn(LedBehaviour::OnActivity, now, ledActivity.untilUs,
+                                  inputHeld, false, false);
+    ledWrite(on);
 }
 
 void Device::saveSettings() {
@@ -173,6 +233,7 @@ void Device::saveSettings() {
     cJSON_AddNumberToObject(device, "repeatInterval", deviceSettings.repeatInterval);
     cJSON_AddNumberToObject(device, "bluetooth", deviceSettings.bluetooth);
     cJSON_AddNumberToObject(device, "bluetoothIdle", deviceSettings.bluetoothIdle);
+    cJSON_AddNumberToObject(device, "ledBehaviour", deviceSettings.ledBehaviour);
     cJSON_AddNumberToObject(device, "vcomLeft", deviceSettings.vcomLeft);
     cJSON_AddNumberToObject(device, "vcomRight", deviceSettings.vcomRight);
     cJSON_AddNumberToObject(device, "doubleTapPageMs", deviceSettings.doubleTapMs);
@@ -325,6 +386,9 @@ void Device::loadSettings() {
                     deviceSettings.bluetooth = j->valueint;
                 if ((j = cJSON_GetObjectItem(device, "bluetoothIdle")) && cJSON_IsNumber(j))
                     deviceSettings.bluetoothIdle = j->valueint;
+                if ((j = cJSON_GetObjectItem(device, "ledBehaviour")) && cJSON_IsNumber(j))
+                    // Old settings without the key keep the DeviceSettings default
+                    deviceSettings.ledBehaviour = static_cast<int>(ledBehaviourFromInt(j->valueint));
                 if ((j = cJSON_GetObjectItem(device, "vcomLeft")) && cJSON_IsNumber(j))
                     deviceSettings.vcomLeft = j->valueint;
                 if ((j = cJSON_GetObjectItem(device, "vcomRight")) && cJSON_IsNumber(j))
@@ -806,6 +870,9 @@ void Device::latchQueued()
         }
         taskEXIT_CRITICAL(&buttonEventLock);
         if (!got) return;
+        // A release matters too: it starts a fresh tail after a long hold. Text, Bluetooth,
+        // and console keys share this queue with physical button edges.
+        noteLedActivity();
         if (e.key) {
             if (keyDispatcher && keyDispatcher(e)) return;
             continue;
@@ -823,6 +890,7 @@ int Device::DeviceSettings::doubleTapWindow(int pin) const
 
 void Device::latchPress(gpio_num_t pin, bool jump, uint32_t number, int64_t time)
 {
+    noteLedActivity();
     if (jump) {
         doubleTapDetected = true;
         pageKey = true;
@@ -1005,13 +1073,16 @@ void Device::displayOffScreen(std::string message)
 
 void Device::errorBlinkLED(int count)
 {
+    setLedOverride(true);
+    ledWrite(true);
     for(int i=0;i<count;i++)
     {
         vTaskDelay(pdMS_TO_TICKS(300));
-        gpio_set_level(GPIO_NUM_48, 0);
+        ledWrite(false);
         vTaskDelay(pdMS_TO_TICKS(30));
-        gpio_set_level(GPIO_NUM_48, 1);
+        ledWrite(true);
     }
+    setLedOverride(false);
 }
 
 
