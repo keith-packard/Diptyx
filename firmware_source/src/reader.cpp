@@ -860,7 +860,7 @@ void Reader::downButtonAction()
         else
         {
             state = State::Reading;
-            delete bookMarkMenuHandler;
+            delete bookMarkMenuHandler; bookMarkMenuHandler = nullptr;
             openPage();
         }
 
@@ -955,19 +955,19 @@ void Reader::middleButtonAction()
     {
         // if(bookMarkMenuHandler->selectedBookMarkIndex!=-1) book->currentPage=book->bookMarks[bookMarkMenuHandler->selectedBookMarkIndex];
         // state = State::Reading;
-        // delete bookMarkMenuHandler;
+        // delete bookMarkMenuHandler; bookMarkMenuHandler = nullptr;
         // openPage();
         if(bookMarkMenuHandler->menuElements[bookMarkMenuHandler->currentMenuElementIndex].ID==BookMarkMenuHandler::MenuElementID::BookSettings)
         {
             state = State::Reading;
-            delete bookMarkMenuHandler;
+            delete bookMarkMenuHandler; bookMarkMenuHandler = nullptr;
             openBookSettings();
         }
         else if(bookMarkMenuHandler->menuElements[bookMarkMenuHandler->currentMenuElementIndex].ID==BookMarkMenuHandler::MenuElementID::Return)
         {
             //Device::buzz();
                 state = State::Reading;
-            delete bookMarkMenuHandler;
+            delete bookMarkMenuHandler; bookMarkMenuHandler = nullptr;
             renderer->epd.forceRefresh();
             openPage();
             //Device::getInstance().bookHandler->saveBook(book);
@@ -976,7 +976,7 @@ void Reader::middleButtonAction()
         {
             //Device::buzz();
             state = State::Reading;
-            delete bookMarkMenuHandler;
+            delete bookMarkMenuHandler; bookMarkMenuHandler = nullptr;
             renderer->epd.forceRefresh();
             nextChapter();
             //Device::getInstance().bookHandler->saveBook(book);
@@ -985,7 +985,7 @@ void Reader::middleButtonAction()
         {
             //Device::buzz();
             state = State::Reading;
-            delete bookMarkMenuHandler;
+            delete bookMarkMenuHandler; bookMarkMenuHandler = nullptr;
             renderer->epd.forceRefresh();
             prevChapter();
             //Device::getInstance().bookHandler->saveBook(book);
@@ -1007,7 +1007,7 @@ void Reader::middleButtonAction()
                 //Device::buzz();
                 book->currentPage=book->bookMarks[bookMarkMenuHandler->currentVerticalElementIndex-1].pageIndex;
                 state = State::Reading;
-                delete bookMarkMenuHandler;
+                delete bookMarkMenuHandler; bookMarkMenuHandler = nullptr;
                 openPage();  
             }
         }
@@ -1019,7 +1019,7 @@ void Reader::middleButtonAction()
                 int page = fileParser->tocEntryPage(bookMarkMenuHandler->currentVerticalElementIndex-1, true);
                 if(page >= 0) book->currentPage = spreadOf(page);
                 state = State::Reading;
-                delete bookMarkMenuHandler;
+                delete bookMarkMenuHandler; bookMarkMenuHandler = nullptr;
                 openPage();  
             }
         }

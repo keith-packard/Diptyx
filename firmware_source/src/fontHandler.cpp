@@ -441,6 +441,27 @@ void FontHandler::releaseUiFonts()
     if (any) forgetTextFace();
 }
 
+void FontHandler::releaseUnusedSizes()
+{
+    if (DisplayList::replaying()) return;
+    bool any = false;
+    auto trim = [&any](std::map<std::pair<int, int>, std::unique_ptr<OutlineFont>> &sized) {
+        for (auto it = sized.begin(); it != sized.end();) {
+            if (it->second && DisplayList::names(it->second.get())) ++it;
+            else {
+                any = true;
+                it = sized.erase(it);
+            }
+        }
+    };
+    trim(scaledFaces);
+    trim(mono.scaled);
+    for (auto &family : familyFaces)
+        if (closable(family.second)) trim(family.second.scaled);
+    // textFace's last face may have been one of them.
+    if (any) forgetTextFace();
+}
+
 // An interface font at a pixel size: a face of the chosen family, else a file in
 // /sdcard/fonts of the same name, else the built-in font. The file is read once, and each
 // size shares it.
