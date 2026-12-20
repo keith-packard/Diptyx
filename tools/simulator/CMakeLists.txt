@@ -141,17 +141,24 @@ foreach(line ${DOGEARS})
         COMMENT "Drawing the ${board}'s dog-ear" VERBATIM)
     list(APPEND GENERATED "${out}.bin")
 endforeach()
-# The logo's pictures (art.h), from art/logos.5c, run where it loads art/logo.5c.
+# The pictures (art.h), from art/logos.5c, run where it loads art/vignettes.5c, which loads
+# art/cast.5c and art/logo.5c: the logo's, and the vignettes.
 set(LOGOS)
-foreach(logo name book dormouse word line-small line)
+foreach(logo name line-small line)
     list(APPEND LOGOS "${CMAKE_CURRENT_BINARY_DIR}/generated/logo-${logo}.art")
+endforeach()
+foreach(vignette transfer-left transfer-right transfer-x3 opening-left opening-right opening-x3
+        indexing-left indexing-right indexing-x3 standby-left standby-right standby-x3
+        off-left off-right off-x3 error-left error-right error-x3
+        menu library settings notice)
+    list(APPEND LOGOS "${CMAKE_CURRENT_BINARY_DIR}/generated/vignette-${vignette}.art")
 endforeach()
 add_custom_command(OUTPUT ${LOGOS}
     COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
     COMMAND ${NICKLE} logos.5c "${CMAKE_CURRENT_BINARY_DIR}/generated"
     WORKING_DIRECTORY "${FW}/art"
-    DEPENDS "${FW}/art/logos.5c" "${FW}/art/logo.5c"
-    COMMENT "Drawing the logo's pictures" VERBATIM)
+    DEPENDS "${FW}/art/logos.5c" "${FW}/art/vignettes.5c" "${FW}/art/cast.5c" "${FW}/art/logo.5c"
+    COMMENT "Drawing the logo's pictures and the vignettes" VERBATIM)
 list(APPEND GENERATED ${LOGOS})
 set(EMBEDDED_ASM "")
 foreach(file ${EMBEDDED})

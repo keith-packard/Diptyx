@@ -473,7 +473,7 @@ void MenuHandler::showCardCheck(bool ok, const CardCheck::Report &report, const 
         device.notificationHandler->drawSplashNotice(ENGRAVING_ERROR_LEFT, ENGRAVING_ERROR_RIGHT,
                                                      {{cardCheckItem->elementExtraDescription, true},
                                                       {_("Repair it from a computer, as the manual describes"), false}},
-                                                     0, false, true);
+                                                     0);
         device.notificationHandler->showSplashNotice();
     } else if (currentElement == deviceSettingsMenu && device.state == Device::State::Menu) {
         drawMenu();

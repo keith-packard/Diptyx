@@ -1,0 +1,680 @@
+#!/usr/bin/env nickle
+#
+# Copyright © 2026 Keith Packard
+#
+# Redistribution and use in source and binary forms, with or without
+# modification, are permitted provided that the following conditions
+# are met:
+#
+# 1. Redistributions of source code must retain the above copyright
+#    notice, this list of conditions and the following disclaimer.
+#
+# 2. Redistributions in binary form must reproduce the above
+#    copyright notice, this list of conditions and the following
+#    disclaimer in the documentation and/or other materials provided
+#    with the distribution.
+#
+# 3. Neither the name of the copyright holder nor the names of its
+#    contributors may be used to endorse or promote products derived
+#    from this software without specific prior written permission.
+#
+# THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+# "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+# LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
+# FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
+# COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT,
+# INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+# (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+# SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+# HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
+# STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+# ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED
+# OF THE POSSIBILITY OF SUCH DAMAGE.
+
+/*
+ * The dormouse's neighbors, for the interface's pictures: a hedgehog, a squirrel, a
+ * rabbit, a mole in spectacles, a badger, and a wren (no mouse, which would be taken for
+ * the dormouse), drawn as the dormouse is (logo.5c), each on a field of 96 with its feet
+ * at 96, facing left.
+ *
+ *      nickle cast.5c [DIRECTORY]
+ *
+ * Run from the directory holding logo.5c. Writes DIRECTORY/cast: each creature as SVGs in
+ * color, grays, and black, and sheet.png, all of them in grays at two sizes beside the
+ * dormouse.
+ */
+
+load "logo.5c"
+
+/* Open eyes: a dot, with a glint of the ground's color. */
+void
+eye(cairo_t cr, palette_t p, real x, real y, real r)
+{
+    disc(cr, x, y, r, p.nose);
+    disc(cr, x - r / 3, y - r / 3, r / 3, p.gap);
+}
+
+/* Draw a path's shape with a gap around it, then fill it. */
+void
+part(cairo_t cr, palette_t p, void(cairo_t cr) path, int fill)
+{
+    path(cr);
+    pen(cr, p.gap, 4.8);
+    path(cr);
+    ink(cr, fill);
+}
+
+/* ---- The hedgehog: a mantle of spines over a pointed face */
+
+void
+hedgehog(cairo_t cr, palette_t p)
+{
+    /* The mantle: spines all along its edge, from the brow over the back to the rump. */
+    void
+    mantle(cairo_t cr)
+    {
+        const int SPIKES = 15;
+        real      cx = 56, cy = 70, rx = 38, ry = 42;
+
+        move_to(cr, 26, 88);
+        for (int i = 0; i <= 2 * SPIKES; i++) {
+            real a = pi * (1.08 + .94 * i / (2 * SPIKES));
+            real k = i % 2 == 0 ? .9 : 1.04;
+            line_to(cr, cx + k * rx * cos(a), cy + k * ry * sin(a));
+        }
+        line_to(cr, 92, 88);
+        close_path(cr);
+    }
+
+    void
+    face(cairo_t cr)
+    {
+        move_to(cr, 36, 52);
+        curve_to(cr, 26, 54, 12, 64, 4, 74);
+        curve_to(cr, 10, 82, 22, 88, 38, 88);
+        curve_to(cr, 46, 80, 46, 60, 36, 52);
+        close_path(cr);
+    }
+
+    /* Feet, small and tucked under, then the mantle and its streaks of lighter spines. */
+    box(cr, 46, 84, 9, 11, 4);
+    ink(cr, p.shade);
+    box(cr, 74, 84, 9, 11, 4);
+    ink(cr, p.shade);
+    part(cr, p, mantle, p.fur);
+    within(cr, mantle,
+           void func() {
+               for (int i = 0; i < 9; i++) {
+                   real a = pi * (1.2 + .7 * i / 8);
+
+                   move_to(cr, 56 + 18 * cos(a), 70 + 20 * sin(a));
+                   line_to(cr, 56 + 34 * cos(a + .12), 70 + 37 * sin(a + .12));
+                   pen(cr, p.face, 2.4);
+               }
+           });
+    part(cr, p, face, p.face);
+    within(cr, face,
+           void func() {
+               move_to(cr, 0, 80);
+               curve_to(cr, 14, 78, 26, 80, 46, 72);
+               line_to(cr, 46, 96);
+               line_to(cr, 0, 96);
+               close_path(cr);
+               ink(cr, p.chin);
+           });
+    face(cr);
+    pen(cr, p.edge, 1.2);
+    disc(cr, 34, 55, 4.5, p.face); /* the ear, at the mantle's edge */
+    disc(cr, 34, 55, 2.2, p.ear);
+    eye(cr, p, 22, 67, 2.8);
+    disc(cr, 5, 74, 3, p.nose);
+}
+
+/* ---- The squirrel: sitting up, its tail curling up behind */
+
+void
+squirrel(cairo_t cr, palette_t p)
+{
+    void
+    tail(cairo_t cr)
+    {
+        move_to(cr, 62, 90);
+        curve_to(cr, 96, 88, 98, 52, 84, 34);
+        curve_to(cr, 76, 22, 80, 6, 64, 6);
+        curve_to(cr, 54, 6, 50, 16, 56, 22);
+        curve_to(cr, 62, 26, 66, 20, 70, 26);
+        curve_to(cr, 78, 40, 76, 62, 58, 76);
+        close_path(cr);
+    }
+
+    void
+    body(cairo_t cr)
+    {
+        move_to(cr, 40, 92);
+        curve_to(cr, 28, 90, 24, 70, 28, 54);
+        curve_to(cr, 32, 40, 44, 34, 54, 40);
+        curve_to(cr, 66, 52, 70, 70, 66, 82);
+        curve_to(cr, 64, 90, 56, 92, 48, 92);
+        close_path(cr);
+    }
+
+    void
+    head(cairo_t cr)
+    {
+        move_to(cr, 50, 30);
+        curve_to(cr, 50, 20, 42, 16, 34, 18);
+        curve_to(cr, 26, 20, 20, 28, 14, 36);
+        curve_to(cr, 18, 44, 30, 48, 40, 46);
+        curve_to(cr, 48, 44, 50, 38, 50, 30);
+        close_path(cr);
+    }
+
+    void
+    ear(cairo_t cr)
+    {
+        move_to(cr, 38, 22);
+        curve_to(cr, 38, 14, 42, 6, 46, 4);
+        curve_to(cr, 48, 10, 48, 18, 46, 24);
+        close_path(cr);
+    }
+
+    part(cr, p, tail, p.fur);
+    within(cr, tail,
+           void func() {
+               move_to(cr, 64, 84);
+               curve_to(cr, 88, 76, 86, 50, 76, 34);
+               curve_to(cr, 70, 22, 72, 12, 62, 12);
+               pen(cr, p.face, 6);
+           });
+    part(cr, p, body, p.fur);
+    within(cr, body,
+           void func() {
+               move_to(cr, 20, 60);
+               curve_to(cr, 40, 56, 44, 70, 40, 96);
+               line_to(cr, 20, 96);
+               close_path(cr);
+
+               /* Light gray, not white, so the belly keeps its outline when small. */
+               ink(cr, p.face);
+           });
+    part(cr, p, ear, p.fur);
+    part(cr, p, head, p.face);
+    within(cr, head,
+           void func() {
+               move_to(cr, 10, 40);
+               curve_to(cr, 22, 38, 30, 42, 42, 40);
+               line_to(cr, 42, 50);
+               line_to(cr, 10, 50);
+               close_path(cr);
+               ink(cr, p.chin);
+           });
+    head(cr);
+    pen(cr, p.edge, 1.2);
+
+    /* Paws held to the chest, and a foot. */
+    disc(cr, 32, 58, 4.5 + 2.4, p.gap);
+    disc(cr, 32, 58, 4.5, p.fur);
+    box(cr, 28, 86, 16, 8, 4);
+    ink(cr, p.shade);
+    eye(cr, p, 30, 29, 2.8);
+    disc(cr, 15, 36, 2.6, p.nose);
+}
+
+/* ---- The rabbit: sitting up, its long ears raised, one laid back */
+
+void
+rabbit(cairo_t cr, palette_t p)
+{
+    void
+    body(cairo_t cr)
+    {
+        move_to(cr, 30, 92);
+        curve_to(cr, 22, 72, 28, 48, 46, 46);
+        curve_to(cr, 72, 42, 92, 62, 90, 80);
+        curve_to(cr, 88, 90, 80, 94, 68, 94);
+        line_to(cr, 34, 94);
+        close_path(cr);
+    }
+
+    void
+    head(cairo_t cr)
+    {
+        move_to(cr, 42, 28);
+        curve_to(cr, 30, 26, 16, 36, 9, 48);
+        curve_to(cr, 14, 58, 28, 62, 40, 60);
+        curve_to(cr, 54, 58, 58, 40, 42, 28);
+        close_path(cr);
+    }
+
+    /* The near ear, upright, and the far one laid back. */
+    void
+    near_ear(cairo_t cr)
+    {
+        move_to(cr, 33, 32);
+        curve_to(cr, 28, 18, 30, 2, 37, 2);
+        curve_to(cr, 44, 2, 46, 18, 43, 31);
+        close_path(cr);
+    }
+
+    void
+    far_ear(cairo_t cr)
+    {
+        move_to(cr, 42, 31);
+        curve_to(cr, 46, 18, 56, 6, 62, 8);
+        curve_to(cr, 67, 11, 60, 24, 50, 33);
+        close_path(cr);
+    }
+
+    part(cr, p, far_ear, p.fur);
+    part(cr, p, body, p.fur);
+    within(cr, body,
+           void func() {
+               move_to(cr, 20, 70);
+               curve_to(cr, 34, 66, 42, 78, 44, 96);
+               line_to(cr, 20, 96);
+               close_path(cr);
+               ink(cr, p.face);
+           });
+    disc(cr, 90, 69, 5.5 + 2.4, p.gap); /* the tail */
+    disc(cr, 90, 69, 5.5, p.face);
+
+    /*
+     * The hind leg: its haunch, a line around the thigh, and the long foot running forward
+     * from under it.
+     */
+    void
+    haunch(cairo_t cr)
+    {
+        move_to(cr, 52, 90);
+        curve_to(cr, 46, 76, 54, 60, 68, 60);
+        curve_to(cr, 82, 60, 88, 74, 84, 86);
+    }
+
+    void
+    foot(cairo_t cr)
+    {
+        move_to(cr, 40, 94);
+        curve_to(cr, 40, 89, 44, 87, 50, 87);
+        line_to(cr, 72, 87);
+        curve_to(cr, 78, 87, 80, 90, 80, 94);
+        close_path(cr);
+    }
+
+    haunch(cr);
+    pen(cr, p.gap, 2.4);
+    part(cr, p, foot, p.fur);
+    part(cr, p, head, p.face);
+    within(cr, head,
+           void func() {
+               move_to(cr, 4, 52);
+               curve_to(cr, 16, 50, 28, 54, 44, 50);
+               line_to(cr, 44, 64);
+               line_to(cr, 4, 64);
+               close_path(cr);
+               ink(cr, p.chin);
+           });
+    head(cr);
+    pen(cr, p.edge, 1.2);
+    part(cr, p, near_ear, p.fur);
+    within(cr, near_ear,
+           void func() {
+               move_to(cr, 37, 30);
+               curve_to(cr, 35, 20, 35, 10, 37, 6);
+               pen(cr, p.face, 3.4);
+           });
+    box(cr, 30, 84, 11, 10, 4.5); /* a forepaw */
+    pen(cr, p.gap, 3.6);
+    box(cr, 30, 84, 11, 10, 4.5);
+    ink(cr, p.face);
+    eye(cr, p, 28, 41, 3);
+    disc(cr, 10, 47, 2.6, p.nose);
+}
+
+/* ---- The mole: standing up, its spade hands at its chest, spectacles on its snout */
+
+void
+mole(cairo_t cr, palette_t p)
+{
+    void
+    body(cairo_t cr)
+    {
+        move_to(cr, 40, 94);
+        curve_to(cr, 26, 92, 22, 66, 30, 50);
+        curve_to(cr, 36, 38, 50, 34, 62, 40);
+        curve_to(cr, 74, 48, 78, 70, 74, 84);
+        curve_to(cr, 72, 92, 64, 94, 54, 94);
+        close_path(cr);
+    }
+
+    void
+    head(cairo_t cr)
+    {
+        move_to(cr, 56, 40);
+        curve_to(cr, 56, 26, 46, 20, 36, 22);
+        curve_to(cr, 26, 24, 16, 32, 6, 38);
+        curve_to(cr, 12, 46, 28, 52, 40, 50);
+        curve_to(cr, 52, 48, 56, 46, 56, 40);
+        close_path(cr);
+    }
+
+    /* A hand: broad and spade-like. */
+    void
+    hand(real x, real y, real a)
+    {
+        void
+        palm(cairo_t cr)
+        {
+            save(cr);
+            translate(cr, x, y);
+            rotate(cr, a);
+            scale(cr, 8, 5.5);
+            arc(cr, 0, 0, 1, 0, 2 * pi);
+            restore(cr);
+        }
+
+        part(cr, p, palm, p.face);
+    }
+
+    /* The tail, a stub, then the feet, the body, and the head. */
+    move_to(cr, 72, 86);
+    line_to(cr, 82, 88);
+    pen(cr, p.gap, 5.6);
+    move_to(cr, 72, 86);
+    line_to(cr, 82, 88);
+    pen(cr, p.fur, 3);
+    part(cr, p, body, p.fur);
+    box(cr, 30, 89, 18, 7, 3.5); /* a foot, in front */
+    pen(cr, p.gap, 3);
+    box(cr, 30, 89, 18, 7, 3.5);
+    ink(cr, p.face);
+    within(cr, body,
+           void func() {
+               move_to(cr, 40, 46);
+               curve_to(cr, 54, 42, 66, 48, 70, 60);
+               pen(cr, p.face, 2.4); /* the sheen on its coat */
+           });
+    part(cr, p, head, p.fur);
+    head(cr);
+    pen(cr, p.edge, 1.2);
+    within(cr, head,
+           void func() {
+               move_to(cr, 0, 34);
+               curve_to(cr, 8, 34, 14, 36, 18, 42);
+               line_to(cr, 0, 48);
+               close_path(cr);
+               ink(cr, p.face); /* the bare snout */
+           });
+    disc(cr, 7, 39, 2.6, p.nose);
+    hand(30, 62, -.3);
+    hand(36, 72, -.1);
+
+    /*
+     * Spectacles, as its own eyes are small: the near lens, the far one a sliver beyond
+     * it, and the arm back to the ear. Their frames are the eye's color, which is light
+     * on the black version's black head; the lens is the ground's, its pupil the ink's.
+     */
+    new_path(cr);
+    arc(cr, 23, 33, 3.8, pi * .55, pi * 1.45);
+    pen(cr, p.eye, 1.4);
+    disc(cr, 30, 31, 4.6, p.gap);
+    new_path(cr);
+    arc(cr, 30, 31, 4.6, 0, 2 * pi);
+    pen(cr, p.eye, 1.6);
+    disc(cr, 30, 31, 1.6, p.ink);
+    move_to(cr, 34.6, 30);
+    line_to(cr, 46, 28);
+    pen(cr, p.eye, 1.4);
+    move_to(cr, 25.4, 32);
+    line_to(cr, 21, 34);
+    pen(cr, p.eye, 1.4);
+}
+
+/* ---- The badger: low and long, its white face striped black */
+
+void
+badger(cairo_t cr, palette_t p)
+{
+    void
+    body(cairo_t cr)
+    {
+        move_to(cr, 28, 80);
+        curve_to(cr, 26, 54, 42, 38, 62, 38);
+        curve_to(cr, 82, 38, 95, 52, 95, 66);
+        curve_to(cr, 95, 76, 90, 82, 80, 82);
+        line_to(cr, 32, 82);
+        close_path(cr);
+    }
+
+    void
+    head(cairo_t cr)
+    {
+        move_to(cr, 44, 42);
+        curve_to(cr, 30, 40, 14, 52, 3, 68);
+        curve_to(cr, 12, 78, 30, 80, 44, 76);
+        curve_to(cr, 56, 72, 58, 48, 44, 42);
+        close_path(cr);
+    }
+
+    /* Legs, dark, the far ones a little behind, then the body, darker along its belly. */
+    box(cr, 46, 76, 10, 20, 4);
+    ink(cr, p.shade);
+    box(cr, 84, 74, 9, 20, 4);
+    ink(cr, p.shade);
+    box(cr, 32, 76, 11, 20, 4);
+    pen(cr, p.gap, 3);
+    box(cr, 32, 76, 11, 20, 4);
+    ink(cr, p.shade);
+    box(cr, 70, 76, 11, 20, 4);
+    pen(cr, p.gap, 3);
+    box(cr, 70, 76, 11, 20, 4);
+    ink(cr, p.shade);
+    part(cr, p, body, p.fur);
+    within(cr, body,
+           void func() {
+               move_to(cr, 20, 72);
+               curve_to(cr, 50, 80, 76, 78, 96, 66);
+               line_to(cr, 96, 96);
+               line_to(cr, 20, 96);
+               close_path(cr);
+               ink(cr, p.shade);
+               move_to(cr, 48, 46);
+               curve_to(cr, 62, 42, 78, 44, 88, 52);
+               pen(cr, p.face, 3);
+           });
+    disc(cr, 50, 46, 5 + 2.4, p.gap); /* the ear, behind the head */
+    disc(cr, 50, 46, 5, p.fur);
+
+    /* Its face white in every version, the ear's color, which stays light in black. */
+    part(cr, p, head, p.ear);
+    within(cr, head,
+           void func() {
+
+               /* The stripe from the nose, over the eye, to the ear. */
+               move_to(cr, 9, 62);
+               curve_to(cr, 20, 52, 34, 46, 50, 46);
+               line_to(cr, 54, 56);
+               curve_to(cr, 36, 56, 22, 62, 12, 70);
+               close_path(cr);
+               ink(cr, p.shade);
+           });
+    head(cr);
+    pen(cr, p.edge, 1.2);
+    disc(cr, 26, 57, 2.6, p.gap); /* the eye, in the stripe */
+    disc(cr, 26, 57, 1.6, p.ink);
+    disc(cr, 4, 67, 3, p.nose);
+}
+
+/* ---- The wren: round, its tail cocked up */
+
+void
+wren(cairo_t cr, palette_t p)
+{
+    void
+    body(cairo_t cr)
+    {
+        move_to(cr, 22, 60);
+        curve_to(cr, 22, 40, 40, 30, 56, 34);
+        curve_to(cr, 66, 36, 72, 44, 74, 50);
+        curve_to(cr, 80, 40, 84, 26, 82, 14);
+        curve_to(cr, 90, 20, 94, 36, 88, 52);
+        curve_to(cr, 84, 66, 72, 80, 52, 82);
+        curve_to(cr, 34, 82, 22, 74, 22, 60);
+        close_path(cr);
+    }
+
+    void
+    wing(cairo_t cr)
+    {
+        move_to(cr, 40, 52);
+        curve_to(cr, 52, 46, 68, 50, 74, 62);
+        curve_to(cr, 64, 72, 48, 72, 40, 64);
+        close_path(cr);
+    }
+
+    /* Legs, then the body, its breast pale, and the barred wing. */
+    move_to(cr, 44, 80);
+    line_to(cr, 42, 94);
+    move_to(cr, 54, 80);
+    line_to(cr, 54, 94);
+    pen(cr, p.shade, 2);
+    part(cr, p, body, p.fur);
+    within(cr, body,
+           void func() {
+               move_to(cr, 14, 56);
+               curve_to(cr, 30, 60, 36, 72, 40, 96);
+               line_to(cr, 14, 96);
+               close_path(cr);
+               ink(cr, p.face);
+
+               /* The pale stripe over the eye. */
+               move_to(cr, 26, 40);
+               curve_to(cr, 32, 38, 40, 38, 48, 40);
+               pen(cr, p.chin, 2.4);
+           });
+    part(cr, p, wing, p.fur);
+    within(cr, wing,
+           void func() {
+               for (int i = 0; i < 3; i++) {
+                   move_to(cr, 44, 56 + 5 * i);
+                   curve_to(cr, 54, 54 + 5 * i, 64, 56 + 5 * i, 74, 62 + 5 * i);
+                   pen(cr, p.face, 1.6);
+               }
+           });
+    move_to(cr, 23, 46);
+    line_to(cr, 10, 47);
+    line_to(cr, 23, 51);
+    close_path(cr);
+    ink(cr, p.nose); /* the beak */
+    eye(cr, p, 32, 45, 2.6);
+}
+
+/* ---- Their coats in color; in grays and black they share the dormouse's palette. */
+
+palette_t
+coat(palette_t p, int shade, int fur, int face)
+{
+    palette_t c = p;
+
+    c.shade = shade;
+    c.fur = fur;
+    c.edge = fur;
+    c.face = face;
+    return c;
+}
+
+palette_t
+dressed(string name, palette_t p)
+{
+    if (p != COLOR)
+        return p;
+    switch (name) {
+    case "hedgehog":
+        return coat(p, 0x2a1a10, 0x6b4a32, 0xd9b08a);
+    case "squirrel":
+        return coat(p, 0x5a1d08, 0xc0501c, 0xf0a060);
+    case "mole":
+        return coat(p, 0x16161a, 0x3e3e46, 0xe8a49a);
+    case "rabbit":
+        return coat(p, 0x3a2a1e, 0x8a7460, 0xd8c6b0);
+    case "badger":
+        return coat(p, 0x151515, 0x8c8c8c, 0xd8d8d8);
+    case "wren":
+        return coat(p, 0x3a2312, 0x8a5a34, 0xd9b48a);
+    }
+    return p;
+}
+
+/* ---- Output */
+
+typedef struct {
+    string    name;
+    drawing_t draw;
+} creature_t;
+
+creature_t[*] cast = {
+    { name = "hedgehog", draw = hedgehog },
+    { name = "squirrel", draw = squirrel },
+    { name = "rabbit", draw = rabbit },
+    { name = "mole", draw = mole },
+    { name = "badger", draw = badger },
+    { name = "wren", draw = wren },
+    { name = "dormouse",
+      draw = void func(cairo_t cr, palette_t p) {
+                 dormouse(cr, p);
+             } },
+};
+
+void
+cast_main(string directory)
+{
+    string out = directory + "/cast/";
+
+    make_directory(directory);
+    make_directory(out);
+
+    typedef struct {
+        string    suffix;
+        palette_t colors;
+    } version_t;
+    version_t[*] versions = {
+        { suffix = "",      colors = COLOR },
+        { suffix = "-gray", colors = GRAY },
+        { suffix = "-mono", colors = MONO },
+    };
+    for (int i = 0; i < dim(cast) - 1; i++)
+        for (int v = 0; v < dim(versions); v++)
+            write_svg(out + cast[i].name + versions[v].suffix + ".svg",
+                      (design_t) { name = cast[i].name, x = 0, y = 0, width = 96,
+                                   height = 96, draw = cast[i].draw },
+                      dressed(cast[i].name, versions[v].colors));
+
+    /* The sheet: in grays at 192 and 96 pixels, and in color at 96. */
+    const int CELL = 216;
+    cairo_t   sheet = new_image(CELL * dim(cast), CELL + 120);
+    color(sheet, 0xffffff);
+    paint(sheet);
+    for (int i = 0; i < dim(cast); i++) {
+
+        void
+        place(palette_t p, int x, int y, int px)
+        {
+            cairo_t one = image((design_t) { name = cast[i].name, x = 0, y = 0, width = 96,
+                                             height = 96, draw = cast[i].draw },
+                                dressed(cast[i].name, p), px, true);
+
+            if (p == GRAY)
+                reduce(one, FOUR_GRAYS);
+            set_source_surface(sheet, get_target(one), x, y);
+            paint(sheet);
+        }
+
+        place(GRAY, CELL * i + 12, 12, 192);
+        place(GRAY, CELL * i + 12, CELL + 12, 96);
+        place(COLOR, CELL * i + 112, CELL + 12, 96);
+    }
+    write_png(sheet, out + "sheet.png");
+}
+
+/* Run only as the program, not when another program loads these drawings. */
+if (String::index(argv[0], "cast.5c") >= 0)
+    cast_main(dim(argv) > 1 ? argv[1] : ".");

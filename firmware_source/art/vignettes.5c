@@ -1,0 +1,1192 @@
+#!/usr/bin/env nickle
+#
+# Copyright © 2026 Keith Packard
+#
+# Redistribution and use in source and binary forms, with or without
+# modification, are permitted provided that the following conditions
+# are met:
+#
+# 1. Redistributions of source code must retain the above copyright
+#    notice, this list of conditions and the following disclaimer.
+#
+# 2. Redistributions in binary form must reproduce the above
+#    copyright notice, this list of conditions and the following
+#    disclaimer in the documentation and/or other materials provided
+#    with the distribution.
+#
+# 3. Neither the name of the copyright holder nor the names of its
+#    contributors may be used to endorse or promote products derived
+#    from this software without specific prior written permission.
+#
+# THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+# "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+# LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
+# FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
+# COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT,
+# INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+# (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+# SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+# HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
+# STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+# ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED
+# OF THE POSSIBILITY OF SUCH DAMAGE.
+
+/*
+ * The interface's pictures, in place of its engravings: the dormouse's neighbors (cast.5c)
+ * at their business with books, each a vignette on a ground line with white around it.
+ *
+ *      nickle vignettes.5c [DIRECTORY]
+ *
+ * Run from the directory holding logo.5c and cast.5c. Writes DIRECTORY/vignettes: each
+ * vignette as SVGs in color, grays, and black, and sheet.png, all of them in grays at the
+ * Diptyx's sizes: the notices' pictures 360 pixels wide, the insets 160 by 216.
+ */
+
+load "cast.5c"
+
+/* ---- Props, in the units of the vignette that draws them */
+
+/* The ground: a line with tufts of grass. */
+void
+ground(cairo_t cr, palette_t p, real x0, real x1, real y)
+{
+    move_to(cr, x0, y);
+    line_to(cr, x1, y);
+    pen(cr, p.fur, 2);
+    for (real x = x0 + 9; x < x1 - 6; x += 23) {
+        move_to(cr, x - 3, y);
+        line_to(cr, x - 4.5, y - 5);
+        move_to(cr, x, y);
+        line_to(cr, x, y - 7);
+        move_to(cr, x + 3, y);
+        line_to(cr, x + 4.5, y - 5);
+        pen(cr, p.fur, 1.6);
+    }
+}
+
+/* A book lying open, its spine at x, its pages' lower edge at y, w across. */
+void
+open_book(cairo_t cr, palette_t p, real x, real y, real w)
+{
+    real h = w * .42;
+
+    void
+    page(real side)
+    {
+        move_to(cr, x, y);
+        curve_to(cr, x + side * w * .18, y - 4,
+                 x + side * w * .36, y - 4, x + side * w / 2, y);
+        line_to(cr, x + side * w / 2, y - h);
+        curve_to(cr, x + side * w * .36, y - h - 4,
+                 x + side * w * .18, y - h - 4, x, y - h + 3);
+        close_path(cr);
+    }
+
+    box(cr, x - w / 2 - 2, y - 3, w + 4, 6, 2); /* the cover beneath */
+    ink(cr, p.cover);
+    for (real side = -1; side <= 1; side += 2) {
+        page(side);
+        pen(cr, p.gap, 3);
+        page(side);
+        ink(cr, p.pages);
+        page(side);
+        pen(cr, p.fur, 1);
+        for (int i = 1; i <= 4; i++) {
+            real ly = y - h + 2 + i * h / 5.5;
+
+            move_to(cr, x + side * 4, ly);
+            line_to(cr, x + side * (w / 2 - 4), ly + (i == 4 ? 0 : 0));
+            pen(cr, p.face, 1.2);
+        }
+    }
+}
+
+/* A book standing or lying closed: its lower left corner at x, y. */
+void
+closed_book(cairo_t cr, palette_t p, real x, real y, real w, real h, int cover)
+{
+    box(cr, x, y - h, w, h, 1.5);
+    pen(cr, p.gap, 3);
+    box(cr, x, y - h, w, h, 1.5);
+    ink(cr, cover);
+    box(cr, x + w - 3, y - h + 1.5, 2, h - 3, 0); /* the pages' edge */
+    ink(cr, p.pages);
+}
+
+/* Spectacles, centered at x, y. */
+void
+spectacles(cairo_t cr, palette_t p, real x, real y, real r)
+{
+    /* Frames in the eye's color, which is light on the black version's black faces. */
+    new_path(cr);
+    arc(cr, x, y, r, 0, 2 * pi);
+    pen(cr, p.eye, 1.4);
+    new_path(cr);
+    arc(cr, x - 2.4 * r, y + .3 * r, r * .9, 0, 2 * pi);
+    pen(cr, p.eye, 1.4);
+    move_to(cr, x - r, y);
+    line_to(cr, x - 1.5 * r, y + .2 * r);
+    move_to(cr, x + r, y - .2 * r);
+    line_to(cr, x + 2.6 * r, y - 1.2 * r);
+    pen(cr, p.eye, 1.2);
+}
+
+/* A toadstool, its stem's foot at x, y. */
+void
+toadstool(cairo_t cr, palette_t p, real x, real y, real size)
+{
+    void
+    cap(cairo_t cr)
+    {
+        move_to(cr, x - size, y - size * 1.2);
+        curve_to(cr, x - size, y - size * 2.4, x + size,
+                 y - size * 2.4, x + size, y - size * 1.2);
+        curve_to(cr, x + size * .5, y - size * 1.05, x - size * .5,
+                 y - size * 1.05, x - size, y - size * 1.2);
+        close_path(cr);
+    }
+
+    box(cr, x - size * .22, y - size * 1.25, size * .44, size * 1.25, size * .15);
+    pen(cr, p.gap, 3);
+    box(cr, x - size * .22, y - size * 1.25, size * .44, size * 1.25, size * .15);
+    ink(cr, p.face);
+    part(cr, p, cap, p.cover);
+    disc(cr, x - size * .5, y - size * 1.6, size * .14, p.pages);
+    disc(cr, x + size * .15, y - size * 1.85, size * .17, p.pages);
+    disc(cr, x + size * .62, y - size * 1.45, size * .11, p.pages);
+}
+
+/* A tree's trunk from x0 to x1 and up from the ground at y to the top, with a hollow. */
+void
+trunk(cairo_t cr, palette_t p, real x0, real x1, real y, real top, bool hollow)
+{
+    box(cr, x0, top, x1 - x0, y - top, 0);
+    pen(cr, p.gap, 3);
+    box(cr, x0, top, x1 - x0, y - top, 0);
+    ink(cr, p.fur);
+    for (int i = 0; i < 4; i++) {
+        real x = x0 + (x1 - x0) * (.18 + .21 * i);
+
+        move_to(cr, x, top + 6 + 9 * (i % 2));
+        curve_to(cr, x - 2, top + 30, x + 2, y - 30, x, y - 4 - 7 * (i % 2));
+        pen(cr, p.shade, 1.4);
+    }
+
+    /* Roots spreading on the ground. */
+    move_to(cr, x0 - 10, y);
+    curve_to(cr, x0, y - 2, x0 + 2, y - 10, x0 + 4, y - 16);
+    line_to(cr, x1 - 4, y - 16);
+    curve_to(cr, x1 - 2, y - 10, x1, y - 2, x1 + 10, y);
+    close_path(cr);
+    ink(cr, p.fur);
+    if (hollow) {
+        real cx = (x0 + x1) / 2, cy = top + (y - top) * .38, rx = (x1 - x0) * .3,
+             ry = (y - top) * .16;
+
+        save(cr);
+        translate(cr, cx, cy);
+        scale(cr, rx, ry);
+        arc(cr, 0, 0, 1, 0, 2 * pi);
+        restore(cr);
+        ink(cr, p.shade);
+
+        /* Books inside, standing. */
+        int[*] covers = { p.cover, p.face, p.cover, p.pages };
+        for (int i = 0; i < 4; i++)
+            closed_book(cr, p, cx - rx * .7 + i * rx * .36, cy + ry * .7,
+                        rx * .3, ry * (1.1 - .15 * (i % 2)), covers[i]);
+    }
+}
+
+/* A loose page, tilted by a, centered at x, y. */
+void
+loose_page(cairo_t cr, palette_t p, real x, real y, real w, real a)
+{
+    save(cr);
+    translate(cr, x, y);
+    rotate(cr, a);
+    box(cr, -w / 2, -w * .65, w, w * 1.3, 1);
+    pen(cr, p.gap, 2.6);
+    box(cr, -w / 2, -w * .65, w, w * 1.3, 1);
+    ink(cr, p.pages);
+    box(cr, -w / 2, -w * .65, w, w * 1.3, 1);
+    pen(cr, p.fur, 1);
+    for (int i = 1; i <= 3; i++) {
+        move_to(cr, -w / 2 + 2, -w * .65 + i * w * .3);
+        line_to(cr, w / 2 - 2, -w * .65 + i * w * .3);
+        pen(cr, p.face, 1);
+    }
+    restore(cr);
+}
+
+/* A spanner, its jaw at x, y, its handle down and to the right. */
+void
+spanner(cairo_t cr, palette_t p, real x, real y, real length, real a)
+{
+    save(cr);
+    translate(cr, x, y);
+    rotate(cr, a);
+    move_to(cr, 0, 0);
+    line_to(cr, length, 0);
+    pen(cr, p.gap, 8);
+    move_to(cr, 0, 0);
+    line_to(cr, length, 0);
+    pen(cr, p.shade, 4.4);
+    disc(cr, 0, 0, 6.5, p.gap);
+    disc(cr, 0, 0, 5, p.shade);
+    box(cr, -7, -2, 8, 4, 0); /* the jaw's mouth */
+    ink(cr, p.gap);
+    restore(cr);
+}
+
+/* A folded letter, centered at x, y. */
+void
+letter(cairo_t cr, palette_t p, real x, real y, real w, real a)
+{
+    save(cr);
+    translate(cr, x, y);
+    rotate(cr, a);
+    real h = w * .64;
+    box(cr, -w / 2, -h / 2, w, h, 1);
+    pen(cr, p.gap, 3);
+    box(cr, -w / 2, -h / 2, w, h, 1);
+    ink(cr, p.pages);
+    box(cr, -w / 2, -h / 2, w, h, 1);
+    pen(cr, p.fur, 1.2);
+    move_to(cr, -w / 2, -h / 2);
+    line_to(cr, 0, h * .1);
+    line_to(cr, w / 2, -h / 2);
+    pen(cr, p.fur, 1.2);
+    disc(cr, 0, h * .1, w * .09, p.cover); /* the seal */
+    restore(cr);
+}
+
+/* A creature from the cast, s times its field, its field's left at x and its feet on y. */
+void
+creature(
+    cairo_t cr, palette_t p, string name, real x, real y, real s, bool mirrored)
+{
+    for (int i = 0; i < dim(cast); i++)
+        if (cast[i].name == name) {
+            save(cr);
+            translate(cr, mirrored ? x + 96 * s : x, y - 96 * s);
+            scale(cr, mirrored ? -s : s, s);
+            cast[i].draw(cr, dressed(name, p));
+            restore(cr);
+        }
+}
+
+/*
+ * A book held open to be read: its spine's foot at x, y, turned a little toward us so its
+ * open pages show, and tilted by tilt (positive leans its top back, toward a reader facing
+ * left), as a reader holds a book at the chest, below the face.
+ */
+void
+reading_book(cairo_t cr, palette_t p, real x, real y, real w, real tilt)
+{
+    save(cr);
+    translate(cr, x, y);
+    rotate(cr, tilt);
+    scale(cr, .78, .82); /* turned from us, and seen a little from above */
+    open_book(cr, p, 0, 0, w);
+    restore(cr);
+}
+
+/* Where a point of a creature's field lands, the creature drawn as creature() draws it. */
+point_t
+on(real x, real y, real s, real fx, real fy)
+{
+    return (point_t) { x = x + fx * s, y = y - 96 * s + fy * s };
+}
+
+/* A squirrel holding a book against its chest, below its chin. */
+void
+squirrel_with_book(cairo_t cr, palette_t p, real x, real y, real s, int cover)
+{
+    creature(cr, p, "squirrel", x, y, s, false);
+    point_t at = on(x, y, s, 16, 80);
+    closed_book(cr, p, at.x, at.y, 18 * s, 25 * s, cover);
+
+    /* Its spine against the chest, so the pages' edge faces out, away from the body. */
+    box(cr, at.x + 1.5 * s, at.y - 23.5 * s, 18 * s - 3 * s, 22 * s, 0);
+    ink(cr, cover);
+    box(cr, at.x + 1 * s, at.y - 23.5 * s, 2 * s, 22 * s, 0);
+    ink(cr, p.pages);
+}
+
+/*
+ * ---- The vignettes. A page is 240 by 324 units (the Diptyx's 480 by 648 pixels, halved);
+ * a spread, two of them side by side. A notice's band covers the bottom of one page, BAND
+ * units of it, and that page's picture stays above it. The Diptyx's panels are 34 mm apart,
+ * so each page is a picture of its own, and a board of one page (the X3) shows the band's
+ * page alone, at its width: 528 by 713 of its 792 pixels.
+ */
+
+const real PAGE_W = 240, PAGE_H = 324, BAND = 96;
+
+/* A branch from x0, y0 to x1, y1, sagging a little, with leaves at its end. */
+void
+branch(cairo_t cr, palette_t p, real x0, real y0, real x1, real y1, real thick)
+{
+    void
+    path()
+    {
+        move_to(cr, x0, y0);
+        curve_to(
+            cr, x0 + (x1 - x0) / 3, y0 + 6, x0 + 2 * (x1 - x0) / 3, y1 + 6, x1, y1);
+    }
+
+    path();
+    pen(cr, p.gap, thick + 4);
+    path();
+    pen(cr, p.shade, thick);
+    for (int i = 0; i < 5; i++) {
+        save(cr);
+        translate(cr, x1 - 14 + 7 * i, y1 - 4 - 5 * (i % 2) + (i == 4 ? 4 : 0));
+        rotate(cr, -.9 + .45 * i);
+        scale(cr, 10, 4.5);
+        arc(cr, 0, 0, 1, 0, 2 * pi);
+        restore(cr);
+        ink(cr, p.face);
+    }
+}
+
+/*
+ * A crate, from x0 to x1 and up from the ground at y by h, for a creature to stand on where
+ * it would otherwise be too low for its work: its boards, and their joins.
+ */
+void
+crate(cairo_t cr, palette_t p, real x0, real x1, real y, real h)
+{
+    box(cr, x0, y - h, x1 - x0, h, 1);
+    pen(cr, p.gap, 3);
+    box(cr, x0, y - h, x1 - x0, h, 1);
+    ink(cr, p.face);
+    for (real by = y - h + h / 2; by < y - 1; by += h / 2) {
+        move_to(cr, x0, by);
+        line_to(cr, x1, by);
+        pen(cr, p.fur, 1.2);
+    }
+    for (real bx = x0 + 3; bx < x1; bx += x1 - x0 - 6) {
+        move_to(cr, bx, y - h + 1);
+        line_to(cr, bx, y - 1);
+        pen(cr, p.fur, 1.2);
+    }
+}
+
+/*
+ * File transfer: on the left page, the badger carrying books on its back into its sett in a
+ * grassy bank; on the right, above the band, the page a board of one page shows, the
+ * squirrel putting books away in its hollow tree.
+ * The two pages are apart on the device (GAP), so each is a picture of its own.
+ */
+void
+transfer_spread(cairo_t cr, palette_t p)
+{
+    ground(cr, p, 0, PAGE_W - 4, 300);
+
+    /*
+     * The badger's sett: a grassy bank, its mouth dug into the foot, the earth thrown out
+     * before it, and books stacked inside.
+     */
+    move_to(cr, 6, 300);
+    curve_to(cr, 10, 236, 70, 196, 130, 204);
+    curve_to(cr, 180, 210, 214, 250, 230, 300);
+    close_path(cr);
+    pen(cr, p.gap, 3);
+    move_to(cr, 6, 300);
+    curve_to(cr, 10, 236, 70, 196, 130, 204);
+    curve_to(cr, 180, 210, 214, 250, 230, 300);
+    close_path(cr);
+    ink(cr, p.face);
+    for (int t = 0; t < 5; t++) {
+        real tx = 30 + 40 * t, ty = t == 0 ? 248 : t == 4 ? 252 : 214 + 4 * (t % 2);
+
+        move_to(cr, tx - 4, ty + 2);
+        line_to(cr, tx - 2, ty - 5);
+        move_to(cr, tx, ty + 2);
+        line_to(cr, tx + 1, ty - 7);
+        move_to(cr, tx + 4, ty + 2);
+        line_to(cr, tx + 5, ty - 4);
+        pen(cr, p.fur, 1.6);
+    }
+    move_to(cr, 28, 300);
+    curve_to(cr, 28, 236, 112, 236, 112, 300);
+    close_path(cr);
+    ink(cr, p.ink);
+    int[*] inside = { p.face, p.cover, p.pages };
+    for (int i = 0; i < 3; i++)
+        closed_book(cr, p, 52 + i % 2 * 3, 300 - 8 * i, 30, 8, inside[i]);
+
+    /* The badger, at the sett's mouth, two books on its back. */
+    real b = 1.05;
+    creature(cr, p, "badger", 112, 300, b, false);
+    point_t back = on(112, 300, b, 48, 44);
+    closed_book(cr, p, back.x - 20, back.y, 40, 10, p.cover);
+    closed_book(cr, p, back.x - 16, back.y - 10, 34, 9, p.face);
+
+    /*
+     * The right page, its foot under the band: the squirrel on its branch, putting books
+     * away in its hollow tree.
+     */
+    real top = PAGE_H - BAND - 16;
+    ground(cr, p, PAGE_W + 8, 2 * PAGE_W, top);
+    trunk(cr, p, PAGE_W + 30, PAGE_W + 112, top, 0, true);
+    branch(cr, p, PAGE_W + 110, 132, PAGE_W + 214, 122, 9);
+    squirrel_with_book(cr, p, PAGE_W + 112, 130, .78, p.cover);
+}
+
+/*
+ * A compositor's frame, seen from beside: a stand at x0 to x1 with its top at y, and on it
+ * the lower case sloping up to the left, away from a compositor standing at the right, and
+ * the upper case above and behind it, steeper, each a grid of compartments seen a little
+ * from above, as in the Encyclopédie's composing room. The copy is pinned at the top.
+ */
+void
+type_case(cairo_t cr, palette_t p, real x0, real x1, real y, real ground_y)
+{
+    /* The stand: its legs, and a rail low down. */
+    void
+    leg(real x, real top)
+    {
+        box(cr, x, top, 7, ground_y - top, 1);
+        pen(cr, p.gap, 3);
+        box(cr, x, top, 7, ground_y - top, 1);
+        ink(cr, p.fur);
+    }
+
+    leg(x1 - 10, y + 4);
+    leg(x0 + 2, y - 22);
+    box(cr, x0 + 2, ground_y - 22, x1 - x0 - 8, 6, 1);
+    ink(cr, p.fur);
+
+    /* A case from its near lower corner at nx, ny rising to its far corner fx, fy. */
+    void
+    case_at(real nx, real ny, real fx, real fy, real depth, int columns)
+    {
+        void
+        top()
+        {
+            move_to(cr, nx, ny);
+            line_to(cr, fx, fy);
+            line_to(cr, fx + depth * .6, fy - depth);
+            line_to(cr, nx + depth * .6, ny - depth);
+            close_path(cr);
+        }
+
+        top();
+        pen(cr, p.gap, 3);
+        top();
+        ink(cr, p.face);
+        for (int i = 1; i < columns; i++) {
+            real t = i / columns;
+
+            move_to(cr, nx + (fx - nx) * t, ny + (fy - ny) * t);
+            line_to(cr, nx + (fx - nx) * t + depth * .6, ny + (fy - ny) * t - depth);
+            pen(cr, p.fur, .9);
+        }
+        for (int j = 1; j < 3; j++) {
+            real u = j / 3;
+
+            move_to(cr, nx + depth * .6 * u, ny - depth * u);
+            line_to(cr, fx + depth * .6 * u, fy - depth * u);
+            pen(cr, p.fur, .9);
+        }
+
+        /* The case's side, its wood toward us, under the near edge. */
+        move_to(cr, nx, ny);
+        line_to(cr, fx, fy);
+        line_to(cr, fx, fy + 6);
+        line_to(cr, nx, ny + 6);
+        close_path(cr);
+        ink(cr, p.shade);
+    }
+
+    case_at(x0 + (x1 - x0) * .32, y - 26, x0, y - 46, 16, 4);
+    case_at(x1, y, x0 + (x1 - x0) * .25, y - 20, 18, 9);
+    loose_page(cr, p, x0 + 6, y - 50, 12, -.5); /* the copy */
+}
+
+/* A composing stick, the line being set in it, at x, y, w long, tilted by a. */
+void
+composing_stick(cairo_t cr, palette_t p, real x, real y, real w, real a)
+{
+    save(cr);
+    translate(cr, x, y);
+    rotate(cr, a);
+    box(cr, -w / 2, -2.5, w, 5, 1);
+    pen(cr, p.gap, 2.6);
+    box(cr, -w / 2, -2.5, w, 5, 1);
+    ink(cr, p.shade);
+    for (real t = -w / 2 + 2; t < w / 2 - 4; t += 2.6) {
+        box(cr, t, -4.5, 1.6, 2.4, 0); /* the letters, their feet in the stick */
+        ink(cr, p.face);
+    }
+    restore(cr);
+}
+
+/*
+ * Indexing a book, as typesetting it: on the left page, above the band, the mole in its
+ * spectacles at the type case setting letters into its stick (the page a board of one page
+ * shows, so the mole appears there); on the right, the squirrel reading the proof, the
+ * sheets printed stacked behind it.
+ */
+void
+typesetting(cairo_t cr, palette_t p)
+{
+    real top = PAGE_H - BAND - 16;
+
+    ground(cr, p, 4, PAGE_W - 4, top);
+    type_case(cr, p, 30, 132, top - 62, top);
+    real s = 1.0;
+
+    /* On a crate, so the case comes to its chest, as a compositor stands. */
+    crate(cr, p, 128, 204, top, 22);
+    creature(cr, p, "mole", 128, top - 22, s, false);
+    point_t stick = on(128, top - 22, s, 26, 67);
+    composing_stick(cr, p, stick.x, stick.y, 24, -.25);
+
+    /* The right page. */
+    ground(cr, p, PAGE_W + 4, 2 * PAGE_W, 300);
+
+    /* The sheets printed, stacked behind the squirrel. */
+    for (int i = 0; i < 10; i++) {
+        box(cr, PAGE_W + 156 + i % 2 * 2, 300 - 4 - 4 * i, 60, 4, 0);
+        pen(cr, p.gap, 2);
+        box(cr, PAGE_W + 156 + i % 2 * 2, 300 - 4 - 4 * i, 60, 4, 0);
+        ink(cr, i % 2 == 0 ? p.pages : p.face);
+    }
+
+    /*
+     * The squirrel, reading the proof: held at its chest, below its snout, tilted up toward
+     * its eyes, a paw beneath it.
+     */
+    real m = 1.5;
+    creature(cr, p, "squirrel", PAGE_W + 40, 300, m, false);
+    point_t spine = on(PAGE_W + 40, 300, m, 14, 78);
+    reading_book(cr, p, spine.x, spine.y, 40 * m, .42);
+    point_t paw = on(PAGE_W + 40, 300, m, 20, 79);
+    disc(cr, paw.x, paw.y, 4.5 * m + 1.2, p.gap);
+    disc(cr, paw.x, paw.y, 4.5 * m, dressed("squirrel", p).face);
+}
+
+/*
+ * Opening a book: on the left page, above the band, the hedgehog in spectacles reading a
+ * big book on a stump, tilted toward it as on a lectern; on the right, its reading corner:
+ * books stacked on a stump, a candle, and a toadstool.
+ */
+void
+reading(cairo_t cr, palette_t p)
+{
+    real top = PAGE_H - BAND - 16;
+
+    ground(cr, p, 4, PAGE_W - 4, top);
+    real h = 1.35;
+    trunk(cr, p, 26, 78, top, top - 54, false);
+    reading_book(cr, p, 60, top - 58, 70, -.5);
+
+    /* On a crate, so it looks down at the book, as a reader at a lectern does. */
+    crate(cr, p, 94, 222, top, 26);
+    creature(cr, p, "hedgehog", 92, top - 26, h, false);
+    point_t eyes = on(92, top - 26, h, 22, 67);
+    spectacles(cr, p, eyes.x, eyes.y, 3.4 * h);
+
+    /* The right page. */
+    ground(cr, p, PAGE_W + 4, 2 * PAGE_W, 300);
+    trunk(cr, p, PAGE_W + 70, PAGE_W + 170, 300, 236, false);
+    int[*] covers = { p.cover, p.face, p.shade, p.cover };
+    for (int i = 0; i < 4; i++)
+        closed_book(cr, p, PAGE_W + 84 + i % 2 * 6, 236 - 12 * i, 56, 12, covers[i]);
+
+    /* The candle on the books, and its flame. */
+    box(cr, PAGE_W + 140, 160, 10, 28, 1);
+    pen(cr, p.gap, 3);
+    box(cr, PAGE_W + 140, 160, 10, 28, 1);
+    ink(cr, p.pages);
+    box(cr, PAGE_W + 140, 160, 10, 28, 1);
+    pen(cr, p.fur, 1);
+    move_to(cr, PAGE_W + 145, 140);
+    curve_to(cr, PAGE_W + 152, 150, PAGE_W + 150, 158, PAGE_W + 145, 158);
+    curve_to(cr, PAGE_W + 140, 158, PAGE_W + 138, 150, PAGE_W + 145, 140);
+    close_path(cr);
+    ink(cr, p.face);
+    toadstool(cr, p, PAGE_W + 206, 300, 24);
+
+    /* The wren perched on the books, by the candle. */
+    creature(cr, p, "wren", PAGE_W + 62, 188, .66, false);
+}
+
+/* A sheet hung by its top corners from a pin at each, centered at x, its top at y. */
+void
+hung_sheet(cairo_t cr, palette_t p, real x, real y, real w, real a)
+{
+    save(cr);
+    translate(cr, x, y);
+    rotate(cr, a);
+    box(cr, -w / 2, 0, w, w * 1.3, 1);
+    pen(cr, p.gap, 2.6);
+    box(cr, -w / 2, 0, w, w * 1.3, 1);
+    ink(cr, p.pages);
+    box(cr, -w / 2, 0, w, w * 1.3, 1);
+    pen(cr, p.fur, 1);
+    for (int i = 1; i <= 4; i++) {
+        move_to(cr, -w / 2 + 3, i * w * .26);
+        line_to(cr, w / 2 - 3, i * w * .26);
+        pen(cr, p.face, 1);
+    }
+    for (real side = -1; side <= 1; side += 2) {
+        box(cr, side * (w / 2 - 3) - 1.5, -3, 3, 6, .8); /* its pins */
+        ink(cr, p.shade);
+    }
+    restore(cr);
+}
+
+/* A gust: curling lines of wind, blowing from the right, the first of them at x, y. */
+void
+gust(cairo_t cr, palette_t p, real x, real y, real w)
+{
+    for (int i = 0; i < 3; i++) {
+        real gy = y + 14 * i, gx = x + 10 * (i % 2);
+
+        move_to(cr, gx + w, gy);
+        curve_to(cr, gx + w * .6, gy - 4, gx + w * .3, gy + 4, gx + 6, gy);
+        curve_to(cr, gx, gy - 1, gx - 2, gy - 8, gx + 4, gy - 9);
+        pen(cr, p.face, 1.8);
+    }
+}
+
+/*
+ * Errors: sheets blown off the drying line, as the printer's hang above him in Luyken's De
+ * Boeckdrucker. On the left page, above the band, the hedgehog with stray sheets caught on
+ * its spines; on the right, the line between its posts, a gust
+ * blowing the sheets loose.
+ */
+void
+error_spread(cairo_t cr, palette_t p)
+{
+    real top = PAGE_H - BAND - 16;
+
+    ground(cr, p, 4, PAGE_W - 4, top);
+    real h = 1.45;
+    creature(cr, p, "hedgehog", 50, top, h, false);
+
+    /* Speared on the spines, not floating above them. */
+    loose_page(cr, p, 50 + 62 * h, top - 62 * h, 20, .55);
+    loose_page(cr, p, 50 + 80 * h, top - 50 * h, 18, -.4);
+    loose_page(cr, p, 50 + 44 * h, top - 68 * h, 16, -.15);
+    loose_page(cr, p, 26, top - 6, 18, 1.35);
+    loose_page(cr, p, 214, top - 8, 18, -1.45);
+    loose_page(cr, p, 198, top - 64, 16, .8);
+
+    /* The right page: the line between its posts, sagging, the sheets on it. */
+    ground(cr, p, PAGE_W + 4, 2 * PAGE_W, 300);
+    for (real x = PAGE_W + 20; x < 2 * PAGE_W; x += 190) {
+        box(cr, x, 90, 8, 210, 1);
+        pen(cr, p.gap, 3);
+        box(cr, x, 90, 8, 210, 1);
+        ink(cr, p.fur);
+    }
+    move_to(cr, PAGE_W + 26, 100);
+    curve_to(cr, PAGE_W + 80, 118, PAGE_W + 160, 118, PAGE_W + 212, 100);
+    pen(cr, p.shade, 1.4);
+    hung_sheet(cr, p, PAGE_W + 60, 109, 30, 0);
+    hung_sheet(cr, p, PAGE_W + 100, 113, 30, .06);
+    hung_sheet(cr, p, PAGE_W + 178, 106, 30, .3); /* half off, one pin left */
+    gust(cr, p, PAGE_W + 150, 168, 70);
+    loose_page(cr, p, PAGE_W + 128, 186, 22, -.6);
+    loose_page(cr, p, PAGE_W + 70, 220, 20, .9);
+    loose_page(cr, p, PAGE_W + 30, 172, 18, -1.1);
+}
+
+/* A four-pointed star, its points r from its center. */
+void
+star(cairo_t cr, real x, real y, real r, int c)
+{
+    move_to(cr, x, y - r);
+    curve_to(cr, x + r / 6, y - r / 6, x + r / 6, y - r / 6, x + r, y);
+    curve_to(cr, x + r / 6, y + r / 6, x + r / 6, y + r / 6, x, y + r);
+    curve_to(cr, x - r / 6, y + r / 6, x - r / 6, y + r / 6, x - r, y);
+    curve_to(cr, x - r / 6, y - r / 6, x - r / 6, y - r / 6, x, y - r);
+    close_path(cr);
+    ink(cr, c);
+}
+
+/*
+ * Powered off: the dormouse's long sleep, under a winter night. The sky over both pages,
+ * stars, and the snow below them, which the band lies in; on the left page, fir trees; on
+ * the right, the page a board of one page shows, the full moon and the dormouse asleep on
+ * its name, set in the snow. The sky is black, so the
+ * dormouse keeps its own grays, its outlines the sky's, and the name is the snow's.
+ */
+void
+night(cairo_t cr, palette_t p)
+{
+    real snow = PAGE_H - BAND - 8; /* the snow's level, where the band's page has its band */
+
+    /* The sky, down to the snow's drifts, one shape across both pages. */
+    move_to(cr, 0, 0);
+    line_to(cr, 2 * PAGE_W, 0);
+    line_to(cr, 2 * PAGE_W, snow + 4);
+    curve_to(cr, 2 * PAGE_W - 70, snow - 8,
+             2 * PAGE_W - 150, snow + 10, PAGE_W + 60, snow);
+    curve_to(
+        cr, PAGE_W + 10, snow - 6, PAGE_W - 40, snow + 12, PAGE_W - 110, snow + 2);
+    curve_to(cr, PAGE_W - 160, snow - 6, 60, snow - 14, 0, snow + 6);
+    close_path(cr);
+    ink(cr, p.ink);
+
+    /*
+     * On the left page, fir trees on the snow, dark against the sky, the snow on their
+     * boughs.
+     */
+    void
+    fir(real x, real h)
+    {
+        box(cr, x - 3, snow - 10, 6, 14, 0);
+        ink(cr, p.fur);
+        for (int t = 0; t < 3; t++) {
+            real ty = snow - 6 - t * h * .26, tw = h * (.34 - t * .08);
+
+            move_to(cr, x, ty - h * .42);
+            line_to(cr, x + tw, ty);
+            line_to(cr, x - tw, ty);
+            close_path(cr);
+            ink(cr, p.fur);
+            move_to(cr, x - tw, ty);
+            curve_to(cr, x - tw * .5, ty - 5, x + tw * .5, ty - 5, x + tw, ty);
+            pen(cr, p.pages, 2.4);
+        }
+    }
+
+    fir(56, 120);
+    fir(150, 90);
+    fir(196, 64);
+
+    /* The moon, over the right page, its seas the light gray. */
+    real mx = PAGE_W + 168, my = 74, r = 40;
+
+    disc(cr, mx, my, r, p.pages);
+    disc(cr, mx - .3 * r, my - .25 * r, .28 * r, p.face);
+    disc(cr, mx + .05 * r, my - .4 * r, .17 * r, p.face);
+    disc(cr, mx + .3 * r, my + .1 * r, .24 * r, p.face);
+    disc(cr, mx - .2 * r, my + .4 * r, .14 * r, p.face);
+    disc(cr, mx + .42 * r, my - .38 * r, .08 * r, p.face);
+
+    /* The stars, the larger white, the smaller gray. */
+    real[*][3] stars = {
+        { 30, 40, 5 }, { 206, 34, 4 }, { 120, 70, 3 }, { 100, 96, 4.5 },
+        { 180, 112, 3.5 },
+        { 22, 180, 2.5 }, { 224, 150, 3 }, { 110, 22, 2.5 },
+        { PAGE_W + 34, 30, 4.5 },
+        { PAGE_W + 100, 48, 3 }, { PAGE_W + 70, 110, 3.5 },
+        { PAGE_W + 214, 140, 3 },
+        { PAGE_W + 150, 150, 4 }, { PAGE_W + 30, 160, 3 },
+    };
+    for (int i = 0; i < dim(stars); i++)
+        star(cr, stars[i][0], stars[i][1], stars[i][2],
+             stars[i][2] >= 4 ? p.pages : p.face);
+
+    /* On the right page, the dormouse asleep on its name, the name standing in the snow. */
+    palette_t q = p;
+
+    q.gap = p.ink;
+    q.ink = p.pages;
+    real k = 200 / NAME;
+
+    save(cr);
+    translate(cr, PAGE_W + 20, snow - 4 - 52 * k);
+    scale(cr, k, k);
+    nest(cr, q);
+    restore(cr);
+}
+
+/* A crescent, its horns to the left: the moon less a disc across it, outlined. */
+void
+crescent(cairo_t cr, palette_t p, real x, real y, real r)
+{
+    /*
+     * The moon's circle, less the circle across it (r2 at x2, y2): around the moon's far
+     * side between the two points where the circles cross, then back along the other.
+     */
+    real x2 = x - r * .42, y2 = y - r * .18, r2 = r * .86;
+    real d = sqrt((x2 - x) ** 2 + (y2 - y) ** 2), phi = atan2(y2 - y, x2 - x);
+    real along = (r ** 2 - r2 ** 2 + d ** 2) / (2 * d);
+    real alpha = acos(along / r), beta = acos((d - along) / r2);
+
+    void
+    shape(cairo_t cr)
+    {
+        new_path(cr);
+        arc(cr, x, y, r, phi + alpha, phi - alpha + 2 * pi);
+        arc_negative(cr, x2, y2, r2, phi + pi + beta, phi + pi - beta);
+        close_path(cr);
+    }
+
+    shape(cr);
+    pen(cr, p.gap, 4);
+    shape(cr);
+    ink(cr, p.face);
+    shape(cr);
+    pen(cr, p.fur, 1.6);
+}
+
+/*
+ * The dormouse asleep on its book, scaled by kb, centered on x with its top at y, and the
+ * name below it, scaled by kn.
+ */
+void
+book_and_name(cairo_t cr, palette_t p, real cx, real y, real kb, real kn)
+{
+    real w = 104 * kb, x = cx - w / 2;
+
+    save(cr);
+    translate(cr, x, y);
+    scale(cr, kb, kb);
+    book(cr, p);
+    restore(cr);
+    save(cr);
+    translate(cr, x + w / 2 - NAME * kn / 2, y + 108 * kb + 10);
+    scale(cr, kn, kn);
+    name(cr, p);
+    restore(cr);
+}
+
+/*
+ * Standby: the dormouse's nap. On the left page, the dormouse asleep on its book and the
+ * name below it, at whole multiples of their strokes (2 and 1/2, so 4 and 1 pixels a unit
+ * on the Diptyx); on the right, above the band (its Resume key over the power button), a
+ * crescent moon and stars, as on the front cover. Light, as the power-off night is dark, so the two are told apart at a glance.
+ */
+void
+standby(cairo_t cr, palette_t p)
+{
+    book_and_name(cr, p, PAGE_W / 2, 36, 2, .5);
+    crescent(cr, p, PAGE_W + 128, 104, 58);
+    real[*][3] stars = {
+        { PAGE_W + 40, 36, 5 }, { PAGE_W + 206, 30, 4 }, { PAGE_W + 30, 150, 4 },
+        { PAGE_W + 200, 190, 5.5 }, { PAGE_W + 86, 206, 3.5 },
+        { PAGE_W + 150, 216, 3 },
+        { PAGE_W + 214, 112, 3 }, { PAGE_W + 26, 214, 3 },
+    };
+    for (int i = 0; i < dim(stars); i++)
+        star(cr, stars[i][0], stars[i][1], stars[i][2], p.fur);
+}
+
+/* Standby on one page: the moon and stars above the dormouse on its book and the name. */
+void
+standby_single(cairo_t cr, palette_t p)
+{
+    crescent(cr, p, 186, 40, 26);
+    star(cr, 40, 28, 4, p.fur);
+    star(cr, 118, 18, 3, p.fur);
+    star(cr, 216, 92, 3.5, p.fur);
+    book_and_name(cr, p, PAGE_W / 2, 54, 128 / 104, 128 * 1.1 / NAME);
+}
+
+/* The insets, 120 by 162: one creature large, at its business. */
+
+/* The menu's: the squirrel reading, its book open before it. */
+void
+menu(cairo_t cr, palette_t p)
+{
+    ground(cr, p, 0, 120, 150);
+    real s = 1.08;
+    creature(cr, p, "squirrel", 16, 150, s, false);
+    point_t spine = on(16, 150, s, 14, 78);
+    reading_book(cr, p, spine.x, spine.y, 40 * s, .42);
+    point_t paw = on(16, 150, s, 20, 79); /* holding it from beneath */
+    disc(cr, paw.x, paw.y, 4.5 * s + 1.2, p.gap);
+    disc(cr, paw.x, paw.y, 4.5 * s, dressed("squirrel", p).face);
+}
+
+/* The library's: the rabbit, librarian, a book at its chest beside the stack. */
+void
+library(cairo_t cr, palette_t p)
+{
+    ground(cr, p, 0, 120, 150);
+    int[*] covers = { p.cover, p.face, p.shade, p.cover, p.face };
+    for (int i = 0; i < 5; i++)
+        closed_book(cr, p, 4 + i % 2 * 4, 150 - 11 * i, 40, 11, covers[i]);
+    real s = 1.0;
+    creature(cr, p, "rabbit", 26, 150, s, false);
+    point_t at = on(26, 150, s, 12, 84);
+    closed_book(cr, p, at.x, at.y, 18 * s, 25 * s, p.cover);
+}
+
+/* The settings': the badger at the lever of a little wooden press. */
+void
+settings(cairo_t cr, palette_t p)
+{
+    ground(cr, p, 0, 120, 150);
+
+    /*
+     * A common press from the front, as Luyken drew De Boeckdrucker's: two tall cheeks
+     * under a cornice, the head across them with the screw coming down from it to the
+     * platen, the bed below between the cheeks (its carriage running away from us), and a
+     * beam low down. The bar comes off the screw level at the pressman's chest; the badger,
+     * shorter than a pressman, stands on a crate to pull it.
+     */
+    void
+    post(real x, real y, real w, real h, int c)
+    {
+        box(cr, x, y, w, h, 1);
+        pen(cr, p.gap, 3);
+        box(cr, x, y, w, h, 1);
+        ink(cr, c);
+    }
+
+    post(72, 34, 10, 116, p.fur); /* the cheeks */
+    post(106, 34, 10, 116, p.fur);
+    post(68, 28, 52, 8, p.shade);  /* the cornice */
+    post(70, 66, 48, 12, p.shade); /* the head */
+    post(72, 134, 44, 6, p.shade); /* the low beam */
+    move_to(cr, 94, 78);
+    line_to(cr, 94, 100);
+    pen(cr, p.shade, 4);           /* the screw */
+    post(84, 100, 20, 6, p.shade); /* the platen */
+    post(80, 116, 28, 6, p.fur);   /* the bed, a sheet on it */
+    box(cr, 84, 112, 20, 4, 0);
+    ink(cr, p.pages);
+    move_to(cr, 94, 96);
+    line_to(cr, 56, 96);
+    pen(cr, p.gap, 6);
+    move_to(cr, 94, 96);
+    line_to(cr, 56, 96);
+    pen(cr, p.shade, 3.4);        /* the bar */
+    disc(cr, 56, 96, 3, p.shade); /* its handle's end */
+    crate(cr, p, 2, 48, 150, 26);
+    creature(cr, p, "badger", 0, 124, .62, true);
+}
+
+/* A notice's: the wren bringing a letter. */
+void
+notice(cairo_t cr, palette_t p)
+{
+    move_to(cr, 0, 146);
+    curve_to(cr, 40, 142, 80, 150, 120, 138);
+    pen(cr, p.gap, 9);
+    move_to(cr, 0, 146);
+    curve_to(cr, 40, 142, 80, 150, 120, 138);
+    pen(cr, p.shade, 5);
+    creature(cr, p, "wren", 14, 146, 1.12, false);
+    letter(cr, p, 16, 92, 30, -.25);
+}
+
+/* ---- Output */
+
+typedef struct {
+    string    name, replaces, format;
+    bool      band_right; /* a spread's band on its right page, else its left */
+    real      width, height;
+    drawing_t draw;
+} vignette_t;
+
+vignette_t[*] vignettes = {
+    { name = "indexing", replaces = "sculptura",
+      format = "spread", band_right = false,
+      width = 2 * PAGE_W, height = PAGE_H, draw = typesetting },
+    { name = "opening", replaces = "sculptura", format = "spread",
+      band_right = false, width = 2 * PAGE_W, height = PAGE_H, draw = reading },
+    { name = "standby", replaces = "logo-book", format = "spread",
+      band_right = true, width = 2 * PAGE_W, height = PAGE_H, draw = standby },
+    { name = "off", replaces = "logo-book", format = "spread",
+      band_right = true, width = 2 * PAGE_W, height = PAGE_H, draw = night },
+    { name = "error", replaces = "luyken_paper",
+      format = "spread", band_right = false, width = 2 * PAGE_W,
+      height = PAGE_H, draw = error_spread },
+    { name = "transfer", replaces = "casse", format = "spread",
+      band_right = true, width = 2 * PAGE_W, height = PAGE_H,
+      draw = transfer_spread },
+    { name = "menu", replaces = "readers", format = "inset",
+      width = 120, height = 162, draw = menu },
+    { name = "library", replaces = "compositor", format = "inset",
+      width = 120, height = 162, draw = library },
+    { name = "settings", replaces = "pressman", format = "inset",
+      width = 120, height = 162, draw = settings },
+    { name = "notice", replaces = "apprentice", format = "inset",
+      width = 120, height = 162, draw = notice },
+};
+
+/*
+ * A board of one page (the X3) shows a spread's band page alone. Some spreads have a page of
+ * their own for it instead, so both of their creatures appear: drawn over 0 to PAGE_W, its
+ * picture above the band, as the band's page is.
+ */
+typedef struct {
+    string    name;
+    drawing_t draw;
+} single_t;
+
+/* Draw within the page, 0 to PAGE_W, scaled by k about the left end of the ground at y. */
+void
+page_scaled(cairo_t cr, real k, real y, void() draw)
+{
+    save(cr);
+    rectangle(cr, 0, 0, PAGE_W, PAGE_H);
+    clip(cr);
+    translate(cr, 0, y);
+    scale(cr, k, k);
+    translate(cr, 0, -y);
+    draw();
+    restore(cr);
+}
+
+/* File transfer: the squirrel at its hollow, and the badger bringing it books on its back. */
+void
+transfer_single(cairo_t cr, palette_t p)
+{
+    real top = PAGE_H - BAND - 16;
+
+    ground(cr, p, 4, PAGE_W - 4, top);
+    trunk(cr, p, 10, 82, top, 0, true);
+    branch(cr, p, 80, 124, 214, 114, 8);
+    squirrel_with_book(cr, p, 82, 122, .7, p.cover);
+    real b = .9;
+    creature(cr, p, "badger", 110, top, b, false);
+    point_t back = on(110, top, b, 48, 44);
+    closed_book(cr, p, back.x - 18, back.y, 36, 9, p.cover);
+    closed_book(cr, p, back.x - 14, back.y - 9, 30, 8, p.face);
+}
+
+/* Indexing: the mole at its type case, smaller, and the squirrel reading the proof. */
+void
+indexing_single(cairo_t cr, palette_t p)
+{
+    real top = PAGE_H - BAND - 16;
+
+    ground(cr, p, 4, PAGE_W - 4, top);
+    page_scaled(cr, .7, top,
+                void func() {
+                    real t = PAGE_H - BAND - 16;
+
+                    type_case(cr, p, 30, 132, t - 62, t);
+                    crate(cr, p, 128, 204, t, 22);
+                    creature(cr, p, "mole", 128, t - 22, 1.0, false);
+                    point_t stick = on(128, t - 22, 1.0, 26, 67);
+                    composing_stick(cr, p, stick.x, stick.y, 24, -.25);
+                });
+    real m = .88;
+    creature(cr, p, "squirrel", 158, top, m, false);
+    point_t spine = on(158, top, m, 14, 78);
+    reading_book(cr, p, spine.x, spine.y, 40 * m, .42);
+    point_t paw = on(158, top, m, 20, 79);
+    disc(cr, paw.x, paw.y, 4.5 * m + 1.2, p.gap);
+    disc(cr, paw.x, paw.y, 4.5 * m, dressed("squirrel", p).face);
+}
+
+/* Opening a book: the hedgehog reading at its stump, and the wren on a bough above. */
+void
+opening_single(cairo_t cr, palette_t p)
+{
+    page_scaled(cr, 1, 0,
+                void func() {
+                    reading(cr, p);
+                });
+    branch(cr, p, -4, 96, 96, 84, 7);
+    creature(cr, p, "wren", 8, 92, .55, false);
+}
+
+single_t[*] singles = {
+    { name = "transfer", draw = transfer_single },
+    { name = "indexing", draw = indexing_single },
+    { name = "opening",  draw = opening_single },
+    { name = "standby",  draw = standby_single },
+};
+
+/* A spread's picture for a board of one page: its own, or its band's page. */
+design_t
+single_page(vignette_t v)
+{
+    for (int i = 0; i < dim(singles); i++)
+        if (singles[i].name == v.name)
+            return (design_t) { name = v.name, x = 0, y = 0, width = PAGE_W,
+                                height = PAGE_H, draw = singles[i].draw };
+    return (design_t) { name = v.name, x = v.band_right ? PAGE_W : 0, y = 0,
+                        width = PAGE_W, height = PAGE_H, draw = v.draw };
+}
+
+/*
+ * Each in grays at its board's size, on its screen: the band's place shown in gray, and the
+ * spread's gap between its panels.
+ */
+void
+vignettes_main(string directory)
+{
+    string out = directory + "/vignettes/";
+
+    make_directory(directory);
+    make_directory(out);
+
+    typedef struct {
+        string    suffix;
+        palette_t colors;
+    } version_t;
+    version_t[*] versions = {
+        { suffix = "",      colors = COLOR },
+        { suffix = "-gray", colors = GRAY },
+        { suffix = "-mono", colors = MONO },
+    };
+    for (int i = 0; i < dim(vignettes); i++)
+        for (int v = 0; v < dim(versions); v++)
+            write_svg(out + vignettes[i].name + versions[v].suffix + ".svg",
+                      (design_t) {
+                          name = vignettes[i].name, x = 0, y = 0,
+                          width = vignettes[i].width, height = vignettes[i].height,
+                          draw = vignettes[i].draw },
+                      versions[v].colors);
+    for (int i = 0; i < dim(vignettes); i++) {
+        vignette_t v = vignettes[i];
+
+        /* Pixels: the Diptyx's 480 by 648 a page, insets 160 by 216. */
+        bool       spread = v.format == "spread";
+        int        px = spread ? 960 : 160, py = floor(v.height * px / v.width + .5);
+        int        gap = spread ? 186 : 0; /* the panels, 34 mm apart open flat */
+        cairo_t    one = image((design_t) {
+            name = v.name, x = 0, y = 0, width = v.width,
+            height = v.height, draw = v.draw },
+                               GRAY, px, true);
+
+        reduce(one, FOUR_GRAYS);
+        cairo_t screen = new_image(px + gap + 2, py + 2);
+        color(screen, 0x777777);
+        paint(screen);
+        for (int side = 0; side < (spread ? 2 : 1); side++) {
+            real at = 1 + side * gap;
+
+            set_source_surface(screen, get_target(one), at, 1);
+            rectangle(screen, at + side * px / 2, 1, spread ? px / 2 : px, py);
+            fill(screen);
+        }
+        write_png(screen, out + v.name + "-screen.png");
+        if (!spread)
+            continue;
+
+        /* The band, on its page. */
+        real band = BAND * px / v.width;
+        box(screen, v.band_right ? 1 + gap + px / 2 : 1,
+            1 + py - band, px / 2, band, 0);
+        set_source_rgba(screen, .55, .55, .9, .35);
+        fill(screen);
+        write_png(screen, out + v.name + "-screen.png");
+
+        /* The X3's page: the band's page at its 528 pixels across, on its 792. */
+        cairo_t x3 = image(single_page(v), GRAY, 528, true);
+        reduce(x3, FOUR_GRAYS);
+        cairo_t page = new_image(530, 794);
+        color(page, 0x777777);
+        paint(page);
+        box(page, 1, 1, 528, 792, 0);
+        ink(page, 0xffffff);
+        set_source_surface(page, get_target(x3), 1, 1);
+        paint(page);
+        real foot = 792 - (PAGE_H - BAND) * 528 / PAGE_W; /* below the picture */
+        box(page, 1, 793 - foot, 528, foot, 0);
+        set_source_rgba(page, .55, .55, .9, .35);
+        fill(page);
+        write_png(page, out + v.name + "-x3.png");
+    }
+}
+
+/* Run only as the program, not when another program loads these drawings. */
+if (String::index(argv[0], "vignettes.5c") >= 0)
+    vignettes_main(dim(argv) > 1 ? argv[1] : ".");

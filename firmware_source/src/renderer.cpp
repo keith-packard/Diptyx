@@ -1353,69 +1353,17 @@ void Renderer::drawPaddedBox(int startx, int starty, int lengthx, int lengthy, i
 void Renderer::drawBitmap(const Engraving *engraving)
 {
     if (!engraving) return;
-    if (engraving->picture >= 0) {
-        // Centered across the page, and a little above its middle, clear of a band below.
-        Art::Picture picture = (Art::Picture)engraving->picture;
-        drawPicture(picture, (EPD_HEIGHT - Art::width(picture)) / 2, EPD_WIDTH * 3 / 5 + Art::height(picture) / 2);
-        return;
-    }
-    drawBitmap(engraving, 0, EPD_WIDTH - 1);
-}
-
-// Where an engraving's rows go as PNGdec decodes them.
-struct EngravingDraw {
-    Renderer *renderer;
-    int x, top;
-};
-
-static void drawEngravingRowBody(PNGDRAW *row);
-// Called from C, so nothing may be thrown back into it. Nonzero tells PNGdec to go on.
-static int drawEngravingRow(PNGDRAW *row) noexcept
-{
-    Memory::guarded("drawEngravingRow", [&] { drawEngravingRowBody(row); });
-    return 1;
-}
-
-static void drawEngravingRowBody(PNGDRAW *row)
-{
-    auto *at = static_cast<EngravingDraw *>(row->pUser);
-    int depth = row->iBpp, perByte = 8 / depth, white = (1 << depth) - 1;
-    for (int column = 0; column < row->iWidth; column++) {
-        int shift = (perByte - 1 - column % perByte) * depth;
-        int sample = (row->pPixels[column / perByte] >> shift) & white;
-        // PNG gray runs from black (0) to white; levels from white (0) to black (3).
-        int level = (white - sample) * 3 / white;
-        int x = at->x + column, y = at->top - row->y;
-        if (level == 0 || level == 3) at->renderer->drawPixel(x, y, level == 3);
-        else at->renderer->drawLevel(x, y, level);
-    }
+    ProfileSpan span(PROFILE_ENGRAVING);
+    Art::Picture picture = engraving->picture;
+    // A vignette's page fills the page from its top; the logo is centered across it, a little
+    // above its middle, clear of a band below.
+    if (Art::width(picture) >= EPD_HEIGHT) drawPicture(picture, 0, EPD_WIDTH - 1);
+    else drawPicture(picture, (EPD_HEIGHT - Art::width(picture)) / 2, EPD_WIDTH * 3 / 5 + Art::height(picture) / 2);
 }
 
 void Renderer::drawBitmap(const Engraving *engraving, int x, int top)
 {
-    if (!engraving) return;
-    if (engraving->picture >= 0) {
-        drawPicture((Art::Picture)engraving->picture, x, top);
-        return;
-    }
-    ProfileSpan span(PROFILE_ENGRAVING);
-    // A board of one page has none yet: the engravings are drawn for the Diptyx's page, and
-    // their decoder's 58 KB is a quarter of the X3's memory. Its notices are drawn without.
-    if (BOARD_PAGES == 1) return;
-    // The decoder holds its inflate window and buffers, about 50 KB, too much for a stack.
-    std::unique_ptr<PNG> png(new (std::nothrow) PNG);
-    if (!png) {
-        ESP_LOGE(TAG, "engraving: no memory for the decoder");
-        return;
-    }
-    int rc = png->openFLASH(const_cast<uint8_t *>(engraving->start), engraving->end - engraving->start, drawEngravingRow);
-    if (rc != PNG_SUCCESS) {
-        ESP_LOGE(TAG, "engraving: cannot open (%d)", rc);
-        return;
-    }
-    EngravingDraw at {this, x, top};
-    if (png->decode(&at, 0) != PNG_SUCCESS) ESP_LOGE(TAG, "engraving: decode failed (%d)", png->getLastError());
-    png->close();
+    if (engraving) drawPicture(engraving->picture, x, top);
 }
 
 void Renderer::drawInset(const Engraving *engraving)

@@ -50,18 +50,14 @@ target_add_binary_data(${COMPONENT_TARGET} "hyphenation/en-gb.hyph" BIN)
 # Each board's dog-ear, drawn by make_art.py before the build from art/dogear.5c
 target_add_binary_data(${COMPONENT_TARGET} "../generated/dogear-diptyx.bin" BIN)
 target_add_binary_data(${COMPONENT_TARGET} "../generated/dogear-x3.bin" BIN)
-# The logo's pictures (art.h), drawn likewise from art/logos.5c
-foreach(logo name book dormouse word line-small line)
+# The pictures (art.h), drawn likewise from art/logos.5c: the logo's, and the vignettes
+foreach(logo name line-small line)
     target_add_binary_data(${COMPONENT_TARGET} "../generated/logo-${logo}.art" BIN)
 endforeach()
-target_add_binary_data(${COMPONENT_TARGET} "images/casse_left.png" BIN)
-target_add_binary_data(${COMPONENT_TARGET} "images/casse_right.png" BIN)
-target_add_binary_data(${COMPONENT_TARGET} "images/sculptura_left.png" BIN)
-target_add_binary_data(${COMPONENT_TARGET} "images/sculptura_right.png" BIN)
-target_add_binary_data(${COMPONENT_TARGET} "images/luyken_paper_left.png" BIN)
-target_add_binary_data(${COMPONENT_TARGET} "images/luyken_paper_right.png" BIN)
-target_add_binary_data(${COMPONENT_TARGET} "images/readers.png" BIN)
-target_add_binary_data(${COMPONENT_TARGET} "images/compositor.png" BIN)
-target_add_binary_data(${COMPONENT_TARGET} "images/pressman.png" BIN)
-target_add_binary_data(${COMPONENT_TARGET} "images/apprentice.png" BIN)
+foreach(vignette transfer-left transfer-right transfer-x3 opening-left opening-right opening-x3
+        indexing-left indexing-right indexing-x3 standby-left standby-right standby-x3
+        off-left off-right off-x3 error-left error-right error-x3
+        menu library settings notice)
+    target_add_binary_data(${COMPONENT_TARGET} "../generated/vignette-${vignette}.art" BIN)
+endforeach()
 target_add_binary_data(${COMPONENT_TARGET} "images/favicon.png" BIN)

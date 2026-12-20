@@ -70,10 +70,11 @@ bool NotificationHandler::onPanels() const
     return noticeEver && renderer->epd.updates == noticeUpdates;
 }
 
-// Books are loaded, indexed, and opened over the engraver's workshop.
+// A book is loaded over the hedgehog reading, and opened, laid out as it goes, over the
+// squirrel typesetting (drawBookOpeningNotification).
 void NotificationHandler::drawIndexingNotification(std::string bookTitle)
 {
-    drawSplashNotice(ENGRAVING_BOOK_LEFT, ENGRAVING_BOOK_RIGHT, {{_("Loading book:"), true}, {bookTitle, true}}, 0);
+    drawSplashNotice(ENGRAVING_READING_LEFT, ENGRAVING_READING_RIGHT, {{_("Loading book:"), true}, {bookTitle, true}}, 0);
     showSplashNotice();
 }
 
@@ -122,7 +123,7 @@ void NotificationHandler::drawBookOpeningNotification(std::string bookTitle, boo
     // panel still shows what the last start left there.
     renderer->epd.finishRefresh(); // and the page sent last is on it
     engraved = engraved || !renderer->epd.shownKnown(true);
-    int top = drawSplashNotice(engraved ? ENGRAVING_BOOK_LEFT : nullptr, engraved ? ENGRAVING_BOOK_RIGHT : nullptr,
+    int top = drawSplashNotice(engraved ? ENGRAVING_TYPESETTING_LEFT : nullptr, engraved ? ENGRAVING_TYPESETTING_RIGHT : nullptr,
                                {{_("Opening book:"), true}, {bookTitle, true}}, barHeight);
     indexingTitle = bookTitle;
     indexingBarY = top - barHeight;
@@ -131,16 +132,17 @@ void NotificationHandler::drawBookOpeningNotification(std::string bookTitle, boo
 }
 
 
-// Errors are shown over the papermaker and the printer, across the middle of the left page.
+// Errors are shown over the hedgehog and the sheets blown off the line, in the band at the
+// foot of the left page, below its picture.
 void NotificationHandler::drawErrorNotification(std::string bookTitle, const std::string &reason)
 {
     ESP_LOGW("Notification", "Cannot open book: %s: %s", bookTitle.c_str(), reason.empty() ? "error" : reason.c_str());
     if (!reason.empty())
         drawSplashNotice(ENGRAVING_ERROR_LEFT, ENGRAVING_ERROR_RIGHT,
-                         {{_("Cannot open book:"), true}, {bookTitle, true}, {reason, false}}, 0, false, true);
+                         {{_("Cannot open book:"), true}, {bookTitle, true}, {reason, false}}, 0);
     else
         drawSplashNotice(ENGRAVING_ERROR_LEFT, ENGRAVING_ERROR_RIGHT,
-                         {{_("Error rendering book:"), true}, {bookTitle, true}, {_("Please inform the Diptyx development team"), false}}, 0, false, true);
+                         {{_("Error rendering book:"), true}, {bookTitle, true}, {_("Please inform the Diptyx development team"), false}}, 0);
     showSplashNotice();
 }
 
@@ -157,6 +159,8 @@ void NotificationHandler::drawNotification(std::string notificationText)
     renderer->drawInset(ENGRAVING_NOTICE_INSET);
     renderer->framebuffer = reader->leftPageFrameBuffer;
     renderer->clearScreenBuffer();
+    // A board of one page shows the inset on its page, below the notice near the top.
+    if (BOARD_PAGES == 1) renderer->drawInset(ENGRAVING_NOTICE_INSET);
     // Its text may be marked only (N_), and translated here.
     drawNotice(renderer, {{Translation::text(notificationText), true}});
     showNotice(renderer, right);
@@ -166,7 +170,7 @@ void NotificationHandler::drawNotification(std::string notificationText)
 void NotificationHandler::drawSDcardErrorNotification()
 {
     drawSplashNotice(ENGRAVING_ERROR_LEFT, ENGRAVING_ERROR_RIGHT,
-                     {{_("Error mounting SD card, shutting down :("), true}, {_("Please refer to the Diptyx documentation"), false}}, 0, false, true);
+                     {{_("Error mounting SD card, shutting down :("), true}, {_("Please refer to the Diptyx documentation"), false}}, 0);
     showSplashNotice(true);
 }
 
@@ -243,10 +247,10 @@ void NotificationHandler::drawSplash()
     splashBarAt = esp_timer_get_time();
 }
 
-// Draw a notice over an engraving's pages (from make_splash.py). The notice's lines are
-// centered in a white band at the bottom of the left page, at the bottom of the right page
-// with bandRight, or across the middle of the page if centered, above room for `below`
-// pixels of choices. Returns the y of that room's top, with the renderer drawing on the
+// Draw a notice over a picture's pages (engravings.h). The notice's lines are centered in a
+// white band at the bottom of the left page, at the bottom of the right page with bandRight
+// (on a board of one page, of its page, which shows the right page's picture), or across
+// the middle of the page if centered, above room for `below` pixels of choices. Returns the y of that room's top, with the renderer drawing on the
 // band's page. The notice is drawn into the menu's page buffers, which the menu or the book
 // redraws afterward, or into the reader's before the menu exists, early in startup.
 int NotificationHandler::drawSplashNotice(const Engraving *left, const Engraving *right,
@@ -295,6 +299,7 @@ int NotificationHandler::drawSplashNotice(const Engraving *left, const Engraving
         }
         renderer->framebuffer = noticeLeft;
     }
+    if (BOARD_PAGES == 1) bandRight = false;
     if (bandRight) renderer->framebuffer = noticeRight;
 
     int pixels = renderer->uiPixels(), ascender, descender, lineHeight;

@@ -32,19 +32,24 @@
 # OF THE POSSIBILITY OF SUCH DAMAGE.
 
 /*
- * The logo's pictures the firmware draws (art.h), from logo.5c's drawings in its four grays:
+ * The pictures the firmware draws (art.h), in their four grays: the logo's, from logo.5c's
+ * drawings, and the vignettes of its neighbors at their work with books, from vignettes.5c's:
  *
  *      nickle logos.5c OUT
  *
- * run from this folder, as it loads logo.5c. For each picture, writes OUT/NAME.art and
- * OUT/NAME.png, to look at. An .art file is a width and a height (two bytes each, least
- * significant first), then runs of pixels, rows from the top and each row from its left,
- * a byte a run: its ink in the top two bits (0 white, which the firmware leaves as the
- * page has it, to 3 black) and its length less one in the other six. Each picture's size is
- * a whole multiple of a quarter of its drawing's, so its strokes are whole pixels.
+ * run from this folder, as it loads vignettes.5c, which loads cast.5c and logo.5c. For each
+ * picture, writes OUT/NAME.art and OUT/NAME.png, to look at. An .art file is a width and a
+ * height (two bytes each, least significant first), then runs of pixels, rows from the top
+ * and each row from its left, a byte a run: its ink in the top two bits (0 white, which the
+ * firmware leaves as the page has it, to 3 black) and its length less one in the other six.
+ * Each logo's size is a whole multiple of a quarter of its drawing's, so its strokes are
+ * whole pixels. Each spread vignette is drawn as the Diptyx's two pages, 480 by 648 pixels
+ * (NAME-left, NAME-right), and as the X3's one page, at 528 pixels across, above its band
+ * (NAME-x3): the scene drawn for one page where it has one (single_page), else its band's
+ * page; each inset at 160 by 216.
  */
 
-load "logo.5c"
+load "vignettes.5c"
 
 void
 write_art(cairo_t cr, string path)
@@ -92,30 +97,6 @@ logos_main(string directory)
                                   width = NAME, height = 148, draw = nest },
             width = 348
         },
-        /* Powered off: asleep on its book, at three times its size */
-        {
-            name = "logo-book",
-            design = (design_t) { name = "book", x = 0, y = 0, width = 104,
-                                  height = 108, draw = book },
-            width = 312
-        },
-        /* Standby: the dormouse alone, filling a page */
-        {
-            name = "logo-dormouse",
-            design = (design_t) { name = "dormouse", x = 0, y = 8, width = 96,
-                                  height = 92,
-                                  draw = void func(cairo_t cr, palette_t p) {
-                                             dormouse(cr, p);
-                                         } },
-            width = 432
-        },
-        /* Standby's other page: the name alone */
-        {
-            name = "logo-word",
-            design = (design_t) { name = "word", x = 0, y = 0,
-                                  width = NAME, height = 52, draw = name },
-            width = 348
-        },
         /*
          * The main menu's title: the name and the dormouse after it, at half its size and at
          * three quarters
@@ -142,10 +123,49 @@ logos_main(string directory)
         write_art(cr, directory + "/" + pictures[i].name + ".art");
         write_png(cr, directory + "/" + pictures[i].name + ".png");
     }
+
+    void
+    write_vignette(string name, design_t d, int width)
+    {
+        cairo_t cr = image(d, GRAY, width, true);
+
+        reduce(cr, FOUR_GRAYS);
+        write_art(cr, directory + "/vignette-" + name + ".art");
+        write_png(cr, directory + "/vignette-" + name + ".png");
+    }
+
+    for (int i = 0; i < dim(vignettes); i++) {
+        vignette_t v = vignettes[i];
+
+        if (v.format != "spread") {
+            write_vignette(v.name,
+                           (design_t) { name = v.name, x = 0, y = 0, width = v.width,
+                                        height = v.height, draw = v.draw },
+                           160);
+            continue;
+        }
+        for (int side = 0; side < 2; side++)
+            write_vignette(v.name + (side == 0 ? "-left" : "-right"),
+                           (design_t) { name = v.name, x = side * PAGE_W, y = 0,
+                                        width = PAGE_W, height = PAGE_H, draw = v.draw },
+                           480);
+
+        /*
+         * The X3's page: the scene drawn for one page where it has such a drawing, else the
+         * band's page; without the band's place below it
+         */
+        design_t page = single_page(v);
+
+        page.height = PAGE_H - BAND;
+        write_vignette(v.name + "-x3", page, 528);
+    }
 }
 
-if (dim(argv) != 2) {
-    File::fprintf(stderr, "usage: %s OUT\n", argv[0]);
-    exit(1);
+/* Run only as the program, not when another program loads these drawings. */
+if (String::index(argv[0], "logos.5c") >= 0) {
+    if (dim(argv) != 2) {
+        File::fprintf(stderr, "usage: %s OUT\n", argv[0]);
+        exit(1);
+    }
+    logos_main(argv[1]);
 }
-logos_main(argv[1]);

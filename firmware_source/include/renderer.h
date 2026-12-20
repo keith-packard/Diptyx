@@ -68,9 +68,9 @@ public:
     // A glyph's pixel at a level of ink over what is there: ink (color) darkens it to the
     // level, white text on black lightens it to the level's inverse.
     void inkLevel(int x, int y, int level, bool color);
-    // Draw a page-sized engraving (engravings.h).
+    // Draw a notice's picture (engravings.h): a page of a vignette, or the logo.
     void drawBitmap(const Engraving *engraving);
-    // Draw an engraving with its top left corner at x, top (y grows up the page).
+    // Draw a picture with its top left corner at x, top (y grows up the page).
     void drawBitmap(const Engraving *engraving, int x, int top);
     // Draw an inset engraving (INSET_WIDTH by INSET_HEIGHT) centered on the page.
     void drawInset(const Engraving *engraving);

@@ -21,54 +21,69 @@
  */
 
 #pragma once
-#include <stdint.h>
 #include "art.h"
+#include "board.h"
 
-// The engravings shown across both pages, or on one, embedded from src/images and named for their
-// prints (see make_splash.py): each a grayscale PNG in four levels, a page of 480 by 648 pixels
-// for Renderer::drawBitmap, or an inset for Renderer::drawInset.
-// Or, with picture set, one of the logo's pictures (art.h), which marks the screens where
-// using the device begins and ends: starting, standby, and powering off.
+// The pictures behind the notices and beside the menus, each one of the pictures of art.h
+// for Renderer::drawBitmap (a page, or the logo centered on one) or Renderer::drawInset:
+// the logo where using the device begins and ends (starting, standby, powering off), and
+// between, the vignettes of its neighbors at their work with books. (The name is the
+// engravings', which these replaced.)
 struct Engraving {
-    const uint8_t *start, *end;
-    int picture = -1;
+    Art::Picture picture;
 };
-// (ESP-IDF names each embedded file NAME_png as well, so the engravings are engraving_NAME.)
-#define EMBEDDED_ENGRAVING(name) \
-    extern const uint8_t name##_png_start[] asm("_binary_" #name "_png_start"); \
-    extern const uint8_t name##_png_end[] asm("_binary_" #name "_png_end"); \
-    inline const Engraving engraving_##name = {name##_png_start, name##_png_end};
-EMBEDDED_ENGRAVING(casse_left)
-EMBEDDED_ENGRAVING(casse_right)
-EMBEDDED_ENGRAVING(sculptura_left)
-EMBEDDED_ENGRAVING(sculptura_right)
-EMBEDDED_ENGRAVING(luyken_paper_left)
-EMBEDDED_ENGRAVING(luyken_paper_right)
-EMBEDDED_ENGRAVING(readers)
-EMBEDDED_ENGRAVING(compositor)
-EMBEDDED_ENGRAVING(pressman)
-EMBEDDED_ENGRAVING(apprentice)
-inline const Engraving logo_name = {nullptr, nullptr, Art::LOGO_NAME};
-inline const Engraving logo_book = {nullptr, nullptr, Art::LOGO_BOOK};
-inline const Engraving logo_dormouse = {nullptr, nullptr, Art::LOGO_DORMOUSE};
-inline const Engraving logo_word = {nullptr, nullptr, Art::LOGO_WORD};
+#define PICTURE(name, art) inline const Engraving name = {Art::art};
+PICTURE(logo_name, LOGO_NAME)
+PICTURE(transfer_left, TRANSFER_LEFT)
+PICTURE(transfer_right, TRANSFER_RIGHT)
+PICTURE(transfer_page, TRANSFER_X3)
+PICTURE(reading_left, OPENING_LEFT)
+PICTURE(reading_right, OPENING_RIGHT)
+PICTURE(reading_page, OPENING_X3)
+PICTURE(typesetting_left, INDEXING_LEFT)
+PICTURE(typesetting_right, INDEXING_RIGHT)
+PICTURE(typesetting_page, INDEXING_X3)
+PICTURE(sleep_left, STANDBY_LEFT)
+PICTURE(sleep_right, STANDBY_RIGHT)
+PICTURE(sleep_page, STANDBY_X3)
+PICTURE(night_left, OFF_LEFT)
+PICTURE(night_right, OFF_RIGHT)
+PICTURE(night_page, OFF_X3)
+PICTURE(error_left, ERROR_LEFT)
+PICTURE(error_right, ERROR_RIGHT)
+PICTURE(error_page, ERROR_X3)
+PICTURE(menu_inset, MENU_INSET)
+PICTURE(library_inset, LIBRARY_INSET)
+PICTURE(settings_inset, SETTINGS_INSET)
+PICTURE(notice_inset, NOTICE_INSET)
+#undef PICTURE
 // The insets on otherwise empty right pages, a third of the page each way.
 static const int INSET_WIDTH = 160, INSET_HEIGHT = 216;
 
-// Where each engraving is shown.
-#define ENGRAVING_LIBRARY_LEFT &logo_name                         // the boot splash, loading the library
+// Where each is shown. A spread is two pages; a board of one page shows the page that holds
+// the notice's band, drawn for its width (art/logos.5c), with the band below it.
+#if BOARD_PAGES > 1
+#define SPREAD_LEFT(name) &name##_left
+#define SPREAD_RIGHT(name) &name##_right
+#else
+#define SPREAD_LEFT(name) &name##_page
+#define SPREAD_RIGHT(name) nullptr
+#endif
+#define ENGRAVING_LIBRARY_LEFT &logo_name                        // the boot splash, loading the library
 #define ENGRAVING_LIBRARY_RIGHT nullptr
-#define ENGRAVING_TRANSFER_LEFT &engraving_casse_left             // file transfer and debug storage access
-#define ENGRAVING_TRANSFER_RIGHT &engraving_casse_right
-#define ENGRAVING_STANDBY_LEFT &logo_dormouse                     // standby, without a picture on the card
-#define ENGRAVING_STANDBY_RIGHT &logo_word
-#define ENGRAVING_BOOK_LEFT &engraving_sculptura_left             // opening and indexing a book
-#define ENGRAVING_BOOK_RIGHT &engraving_sculptura_right
-#define ENGRAVING_POWER_OFF_LEFT &logo_book                       // turning off
-#define ENGRAVING_POWER_OFF_RIGHT nullptr
-#define ENGRAVING_ERROR_LEFT &engraving_luyken_paper_left         // errors: a book that fails, no SD card
-#define ENGRAVING_ERROR_RIGHT &engraving_luyken_paper_right
-#define ENGRAVING_MENU_INSET &engraving_readers                   // the readers, on a menu's empty right page
-#define ENGRAVING_LIBRARY_INSET &engraving_compositor             // the compositor, beside the library and its folders
-#define ENGRAVING_SETTINGS_INSET &engraving_pressman              // the pressman, beside the settings
-#define ENGRAVING_NOTICE_INSET &engraving_apprentice              // the apprentice, beside a notice on the left page
+#define ENGRAVING_TRANSFER_LEFT SPREAD_LEFT(transfer)            // file transfer and debug storage access: the badger's sett, the squirrel's tree
+#define ENGRAVING_TRANSFER_RIGHT SPREAD_RIGHT(transfer)
+#define ENGRAVING_STANDBY_LEFT SPREAD_LEFT(sleep)                // standby, without a picture on the card: asleep on its book, the band below
+#define ENGRAVING_STANDBY_RIGHT SPREAD_RIGHT(sleep)              // the moon and stars
+#define ENGRAVING_READING_LEFT SPREAD_LEFT(reading)              // loading a book: the hedgehog reading
+#define ENGRAVING_READING_RIGHT SPREAD_RIGHT(reading)
+#define ENGRAVING_TYPESETTING_LEFT SPREAD_LEFT(typesetting)      // opening a book, laid out as it goes: the mole typesetting
+#define ENGRAVING_TYPESETTING_RIGHT SPREAD_RIGHT(typesetting)
+#define ENGRAVING_POWER_OFF_LEFT SPREAD_LEFT(night)              // turning off: night, the dormouse asleep under the moon
+#define ENGRAVING_POWER_OFF_RIGHT SPREAD_RIGHT(night)
+#define ENGRAVING_ERROR_LEFT SPREAD_LEFT(error)                  // errors: the hedgehog, and sheets blown off the line
+#define ENGRAVING_ERROR_RIGHT SPREAD_RIGHT(error)
+#define ENGRAVING_MENU_INSET &menu_inset                         // on a menu's empty right page
+#define ENGRAVING_LIBRARY_INSET &library_inset                   // beside the library and its folders
+#define ENGRAVING_SETTINGS_INSET &settings_inset                 // beside the settings
+#define ENGRAVING_NOTICE_INSET &notice_inset                     // beside a notice on the left page

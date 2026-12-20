@@ -24,21 +24,28 @@
 
 #include <stdint.h>
 
-// The logo's pictures, drawn at build time by art/logos.5c (make_art.py) from art/logo.5c in
-// its four grays, and embedded: each a width and a height, two bytes each, least significant
-// first, then runs of pixels, rows from the top, a byte a run, its ink in the top two bits
-// (0 white, left as the page has it, to 3 black) and its length less one in the rest.
-// Renderer::drawPicture draws one; on a board of one plane, the display list draws it again
-// for each of its grays.
+// The pictures, drawn at build time by art/logos.5c (make_art.py) in four grays: the logo's,
+// from art/logo.5c, and the vignettes, from art/vignettes.5c. Each is embedded as a width and
+// a height, two bytes each, least significant first, then runs of pixels, rows from the top,
+// a byte a run, its ink in the top two bits (0 white, left as the page has it, to 3 black)
+// and its length less one in the rest. Renderer::drawPicture draws one; on a board of one
+// plane, the display list draws it again for each of its grays.
 namespace Art {
 
 enum Picture : uint8_t {
     LOGO_NAME,     // the dormouse asleep on its name: starting, and the firmware's version
-    LOGO_BOOK,     // asleep on its book: powered off
-    LOGO_DORMOUSE, // the dormouse alone, filling a page: standby
-    LOGO_WORD,     // the name alone: standby's other page
     LOGO_LINE_SMALL, // the name, the dormouse after it, 212 pixels wide: the main menu's title
     LOGO_LINE,     // the same, 318 pixels wide, for larger menu text
+    // Each spread's pages, the Diptyx's 480 by 648 pixels, and the page of a board of one
+    // page (the X3's 528 pixels across), the band's page above the band.
+    TRANSFER_LEFT, TRANSFER_RIGHT, TRANSFER_X3,  // the badger carrying books into its sett, the squirrel's tree
+    OPENING_LEFT, OPENING_RIGHT, OPENING_X3,     // the hedgehog reading, the wren by the candle
+    INDEXING_LEFT, INDEXING_RIGHT, INDEXING_X3,  // the mole typesetting, the squirrel reading the proof
+    STANDBY_LEFT, STANDBY_RIGHT, STANDBY_X3,     // the dormouse asleep on its book above the name, the moon and stars
+    OFF_LEFT, OFF_RIGHT, OFF_X3,                 // powered off: night, fir trees, the dormouse asleep under the moon
+    ERROR_LEFT, ERROR_RIGHT, ERROR_X3,           // the hedgehog, sheets blown off the line
+    // The insets, 160 by 216, on the Diptyx's empty right pages
+    MENU_INSET, LIBRARY_INSET, SETTINGS_INSET, NOTICE_INSET,
     PICTURES
 };
 

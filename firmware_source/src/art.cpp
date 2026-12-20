@@ -20,32 +20,52 @@
  * DEALINGS IN THE SOFTWARE.
  */
 
-// The logo's pictures (art.h).
+// The pictures (art.h).
 #include "art.h"
 
 #define EMBEDDED_ART(name, symbol) \
     extern const uint8_t name##_start[] asm("_binary_" symbol "_art_start"); \
     extern const uint8_t name##_end[] asm("_binary_" symbol "_art_end");
 EMBEDDED_ART(logoName, "logo_name")
-EMBEDDED_ART(logoBook, "logo_book")
-EMBEDDED_ART(logoDormouse, "logo_dormouse")
-EMBEDDED_ART(logoWord, "logo_word")
 EMBEDDED_ART(logoLineSmall, "logo_line_small")
 EMBEDDED_ART(logoLine, "logo_line")
+#define EMBEDDED_SPREAD(name, symbol) \
+    EMBEDDED_ART(name##Left, "vignette_" symbol "_left") \
+    EMBEDDED_ART(name##Right, "vignette_" symbol "_right") \
+    EMBEDDED_ART(name##X3, "vignette_" symbol "_x3")
+EMBEDDED_SPREAD(transfer, "transfer")
+EMBEDDED_SPREAD(opening, "opening")
+EMBEDDED_SPREAD(indexing, "indexing")
+EMBEDDED_SPREAD(standby, "standby")
+EMBEDDED_SPREAD(off, "off")
+EMBEDDED_SPREAD(error, "error")
+EMBEDDED_ART(menuInset, "vignette_menu")
+EMBEDDED_ART(libraryInset, "vignette_library")
+EMBEDDED_ART(settingsInset, "vignette_settings")
+EMBEDDED_ART(noticeInset, "vignette_notice")
 
 namespace Art {
 namespace {
 struct Embedded {
     const uint8_t *start, *end;
 };
+#define SPREAD(name) {name##Left_start, name##Left_end}, {name##Right_start, name##Right_end}, {name##X3_start, name##X3_end}
 const Embedded pictures[PICTURES] = {
     {logoName_start, logoName_end},
-    {logoBook_start, logoBook_end},
-    {logoDormouse_start, logoDormouse_end},
-    {logoWord_start, logoWord_end},
     {logoLineSmall_start, logoLineSmall_end},
     {logoLine_start, logoLine_end},
+    SPREAD(transfer),
+    SPREAD(opening),
+    SPREAD(indexing),
+    SPREAD(standby),
+    SPREAD(off),
+    SPREAD(error),
+    {menuInset_start, menuInset_end},
+    {libraryInset_start, libraryInset_end},
+    {settingsInset_start, settingsInset_end},
+    {noticeInset_start, noticeInset_end},
 };
+#undef SPREAD
 }
 
 const uint8_t *data(Picture picture, const uint8_t **end)
