@@ -130,6 +130,10 @@ public:
     // The main loop between its passes, when nothing holds a face textFace gave out: the
     // families' faces given out before may be closed from now on.
     void betweenPasses() { facePass++; }
+    // The interface fonts' faces closed, to be opened again when next drawn with: between
+    // passes, when no menu shows, on a board without PSRAM, where each size's face held
+    // kilobytes of the heap that a chapter's layout needs.
+    void releaseUiFonts();
     // This says whether text in a style has its own glyph for a character, rather than
     // Unifont's.
     bool hasTextGlyph(int index, const TextStyle &style);
