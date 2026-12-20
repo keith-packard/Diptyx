@@ -1,0 +1,8 @@
+# The console on the C3's own USB port.
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+# Wi-Fi keeps nothing in the installed firmware's settings partition.
+CONFIG_ESP_WIFI_NVS_ENABLED=n
+CONFIG_FATFS_LFN_HEAP=y
