@@ -36,7 +36,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <algorithm>
+#include <functional>
+#include <initializer_list>
 #include <string>
+#include <vector>
 #include <dirent.h>
 #include <sys/stat.h>
 
@@ -302,6 +306,238 @@ void card()
     spi_bus_free(SPI2_HOST);
 }
 
+// The panel's first page: a test pattern in black and white, one full update, through the
+// UC8279d with waveform tables of our own. The controller holds nothing (its MTP is blank),
+// so everything is sent: its window (the panel is 792x528 of the controller's 800x600), the
+// drive voltages, and the tables. The power-on settings are those the community found the
+// X3's own firmware sending (FreeInk SDK, Uc8279X3Luts.h); the tables are ours. Unlike the
+// UC8179's, a UC8279d table is groups of seven bytes, [1, A, B, C, D, 1, 1] as the X3's
+// firmware writes them (read from the community's tables), each phase one byte: its level
+// in the top two bits (00 ground, 01 toward black, 10 toward white) and its frames, up to
+// 63, in the rest.
+const int PANEL_W = 792, PANEL_H = 528, ROW_BYTES = PANEL_W / 8;
+spi_device_handle_t panelSpi;
+uint8_t page[ROW_BYTES * PANEL_H], old[ROW_BYTES * PANEL_H];
+std::function<void()> drawPage[2];
+
+void panelCommand(uint8_t command, const uint8_t *data = nullptr, size_t length = 0)
+{
+    spi_transaction_t t = {};
+    gpio_set_level(PANEL_DC, 0);
+    gpio_set_level(PANEL_CS, 0);
+    t.length = 8;
+    t.tx_buffer = &command;
+    spi_device_polling_transmit(panelSpi, &t);
+    gpio_set_level(PANEL_DC, 1);
+    for (size_t at = 0; at < length; ) {
+        size_t n = std::min<size_t>(length - at, 4000);
+        spi_transaction_t d = {};
+        d.length = n * 8;
+        d.tx_buffer = data + at;
+        spi_device_polling_transmit(panelSpi, &d);
+        at += n;
+    }
+    gpio_set_level(PANEL_CS, 1);
+}
+
+void panelCommand(uint8_t command, std::initializer_list<uint8_t> data)
+{
+    std::vector<uint8_t> bytes(data);
+    panelCommand(command, bytes.data(), bytes.size());
+}
+
+int64_t panelWait(const char *what)
+{
+    int64_t from = esp_timer_get_time();
+    vTaskDelay(1);
+    while (gpio_get_level(PANEL_BUSY) == 0 && esp_timer_get_time() - from < 10000000) vTaskDelay(1);
+    int64_t us = esp_timer_get_time() - from;
+    printf("panel: %s: %lld ms%s\n", what, (long long)(us / 1000), gpio_get_level(PANEL_BUSY) ? "" : " (still busy)");
+    return us;
+}
+
+// One table: a group of four phases, the rest of the table empty.
+enum { GROUND = 0x00, BLACK = 0x40, WHITE = 0x80 };
+void panelTable(uint8_t reg, uint8_t a, uint8_t b, uint8_t c, uint8_t d)
+{
+    uint8_t table[42] = {1, a, b, c, d, 1, 1};
+    panelCommand(reg, table, sizeof table);
+}
+
+void panelShow()
+{
+    spi_bus_config_t buscfg = {};
+    buscfg.mosi_io_num = PANEL_SDA;
+    buscfg.miso_io_num = -1;
+    buscfg.sclk_io_num = PANEL_SCLK;
+    buscfg.quadwp_io_num = -1;
+    buscfg.quadhd_io_num = -1;
+    buscfg.max_transfer_sz = 4096;
+    if (spi_bus_initialize(SPI2_HOST, &buscfg, SPI_DMA_CH_AUTO) != ESP_OK) {
+        printf("panel: no SPI bus\n");
+        return;
+    }
+    spi_device_interface_config_t dev = {};
+    dev.clock_speed_hz = 16 * 1000 * 1000;
+    dev.mode = 0;
+    dev.spics_io_num = -1;   // CS by hand, around a command and its data
+    dev.queue_size = 1;
+    spi_bus_add_device(SPI2_HOST, &dev, &panelSpi);
+    panelOutput(PANEL_CS, 1);
+    panelOutput(PANEL_DC, 1);
+    gpio_set_direction(PANEL_BUSY, GPIO_MODE_INPUT);
+    // Reset, then the power-on settings.
+    gpio_set_level(PANEL_RST, 0);
+    vTaskDelay(pdMS_TO_TICKS(20));
+    gpio_set_level(PANEL_RST, 1);
+    vTaskDelay(pdMS_TO_TICKS(20));
+    panelWait("reset");
+    panelCommand(0x00, {0x3F, 0x4A});                     // PSR: tables from the registers
+    panelCommand(0x91);                                   // partial mode in
+    panelCommand(0x90, {0x00, 0x00, 0x03, 0x17, 0x00, 0x00, 0x02, 0x0F, 0x01});   // window 792x528
+    panelCommand(0x03, {0x20});                           // power off sequence
+    panelCommand(0x01, {0x43, 0x00, 0x78, 0x78, 0x17});   // drive voltages
+    panelCommand(0x82, {0x24});                           // VCOM
+    panelCommand(0x06, {0x25, 0x25, 0x3C});               // booster
+    panelCommand(0x30, {0x0F});                           // frame rate
+    panelCommand(0xE1, {0x02});                           // gate scan
+    panelCommand(0x50, {0x97});                           // VCOM and data interval, first refresh
+    // The pages in portrait, as the X3 is held (528 wide, 792 tall, its buttons below): the
+    // controller's rows run across the screen, top to bottom, so the screen's column c and
+    // row r are bit r of the controller's row c. A 1 bit is white.
+    const int SW = PANEL_H, SH = PANEL_W;   // the screen, portrait
+    auto ink = [](int c, int r) {
+        if (c >= 0 && c < PANEL_H && r >= 0 && r < PANEL_W) page[c * ROW_BYTES + r / 8] &= ~(0x80 >> (r & 7));
+    };
+    auto box = [=](int c0, int r0, int c1, int r1) {
+        for (int r = r0; r < r1; r++)
+            for (int c = c0; c < c1; c++) ink(c, r);
+    };
+    auto first = [=] {
+        memset(page, 0xFF, sizeof page);
+        box(0, 0, SW, 4); box(0, SH - 4, SW, SH); box(0, 0, 4, SH); box(SW - 4, 0, SW, SH);
+        box(20, 20, 120, 120);                                   // a square, upper left
+        for (int t = 0; t < 500; t++)                            // a diagonal down to the right
+            for (int k = 0; k < 3; k++) ink(20 + t * (SW - 60) / 500 + k, 150 + t);
+        for (int r = 680; r < 760; r++)                          // a single-pixel checkerboard
+            for (int c = 30; c < 230; c++)
+                if ((c + r) & 1) ink(c, r);
+        for (int band = 0; band < 3; band++)                     // stripes 1, 2, 4 pixels apart
+            for (int r = 680; r < 760; r++)
+                for (int c = 270 + band * 80; c < 340 + band * 80; c++)
+                    if ((r >> band) & 1) ink(c, r);
+    };
+    auto second = [=] {
+        memset(page, 0xFF, sizeof page);
+        box(0, 0, SW, 4); box(0, SH - 4, SW, SH); box(0, 0, 4, SH); box(SW - 4, 0, SW, SH);
+        box(SW - 120, 20, SW - 20, 120);                         // the square, now upper right
+        for (int line = 0; line < 24; line++)                    // bars like lines of text
+            for (int word = 0, c = 30; c < SW - 60; word++) {
+                int w = 20 + (line * 7 + word * 13) % 50;
+                box(c, 160 + line * 22, std::min(c + w, SW - 30), 160 + line * 22 + 9);
+                c += w + 8;
+            }
+        for (int r = 700; r < 770; r++)                          // the checkerboard and stripes,
+            for (int c = 30; c < 230; c++)                       // for a close look
+                if ((c + r) & 1) ink(c, r);
+        for (int band = 0; band < 3; band++)
+            for (int r = 700; r < 770; r++)
+                for (int c = 270 + band * 80; c < 340 + band * 80; c++)
+                    if ((r >> band) & 1) ink(c, r);
+    };
+    drawPage[0] = first;
+    drawPage[1] = second;
+    first();
+    // A full update: every pixel to black, to white, then to its own level, frames at a time.
+    const uint8_t F = 20;
+    panelTable(0x20, GROUND | F, GROUND | F, GROUND | F, 0);   // VCOM at ground
+    panelTable(0x21, BLACK | F, WHITE | F, GROUND | F, 0);     // white to white: black, white
+    panelTable(0x22, BLACK | F, WHITE | F, GROUND | F, 0);     // black to white
+    panelTable(0x23, BLACK | F, WHITE | F, BLACK | F, 0);      // white to black: black, white, black
+    panelTable(0x24, BLACK | F, WHITE | F, BLACK | F, 0);      // black to black
+    // The same page as old and new data, so each pixel takes the table of its own level.
+    panelCommand(0x10, page, sizeof page);
+    panelCommand(0x13, page, sizeof page);
+    panelCommand(0x04);
+    panelWait("power on");
+    panelCommand(0x12);
+    panelWait("full update");
+    panelCommand(0x02);
+    panelWait("power off");
+    panelCommand(0x50, {0xD7});                                  // later refreshes
+}
+
+// A page turn to the other page: the old page and the new, and only the pixels that change
+// driven, each straight to its new level for the given frames (as a draft is on the
+// Diptyx), white and black at once.
+int shownPage = 0;
+
+// A number in seven-segment digits 40 wide and 80 tall, its top left at screen column c and
+// row r (portrait, as the pages are drawn).
+void drawNumber(int c, int r, int n)
+{
+    auto box = [](int c0, int r0, int c1, int r1) {
+        for (int y = r0; y < r1; y++)
+            for (int x = c0; x < c1; x++)
+                if (x >= 0 && x < PANEL_H && y >= 0 && y < PANEL_W) page[x * ROW_BYTES + y / 8] &= ~(0x80 >> (y & 7));
+    };
+    // Segments a to g, as bits 0 to 6.
+    static const uint8_t digits[10] = {0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F};
+    char text[8];
+    snprintf(text, sizeof text, "%d", n);
+    for (const char *p = text; *p; p++, c += 56) {
+        uint8_t s = digits[*p - '0'];
+        const int w = 40, h = 80, t = 8;
+        if (s & 0x01) box(c, r, c + w, r + t);                              // a, top
+        if (s & 0x02) box(c + w - t, r, c + w, r + h / 2);                  // b, upper right
+        if (s & 0x04) box(c + w - t, r + h / 2, c + w, r + h);              // c, lower right
+        if (s & 0x08) box(c, r + h - t, c + w, r + h);                      // d, bottom
+        if (s & 0x10) box(c, r + h / 2, c + t, r + h);                      // e, lower left
+        if (s & 0x20) box(c, r, c + t, r + h / 2);                          // f, upper left
+        if (s & 0x40) box(c, r + h / 2 - t / 2, c + w, r + h / 2 + t / 2);  // g, middle
+    }
+}
+
+// A turn of the given step, its number painted at the top: 1, 10 frames to the new level;
+// 2 and 3, a shake of 3 or 6 frames the other way first; 4, a full update.
+void panelTurn(int step)
+{
+    memcpy(old, page, sizeof page);
+    shownPage ^= 1;
+    drawPage[shownPage]();
+    drawNumber(PANEL_H / 2 - 20, 30, step);
+    const uint8_t T = 10, F = 20;
+    if (step == 4) {
+        panelTable(0x20, GROUND | F, GROUND | F, GROUND | F, 0);
+        panelTable(0x21, BLACK | F, WHITE | F, GROUND | F, 0);
+        panelTable(0x22, BLACK | F, WHITE | F, GROUND | F, 0);
+        panelTable(0x23, BLACK | F, WHITE | F, BLACK | F, 0);
+        panelTable(0x24, BLACK | F, WHITE | F, BLACK | F, 0);
+    } else {
+        const uint8_t S = step == 1 ? 0 : step == 2 ? 3 : 6;
+        panelTable(0x20, GROUND | (S + T), 0, 0, 0);
+        panelTable(0x21, GROUND | (S + T), 0, 0, 0);                 // white stays
+        panelTable(0x24, GROUND | (S + T), 0, 0, 0);                 // black stays
+        if (S) {
+            panelTable(0x22, BLACK | S, WHITE | T, 0, 0);            // black to white
+            panelTable(0x23, WHITE | S, BLACK | T, 0, 0);            // white to black
+        } else {
+            panelTable(0x22, WHITE | T, 0, 0, 0);
+            panelTable(0x23, BLACK | T, 0, 0, 0);
+        }
+    }
+    panelCommand(0x10, old, sizeof old);
+    panelCommand(0x13, page, sizeof page);
+    panelCommand(0x04);
+    panelWait("power on");
+    panelCommand(0x12);
+    char what[48];
+    snprintf(what, sizeof what, "turn to page %d, step %d", shownPage + 1, step);
+    panelWait(what);
+    panelCommand(0x02);
+    panelWait("power off");
+}
+
 void wifi()
 {
     // Wi-Fi keeps nothing in the settings partition (CONFIG_ESP_WIFI_NVS_ENABLED off), which
@@ -337,6 +573,7 @@ extern "C" void app_main()
     i2c();
     card();
     wifi();
+    panelShow();
     printf("x3-probe: done; buttons follow (press each in turn)\n");
 
     adc_oneshot_unit_handle_t adc;
@@ -351,11 +588,20 @@ extern "C" void app_main()
     gpio_set_direction(POWER_BUTTON, GPIO_MODE_INPUT);
     gpio_set_pull_mode(POWER_BUTTON, GPIO_PULLUP_ONLY);
     int last1 = -1000, last2 = -1000, lastPower = -1;
+    // Bottom far right turns with the next frame count, bottom far left repeats the last.
+    int step = -1;
+    bool held = false;
     for (int64_t shown = 0;;) {
         int a1 = 0, a2 = 0;
         adc_oneshot_read(adc, ADC_CHANNEL_1, &a1);
         adc_oneshot_read(adc, ADC_CHANNEL_2, &a2);
         int power = gpio_get_level(POWER_BUTTON);
+        bool next = a1 < 749, again = a1 > 3312 && a1 < 3812;
+        if ((next || again) && !held) {
+            if (next || step < 0) step = (step + 1) % 4;
+            panelTurn(step + 1);
+        }
+        held = a1 < 3812;
         int64_t now = esp_timer_get_time();
         if (abs(a1 - last1) > 100 || abs(a2 - last2) > 100 || power != lastPower || now - shown > 10000000) {
             printf("buttons: GPIO1 %4d, GPIO2 %4d, power %s\n", a1, a2, power ? "up" : "down");
