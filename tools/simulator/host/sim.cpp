@@ -127,6 +127,25 @@ void showPage(bool left, const unsigned char *frame)
     static const uint8_t GRAYS[2][2] = {{255, 170}, {85, 0}};
     std::lock_guard<std::mutex> guard(pagesLock);
     std::vector<uint8_t> &page = pages[left];
+#if BOARD_ONE_PLANE
+    // A frame of one plane holds one threshold of ink: each is drawn again from the display
+    // list (displayList.h), and a pixel's level is how many it reaches. Pictures, kept as
+    // drawn, are the same in all three.
+    static unsigned char planes[3][PLANE_BYTES];
+    Renderer *renderer = Device::getInstance().renderer;
+    for (int t = 1; t <= 3; t++) {
+        memcpy(planes[t - 1], frame, PLANE_BYTES);
+        if (renderer && DisplayList::hasGrays()) DisplayList::replay(*renderer, planes[t - 1], t);
+    }
+    for (int y = 0; y < EPD_WIDTH; y++)
+        for (int x = 0; x < EPD_HEIGHT; x++) {
+            int at = y / 8 + (EPD_HEIGHT - 1 - x) * (EPD_WIDTH / 8), bit = 1 << (7 - y % 8);
+            int level = !!(planes[0][at] & bit) + !!(planes[1][at] & bit) + !!(planes[2][at] & bit);
+            page[y * EPD_HEIGHT + x] = (const uint8_t[]){255, 170, 85, 0}[level];
+        }
+    shownUpdates++;
+    return;
+#endif
     for (int y = 0; y < EPD_WIDTH; y++)
         for (int x = 0; x < EPD_HEIGHT; x++) {
             int at = y / 8 + (EPD_HEIGHT - 1 - x) * (EPD_WIDTH / 8), bit = 1 << (7 - y % 8);

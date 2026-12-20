@@ -58,6 +58,25 @@ void dumpDisplayedScreens()
     // What the panels show, each plane: the low as L and R, then, after a line saying so (as a
     // blank plane sends no lines), the high as l and r.
     const unsigned char *left = epd.grayFrame(true), *right = epd.grayFrame(false);
+    if (BOARD_ONE_PLANE) {
+        // A frame of one plane: each threshold of ink as the display list draws it, 1 (any
+        // ink) as A, 2 as B, 3 (black) as C; a pixel's level is how many it is in. The
+        // frame is left as drawn. Only the main task may do this, as it draws.
+        printf("FBDUMP THRESHOLDS\n");
+        if (left) {
+            Renderer &renderer = *Device::getInstance().renderer;
+            unsigned char *frame = const_cast<unsigned char *>(left);
+            bool again = DisplayList::hasGrays();
+            dumpFramebuffer('A', frame);
+            if (again) DisplayList::replay(renderer, frame, 2);
+            dumpFramebuffer('B', frame);
+            if (again) DisplayList::replay(renderer, frame, 3);
+            dumpFramebuffer('C', frame);
+            if (again) DisplayList::replay(renderer, frame, 1);
+        }
+        printf("FBDUMP END\n");
+        return;
+    }
     dumpFramebuffer('L', left);
     dumpFramebuffer('R', right);
     printf("FBDUMP GRAY\n");

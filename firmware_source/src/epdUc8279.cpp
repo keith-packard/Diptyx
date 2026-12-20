@@ -171,7 +171,13 @@ void Epd::sendPlane(uint8_t cmd, const unsigned char *frame, Plane plane)
                 memset(out, night ? 0x00 : 0xFF, ROW_BYTES);
                 continue;
             }
-            const unsigned char *low = frame + (ROWS - 1 - (first + r)) * ROW_BYTES, *high = low + PLANE_BYTES;
+            const unsigned char *low = frame + (ROWS - 1 - (first + r)) * ROW_BYTES;
+            if (BOARD_ONE_PLANE) {
+                // The frame is the plane: as drawn, or as the display list drew it again.
+                for (int i = 0; i < ROW_BYTES; i++) out[i] = night ? low[i] : ~low[i];
+                continue;
+            }
+            const unsigned char *high = low + PLANE_BYTES;
             for (int i = 0; i < ROW_BYTES; i++) {
                 uint8_t l = low[i], h = high[i];
                 if (night) { l = ~l; h = ~h; }
@@ -206,16 +212,69 @@ void Epd::blackAndWhite(const unsigned char *frame, bool full, bool draft)
         table(tableFor(false, true), {phase(TO_BLACK, b), phase(GROUND, longest - b)});
         table(tableFor(true, true), {phase(TO_BLACK, b), phase(GROUND, longest - b)});
     }
+    if (BOARD_ONE_PLANE) {
+        // Black alone, drawn again from the display list, then the frame as it was drawn.
+        if (DisplayList::hasGrays()) replayPlane(frame, 3);
+        sendPlane(DTM2, frame, BLACK);
+        refresh();
+        if (draft) sendPlane(DTM1, frame, BLACK);
+        restorePlane(frame);
+        return;
+    }
     sendPlane(DTM2, frame, BLACK);
     refresh();
     // A draft leaves its grays white: the old plane, for the next pass, is its black.
     if (draft) sendPlane(DTM1, frame, BLACK);
 }
 
+// The frame drawn again at a threshold of ink (displayList.h), in dark mode at the inverse's:
+// the inverted page's pixels at level t or darker are the page's lighter than 4 - t.
+// The threshold the frame holds now: 1 as drawn.
+static int frameThreshold = 1;
+
+void Epd::replayPlane(const unsigned char *frame, int threshold)
+{
+    bool night = Device::getInstance().deviceSettings.nightMode;
+    int t = night ? 4 - threshold : threshold;
+    if (t == frameThreshold) return;
+    DisplayList::replay(*Device::getInstance().renderer, const_cast<unsigned char *>(frame), t);
+    frameThreshold = t;
+}
+
+// The frame as it was drawn, for drawing to go on in.
+void Epd::restorePlane(const unsigned char *frame)
+{
+    if (frameThreshold == 1) return;
+    DisplayList::replay(*Device::getInstance().renderer, const_cast<unsigned char *>(frame), 1);
+    frameThreshold = 1;
+}
+
 // The second pass: from white, light and dark gray toward black for their frames, chosen by
 // the high plane (old) and the low (new). A page without grays has none.
 void Epd::grays(const unsigned char *frame)
 {
+    if (BOARD_ONE_PLANE) {
+        // The old plane any ink, the new dark gray or black: light gray is old alone, and
+        // takes the light frames; dark gray and black are both, and take the dark frames,
+        // which leave black black. Any ink, sent last, is what the next update starts from.
+        if (DisplayList::hasGrays()) {
+            const int light = timing.light, dark = timing.dark, longest = std::max(light, dark);
+            command(PLL, {FAST_CLOCK});
+            table(0x20, {phase(GROUND, longest)});
+            table(tableFor(false, false), {phase(GROUND, longest)});
+            table(tableFor(true, false), {phase(TO_BLACK, light), phase(GROUND, longest - light)});
+            table(tableFor(false, true), {phase(GROUND, longest)});
+            table(tableFor(true, true), {phase(TO_BLACK, dark), phase(GROUND, longest - dark)});
+            replayPlane(frame, 2);
+            sendPlane(DTM2, frame, LOW);
+            replayPlane(frame, 1);
+            sendPlane(DTM1, frame, INK);
+            refresh();
+            restorePlane(frame);
+        } else sendPlane(DTM1, frame, INK);
+        oldKnown = true;
+        return;
+    }
     bool any = false;
     for (size_t i = 0; frame && i < PLANE_BYTES && !any; i++) any = frame[i] != frame[PLANE_BYTES + i];
     if (any) {

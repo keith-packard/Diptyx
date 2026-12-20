@@ -1,5 +1,6 @@
 #include "cacheStats.h"
 #include "allocation.h"
+#include "displayList.h"
 #include <array>
 #include <cinttypes>
 #include <cmath>
@@ -419,11 +420,24 @@ void FontHandler::addBuiltinSerif()
 
 void FontHandler::releaseUiFonts()
 {
+    if (DisplayList::replaying()) return;
     bool any = false;
     for (UiFont &font : uiFonts) {
-        any |= !font.sizes.empty() || font.base;
-        font.sizes.clear();
-        font.base.reset();
+        // A size the shown page's display list draws with stays, and its base with it.
+        bool kept = false;
+        for (auto it = font.sizes.begin(); it != font.sizes.end();) {
+            if (it->second && DisplayList::names(it->second.get())) {
+                kept = true;
+                ++it;
+            } else {
+                any = true;
+                it = font.sizes.erase(it);
+            }
+        }
+        if (!kept && font.base) {
+            any = true;
+            font.base.reset();
+        }
     }
     // textFace's last face may have been one of them.
     if (any) forgetTextFace();
@@ -864,6 +878,8 @@ bool FontHandler::closeFamilies(size_t keep)
 // next asked for.
 bool FontHandler::releaseFaces()
 {
+    // Not under a replay of the display list, which draws with them.
+    if (DisplayList::replaying()) return false;
     Renderer *renderer = Device::getInstance().renderer;
     return renderer && renderer->fontHandler.closeFamilies(0);
 }

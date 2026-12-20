@@ -137,6 +137,8 @@ private:
     // What a plane sent is made of, from the frame's two planes (frame.h).
     enum Plane { INK, BLACK, HIGH, LOW };
     void sendPlane(uint8_t cmd, const unsigned char *frame, Plane plane);
+    void replayPlane(const unsigned char *frame, int threshold);
+    void restorePlane(const unsigned char *frame);
     void blackAndWhite(const unsigned char *frame, bool full, bool draft);
     void grays(const unsigned char *frame);
     void show(const unsigned char *frame, bool full, bool draft);

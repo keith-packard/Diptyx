@@ -55,6 +55,12 @@
 // The caches of content share this (cachePool.h), each up to its own cap, the glyphs keeping
 // a page's.
 #define BOARD_CACHE_POOL (10 * 1024)
+// The frame is one plane, any ink, and what drew its grays is kept in a display list,
+// drawn again for each plane the panel takes (displayList.h): two planes were 104 KB of the
+// heap. (The simulator may set it 0, to compare.)
+#ifndef BOARD_ONE_PLANE
+#define BOARD_ONE_PLANE 1
+#endif
 #define EPD_WIDTH    792
 #define EPD_HEIGHT   528
 
@@ -70,6 +76,7 @@
 // The caches of content share this (cachePool.h): their caps together (chapters 1 MB, items
 // 256 KB, dithered pictures 3 MB, glyphs 1 MB), so none takes from another.
 #define BOARD_CACHE_POOL ((1024 + 256 + 3 * 1024 + 1024) * 1024)
+#define BOARD_ONE_PLANE 0
 #define EPD_WIDTH    648
 #define EPD_HEIGHT   480
 #define BOARD_DPI    138.3

@@ -23,6 +23,7 @@
 #pragma once
 
 #include "board.h"
+#include "displayList.h"
 #include <stddef.h>
 
 // A page's frame: two bit planes of a page's pixels (board.h), the low plane first. A pixel's two
@@ -30,8 +31,10 @@
 // the panels' gray update takes them (the high plane sent as its old data, the low as new).
 // Drawing in black and white sets both planes alike, so the low plane alone is the page in
 // black and white, which is what the panels' black-and-white updates send.
+// On a board of one plane (BOARD_ONE_PLANE), the frame is the plane of any ink alone, and
+// the grays are drawn again from the display list for each plane the panel takes.
 #define PLANE_BYTES (PAGE_PIXELS / 8)
-#define FRAME_BYTES (2 * PLANE_BYTES)
+#define FRAME_BYTES ((BOARD_ONE_PLANE ? 1 : 2) * PLANE_BYTES)
 
 // The frame every screen is drawn in on a board of one page (reader.cpp).
 unsigned char *boardFrame();
