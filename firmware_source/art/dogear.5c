@@ -1,0 +1,350 @@
+#!/usr/bin/env nickle
+#
+# Copyright © 2026 Keith Packard
+#
+# Redistribution and use in source and binary forms, with or without
+# modification, are permitted provided that the following conditions
+# are met:
+#
+# 1. Redistributions of source code must retain the above copyright
+#    notice, this list of conditions and the following disclaimer.
+#
+# 2. Redistributions in binary form must reproduce the above
+#    copyright notice, this list of conditions and the following
+#    disclaimer in the documentation and/or other materials provided
+#    with the distribution.
+#
+# 3. Neither the name of the copyright holder nor the names of its
+#    contributors may be used to endorse or promote products derived
+#    from this software without specific prior written permission.
+#
+# THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+# "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+# LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
+# FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
+# COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT,
+# INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+# (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+# SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+# HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
+# STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+# ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED
+# OF THE POSSIBILITY OF SUCH DAMAGE.
+
+/*
+ * Draw a bookmarked page's dog-ear: its top right corner folded down and curling up off
+ * the page, for a board's panel.
+ *
+ *      nickle dogear.5c SIZE LEVELS OUT
+ *
+ * SIZE is the fold's legs, in pixels, for the board's panel (48 on the Diptyx, 63 on the
+ * X3, as boardPixels gives them), and every part of the drawing is scaled from it; LEVELS
+ * is the panel's inks, 4 or 2. Writes OUT.bin for the firmware, and
+ * OUT-proof.png, the dog-ear on a page of text, as is and enlarged.
+ *
+ * OUT.bin is a width and a height (two bytes each, least significant first), then a byte
+ * a pixel, rows from the top, the page's top right corner at the image's: bits 0 and 1 an
+ * ink, 0 white to 3 black, as the frame's levels; bits 2 and 3 what to do with it: 0 leave
+ * the page, 1 replace it (the flap and the corner it left), 2 darken it to at least that
+ * ink (the flap's shadow, which the page's text shows through).
+ *
+ * As in a photograph of one: the crease is straight; the flap lifts, so its tip falls
+ * short of where a flat fold would put it and its edges bow in, the corner staying sharp;
+ * its back is lit at the tip and shaded toward the crease, dithered; past the crease shows
+ * the next page; and the flap's shadow is widest past its tip, dark gray close in and light
+ * gray at its edge.
+ */
+
+autoimport Cairo
+
+/* The shape, as fractions of the fold. */
+const real    CURL = 5 / 48;  /* how far the flap's edges bow in */
+const real    TILT = 6 / 48;  /* how far its tip falls short of a flat fold */
+const real    REACH = 7 / 48; /* the shadow's reach past the tip */
+
+/* The panel's inks as light reflected, white to black, for dithering. */
+const real[*] LIGHT = { 1, .67, .33, 0 };
+
+const int     KEEP = 0, REPLACE = 1, DARKEN = 2;
+
+typedef struct {
+    real fold, size;             /* the fold, and the image's side, in pixels */
+    real px, py, qx, qy, tx, ty; /* the crease's ends, and the tip */
+} ear_t;
+
+ear_t
+ear(real fold)
+{
+    real size = ceil(fold * (1 + TILT + REACH) + 2);
+    real tilt = TILT * fold;
+
+    return (ear_t) {
+        fold = fold, size = size,
+        px = size - fold, py = 0, qx = size, qy = fold,
+        tx = size - fold + tilt, ty = fold - tilt,
+    };
+}
+
+/* A quadratic Bézier from the current point through control c to e, as cairo's cubic. */
+void
+quad_to(cairo_t cr, real x0, real y0, real cx, real cy, real x1, real y1)
+{
+    curve_to(cr, x0 + 2 / 3 * (cx - x0), y0 + 2 / 3 * (cy - y0),
+             x1 + 2 / 3 * (cx - x1), y1 + 2 / 3 * (cy - y1), x1, y1);
+}
+
+/* The flap's free edges, from the crease's upper end to its lower, by the tip at tx, ty. */
+void
+edges(cairo_t cr, ear_t e, real tx, real ty, real bow, real spread)
+{
+    move_to(cr, e.px, e.py);
+    quad_to(cr, e.px, e.py, (e.px + tx) / 2 + bow - spread,
+            (e.py + ty) / 2 - .3 * bow + spread, tx, ty);
+    quad_to(cr, tx, ty, (tx + e.qx) / 2 + .3 * bow - spread,
+            (ty + e.qy) / 2 - bow + spread, e.qx, e.qy);
+}
+
+void
+flap_path(cairo_t cr, ear_t e)
+{
+    edges(cr, e, e.tx, e.ty, CURL * e.fold, 0);
+    close_path(cr);
+}
+
+/* The flap's shadow thrown k pixels past its tip. */
+void
+shadow_path(cairo_t cr, ear_t e, real k)
+{
+    edges(cr, e, e.tx - k, e.ty + k, .6 * CURL * e.fold, .3 * k);
+    close_path(cr);
+}
+
+void
+corner_path(cairo_t cr, ear_t e)
+{
+    move_to(cr, e.px, e.py);
+    line_to(cr, e.size, 0);
+    line_to(cr, e.qx, e.qy);
+    close_path(cr);
+}
+
+/* Where a path covers each pixel, by more than half. */
+bool[*, *]
+coverage(ear_t e, void(cairo_t cr) path, real line)
+{
+    int     n = floor(e.size);
+    cairo_t cr = new_image(n, n);
+
+    set_source_rgba(cr, 1, 1, 1, 1);
+    path(cr);
+    if (line > 0) {
+        set_line_width(cr, line);
+        set_line_cap(cr, line_cap_t.ROUND);
+        stroke(cr);
+    } else
+        fill(cr);
+
+    surface_t s = get_target(cr);
+    return (bool[n, n]) { [y, x] = ((Image::get_pixel(s, x, y) >> 24) & 0xff)
+        > 127 };
+}
+
+/* Each pixel's ink and what to do with it. */
+typedef struct { int[*, *] ink, mode; } drawn_t;
+
+drawn_t
+draw(ear_t e, int levels)
+{
+    int                n = floor(e.size);
+    bool[*, *]         flap = coverage(e,
+                                       void func(cairo_t cr) {
+                                           flap_path(cr, e);
+                                       }, 0);
+    bool[*, *]         corner = coverage(e,
+                                         void func(cairo_t cr) {
+                                             corner_path(cr, e);
+                                         }, 0);
+    bool[*, *]         near = coverage(e,
+                                       void func(cairo_t cr) {
+                                           shadow_path(cr, e, REACH * e.fold / 2);
+                                       }, 0);
+    bool[*, *]         far = coverage(e,
+                                      void func(cairo_t cr) {
+                                          shadow_path(cr, e, REACH * e.fold);
+                                      }, 0);
+    bool[*, *]         edge = coverage(e,
+                                       void func(cairo_t cr) {
+                                           edges(cr, e, e.tx, e.ty, CURL * e.fold, 0);
+                                           line_to(cr, e.px, e.py);
+                                       }, 1);
+    int[n, n]          ink = { { 0 ... } ... }, mode = { { KEEP ... } ... };
+    real[n + 2, n + 2] error = { { 0 ... } ... };
+
+    /* The flap's light: lit at its tip, shaded toward the crease. */
+    real
+    light(int x, int y)
+    {
+        real crease = (x + .5 - e.px - (y + .5)) / sqrt(2); /* negative toward the tip */
+        real tip = (e.tx - e.px - e.ty) / sqrt(2);
+        return .6 + .4 * min(1, max(0, crease / tip));
+    }
+
+    int
+    nearest(real l)
+    {
+        int best = 0;
+
+        for (int k = 1; k < 4; k++)
+            if (abs(LIGHT[k] - l) < abs(LIGHT[best] - l))
+                best = k;
+        return best;
+    }
+
+    for (int y = 0; y < n; y++)
+        for (int x = 0; x < n; x++) {
+            if (edge[y, x]) {
+                ink[y, x] = 2;
+                mode[y, x] = REPLACE;
+            } else if (corner[y, x]) {
+                ink[y, x] = 0; /* the next page */
+                mode[y, x] = REPLACE;
+            } else if (flap[y, x]) {
+
+                /* Floyd-Steinberg within the flap, in light. */
+                real l = light(x, y) + error[y + 1, x + 1];
+                int  k = nearest(l);
+                real err = l - LIGHT[k];
+
+                ink[y, x] = k;
+                mode[y, x] = REPLACE;
+                error[y + 1, x + 2] += err * 7 / 16;
+                error[y + 2, x] += err * 3 / 16;
+                error[y + 2, x + 1] += err * 5 / 16;
+                error[y + 2, x + 2] += err / 16;
+            } else if (near[y, x]) {
+                ink[y, x] = 2;
+                mode[y, x] = DARKEN;
+            } else if (far[y, x]) {
+                ink[y, x] = 1;
+                mode[y, x] = DARKEN;
+            }
+            if (levels == 2 && mode[y, x] != KEEP)
+                ink[y, x] = ink[y, x] >= 2 ? 3 : 0; /* one bit: the grays split */
+        }
+    return (drawn_t) { ink = ink, mode = mode };
+}
+
+void
+write_bin(string path, drawn_t d)
+{
+    int n = dims(d.ink)[0];
+
+    twixt (file f = File::open(path, "w"); File::close(f)) {
+        for (int i = 0; i < 2; i++) {
+            File::putb(n & 0xff, f);
+            File::putb(n >> 8, f);
+        }
+        for (int y = 0; y < n; y++)
+            for (int x = 0; x < n; x++)
+                File::putb(d.ink[y, x] | (d.mode[y, x] << 2), f);
+    }
+}
+
+void
+color(cairo_t cr, int c)
+{
+    set_source_rgb(
+        cr, ((c >> 16) & 0xff) / 255, ((c >> 8) & 0xff) / 255, (c & 0xff) / 255);
+}
+
+void
+write_png(cairo_t cr, string path)
+{
+    /* Nickle says if the file can't be written, which cairo doesn't. */
+    File::close(File::open(path, "w"));
+    write_to_png(cr, path);
+}
+
+/* The dog-ear on the top right corner of a page of text, as is, and enlarged. */
+void
+write_proof(string path, drawn_t d, int levels)
+{
+    const int    W = 240, H = 150, ZOOM = 4, VIEW = 90;
+    const int[*] SHOW = { 0xffffff, 0xd6d6d6, 0x9c9c9c, 0x000000 }; /* how the inks look */
+    int          n = dims(d.ink)[0];
+    cairo_t      page = new_image(W, H);
+    string[*]    text = {
+        "the room, and she looked about",
+        "her with a curious feeling of",
+        "having been there before; the",
+        "chairs were drawn up to the fire,",
+        "and a book lay open where some-",
+        "one had left it, as if to come",
+    };
+
+    set_source_rgb(page, 1, 1, 1);
+    paint(page);
+    set_source_rgb(page, 0, 0, 0);
+    select_font_face(
+        page, "DejaVu Serif", font_slant_t.NORMAL, font_weight_t.NORMAL);
+    set_font_size(page, 19);
+    for (int i = 0; i < dim(text); i++) {
+        move_to(page, -6, 22 + 25 * i);
+        show_text(page, text[i]);
+    }
+
+    surface_t s = get_target(page);
+    int[W, H] ink;
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) {
+            int k = (Image::get_pixel(s, x, y) & 0xff) < 128 ? 3 : 0;
+            int ex = x - (W - n), ey = y;
+
+            if (ex >= 0 && ey < n) {
+                if (d.mode[ey, ex] == REPLACE)
+                    k = d.ink[ey, ex];
+                else if (d.mode[ey, ex] == DARKEN)
+                    k = max(k, d.ink[ey, ex]);
+            }
+            if (levels == 2)
+                k = k >= 2 ? 3 : 0;
+            ink[x, y] = k;
+        }
+
+    cairo_t out = new_image(W + 20 + VIEW * ZOOM, max(H, 76 * ZOOM));
+    color(out, 0xffffff);
+    paint(out);
+
+    void
+    dot(int x, int y, int k, int z)
+    {
+        color(out, SHOW[k]);
+        rectangle(out, x, y, z, z);
+        fill(out);
+    }
+
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) {
+            dot(x, y, ink[x, y], 1);
+            if (x >= W - VIEW && y < 76)
+                dot(W + 20 + (x - (W - VIEW)) * ZOOM, y * ZOOM, ink[x, y], ZOOM);
+        }
+    write_png(out, path);
+}
+
+void
+main(real fold, int levels, string out)
+{
+    ear_t   e = ear(fold);
+    drawn_t d = draw(e, levels);
+
+    write_bin(out + ".bin", d);
+    write_proof(out + "-proof.png", d, levels);
+    printf("%s: %d by %d pixels\n", out, floor(e.size), floor(e.size));
+}
+
+if (dim(argv) != 4) {
+    File::fprintf(stderr, "usage: %s SIZE LEVELS OUT\n", argv[0]);
+    exit(1);
+}
+main(string_to_real(argv[1]), string_to_integer(argv[2]), argv[3]);

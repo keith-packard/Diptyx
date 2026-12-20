@@ -26,6 +26,9 @@ jobs:
           key: platformio-${{ hashFiles('firmware_source/platformio.ini') }}
       - name: Install PlatformIO
         run: pip install platformio
+      - name: Install Nickle
+        # make_art.py draws the dog-ear with art/dogear.5c
+        run: sudo apt-get update && sudo apt-get install -y nickle cairo-5c
       - name: Build
         working-directory: firmware_source
         # buildfs first: the platform installs mklittlefs only for its file system targets,

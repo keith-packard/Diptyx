@@ -171,6 +171,8 @@ public:
     // Draw a bookmarked page's dog-ear (value true; false does nothing, as a removed mark
     // is cleared by drawing the page again).
     void drawBookMark(unsigned char* framebuffer,bool value);
+    // The dog-ear into the current frame, at its threshold (DisplayList replays it).
+    void drawDogEar();
     void drawProgressBar(int y, int percent); // across the page, sized for the menu text
     // Returns the progress bar's left edge and width. Its partial updates are limited to
     // them, so they send nothing else in its rows.

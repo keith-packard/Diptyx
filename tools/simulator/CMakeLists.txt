@@ -117,18 +117,41 @@ target_link_libraries(sim-harfbuzz PUBLIC sim-settings)
 file(STRINGS "${FW}/platformio.ini" INI)
 set(EMBEDDED)
 foreach(line ${INI})
-    if(line MATCHES "^[ \t]+(src/[^ \t]+)$")
+    if(line MATCHES "^[ \t]+((src|generated)/[^ \t]+)$")
         list(APPEND EMBEDDED "${CMAKE_MATCH_1}")
     endif()
 endforeach()
 # The simulator has no web server, so not the web page's icon, which Debian's source lacks.
 list(REMOVE_ITEM EMBEDDED "src/images/favicon.png")
+# What the firmware's build draws first (make_art.py), drawn here into generated/: each
+# board's dog-ear, from art/dogear.5c at the sizes art/dogears gives.
+find_program(NICKLE nickle REQUIRED)
+set(GENERATED)
+file(STRINGS "${FW}/art/dogears" DOGEARS REGEX "^[^#]")
+foreach(line ${DOGEARS})
+    separate_arguments(fields UNIX_COMMAND "${line}")
+    list(GET fields 0 board)
+    list(GET fields 1 size)
+    list(GET fields 2 levels)
+    set(out "${CMAKE_CURRENT_BINARY_DIR}/generated/dogear-${board}")
+    add_custom_command(OUTPUT "${out}.bin"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
+        COMMAND ${NICKLE} "${FW}/art/dogear.5c" ${size} ${levels} "${out}"
+        DEPENDS "${FW}/art/dogear.5c" "${FW}/art/dogears"
+        COMMENT "Drawing the ${board}'s dog-ear" VERBATIM)
+    list(APPEND GENERATED "${out}.bin")
+endforeach()
 set(EMBEDDED_ASM "")
 foreach(file ${EMBEDDED})
     get_filename_component(name "${file}" NAME)
     string(REGEX REPLACE "[.-]" "_" symbol "_binary_${name}")
+    if(file MATCHES "^generated/")
+        set(path "${CMAKE_CURRENT_BINARY_DIR}/${file}")
+    else()
+        set(path "${FW}/${file}")
+    endif()
     string(APPEND EMBEDDED_ASM "\t.section .rodata\n\t.global ${symbol}_start\n\t.global ${symbol}_end\n"
-        "${symbol}_start:\n\t.incbin \"${FW}/${file}\"\n${symbol}_end:\n\t.byte 0\n")
+        "${symbol}_start:\n\t.incbin \"${path}\"\n${symbol}_end:\n\t.byte 0\n")
 endforeach()
 if(WIN32)
     string(REPLACE ".section .rodata" ".section .rdata,\"dr\"" EMBEDDED_ASM "${EMBEDDED_ASM}")
@@ -146,6 +169,7 @@ if(NOT WIN32)
     separate_arguments(EMBEDDED_FLAGS UNIX_COMMAND "${CMAKE_C_FLAGS}")
     set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/embedded.S" PROPERTIES COMPILE_OPTIONS "${EMBEDDED_FLAGS}")
 endif()
+set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/embedded.S" PROPERTIES OBJECT_DEPENDS "${GENERATED}")
 
 # The firmware's interface, books, notes, and settings; the hardware, radio, USB, and the
 # card layer are the host's (host/).

@@ -1507,26 +1507,46 @@ void Renderer::drawLevel(int x, int y, int level)
     if (high) framebuffer[PLANE_BYTES + byteLoc] |= bit; else framebuffer[PLANE_BYTES + byteLoc] &= ~bit;
 }
 
-// A bookmarked page's dog-ear: the interface font's U+E001, the flap of the bar's U+E000
-// without its page edges, which the bezel stands in for, drawn large with the glyph's
-// corner on the page's top right corner. Its square is DOG_EAR_SIDE ems,
-// centered DOG_EAR_CENTER ems above the baseline, a twentieth of an em in from the left,
-// and folded DOG_EAR_FOLD of the way along its edges (make_ui_fonts.py's draw_dog_ear).
-// The fold's square is cleared first, so no text shows through the flap or the corner
-// folded away; removing the mark draws the page again.
-static const float DOG_EAR_SIDE = 0.72f, DOG_EAR_CENTER = 0.36f, DOG_EAR_FOLD = 0.6f;
-static const int DOG_EAR_PIXELS = boardPixels(112); // a fold of about 48 of the Diptyx's pixels
+// A bookmarked page's dog-ear, the page's top right corner folded down and curling up, drawn
+// for the board's panel by art/dogear.5c (make_art.py; its size in art/dogears): a width
+// and a height (two bytes each, least significant first), then a byte a pixel, rows from the
+// top, its top right pixel on the page's. A byte's low two bits are an ink, 0 white to 3
+// black, and the next two what it does: 0 nothing, 1 the page's pixel replaced (the flap,
+// and the corner folded away, so no text shows through them), 2 darkened to the ink (the
+// shadow, which the text shows through). Removing the mark draws the page again.
+#if defined(DIPTYX_BOARD_X3)
+extern const uint8_t dogEar[] asm("_binary_dogear_x3_bin_start");
+#else
+extern const uint8_t dogEar[] asm("_binary_dogear_diptyx_bin_start");
+#endif
 
 void Renderer::drawBookMark(unsigned char* framebuffer,bool ink)
 {
     this->framebuffer = framebuffer;
     if (!ink || !framebuffer) return;
-    const int em = DOG_EAR_PIXELS;
-    int fold = lroundf(DOG_EAR_SIDE * DOG_EAR_FOLD * em);
-    drawRectangle(EPD_HEIGHT - fold, EPD_WIDTH - fold, fold, fold, false);
-    int x = EPD_HEIGHT - lroundf((DOG_EAR_SIDE + 0.05f) * em);
-    int baseline = EPD_WIDTH - lroundf((DOG_EAR_CENTER + DOG_EAR_SIDE / 2) * em);
-    drawUiCharacter(x, baseline, 0xE001, em, false, true);
+    if (recordInto(framebuffer)) DisplayList::dogEar();
+    drawDogEar();
+}
+
+void Renderer::drawDogEar()
+{
+    int width = dogEar[0] | dogEar[1] << 8, height = dogEar[2] | dogEar[3] << 8;
+    const uint8_t *pixel = dogEar + 4;
+    for (int r = 0; r < height; r++)
+        for (int c = 0; c < width; c++, pixel++) {
+            int x = EPD_HEIGHT - width + c, y = EPD_WIDTH - 1 - r;   // y counts up from the bottom
+            int level = *pixel & 3;
+            switch (*pixel >> 2 & 3) {
+            case 1:
+                drawLevel(x, y, level);
+                break;
+            case 2:
+                inkLevel(x, y, level, true);
+                break;
+            default:
+                break;
+            }
+        }
 }
 
 void Renderer::drawPageOverlay(unsigned char* framebuffer,int currentPage,int totalPages,bool pageEstimated,bool totalEstimated)

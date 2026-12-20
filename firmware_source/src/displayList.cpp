@@ -39,7 +39,7 @@ const char *TAG = "displayList";
 // An operation in eight bytes. A glyph: its kind and flags, its face's slot and scale, its
 // code point or id. A rectangle or raw area: its corner and width, its height in the EXTRA
 // that follows. A glyph whose code point passes 16 bits has its high bits in an EXTRA first.
-enum Kind : uint8_t { GLYPH, RECT, RAW, MOVE, EXTRA };
+enum Kind : uint8_t { GLYPH, RECT, RAW, MOVE, EXTRA, DOG_EAR };
 enum : uint8_t { BY_ID = 1, GRAY = 2, OVERSTRIKE = 4, SLANTED = 8, COLOR = 16 };
 struct Op {
     uint8_t kind;    // Kind in the low three bits, flags above
@@ -195,6 +195,11 @@ void moveRows(int from, int to, int rows)
     add({MOVE, 0, (uint16_t)rows, (int16_t)from, (int16_t)to});
 }
 
+void dogEar()
+{
+    if (add({DOG_EAR, 0, 0, 0, 0})) grays = true;
+}
+
 bool hasGrays() { return grays && !isSpoiled; }
 
 void forgetFace(const OutlineFont *face)
@@ -247,6 +252,9 @@ void replay(Renderer &renderer, unsigned char *frame, int threshold)
         case MOVE:
             renderer.moveRowsDown(op.x, op.y, op.key);
             break;
+        case DOG_EAR:
+            renderer.drawDogEar();
+            break;
         default:
             break;
         }
@@ -278,6 +286,7 @@ void glyph(OutlineFont *, uint32_t, bool, bool, int, int, bool, bool, int, bool)
 void rect(int, int, int, int, bool) {}
 void raw(int, int, int, int) {}
 void moveRows(int, int, int) {}
+void dogEar() {}
 bool hasGrays() { return false; }
 void forgetFace(const OutlineFont *) {}
 bool names(const OutlineFont *) { return false; }
