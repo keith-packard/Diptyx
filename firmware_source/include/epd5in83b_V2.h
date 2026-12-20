@@ -45,7 +45,10 @@ typedef unsigned long   UDOUBLE;
 }
 #endif
 
-#ifdef __cplusplus
+#if defined(DIPTYX_BOARD_X3) && defined(__cplusplus)
+// The X3's panel, a UC8279d, has a driver of its own with this one's interface.
+#include "epdUc8279.h"
+#elif defined(__cplusplus)
 
 class Epd : public EpdIf {
 public:

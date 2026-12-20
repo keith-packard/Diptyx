@@ -34,11 +34,28 @@
 #include "freertos/task.h"
 #include <vector>
 #include <stdint.h>
+#include "board.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
+#if defined(DIPTYX_BOARD_X3)
+// The X3's one panel, its "left" (board.h), on the SPI bus it shares with the card (its clock
+// and data out; the card adds its data in), and no right panel.
+#define RST_PIN_LEFT     GPIO_NUM_5
+#define DC_PIN_LEFT      GPIO_NUM_4
+#define CS_PIN_LEFT      GPIO_NUM_21
+#define BUSY_PIN_LEFT    GPIO_NUM_6
+#define PANEL_SCLK       GPIO_NUM_8
+#define PANEL_MOSI       GPIO_NUM_10
+#define PANEL_MISO       GPIO_NUM_7
+
+#define RST_PIN_RIGHT     GPIO_NUM_NC
+#define DC_PIN_RIGHT      GPIO_NUM_NC
+#define CS_PIN_RIGHT      GPIO_NUM_NC
+#define BUSY_PIN_RIGHT    GPIO_NUM_NC
+#else
 // GPIO Pin assignments (update as needed)
 #define RST_PIN_LEFT     GPIO_NUM_8
 #define DC_PIN_LEFT      GPIO_NUM_9
@@ -49,6 +66,7 @@ extern "C" {
 #define DC_PIN_RIGHT      GPIO_NUM_18
 #define CS_PIN_RIGHT      GPIO_NUM_21
 #define BUSY_PIN_RIGHT    GPIO_NUM_14
+#endif
 
 #ifdef __cplusplus
 }

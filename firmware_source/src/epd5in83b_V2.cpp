@@ -26,6 +26,8 @@
 // (github.com/waveshareteam/e-Paper, Arduino/epd5in83b_V2/epd5in83b_V2.cpp), whose class,
 // method names, and comments on the controller's commands it keeps.
 
+#include "board.h"
+#if !defined(DIPTYX_BOARD_X3)   // the Diptyx's panels; the X3's is epdUc8279.cpp
 #include "allocation.h"
 #include "esp_pm.h"
 #include "profile.h"
@@ -1169,3 +1171,5 @@ void Epd::runGray(const unsigned char *left, const unsigned char *right, bool fu
     if (right) grayKnown[0] = true;
     ESP_LOGI(TAG, "gray %s update", full ? "full" : "turn");
 }
+
+#endif // !DIPTYX_BOARD_X3

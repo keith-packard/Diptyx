@@ -27,6 +27,7 @@
 #pragma once
 #include <stdint.h>
 #include <algorithm>
+#include "board.h"
 
 struct PanelDecoder {
     enum Event { NONE, REFRESH, POWER_ON, POWER_OFF };
@@ -52,6 +53,31 @@ struct PanelDecoder {
         return NONE;
     }
 
+#if defined(DIPTYX_BOARD_X3)
+    // The X3's UC8279d: each table six groups of seven bytes, [repeats, A, B, C, D, 1, 1],
+    // each phase its level in the top two bits and its frames below.
+    int frames() const
+    {
+        int most = 0;
+        for (const auto &table : tables) {
+            int n = 0;
+            for (int group = 0; group < 6; group++) {
+                const uint8_t *g = table + group * 7;
+                n += ((g[1] & 0x3F) + (g[2] & 0x3F) + (g[3] & 0x3F) + (g[4] & 0x3F)) * g[0];
+            }
+            most = std::max(most, n);
+        }
+        return most;
+    }
+
+    // Its frame clock, measured on the unit (2026-12-19): about 5.6 Hz a step of the low five
+    // bits, to 130 Hz from 0x18 up.
+    int hertz() const
+    {
+        int step = pll & 0x1F;
+        return step >= 0x18 ? 130 : std::max(1, (int)(5.6 * step + 1));
+    }
+#else
     // A refresh's frames: the longest of the tables, each row's four phases' frames times
     // its repeats.
     int frames() const
@@ -70,4 +96,5 @@ struct PanelDecoder {
 
     // The frame rate the PLL byte gives, in hertz: 0x07 is 50 Hz, and each step 10 Hz more.
     int hertz() const { return 50 + ((int)pll - 0x07) * 10; }
+#endif
 };

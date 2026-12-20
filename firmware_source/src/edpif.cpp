@@ -109,6 +109,48 @@ void EpdIf::SpiTransfer(const unsigned char *data,gpio_num_t cs_pin,int length) 
 }
 
 
+#if defined(DIPTYX_BOARD_X3)
+// The X3's panel is a device on the bus its card shares (SPI2): the bus is brought up by
+// whichever comes first and stays up, and the panel's device is added and removed alone.
+int EpdIf::initSPI(void) {
+    if (recording()) { job->push_back(OP_INIT); return 0; }
+    if (SPIactive) return 0;
+    for (gpio_num_t pin : {RST_PIN_LEFT, DC_PIN_LEFT, CS_PIN_LEFT}) {
+        gpio_reset_pin(pin);
+        gpio_set_direction(pin, GPIO_MODE_OUTPUT);
+    }
+    gpio_set_level(CS_PIN_LEFT, 1);
+    gpio_reset_pin(BUSY_PIN_LEFT);
+    gpio_set_direction(BUSY_PIN_LEFT, GPIO_MODE_INPUT);
+    spi_bus_config_t buscfg = {};
+    buscfg.mosi_io_num = PANEL_MOSI;
+    buscfg.miso_io_num = PANEL_MISO;
+    buscfg.sclk_io_num = PANEL_SCLK;
+    buscfg.quadwp_io_num = -1;
+    buscfg.quadhd_io_num = -1;
+    buscfg.max_transfer_sz = 4096;
+    esp_err_t ret = spi_bus_initialize(SPI2_HOST, &buscfg, SPI_DMA_CH_AUTO);
+    if (ret != ESP_OK && ret != ESP_ERR_INVALID_STATE) return -1;   // already up, for the card
+    // The controller's serial writes are rated to 20 MHz; the probe ran at 16.
+    spi_device_interface_config_t devcfg = {};
+    devcfg.clock_speed_hz = 16 * 1000 * 1000;
+    devcfg.mode = 0;
+    devcfg.spics_io_num = -1;
+    devcfg.queue_size = 1;
+    if (spi_bus_add_device(SPI2_HOST, &devcfg, &spi_handle) != ESP_OK) return -1;
+    SPIactive = true;
+    return 0;
+}
+
+void EpdIf::shutDownSPI()
+{
+    if (recording()) { job->push_back(OP_SHUTDOWN); return; }
+    if (!SPIactive) return;
+    if (spi_handle) spi_bus_remove_device(spi_handle);
+    spi_handle = nullptr;
+    SPIactive = false;
+}
+#else
 int EpdIf::initSPI(void) {
     if (recording()) { job->push_back(OP_INIT); return 0; }
     if(!SPIactive)
@@ -206,6 +248,8 @@ void EpdIf::shutDownSPI()
         SPIactive = false;
     }
 }
+#endif
+
 void EpdIf::recordWait(gpio_num_t first, gpio_num_t second, int blinks)
 {
     job->insert(job->end(), {OP_WAIT, (uint8_t)first, (uint8_t)second, (uint8_t)blinks});
