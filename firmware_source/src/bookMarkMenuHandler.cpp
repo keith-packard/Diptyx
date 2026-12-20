@@ -134,7 +134,7 @@ void BookMarkMenuHandler::drawMenu()
 
     int subElementHeight = 0;
     int listWidth = std::max(menuElementWidth, EPD_HEIGHT * 3 / 4);
-    if(menuElements[currentMenuElementIndex].ID==MenuElementID::GotoChapter || menuElements[currentMenuElementIndex].ID==MenuElementID::GotoMark)
+    if(listOpen && (menuElements[currentMenuElementIndex].ID==MenuElementID::GotoChapter || menuElements[currentMenuElementIndex].ID==MenuElementID::GotoMark))
     {
         // Show as many rows as fit above the bar, less one for the arrows.
         const int MAX_VISIBLE_ITEMS = std::max(3, (EPD_WIDTH - menuElementHeight - 2 * lineHeight) / lineHeight - 1);

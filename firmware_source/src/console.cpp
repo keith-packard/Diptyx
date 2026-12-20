@@ -336,6 +336,7 @@ static void printScreen()
             cJSON_AddNumberToObject(root, "selected", menu->currentMenuElementIndex);
             cJSON_AddNumberToObject(root, "listSelected", menu->currentVerticalElementIndex);
             cJSON_AddNumberToObject(root, "listLength", menu->maxVerticalElements);
+            cJSON_AddBoolToObject(root, "listOpen", menu->listOpen);
         }
         char *text = cJSON_PrintUnformatted(root);
         json = text ? text : "{}";

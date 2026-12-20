@@ -1,4 +1,5 @@
 #pragma once
+#include "board.h"
 #include <string>
 #include <list>
 #include <vector>
@@ -54,6 +55,10 @@ class BookMarkMenuHandler
         int currentTocIndex = 0;
         int currentMenuElementIndex = 0;
         int currentVerticalElementIndex = 0;
+        // Whether the item's list (Contents, Go to) is shown and moved through. On the Diptyx it
+        // always is, Up and Down moving in it; on a board whose front buttons alone work the
+        // menu (the X3's), it opens with Confirm and closes with Back.
+        bool listOpen = BOARD_PAGES > 1;
         int maxVerticalElements = 0;
         bool bookMarkOnPage = false;
 

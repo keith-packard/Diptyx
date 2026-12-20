@@ -70,6 +70,12 @@ class MenuHandler
         void refillFontPickers();
         // Whether a menu holding the font pickers is open, so the fonts must not change.
         bool showingFontPickers() const;
+        // Whether the selected item is a value marked for changing in place, which the page
+        // buttons step (rightButtonAction, leftButtonAction); a picker, opened, is moved
+        // through with up and down instead.
+        bool steppingValue() const;
+        // Leave that value as it was before it was marked.
+        void cancelSteppingValue();
         void updateFont();
         
         bool spread() const;

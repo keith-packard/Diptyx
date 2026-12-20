@@ -2850,6 +2850,25 @@ bool MenuHandler::showingFontPickers() const
     return currentElement == readSettingsMenu || currentElement == deviceSettingsMenu;
 }
 
+bool MenuHandler::steppingValue() const
+{
+    if (!built || !currentElement || currentElement->getType() != UIElementType::Menu) return false;
+    auto menu = std::static_pointer_cast<MenuElement>(currentElement);
+    if (menu->children.empty() || menu->children[menu->selectedChildIndex]->getType() != UIElementType::Value) return false;
+    auto value = std::static_pointer_cast<ValueElement>(menu->children[menu->selectedChildIndex]);
+    return value->selected && !value->picker;
+}
+
+void MenuHandler::cancelSteppingValue()
+{
+    if (!steppingValue()) return;
+    auto menu = std::static_pointer_cast<MenuElement>(currentElement);
+    auto value = std::static_pointer_cast<ValueElement>(menu->children[menu->selectedChildIndex]);
+    value->selected = false;
+    value->ReadValue();
+    drawMenu();
+}
+
 void MenuHandler::layoutFontSelect()
 {
     build();

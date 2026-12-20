@@ -795,6 +795,34 @@ void Reader::openBookSettings()
     Device::getInstance().menuHandler->openBookSettings(book);
 }
 
+bool Reader::bookMenuItemHasList() const
+{
+    if (state != State::BookMarkMenu || !bookMarkMenuHandler) return false;
+    auto id = bookMarkMenuHandler->menuElements[bookMarkMenuHandler->currentMenuElementIndex].ID;
+    return id == BookMarkMenuHandler::MenuElementID::GotoChapter || id == BookMarkMenuHandler::MenuElementID::GotoMark;
+}
+
+bool Reader::bookMenuListOpen() const
+{
+    return state == State::BookMarkMenu && bookMarkMenuHandler && bookMarkMenuHandler->listOpen;
+}
+
+void Reader::setBookMenuListOpen(bool open)
+{
+    if (state != State::BookMarkMenu || !bookMarkMenuHandler) return;
+    bookMarkMenuHandler->listOpen = open;
+    owe(Owed::Menu);
+}
+
+void Reader::closeBookMenu()
+{
+    if (state != State::BookMarkMenu) return;
+    state = State::Reading;
+    delete bookMarkMenuHandler; bookMarkMenuHandler = nullptr;
+    renderer->epd.forceRefresh();
+    openPage();
+}
+
 void Reader::rightButtonAction() //the right and left buttons are no longer used
 {
     // if(state==State::Reading)
@@ -907,6 +935,7 @@ void Reader::leftPageAction()
     {
         //Device::buzz();
         bookMarkMenuHandler->currentMenuElementIndex-=1;
+        bookMarkMenuHandler->listOpen = BOARD_PAGES > 1;   // another item's list opens when it is chosen
         if(bookMarkMenuHandler->currentMenuElementIndex<0) bookMarkMenuHandler->currentMenuElementIndex=bookMarkMenuHandler->menuElements.size()-1;
         if(bookMarkMenuHandler->menuElements[bookMarkMenuHandler->currentMenuElementIndex].ID==BookMarkMenuHandler::MenuElementID::GotoChapter) bookMarkMenuHandler->currentVerticalElementIndex = bookMarkMenuHandler->currentTocIndex+1;
         else bookMarkMenuHandler->currentVerticalElementIndex = 0;
@@ -924,6 +953,7 @@ void Reader::rightPageAction()
     {
         //Device::buzz();
         bookMarkMenuHandler->currentMenuElementIndex+=1;
+        bookMarkMenuHandler->listOpen = BOARD_PAGES > 1;
         if(bookMarkMenuHandler->currentMenuElementIndex>bookMarkMenuHandler->menuElements.size()-1) bookMarkMenuHandler->currentMenuElementIndex=0;
         if(bookMarkMenuHandler->menuElements[bookMarkMenuHandler->currentMenuElementIndex].ID==BookMarkMenuHandler::MenuElementID::GotoChapter) bookMarkMenuHandler->currentVerticalElementIndex = bookMarkMenuHandler->currentTocIndex+1;
         else bookMarkMenuHandler->currentVerticalElementIndex = 0;

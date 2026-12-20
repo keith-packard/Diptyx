@@ -244,6 +244,65 @@ static void reportStall()
     printf("\n");
 }
 
+// The X3's keys (x3Io.h) as the Diptyx's buttons, by the screen each is pressed on, kept
+// until it is let go, so a press that changes the screen (Confirm opening the in-book menu)
+// is not taken again by the screen it opens. The menus need only the bottom row:
+//   a page:          Back the library, Confirm the in-book menu, Left and Up the page before,
+//                    Right and Down the page after (held, the chapter);
+//   the in-book menu: Left and Right along its bar, Confirm the item, opening the list of
+//                    Contents or Go to, Back closing the menu; in a list, Left and Right up
+//                    and down it, Confirm the entry, Back back to the bar;
+//   the menus:       Left and Up up, Right and Down down, Confirm open, Back back; a choice
+//                    offered, Left and Right between its choices; a setting changed in
+//                    place (line height, paragraph spacing), Confirm marks it, Left and
+//                    Right step its value, Confirm keeps it, Back leaves it as it was.
+// The edge buttons do as Left and Right do. Moving keys repeat while held (X3Io::holdAs,
+// let go by the input task as the button is); Back and Confirm act once.
+static bool dispatchButtonKey(const Device::ButtonEvent &event)
+{
+    if (event.page != X3Io::KEY_PAGE || event.usage >= X3Io::KEYS) return false;
+    Device &device = Device::getInstance();
+    int key = event.usage;
+    if (!event.down) return false;   // let go already, by the input task
+    bool before = key == X3Io::LEFT || key == X3Io::UP;   // else Right or Down
+    Reader *reader = device.reader;
+    gpio_num_t pin = GPIO_NUM_NC;
+    if (device.state == Device::State::Reading && reader && reader->state == Reader::State::Reading) {
+        pin = key == X3Io::BACK ? MIDDLE_BUTTON : key == X3Io::CONFIRM ? ARROW_UP_BUTTON : before ? PAGE_LEFT_BUTTON : PAGE_RIGHT_BUTTON;
+    } else if (device.state == Device::State::Reading && reader && reader->state == Reader::State::BookMarkMenu) {
+        bool list = reader->bookMenuListOpen();
+        if (key == X3Io::BACK) {
+            if (list) reader->setBookMenuListOpen(false);
+            else reader->closeBookMenu();
+            return true;
+        }
+        if (key == X3Io::CONFIRM) {
+            if (!list && reader->bookMenuItemHasList()) {
+                reader->setBookMenuListOpen(true);
+                return true;
+            }
+            pin = MIDDLE_BUTTON;
+        } else if (list) pin = before ? ARROW_UP_BUTTON : ARROW_DOWN_BUTTON;
+        else pin = before ? PAGE_LEFT_BUTTON : PAGE_RIGHT_BUTTON;
+    } else {
+        MenuHandler *menus = device.state == Device::State::Menu ? device.menuHandler : nullptr;
+        bool choosing = menus && menus->choiceBar;
+        // The page buttons step a marked value, as on the Diptyx.
+        bool stepping = menus && menus->steppingValue();
+        if (key == X3Io::BACK && stepping) {
+            menus->cancelSteppingValue();
+            return true;
+        }
+        if (key == X3Io::BACK) pin = device.backButton();
+        else if (key == X3Io::CONFIRM) pin = MIDDLE_BUTTON;
+        else if (choosing || stepping) pin = before ? PAGE_LEFT_BUTTON : PAGE_RIGHT_BUTTON;
+        else pin = before ? ARROW_UP_BUTTON : ARROW_DOWN_BUTTON;
+    }
+    device.latchPress(pin, false, event.number, event.time);
+    if (key != X3Io::BACK && key != X3Io::CONFIRM) X3Io::holdAs((X3Io::Key)key, pin);
+    return true;
+}
+
 // The console asked for the shown frame (FBDUMP lines).
 static std::atomic<bool> dumpOwed{false};
 // The console asked for the fonts open (OutlineFont::report), which only the main task uses.
@@ -291,6 +350,19 @@ static void consoleTask(void *) noexcept
                 if (strcmp(line, "fbdump") == 0) dumpOwed = true;
                 else if (strcmp(line, "faces") == 0) facesOwed = true;   // TEMPORARY
                 else if (strcmp(line, "books") == 0) booksOwed = true;   // TEMPORARY
+                // TEMPORARY: one of the X3's keys pressed and let go, as its button would be.
+                else if (strncmp(line, "x3key ", 6) == 0) {
+                    static const char *names[X3Io::KEYS] = {"back", "confirm", "left", "right", "up", "down"};
+                    int k = 0;
+                    while (k < X3Io::KEYS && strcmp(line + 6, names[k]) != 0) k++;
+                    if (k == X3Io::KEYS) printf("x3key: back, confirm, left, right, up, or down\n");
+                    else {
+                        Device::getInstance().queueKey(X3Io::KEY_PAGE, k, 0, true);
+                        vTaskDelay(pdMS_TO_TICKS(80));
+                        Device::getInstance().queueKey(X3Io::KEY_PAGE, k, 0, false);
+                        printf("x3key %s: queued\n", names[k]);
+                    }
+                }
                 // TEMPORARY: the catalog's runs removed, so the library is catalogued again
                 // when next shown; "fresh", every book read rather than its record.
                 else if (strncmp(line, "recatalog", 9) == 0) {
@@ -390,6 +462,38 @@ static void openBook(const std::string &path)
 // deep sleep, from which the button starts the X3 afresh, at the book being read. (Standby
 // after idle time waits for a sure sign of USB power: the gauge's current reads none on a full
 // battery, plugged in or not.)
+// Asleep by the power button, on purpose: waking then needs the button held, as a tap in a
+// pocket woke the device (CrossInk's issue 717, CrossPoint's 3552). Kept in RTC memory.
+RTC_NOINIT_ATTR static uint32_t sleptOnPurpose;
+static const uint32_t SLEPT_MAGIC = 0x51ee9001;
+// How long the button must be held, from the press that woke it.
+static const int64_t WAKE_HOLD_US = 1000000;
+
+// Early in the start, before anything is drawn: a wake from sleep on purpose whose press is
+// let go within WAKE_HOLD_US goes back to sleep.
+static void wakeOnlyByHold()
+{
+    if (sleptOnPurpose != SLEPT_MAGIC) return;
+    if (!(esp_sleep_get_wakeup_causes() & BIT(ESP_SLEEP_WAKEUP_GPIO))) {
+        sleptOnPurpose = 0;   // a reset or power: start
+        return;
+    }
+    gpio_config_t button = {};
+    button.pin_bit_mask = 1ULL << GPIO_NUM_3;
+    button.mode = GPIO_MODE_INPUT;
+    button.pull_up_en = GPIO_PULLUP_ENABLE;
+    gpio_config(&button);
+    // The time since the chip started counts toward the hold.
+    while (esp_timer_get_time() < WAKE_HOLD_US) {
+        if (gpio_get_level(GPIO_NUM_3)) {
+            esp_sleep_enable_gpio_wakeup_on_hp_periph_powerdown(1ULL << GPIO_NUM_3, ESP_GPIO_WAKEUP_GPIO_LOW);
+            esp_deep_sleep_start();
+        }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    sleptOnPurpose = 0;
+}
+
 static void powerButton()
 {
     static int64_t heldSince = 0;
@@ -408,7 +512,8 @@ static void powerButton()
         device.bookHandler->saveOwed();
     }
     device.saveAppState();
-    device.notificationHandler->drawNotification(_("Off; the power button starts it"));
+    device.notificationHandler->drawNotification(_("Off; hold the power button to start it"));
+    sleptOnPurpose = SLEPT_MAGIC;
     Device::shutdown();
 }
 
@@ -477,6 +582,7 @@ static void mainTask(void *) noexcept
         Memory::setWaker(Device::wake);
         static cJSON_Hooks hooks = {memoryAllocate, memoryFree};   // an arena's blocks too (allocation.h)
         cJSON_InitHooks(&hooks);
+        Device::getInstance().keyDispatcher = dispatchButtonKey;   // the buttons, as keys (x3Io.h)
         Device &device = Device::getInstance();
         memoryReport("main task");
         Renderer *renderer = new Renderer();
@@ -495,6 +601,7 @@ static void mainTask(void *) noexcept
             // Tried again in half a minute, as well as at the power button: a card that failed
             // once (left mid-command by a reset) mounts when its power is cut and restored.
             esp_sleep_enable_timer_wakeup(30ULL * 1000 * 1000);
+            sleptOnPurpose = 0;   // not the user's sleep: a tap wakes it
             Device::shutdown();
         }
         memoryReport("card");
@@ -555,6 +662,7 @@ static void mainTask(void *) noexcept
 
 extern "C" void app_main()
 {
+    wakeOnlyByHold();
     heapCensus("app_main");   // TEMPORARY
     esp_err_t err = nvs_flash_init();
     heapCensus("nvs");   // TEMPORARY
