@@ -143,6 +143,8 @@ void profileReport(const char *phase)
 uint8_t *ZipFile::read_file_to_memory(const char *filename, size_t *size)
 {
   ProfileSpan span(PROFILE_ZIP);
+  // From the heap, never an arena (allocation.h): its callers free it with plain free.
+  Memory::Arena::Pause notInArena;
   // open up the epub file using miniz
   uint64_t t0 = esp_timer_get_time();
   // find the file

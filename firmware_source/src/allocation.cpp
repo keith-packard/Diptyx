@@ -23,6 +23,7 @@
 #include "allocation.h"
 #include "board.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstdlib>
@@ -124,18 +125,252 @@ void *Memory::reallocate(void *old, size_t bytes)
 }
 #pragma GCC diagnostic pop
 
+// The arena allocations on the main task come from, if any (Memory::Arena), and those that
+// outlived their arenas, kept until their last block is freed.
+static Memory::Arena *currentArena = nullptr;
+
+// A chunk of an arena, its blocks after it, each after a header holding its size, rounded up.
+struct Memory::Arena::Chunk {
+    Chunk *next;
+    size_t size, top;   // the bytes after the chunk's header, and those taken
+    uint8_t *data() { return reinterpret_cast<uint8_t *>(this + 1); }
+};
+// A freed block, kept for reuse: its payload holds the link.
+struct Memory::Arena::Free {
+    Free *next;
+};
+// The header: the block's size, and what allocated it (a code address, or 1 when unknown),
+// 0 once it is freed, so the blocks still held can be found (reportHeld).
+static const size_t ARENA_HEADER = 8;
+static size_t arenaRounded(size_t bytes) { return (std::max<size_t>(bytes, sizeof(void *)) + 7) & ~(size_t)7; }
+static uint32_t &blockSize(void *block) { return *reinterpret_cast<uint32_t *>(static_cast<uint8_t *>(block) - ARENA_HEADER); }
+static uint32_t &blockCaller(void *block) { return reinterpret_cast<uint32_t *>(static_cast<uint8_t *>(block) - ARENA_HEADER)[1]; }
+static uint32_t callerWord(void *caller) { return caller ? (uint32_t)(uintptr_t)caller : 1; }
+
+// The chunks of arenas that ended with blocks held, kept until the last is freed.
+namespace Memory {
+struct ArenaKept {
+    Arena::Chunk *chunks = nullptr;
+    int held = 0;
+};
+}
+static Memory::ArenaKept keptArenas[4];
+
+static Memory::Arena::Chunk *chunkHolding(Memory::Arena::Chunk *chunks, const void *block)
+{
+    for (Memory::Arena::Chunk *c = chunks; c; c = c->next)
+        if (block >= c->data() && block < c->data() + c->size) return c;
+    return nullptr;
+}
+
+static void freeChunks(Memory::Arena::Chunk *chunks)
+{
+    while (chunks) {
+        Memory::Arena::Chunk *next = chunks->next;
+        heap_caps_free(chunks);
+        chunks = next;
+    }
+}
+
+Memory::Arena::Arena(size_t chunk) : chunkBytes(chunk)
+{
+    previous = currentArena;
+    currentArena = this;
+}
+
+Memory::Arena::~Arena()
+{
+    if (currentArena == this) currentArena = previous;
+    if (!held) {
+        giveChunksBack();
+        return;
+    }
+    // Blocks outlived it: its chunks are kept until the last is freed (give).
+    ESP_LOGW(TAG, "an arena ended with %d blocks held; its %u bytes are kept until they are freed", held, (unsigned)chunkTotal);
+    for (ArenaKept &kept : keptArenas)
+        if (!kept.chunks) {
+            kept = {chunks, held};
+            return;
+        }
+    ESP_LOGE(TAG, "no room to keep the arena: its %u bytes are lost", (unsigned)chunkTotal);
+}
+
+void Memory::Arena::giveChunksBack()
+{
+    freeChunks(chunks);
+    chunks = nullptr;
+    freed = nullptr;
+    chunkTotal = use = 0;
+}
+
+bool Memory::Arena::reset()
+{
+    if (held) return false;
+    giveChunksBack();
+    return true;
+}
+
+Memory::Arena::Pause::Pause() : was(currentArena) { currentArena = nullptr; }
+Memory::Arena::Pause::~Pause() { currentArena = was; }
+
+Memory::Arena::Chunk *Memory::Arena::owner(const void *block) const
+{
+    return chunkHolding(chunks, block);
+}
+
+void *Memory::Arena::allocate(size_t bytes, void *caller)
+{
+    size_t need = arenaRounded(bytes);
+    // A freed block that fits, without wasting more than it holds.
+    for (Free **link = &freed; *link; link = &(*link)->next) {
+        size_t has = blockSize(*link);
+        if (has >= need && has <= 2 * need + 64) {
+            void *block = *link;
+            *link = (*link)->next;
+            blockCaller(block) = callerWord(caller);
+            held++;
+            use += has;
+            highestUse = std::max(highestUse, use);
+            return block;
+        }
+    }
+    // Else bumped from the newest chunk, or a new one.
+    if (!chunks || chunks->top + ARENA_HEADER + need > chunks->size) {
+        size_t size = std::max(chunkBytes, ARENA_HEADER + need);
+        Chunk *chunk = static_cast<Chunk *>(heap_caps_malloc(sizeof(Chunk) + size, MALLOC_CAP_8BIT));
+        if (!chunk) return nullptr;
+        *chunk = {chunks, size, 0};
+        chunks = chunk;
+        chunkTotal += sizeof(Chunk) + size;
+        highestChunks = std::max(highestChunks, chunkTotal);
+    }
+    uint8_t *block = chunks->data() + chunks->top + ARENA_HEADER;
+    chunks->top += ARENA_HEADER + need;
+    blockSize(block) = (uint32_t)need;
+    blockCaller(block) = callerWord(caller);
+    held++;
+    use += need;
+    highestUse = std::max(highestUse, use);
+    return block;
+}
+
+void Memory::Arena::release(void *block, Chunk *chunk)
+{
+    size_t size = blockSize(block);
+    blockCaller(block) = 0;
+    held--;
+    use -= size;
+    // The topmost block of its chunk gives its room back; any other is kept for reuse.
+    if (static_cast<uint8_t *>(block) + size == chunk->data() + chunk->top) chunk->top -= ARENA_HEADER + size;
+    else {
+        Free *f = static_cast<Free *>(block);
+        f->next = freed;
+        freed = f;
+    }
+}
+
+void *Memory::Arena::take(size_t bytes, void *caller)
+{
+    Arena *arena = currentArena;
+    if (!arena || xTaskGetCurrentTaskHandle() != mainTask) return nullptr;
+    return arena->allocate(bytes, caller);
+}
+
+void Memory::Arena::reportHeld(const char *where) const
+{
+    int shown = 0;
+    for (Chunk *c = chunks; c; c = c->next)
+        for (size_t at = 0; at < c->top;) {
+            uint8_t *block = c->data() + at + ARENA_HEADER;
+            size_t size = blockSize(block);
+            if (uint32_t caller = blockCaller(block); caller && shown++ < 24) {
+                char text[17];
+                for (int i = 0; i < 16; i++) text[i] = i < (int)size && block[i] >= 32 && block[i] < 127 ? (char)block[i] : '.';
+                text[16] = 0;
+                ESP_LOGW(TAG, "%s: held, %u bytes from 0x%08lx: |%s|", where, (unsigned)size, (unsigned long)caller, text);
+            }
+            at += ARENA_HEADER + size;
+        }
+}
+
+bool Memory::Arena::give(void *block)
+{
+    if (!block) return false;
+    // The current arena, those it was made under, then those kept.
+    for (Arena *arena = currentArena; arena; arena = arena->previous)
+        if (Chunk *chunk = arena->owner(block)) {
+            arena->release(block, chunk);
+            return true;
+        }
+    for (ArenaKept &kept : keptArenas)
+        if (kept.chunks && chunkHolding(kept.chunks, block)) {
+            if (--kept.held == 0) {
+                ESP_LOGI(TAG, "a kept arena's last block was freed; its chunks are given back");
+                freeChunks(kept.chunks);
+                kept = ArenaKept();
+            }
+            return true;
+        }
+    return false;
+}
+
+bool Memory::Arena::resize(void *block, size_t bytes, void *&moved)
+{
+    if (!block) return false;
+    Arena *arena = nullptr;
+    Chunk *chunk = nullptr;
+    for (Arena *a = currentArena; a && !chunk; a = a->previous)
+        if ((chunk = a->owner(block))) arena = a;
+    bool kept = false;
+    for (ArenaKept &k : keptArenas) kept |= k.chunks && chunkHolding(k.chunks, block);
+    if (!chunk && !kept) return false;
+    size_t had = blockSize(block);
+    // The topmost block of its chunk grows or shrinks in place where there is room.
+    if (chunk && static_cast<uint8_t *>(block) + had == chunk->data() + chunk->top) {
+        size_t start = static_cast<uint8_t *>(block) - chunk->data(), want = arenaRounded(bytes);
+        if (start + want <= chunk->size) {
+            blockSize(block) = (uint32_t)want;
+            chunk->top = start + want;
+            arena->use = arena->use - had + want;
+            arena->highestUse = std::max(arena->highestUse, arena->use);
+            moved = block;
+            return true;
+        }
+    }
+    void *grown = take(bytes);
+    if (!grown) grown = Memory::allocate(bytes);
+    if (grown) {
+        memcpy(grown, block, std::min<size_t>(had, bytes));
+        give(block);
+    }
+    moved = grown;   // null, the old block kept, if there is no room anywhere
+    return true;
+}
+
 // For stb_image, which is C (lib/stb_image/src/stb_image.c).
-extern "C" void *memoryAllocate(size_t bytes) { return Memory::allocate(bytes); }
-extern "C" void *memoryReallocate(void *p, size_t bytes) { return Memory::reallocate(p, bytes); }
+extern "C" void *memoryAllocate(size_t bytes)
+{
+    if (void *block = Memory::Arena::take(bytes, __builtin_return_address(0))) return block;
+    return Memory::allocate(bytes);
+}
+extern "C" void *memoryReallocate(void *p, size_t bytes)
+{
+    void *moved;
+    if (Memory::Arena::resize(p, bytes, moved)) return moved;
+    return Memory::reallocate(p, bytes);
+}
 // For HarfBuzz, which is C++ but allocates as C does (components/harfbuzz/hb-diptyx-config.h).
 extern "C" void *memoryCallocate(size_t count, size_t bytes)
 {
     if (bytes && count > SIZE_MAX / bytes) return nullptr;
-    void *p = Memory::allocate(count * bytes);
+    void *p = memoryAllocate(count * bytes);
     if (p) memset(p, 0, count * bytes);
     return p;
 }
-extern "C" void memoryFree(void *p) { free(p); }
+extern "C" void memoryFree(void *p)
+{
+    if (!Memory::Arena::give(p)) free(p);
+}
 
 Memory::Busy::Busy() { if (xTaskGetCurrentTaskHandle() == mainTask) busy++; }
 Memory::Busy::~Busy() { if (xTaskGetCurrentTaskHandle() == mainTask) busy--; }
@@ -173,6 +408,8 @@ static void *allocate(std::size_t size, void *caller)
     allocated.fetch_add(1, std::memory_order_relaxed);
     if (xTaskGetCurrentTaskHandle() == mainTask) serveAsked();
     bool test = injected();
+    if (!test)
+        if (void *block = Memory::Arena::take(size, caller)) return block;
     // Once more after the caches give way, but not again: another task's release does not
     // repeat, and a second freeing of what the first freed finds nothing.
     for (int tries = 0; !test && tries < 2; tries++) {
@@ -197,9 +434,9 @@ void *operator new[](std::size_t size, const std::nothrow_t &) noexcept
 {
     try { return allocate(size, __builtin_return_address(0)); } catch (...) { return nullptr; }
 }
-void operator delete(void *block) noexcept { free(block); }
-void operator delete[](void *block) noexcept { free(block); }
-void operator delete(void *block, std::size_t) noexcept { free(block); }
-void operator delete[](void *block, std::size_t) noexcept { free(block); }
-void operator delete(void *block, const std::nothrow_t &) noexcept { free(block); }
-void operator delete[](void *block, const std::nothrow_t &) noexcept { free(block); }
+void operator delete(void *block) noexcept { memoryFree(block); }
+void operator delete[](void *block) noexcept { memoryFree(block); }
+void operator delete(void *block, std::size_t) noexcept { memoryFree(block); }
+void operator delete[](void *block, std::size_t) noexcept { memoryFree(block); }
+void operator delete(void *block, const std::nothrow_t &) noexcept { memoryFree(block); }
+void operator delete[](void *block, const std::nothrow_t &) noexcept { memoryFree(block); }

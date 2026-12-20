@@ -588,7 +588,7 @@ void main_task(void *param) {
     Memory::setWaker(Device::wake);
     // cJSON's trees (Calibre, the web server, settings, catalogs) are allocated as the rest
     // are, the caches giving way should they not fit.
-    static cJSON_Hooks hooks = {memoryAllocate, free};
+    static cJSON_Hooks hooks = {memoryAllocate, memoryFree};   // an arena's blocks too (allocation.h)
     cJSON_InitHooks(&hooks);
     memoryCheckpoint("main task");
     esp_sleep_wakeup_cause_t wakeupReason = esp_sleep_get_wakeup_cause();
