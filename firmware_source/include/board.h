@@ -31,12 +31,17 @@
 
 #if defined(DIPTYX_BOARD_X3)
 
-// One page of 528 by 792 on a 3.7 inch panel (UC8279d).
+// One page of 528 by 792 on a 3.7 inch panel (UC8279d), 259 pixels to the inch. It is held
+// closer than the Diptyx, so sizes are reckoned at a lower, nominal resolution, as phones'
+// are: text is smaller to the hand than its size in points says, and reads as large. At 180,
+// the menus' text fits the narrower page at its default size, as it does on the Diptyx.
+#ifndef BOARD_DPI
+#define BOARD_DPI    180.0
+#endif
 #define BOARD_NAME   "Xteink X3"
 #define BOARD_PAGES  1
 #define EPD_WIDTH    792
 #define EPD_HEIGHT   528
-#define BOARD_DPI    259.0
 
 #else
 
@@ -51,3 +56,12 @@
 
 // A page's pixels: one plane of a frame (frame.h).
 #define PAGE_PIXELS  (EPD_WIDTH * EPD_HEIGHT)
+
+#ifdef __cplusplus
+// The interface's lengths are drawn for the Diptyx's 138.3 dpi: this gives a length of its
+// pixels as this board's, the same size to the eye. On the Diptyx it is the length itself.
+constexpr int boardPixels(int diptyxPixels)
+{
+    return (int)(diptyxPixels * (BOARD_DPI / 138.3) + 0.5);
+}
+#endif

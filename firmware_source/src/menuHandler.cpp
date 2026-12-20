@@ -231,7 +231,7 @@ MenuHandler::MenuHandler(Renderer *renderer)
         Device::getInstance().renderSettings.chapterStart = CHAPTERS_NEXT_PAGE;
         Device::getInstance().renderSettings.marginsVertical = 4 * SPACING_ONE;
         Device::getInstance().renderSettings.marginsHorizontal = 4 * SPACING_ONE;
-        Device::getInstance().renderSettings.fontPoints = 16;
+        Device::getInstance().renderSettings.fontPoints = boardPixels(16);
         Device::getInstance().renderSettings.fontFamily = Device::getInstance().renderer->fontHandler.familyIndex(FontHandler::BUILTIN_FAMILY);
         Device::getInstance().saveSettings();
         
@@ -334,7 +334,7 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
     menuFontBox = familyPicker(N_("Menu font"), N_("Typeface of the text in menus"), &(Device::getInstance().deviceSettings.menuFont));
     deviceSettingsMenu->addChild(menuFontBox);
     menuSizeBox = std::make_shared<ValueElement>(renderer, std::string(N_("Menu text size")),std::string(N_("Size of the text in menus")),
-    std::vector<int> {15}, std::vector<std::string> {N_("8 pt")}, &(Device::getInstance().deviceSettings.menuPixels));
+    std::vector<int> {boardPixels(15)}, std::vector<std::string> {N_("8 pt")}, &(Device::getInstance().deviceSettings.menuPixels));
     menuSizeBox->picker = true;
     deviceSettingsMenu->addChild(menuSizeBox);
     auto repeatDelayBox = std::make_shared<ValueElement>(renderer, std::string(N_("Key repeat delay")),std::string(N_("Hold time before a button repeats")),
@@ -715,7 +715,7 @@ void MenuHandler::openFontPicker(const std::shared_ptr<ValueElement> &value)
     // Whether entries of these heights fill no more than the screen, both pages, laid out as
     // MenuElement::renderElement lays them out.
     MenuMetrics m = menuMetrics(renderer);
-    int room = (EPD_WIDTH - m.titleHeight - m.line) - m.titleHeight;
+    int room = (EPD_WIDTH - m.statusTop - m.titleHeight - m.line) - m.titleHeight;
     int line = m.line + 2 * m.pad + 1, headed = 2 * (m.line + 2 * m.pad) + 1;   // FontEntryElement's heights
     auto fits = [&](const std::vector<int> &heights) {
         int pages = 1, used = 0;
@@ -2093,8 +2093,8 @@ void MenuHandler::showProgress(int64_t received, int64_t length)
     if (received > 0 && !done && now - progressShownAt < 1000000) return;   // once a second
     progressShownAt = now;
     MenuMetrics m = menuMetrics(renderer);
-    const int side = 8, height = 4;
-    int width = EPD_HEIGHT - 2 * side, y = EPD_WIDTH - m.titleHeight - m.line / 2 - height / 2;
+    const int side = boardPixels(8), height = boardPixels(4);
+    int width = EPD_HEIGHT - 2 * side, y = EPD_WIDTH - m.statusTop - m.titleHeight - m.line / 2 - height / 2;
     renderer->framebuffer = leftPageFrameBuffer;
     renderer->drawUiRectangle(side, y, width, height, false);
     if (length > 0) renderer->drawUiRectangle(side, y, (int)(width * std::min<int64_t>(received, length) / length), height, true);
@@ -2734,7 +2734,7 @@ void MenuHandler::updateFont()
 // page on the right.
 bool MenuHandler::spread() const
 {
-    return currentElement != readSettingsMenu;
+    return BOARD_PAGES > 1 && currentElement != readSettingsMenu;
 }
 
 // Draw the current menu into the page buffers. When the menu is spread across both pages,
@@ -2747,6 +2747,8 @@ void MenuHandler::renderMenu()
     // the menus are mirrored.
     if (spread()) renderer->drawBattery(renderer->mirroring() ? leftPageFrameBuffer : rightPageFrameBuffer,
                                         Device::getInstance().getBatteryPercentage(), false);
+    // A board of one page has the battery on it, beside ↩.
+    else if (BOARD_PAGES == 1) renderer->drawBattery(leftPageFrameBuffer, Device::getInstance().getBatteryPercentage(), false);
     renderer->framebuffer = this->leftPageFrameBuffer;
     // Names the font picker drew for the first time are kept for its next showing.
     renderer->fontHandler.saveNamePictures();
@@ -2849,7 +2851,7 @@ void MenuHandler::showMenu()
             delete parser;
         }
     }
-    if(!spread() && !bookPage) this->renderer->drawBattery(rightPageFrameBuffer,Device::getInstance().getBatteryPercentage(),true);
+    if(BOARD_PAGES > 1 && !spread() && !bookPage) this->renderer->drawBattery(rightPageFrameBuffer,Device::getInstance().getBatteryPercentage(),true);
     if(hurried)
     {
         renderer->epd.draftPicture(true, leftPageFrameBuffer);

@@ -29,7 +29,7 @@
 #include "device.h"
 #include "menuHandler.h"
 
-static const int MARGIN = 16;  // pixels around the keys and the text
+static const int MARGIN = boardPixels(16);  // pixels around the keys and the text
 
 #include "translation.h"
 
@@ -57,8 +57,8 @@ TextEntry::Panel TextEntry::panel()
     p.prompt = renderer->wrapUiText(prompt, false, m.pixels, EPD_HEIGHT - 4 * MARGIN);
     p.boxHeight = m.titleAscent + m.titleDescent + 2 * m.pad;
     int dialog = MARGIN + (1 + p.prompt.size()) * m.line + m.pixels / 2 + p.boxHeight + MARGIN;
-    p.top = keyboard.fit(EPD_WIDTH - m.titleHeight - dialog);
-    int below = (EPD_WIDTH - m.titleHeight - p.top - dialog) / 2;
+    p.top = keyboard.fit(EPD_WIDTH - m.statusTop - m.titleHeight - dialog);
+    int below = (EPD_WIDTH - m.statusTop - m.titleHeight - p.top - dialog) / 2;
     p.dialogBottom = p.top + std::max(MARGIN / 2, below);
     p.dialogTop = p.dialogBottom + dialog;
     p.boxBottom = p.dialogBottom + MARGIN;

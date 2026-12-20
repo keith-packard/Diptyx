@@ -26,7 +26,7 @@
 #include "UIElements.h"
 #include "device.h"
 
-static const int MARGIN = 16;  // pixels around the keys
+static const int MARGIN = boardPixels(16);  // pixels around the keys
 
 SoftKeyboard::SoftKeyboard(Renderer *renderer, std::string cancel, std::string done)
     : renderer(renderer), cancelLabel(std::move(cancel)), doneLabel(std::move(done))
@@ -89,11 +89,12 @@ static SoftKeyboard::KeySize keySize(const MenuMetrics &m)
     return {m.pixels * 5 / 2, m.pixels / 2};
 }
 
-// A row of ten keys, the widest, fits on the left page unless the menu text is large.
+// A row of ten keys, the widest, fits on the left page unless the menu text is large. A board
+// of one page has only it.
 bool SoftKeyboard::spread() const
 {
     MenuMetrics m = menuMetrics(renderer);
-    return keySize(m).width(100) > EPD_HEIGHT - 2 * MARGIN;
+    return BOARD_PAGES > 1 && keySize(m).width(100) > EPD_HEIGHT - 2 * MARGIN;
 }
 
 int SoftKeyboard::fit(int room)

@@ -21,6 +21,7 @@ struct MenuMetrics {
     int ascent, descent, line; // descent is positive, below the baseline
     int pad;          // above and below each item's text
     int titlePixels, titleAscent, titleDescent, titleHeight; // the title's size also sets ↩'s
+    int statusTop;    // the status line's band above the title (Renderer::menuStatusHeight)
 };
 MenuMetrics menuMetrics(Renderer *renderer);
 

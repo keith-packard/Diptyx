@@ -1209,6 +1209,14 @@ int Renderer::statusHeight()
     return StatusText(this, true).height();
 }
 
+// A board of one page shows the menus' status line across its top, as the menus' bottom row
+// holds ↩ and ⌄; on the Diptyx it is at the foot of the menus' second page, taking no room
+// from the first.
+int Renderer::menuStatusHeight()
+{
+    return BOARD_PAGES == 1 ? StatusText(this, false).height() : 0;
+}
+
 // Draw a message centered in a white band across the bottom of the page, like the notices
 // over the engravings. width and height return the band's size.
 // Standby's band, laid out as the power-off notice's is: across the bottom of the page, a rule
@@ -1441,7 +1449,7 @@ void Renderer::drawLevel(int x, int y, int level)
 // The fold's square is cleared first, so no text shows through the flap or the corner
 // folded away; removing the mark draws the page again.
 static const float DOG_EAR_SIDE = 0.72f, DOG_EAR_CENTER = 0.36f, DOG_EAR_FOLD = 0.6f;
-static const int DOG_EAR_PIXELS = 112; // a fold of about 48 pixels
+static const int DOG_EAR_PIXELS = boardPixels(112); // a fold of about 48 of the Diptyx's pixels
 
 void Renderer::drawBookMark(unsigned char* framebuffer,bool ink)
 {
@@ -1499,7 +1507,10 @@ void Renderer::drawBattery(unsigned char* framebuffer,int level,bool overBook)
     bool flip = mirroring();
     StatusText text(this, overBook);
     int pixels = text.pixels;
-    int band = text.height(), baseline = 1 - text.descender;
+    // Over the menus of a board of one page, the line is across the top (menuStatusHeight).
+    int band = text.height();
+    int base = !overBook && BOARD_PAGES == 1 ? EPD_WIDTH - band : 0;
+    int baseline = base + 1 - text.descender;
     // The battery is as tall as the percentage's digits and twice as wide, centered on them.
     int digits = text.digitHeight();
     const int height = std::max(9, digits), width = 2 * height, nub = std::max(2, height / 5);
@@ -1545,7 +1556,7 @@ void Renderer::drawBattery(unsigned char* framebuffer,int level,bool overBook)
     auto last = lastLeft.find(framebuffer);
     int clearFrom = last == lastLeft.end() ? x : std::min(x, last->second);
     lastLeft[framebuffer] = x;
-    rectangle(clearFrom, 0, EPD_HEIGHT - clearFrom, band, false);
+    rectangle(clearFrom, base, EPD_HEIGHT - clearFrom, band, false);
     if (serving) drawUiText(servingX, baseline, "⇅", pixels, false);
     if (wifi) {
         // The arcs span a right angle, opening upward from the dot, each pixel inked by
@@ -1568,11 +1579,11 @@ void Renderer::drawBattery(unsigned char* framebuffer,int level,bool overBook)
     std::string clock = overBook ? "" : Device::getInstance().resting ? _("Standby") : Device::getInstance().clockText();
     if (!clock.empty()) {
         int clockWidth = text.width(clock);
-        rectangle((EPD_HEIGHT - clockWidth) / 2 - GLYPH_WIDTH/2, 0, clockWidth + GLYPH_WIDTH, band, false);
+        rectangle((EPD_HEIGHT - clockWidth) / 2 - GLYPH_WIDTH/2, base, clockWidth + GLYPH_WIDTH, band, false);
         text.draw((EPD_HEIGHT - clockWidth) / 2, baseline, clock);
     }
     int sunlightWidth = uiTextWidth("☼", false, pixels) + GLYPH_WIDTH;
-    rectangle(0, 0, sunlightWidth, band, false);
+    rectangle(0, base, sunlightWidth, band, false);
     if (battery) {
         text.draw(levelX, baseline, levelString);
         int y = baseline + (digits - height) / 2;

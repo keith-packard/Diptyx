@@ -24,6 +24,7 @@ MenuMetrics menuMetrics(Renderer *renderer)
     m.titleAscent = titleAscent;
     m.titleDescent = -titleDescent;
     m.titleHeight = titleLine + 2 * m.pad;
+    m.statusTop = renderer->menuStatusHeight();
     return m;
 }
 
@@ -42,8 +43,8 @@ static std::string fitText(Renderer *renderer, std::string text, bool bold, int 
     return text + "…";
 }
 
-static const int MENU_SIDE = 8; // pixels between the page edge and an item
-static const int MENU_GAP = 2;  // pixels between a rule and a highlighted item
+static const int MENU_SIDE = boardPixels(8); // pixels between the page edge and an item
+static const int MENU_GAP = boardPixels(2);  // pixels between a rule and a highlighted item
 
 int UIElement::textLines() const
 {
@@ -93,7 +94,7 @@ static int openMarkWidth(Renderer *renderer, const MenuMetrics &m)
 // the bottom, leaving a row above for ⌃ and one below for ⌄ and, but in the main menu, ↩.
 int MenuElement::titleBand(const MenuMetrics &m) const
 {
-    return m.titleHeight + (subtitle.empty() ? 0 : m.line);
+    return m.statusTop + m.titleHeight + (subtitle.empty() ? 0 : m.line);
 }
 
 int MenuElement::columnEnd(int first, const MenuMetrics &m)
@@ -113,7 +114,7 @@ int MenuElement::spreadsNeeded()
     MenuMetrics m = menuMetrics(renderer);
     int spreads = 0;
     for (int first = 0; first < (int)children.size(); spreads++)
-        for (int c = 0; c < 2; c++) first = columnEnd(first, m);
+        for (int c = 0; c < BOARD_PAGES; c++) first = columnEnd(first, m);
     return spreads;
 }
 
@@ -133,7 +134,7 @@ void MenuElement::renderElement(unsigned char *rightPage)
 
     // The title is centered. Except in the main menu, ↩ at the bottom left labels the left
     // page button, which goes back; mirrored, ↪ at the bottom right labels the right one.
-    int titleBaseline = EPD_WIDTH - m.pad - m.titleAscent;
+    int titleBaseline = EPD_WIDTH - m.statusTop - m.pad - m.titleAscent;
     bool back = elementName != "Diptyx E-reader";
     if (back) renderer->drawUiCharacter(MENU_SIDE + m.pad, m.pad + m.titleDescent, renderer->mirroring() ? 0x21AA : 0x21A9, m.titlePixels, false);
     // The title spans the page at the title size if it fits, else at the text size,
@@ -146,7 +147,7 @@ void MenuElement::renderElement(unsigned char *rightPage)
     if (!subtitle.empty()) {
         std::string line = fitText(renderer, subtitle, false, m.pixels, titleWidth);
         renderer->drawUiText((EPD_HEIGHT - renderer->uiTextWidth(line, false, m.pixels)) / 2,
-                             EPD_WIDTH - m.titleHeight - m.ascent, line, m.pixels, false);
+                             EPD_WIDTH - m.statusTop - m.titleHeight - m.ascent, line, m.pixels, false);
     }
 
     if(selectedChildIndex<0) selectedChildIndex=0;
@@ -453,7 +454,7 @@ void ValueElement::renderPicker()
     pickerHeight = (shown + 2) * rowHeight + 2 * padding; // a row above and below for ⌃ and ⌄
     pickerX = EPD_HEIGHT - MENU_SIDE - pickerWidth;
     int top = drawValueYPos + drawValueHeight / 2 + pickerHeight / 2; // y grows up the page
-    top = std::min(top, EPD_WIDTH - m.titleHeight);                   // below the title
+    top = std::min(top, EPD_WIDTH - m.statusTop - m.titleHeight);     // below the title
     top = std::max(top, pickerHeight + padding);
     pickerY = top - pickerHeight;
 

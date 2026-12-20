@@ -1,6 +1,7 @@
 // Device stores global information and variables
 #pragma once
 #include <string>
+#include "board.h"
 #include "reader.h"
 #include "bookHandler.h"
 #include "spacing.h"
@@ -82,7 +83,7 @@ public:
         int doubleTapMs = 500;          // the page buttons
         int doubleTapJoystickMs = 250;  // the joystick
         int doubleTapWindow(int pin) const;
-        int menuPixels = 15;  // the menu text size, in pixels per em (15 is 8 pt)
+        int menuPixels = boardPixels(15);  // the menu text size, in pixels per em (8 pt)
         int menuFont = -1;    // the family index of the interface text, -1 until set (Vera Sans); saved by name
         int repeatDelay = 500; // milliseconds a button is held before it repeats, 0 for never
         int repeatInterval = 200; // milliseconds between repeats

@@ -130,6 +130,7 @@ public:
     // Returns the height in pixels of the status line at the bottom of book pages (page
     // number, battery). It is set in the book font's size, like everything over the book.
     int statusHeight();
+    int menuStatusHeight();
     // Draw a message centered in a white band across the bottom of the page; returns the
     // band's width and height.
     void drawStandbyBand(const std::string &message, int &width, int &height);

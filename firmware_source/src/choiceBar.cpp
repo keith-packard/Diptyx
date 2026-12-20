@@ -27,7 +27,7 @@
 #include "device.h"
 #include "menuHandler.h"
 
-static const int MARGIN = 16; // pixels around the message and the buttons, as for the keyboard
+static const int MARGIN = boardPixels(16); // pixels around the message and the buttons, as for the keyboard
 
 #include "translation.h"
 

@@ -24,8 +24,8 @@ NotificationHandler::NotificationHandler(Renderer *renderer)
 // onto as many lines as it needs. Choices and progress bars go below the rule.
 struct NoticeLine { std::string text; bool bold; };
 
-static const int NOTICE_SIDE = 2*GLYPH_WIDTH; // pixels between the page edge and the rules
-static const int NOTICE_TOP = 184;            // pixels from the top of the page to the notice
+static const int NOTICE_SIDE = boardPixels(2*GLYPH_WIDTH); // pixels between the page edge and the rules
+static const int NOTICE_TOP = boardPixels(184);            // pixels from the top of the page to the notice
 
 // Draw the notice and return the y of its rule.
 static int drawNotice(Renderer *renderer, const std::vector<NoticeLine> &lines)
