@@ -566,9 +566,10 @@ void panelTurn(int step)
         drawNumber(10, TOP + i * BAND + 10, frames, 2);
     };
     if (step == 5) {
+        const int RAMP_STEP = 4;   // frames between bands
         // The labels first, at full black, then the bands, a bit of their count an update.
         memcpy(old, page, sizeof page);
-        for (int i = 0; i < 16; i++) band(i, i);
+        for (int i = 0; i < 16; i++) band(i, RAMP_STEP * i);
         panelTable(0x20, GROUND | 10, 0, 0, 0);
         panelTable(0x21, GROUND | 10, 0, 0, 0);
         panelTable(0x22, GROUND | 10, 0, 0, 0);
@@ -579,22 +580,31 @@ void panelTurn(int step)
         memcpy(labels, page, sizeof page);
         // The ramp at the fastest frame clock (7.7 ms a frame, against 11.7 ms at 0x0F).
         panelCommand(0x30, {0x18});
-        for (int bit = 0; bit < 4; bit++) {
-            // Old all white and new the bands with this bit, so only they take the white to
-            // black table; the labels, already black, are not in either plane.
+        // Each band takes one continuous drive from white, as text will: three bands an update,
+        // one in each of the tables the old and new planes' bits choose (black-white,
+        // white-black, black-black), padded at ground to the longest. White-white, everything
+        // else, stays at ground; the labels are in neither plane.
+        for (int u = 0; u < 5; u++) {
             memset(old, 0xFF, sizeof old);
             memset(page, 0xFF, sizeof page);
-            for (int i = 0; i < 16; i++)
-                if (i & (1 << bit))
-                    for (int r = TOP + i * BAND; r < TOP + i * BAND + BAND - 6; r++)
-                        for (int c = LEFT; c < RIGHT; c++) ink(c, r);
-            const uint8_t w = (uint8_t)(1 << bit);
-            panelTable(0x20, GROUND | w, 0, 0, 0);
-            panelTable(0x21, GROUND | w, 0, 0, 0);
-            panelTable(0x22, GROUND | w, 0, 0, 0);
-            panelTable(0x23, BLACK | w, 0, 0, 0);
-            panelTable(0x24, GROUND | w, 0, 0, 0);
-            snprintf(what, sizeof what, "ramp, %d frames", w);
+            uint8_t f[3];
+            for (int k = 0; k < 3; k++) {
+                const int i = 3 * u + k + 1;
+                f[k] = (uint8_t)(RAMP_STEP * i);
+                const bool oldBlack = k != 1, newBlack = k != 0;
+                for (int r = TOP + i * BAND; r < TOP + i * BAND + BAND - 6; r++)
+                    for (int c = LEFT; c < RIGHT; c++) {
+                        if (oldBlack) old[c * ROW_BYTES + r / 8] &= ~(0x80 >> (r & 7));
+                        if (newBlack) ink(c, r);
+                    }
+            }
+            const uint8_t longest = f[2];
+            panelTable(0x20, GROUND | longest, 0, 0, 0);
+            panelTable(0x21, GROUND | longest, 0, 0, 0);
+            panelTable(0x22, BLACK | f[0], GROUND | (longest - f[0]), 0, 0);
+            panelTable(0x23, BLACK | f[1], GROUND | (longest - f[1]), 0, 0);
+            panelTable(0x24, BLACK | longest, 0, 0, 0);
+            snprintf(what, sizeof what, "ramp, %d, %d, %d frames", f[0], f[1], f[2]);
             panelUpdate(what);
         }
         panelCommand(0x30, {0x0F});
