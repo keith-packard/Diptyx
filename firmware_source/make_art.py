@@ -20,8 +20,9 @@
 
 # Before each build (platformio.ini's extra_scripts): draws the art the firmware embeds
 # from its programs in art/, into generated/, when a drawing is missing or older than its
-# program. The dog-ear is drawn for every board (art/dogears), as each build embeds all.
-# Needs Nickle and cairo-5c (Debian's nickle and cairo-5c).
+# programs: the dog-ear for every board (art/dogears), as each build embeds all, and the
+# logo's pictures (art/logos.5c, from art/logo.5c). Needs Nickle and cairo-5c (Debian's
+# nickle and cairo-5c).
 
 import os
 import shutil
@@ -47,7 +48,8 @@ def draw(program, args, output):
         sys.stderr.write("make_art.py: drawing %s needs nickle (Debian's nickle and cairo-5c)\n" % os.path.basename(output))
         env.Exit(1)
     os.makedirs(generated, exist_ok=True)
-    if subprocess.call([nickle, program] + args, stdout=subprocess.DEVNULL) != 0:
+    # From art/, where a program loads another (logos.5c loads logo.5c)
+    if subprocess.call([nickle, program] + args, stdout=subprocess.DEVNULL, cwd=art) != 0:
         sys.stderr.write("make_art.py: %s failed\n" % os.path.basename(program))
         env.Exit(1)
 
@@ -63,3 +65,9 @@ with open(sizes) as table:
         out = os.path.join(generated, "dogear-" + name)
         if stale(out + ".bin", program, sizes):
             draw(program, [size, levels, out], out + ".bin")
+
+# The logo's pictures, as art.h lists them
+LOGOS = ["logo-name", "logo-book", "logo-dormouse", "logo-word", "logo-line-small", "logo-line"]
+programs = [os.path.join(art, "logos.5c"), os.path.join(art, "logo.5c")]
+if any(stale(os.path.join(generated, name + ".art"), *programs) for name in LOGOS):
+    draw(programs[0], [generated], os.path.join(generated, LOGOS[0] + ".art"))

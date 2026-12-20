@@ -1,0 +1,151 @@
+#!/usr/bin/env nickle
+#
+# Copyright © 2026 Keith Packard
+#
+# Redistribution and use in source and binary forms, with or without
+# modification, are permitted provided that the following conditions
+# are met:
+#
+# 1. Redistributions of source code must retain the above copyright
+#    notice, this list of conditions and the following disclaimer.
+#
+# 2. Redistributions in binary form must reproduce the above
+#    copyright notice, this list of conditions and the following
+#    disclaimer in the documentation and/or other materials provided
+#    with the distribution.
+#
+# 3. Neither the name of the copyright holder nor the names of its
+#    contributors may be used to endorse or promote products derived
+#    from this software without specific prior written permission.
+#
+# THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+# "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+# LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
+# FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
+# COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT,
+# INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+# (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+# SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+# HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
+# STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+# ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED
+# OF THE POSSIBILITY OF SUCH DAMAGE.
+
+/*
+ * The logo's pictures the firmware draws (art.h), from logo.5c's drawings in its four grays:
+ *
+ *      nickle logos.5c OUT
+ *
+ * run from this folder, as it loads logo.5c. For each picture, writes OUT/NAME.art and
+ * OUT/NAME.png, to look at. An .art file is a width and a height (two bytes each, least
+ * significant first), then runs of pixels, rows from the top and each row from its left,
+ * a byte a run: its ink in the top two bits (0 white, which the firmware leaves as the
+ * page has it, to 3 black) and its length less one in the other six. Each picture's size is
+ * a whole multiple of a quarter of its drawing's, so its strokes are whole pixels.
+ */
+
+load "logo.5c"
+
+void
+write_art(cairo_t cr, string path)
+{
+    surface_t s = get_target(cr);
+    int       w = floor(width(cr)), h = floor(height(cr));
+
+    twixt (file f = File::open(path, "w"); File::close(f)) {
+        File::putb(w & 0xff, f);
+        File::putb(w >> 8, f);
+        File::putb(h & 0xff, f);
+        File::putb(h >> 8, f);
+        int level = -1, run = 0;
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                int v = Image::get_pixel(s, x, y) & 0xff;
+                int l = 3 - floor(v * 3 / 255 + .5);
+
+                if (l != level || run == 64) {
+                    if (run > 0)
+                        File::putb((level << 6) | (run - 1), f);
+                    level = l;
+                    run = 0;
+                }
+                run++;
+            }
+        if (run > 0)
+            File::putb((level << 6) | (run - 1), f);
+    }
+}
+
+void
+logos_main(string directory)
+{
+    typedef struct {
+        string   name;
+        design_t design;
+        int      width; /* in pixels */
+    } picture_t;
+    picture_t[*] pictures = {
+        /* The boot splash and the firmware's version: the dormouse asleep on its name */
+        {
+            name = "logo-name",
+            design = (design_t) { name = "name", x = 0, y = -96,
+                                  width = NAME, height = 148, draw = nest },
+            width = 348
+        },
+        /* Powered off: asleep on its book, at three times its size */
+        {
+            name = "logo-book",
+            design = (design_t) { name = "book", x = 0, y = 0, width = 104,
+                                  height = 108, draw = book },
+            width = 312
+        },
+        /* Standby: the dormouse alone, filling a page */
+        {
+            name = "logo-dormouse",
+            design = (design_t) { name = "dormouse", x = 0, y = 8, width = 96,
+                                  height = 92,
+                                  draw = void func(cairo_t cr, palette_t p) {
+                                             dormouse(cr, p);
+                                         } },
+            width = 432
+        },
+        /* Standby's other page: the name alone */
+        {
+            name = "logo-word",
+            design = (design_t) { name = "word", x = 0, y = 0,
+                                  width = NAME, height = 52, draw = name },
+            width = 348
+        },
+        /*
+         * The main menu's title: the name and the dormouse after it, at half its size and at
+         * three quarters
+         */
+        {
+            name = "logo-line-small",
+            design = (design_t) { name = "line", x = 0, y = -8, width = 424,
+                                  height = 60, draw = line_after },
+            width = 212
+        },
+        {
+            name = "logo-line",
+            design = (design_t) { name = "line", x = 0, y = -8, width = 424,
+                                  height = 60, draw = line_after },
+            width = 318
+        },
+    };
+
+    make_directory(directory);
+    for (int i = 0; i < dim(pictures); i++) {
+        cairo_t cr = image(pictures[i].design, GRAY, pictures[i].width, true);
+
+        reduce(cr, FOUR_GRAYS);
+        write_art(cr, directory + "/" + pictures[i].name + ".art");
+        write_png(cr, directory + "/" + pictures[i].name + ".png");
+    }
+}
+
+if (dim(argv) != 2) {
+    File::fprintf(stderr, "usage: %s OUT\n", argv[0]);
+    exit(1);
+}
+logos_main(argv[1]);

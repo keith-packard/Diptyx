@@ -184,6 +184,12 @@ void NotificationHandler::drawStorageAccessNotication()
 // the text, above the power button.
 void NotificationHandler::drawPowerOffNotification()
 {
+    if (BOARD_PAGES == 1) {
+        // One page, the X3's: off is deep sleep, which a held power button ends.
+        drawSplashNotice(ENGRAVING_POWER_OFF_LEFT, ENGRAVING_POWER_OFF_RIGHT, {{_("Off; hold the power button to start it"), true}}, 0);
+        showSplashNotice(true);
+        return;
+    }
     int pixels = renderer->uiPixels(), ascender, descender, lineHeight;
     renderer->fontHandler.uiLineMetrics(pixels, ascender, descender, lineHeight);
     int pad = std::max(4, pixels / 2);
@@ -196,9 +202,9 @@ void NotificationHandler::drawPowerOffNotification()
 }
 
 
-// The splash is shown at boot while the fonts and library load. It is the printing shop's
-// engraving across both pages (from make_splash.py), with a white band at the bottom of the
-// left page holding what is happening, a progress bar, and the firmware version. It is
+// The splash is shown at boot while the fonts and library load. It is the logo, the dormouse
+// asleep on its name, on the left page (art.h), with a white band at the bottom of the page
+// holding what is happening, a progress bar, and the firmware version. It is
 // drawn with a full refresh over whatever the panels held, which the loading then overlaps.
 void NotificationHandler::drawSplash()
 {
