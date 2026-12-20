@@ -2,9 +2,10 @@
 # board built for (include/board.h).
 FILE(GLOB app_sources ${CMAKE_SOURCE_DIR}/src/*.cpp ${CMAKE_SOURCE_DIR}/src/*.c)
 if(IDF_TARGET STREQUAL "esp32c3")
-    # The Xteink X3: no USB OTG (MTP, 9P, drive mode), and for now no radios; its own start
-    # and main loop, card, buttons, and stand-ins for what it lacks.
-    list(FILTER app_sources EXCLUDE REGEX "/(main|mtp|ninep|usbMassStorage|wifi|webServer|calibre|http|bluetooth|sdDiagnostics)\\.cpp$")
+    # The Xteink X3: no USB OTG (MTP, 9P, drive mode), for now no radios, and no notes, which
+    # are written with a Bluetooth keyboard (board.h's BOARD_NOTES); its own start and main
+    # loop, card, buttons, and stand-ins for what it lacks.
+    list(FILTER app_sources EXCLUDE REGEX "/(main|mtp|ninep|usbMassStorage|wifi|webServer|calibre|http|bluetooth|sdDiagnostics|note|noteEditor)\\.cpp$")
     FILE(GLOB board_sources ${CMAKE_SOURCE_DIR}/src/board/x3/*.cpp)
     list(APPEND app_sources ${board_sources})
     set(board_requires esp_adc esp_driver_i2c esp_driver_spi esp_driver_sdspi esp_driver_usb_serial_jtag)

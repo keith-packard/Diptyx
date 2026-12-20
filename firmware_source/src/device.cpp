@@ -771,7 +771,9 @@ void Device::drawOwedNow()
         else menuHandler->owed = MenuHandler::Owed::None;
     }
     if (reader) reader->drawOwed();   // only while reading
+#if BOARD_NOTES
     NoteEditor::instance().drawOwed();   // only while the note is open
+#endif
 }
 
 void Device::dropOwedDraws()
@@ -779,7 +781,9 @@ void Device::dropOwedDraws()
     drawOwed = false;
     if (menuHandler) menuHandler->owed = MenuHandler::Owed::None;
     if (reader) reader->dropOwed();
+#if BOARD_NOTES
     NoteEditor::instance().dropOwed();
+#endif
 }
 
 bool Device::pressWaiting()

@@ -45,7 +45,9 @@ bool dispatchKey(const Device::ButtonEvent &event)
     Device &device = Device::getInstance();
     // A character typed on the soft keyboard goes where a keyboard's typing would.
     if (event.text) {
+#if BOARD_NOTES
         if (NoteEditor::instance().takeText(event.character)) return false;
+#endif
         if (device.state == Device::State::Menu && device.menuHandler && device.menuHandler->typingText()) {
             device.menuHandler->textCharacter(event.character);
             last_interaction_time = esp_timer_get_time();
@@ -53,7 +55,9 @@ bool dispatchKey(const Device::ButtonEvent &event)
         return false;
     }
     Bluetooth::KeyEvent key = {event.page, event.usage, event.modifiers, event.down};
+#if BOARD_NOTES
     if (NoteEditor::instance().takeKey(key)) return false;
+#endif
     if (device.state == Device::State::Menu && device.menuHandler && device.menuHandler->typingText()) {
         device.menuHandler->textKey(key);
         last_interaction_time = esp_timer_get_time();
@@ -115,6 +119,7 @@ bool Device::dispatchPresses()
     bool interacted = false;
     // A note being written takes the buttons, its keys, and its saves, unless the device
     // is asking about USB.
+#if BOARD_NOTES
     if(state==Device::State::Notes)
     {
         static const gpio_num_t noteButtons[] = {PAGE_LEFT_BUTTON, MIDDLE_BUTTON, ARROW_UP_BUTTON, ARROW_DOWN_BUTTON, PAGE_RIGHT_BUTTON};
@@ -122,6 +127,7 @@ bool Device::dispatchPresses()
             if(buttonFires(pin)) NoteEditor::instance().button(pin);
         if(NoteEditor::instance().poll()) interacted = true;
     }
+#endif
     // The notice that memory ran out takes no press but Close, above Page Left, which
     // shows the menu.
     if(memoryNoticeShown)
