@@ -73,7 +73,10 @@ public:
         int black = 20;        // a turn's pixels going black, at the fast clock
         int clear = 20;        // and those with ink going white
         int light = 3, dark = 9; // the grays from white, toward black
-        int draftBlack = 10, draftClear = 10; // a draft's first pass, its grays left for later
+        // A draft's first pass, its grays left for later: as strong as a turn's, as 10 frames
+        // at the fast clock (77 ms) stopped short of saturating, and every move through a
+        // menu left a ghost (the bring-up found 10 frames needed at the normal clock, 120 ms).
+        int draftBlack = 20, draftClear = 20;
     } timing;
     struct PanelSetting { const char *name; int *value; int byDefault, low, high; };
     std::vector<PanelSetting> panelSettings();
