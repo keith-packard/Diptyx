@@ -134,6 +134,9 @@ public:
     // passes, when no menu shows, on a board without PSRAM, where each size's face held
     // kilobytes of the heap that a chapter's layout needs.
     void releaseUiFonts();
+    // Likewise the text faces' added sizes (headings, the menus' fitting) that the shown
+    // page's display list does not draw with; their faces stay.
+    void releaseUnusedSizes();
     // This says whether text in a style has its own glyph for a character, rather than
     // Unifont's.
     bool hasTextGlyph(int index, const TextStyle &style);
