@@ -64,6 +64,11 @@
 // The menus are set in the book's family, so the two share their faces; there is no Menu
 // font setting (decided 2026-12-20).
 #define BOARD_MENU_FONT 0
+// No radios for now (Wi-Fi, Bluetooth, and what uses them: the web page, Calibre, catalogs),
+// no USB drive mode (the C3 has no USB OTG), and no assets partition (the built-in manual).
+#define BOARD_RADIOS 0
+#define BOARD_USB_DRIVE 0
+#define BOARD_ASSETS 0
 #ifndef BOARD_ONE_PLANE
 #define BOARD_ONE_PLANE 1
 #endif
@@ -87,6 +92,10 @@
 #define BOARD_NOTES 1
 // The menus' family chosen apart from the book's (Device settings' Menu font).
 #define BOARD_MENU_FONT 1
+// Wi-Fi and Bluetooth, USB drive mode, and the assets partition with the built-in manual.
+#define BOARD_RADIOS 1
+#define BOARD_USB_DRIVE 1
+#define BOARD_ASSETS 1
 #define EPD_WIDTH    648
 #define EPD_HEIGHT   480
 #define BOARD_DPI    138.3
