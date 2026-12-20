@@ -31,9 +31,23 @@
 namespace X3Io {
 
 void begin();
-// Read the ladders once; buttonDown then answers from that reading, by the Diptyx's button
-// (its pin number names it: device.h's PAGE_LEFT_BUTTON and the others).
+
+// The X3's buttons by what they are for, as the unit and every firmware for it name them:
+// along the bottom, Back, Confirm, Left, and Right; on the side edges near the top, Up on the
+// left and Down on the right (the notes' reports/2026-12-20-x3-first-text.md). Each press and
+// release is queued as a key of this usage page (Device::queueKey); the main task gives each
+// press the Diptyx button it stands for on the screen it was made on (x3Main.cpp), so the
+// menus work from the bottom row alone.
+static const uint16_t KEY_PAGE = 0xFF33;
+enum Key : uint16_t { BACK, CONFIRM, LEFT, RIGHT, UP, DOWN, KEYS };
+// Read the ladders once, queueing the presses a second reading confirms. A release lets go
+// of the Diptyx button its key stands for at once (Device::holdButton), not through the
+// queue, where it waited behind presses still to be taken and held the button for seconds.
 void readButtons();
+// On the main task, as a key's press is taken: hold pin down for as long as the key is,
+// so it repeats; false, and nothing held, if the key has been let go already.
+bool holdAs(Key key, gpio_num_t pin);
+// No Diptyx button is down of itself: the keys stand for them (Device::holdButton).
 bool buttonDown(gpio_num_t button);
 bool powerDown();   // the power button, held
 // The gauge's state of charge, percent, and the battery's voltage; -1 and 0 if it does not

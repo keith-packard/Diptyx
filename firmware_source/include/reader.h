@@ -93,6 +93,13 @@ public:
     // those drawn ahead, updating only the right page's changed pixels.
     void refreshStatus();
     void middleButtonAction();
+    // The in-book menu as front buttons alone work it (the X3's): whether its item has a list
+    // (Contents, Go to), whether that list is open, opening or closing it, and closing the
+    // menu, back to the page.
+    bool bookMenuItemHasList() const;
+    bool bookMenuListOpen() const;
+    void setBookMenuListOpen(bool open);
+    void closeBookMenu();
     void openBookSettings();
     // Lay out the current right page again with the current settings, from its first word.
     bool previewRightPage(unsigned char *buffer);

@@ -38,19 +38,35 @@ i2c_master_dev_handle_t gauge = nullptr;
 int below = 4095, above = 4095;   // the ladders' last readings (GPIO1, GPIO2)
 
 // Each ladder's buttons by their readings (12 bits at 12 dB), resting at 4,095: a button is
-// down while its ladder reads between the midpoints to its neighbors' readings. Which of the
-// Diptyx's buttons each stands for is provisional (2026-12-19), until it is tried.
-struct Rung { int low, high; gpio_num_t button; };
+// down while its ladder reads between the midpoints to its neighbors' readings (checked on
+// the unit, 2026-12-20, within a few counts of these).
+struct Rung { int low, high; Key key; };
 const Rung BELOW[] = {
-    {3113, 3812, PAGE_LEFT_BUTTON},    // far left, 3,530
-    {2095, 3113, ARROW_UP_BUTTON},     // near left, 2,697
-    {749, 2095, ARROW_DOWN_BUTTON},    // near right, 1,494
-    {0, 749, PAGE_RIGHT_BUTTON},       // far right, 4
+    {3113, 3812, BACK},       // bottom, far left, 3,530
+    {2095, 3113, CONFIRM},    // bottom, near left, 2,697
+    {749, 2095, LEFT},        // bottom, near right, 1,494
+    {0, 749, RIGHT},          // bottom, far right, 4
 };
 const Rung ABOVE[] = {
-    {1121, 3167, MIDDLE_BUTTON},       // upper left, 2,239
-    {0, 1121, ARROW_RIGHT_BUTTON},     // upper right, 4
+    {1121, 3167, UP},         // the left edge, near the top, 2,239
+    {0, 1121, DOWN},          // the right edge, near the top, 4
 };
+
+// Each key's state, shared between the input task, which sees it pressed and let go, and the
+// main task, which gives a press the Diptyx button it stands for (holdAs).
+portMUX_TYPE keyLock = portMUX_INITIALIZER_UNLOCKED;
+bool keyHeld[KEYS];
+gpio_num_t keyPin[KEYS] = {GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC};
+
+// A key let go: the button it held, if any, let go with it.
+void release(Key key)
+{
+    taskENTER_CRITICAL(&keyLock);
+    keyHeld[key] = false;
+    if (keyPin[key] != GPIO_NUM_NC) Device::getInstance().holdButton(keyPin[key], false);
+    keyPin[key] = GPIO_NUM_NC;
+    taskEXIT_CRITICAL(&keyLock);
+}
 
 int gaugeWord(uint8_t reg)
 {
@@ -105,21 +121,51 @@ void readButtons()
             if (reading >= rungs[i].low && reading < rungs[i].high) return (int)i;
         return -1;
     };
-    static int lastBelow = -1, lastAbove = -1;
-    int b = rung(BELOW, sizeof BELOW / sizeof BELOW[0], below), a = rung(ABOVE, sizeof ABOVE / sizeof ABOVE[0], above);
-    if (b != lastBelow || a != lastAbove) {
-        ESP_LOGI(TAG, "ladders: below %d (rung %d), above %d (rung %d)", below, b, above, a);
-        lastBelow = b;
-        lastAbove = a;
+    // A ladder's rung, taken once two readings in a row agree (10 ms apart), so a press that
+    // is passing between rungs is not two presses; its change queued as a release and a press.
+    struct Ladder {
+        const Rung *rungs;
+        size_t count;
+        int seen = -1, taken = -1;
+    };
+    static Ladder ladders[2] = {{BELOW, sizeof BELOW / sizeof BELOW[0]}, {ABOVE, sizeof ABOVE / sizeof ABOVE[0]}};
+    int readings[2] = {below, above};
+    Device &device = Device::getInstance();
+    for (int l = 0; l < 2; l++) {
+        Ladder &ladder = ladders[l];
+        int now = rung(ladder.rungs, ladder.count, readings[l]);
+        if (now != ladder.seen) {
+            ladder.seen = now;
+            continue;
+        }
+        if (now == ladder.taken) continue;
+        if (ladder.taken >= 0) release(ladder.rungs[ladder.taken].key);
+        if (now >= 0) {
+            taskENTER_CRITICAL(&keyLock);
+            keyHeld[ladder.rungs[now].key] = true;
+            taskEXIT_CRITICAL(&keyLock);
+            device.queueKey(KEY_PAGE, ladder.rungs[now].key, 0, true);
+        }
+        ladder.taken = now;
     }
 }
 
-bool buttonDown(gpio_num_t button)
+bool holdAs(Key key, gpio_num_t pin)
 {
-    for (const Rung &r : BELOW)
-        if (r.button == button) return below >= r.low && below < r.high;
-    for (const Rung &r : ABOVE)
-        if (r.button == button) return above >= r.low && above < r.high;
+    if (key >= KEYS) return false;
+    bool held;
+    taskENTER_CRITICAL(&keyLock);
+    held = keyHeld[key];
+    if (held) {
+        keyPin[key] = pin;
+        Device::getInstance().holdButton(pin, true);
+    }
+    taskEXIT_CRITICAL(&keyLock);
+    return held;
+}
+
+bool buttonDown(gpio_num_t)
+{
     return false;
 }
 
