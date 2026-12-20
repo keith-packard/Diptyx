@@ -26,6 +26,7 @@
 #include "bookHandler.h"
 #include "bookMarkMenuHandler.h"
 #include "cacheStats.h"
+#include "catalog.h"
 #include "cJSON.h"
 #include "debugDump.h"
 #include "device.h"
@@ -65,6 +66,71 @@ static volatile int chapterRequested = -1;
 // The open book's chapters to check resuming partway in ("resume check [CHAPTER|all]"):
 // -1 all, -2 none, -3 the reading position's.
 static volatile int resumeCheckRequested = -2;
+static volatile bool catalogBenchRequested = false;
+
+// "catalog bench": the library's books written as a run of the catalog (catalog.h), on the
+// card, then read back a screen of ten at a time in the author order, timed, before the
+// library moves to it.
+static void catalogBench()
+{
+    auto fold = [](const std::string &s) {
+        std::string f = s;
+        for (char &c : f)
+            if (c >= 'A' && c <= 'Z') c = c - 'A' + 'a';
+        return f;
+    };
+    std::vector<Catalog::Book> books;
+    for (Book *b : Device::getInstance().bookHandler->bookList) {
+        if (!b) continue;
+        Catalog::Book c;
+        c.title = b->title;
+        c.author = b->author;
+        c.path = b->path;
+        c.record = b->fileName + ".json";
+        c.progress = b->totalPageCount > 1 ? (uint16_t)std::min(1000, 1000 * b->currentPage / b->totalPageCount) : 0;
+        c.flags = (b->favorite ? Catalog::FAVORITE : 0) | (b->badParse ? Catalog::PARSE_ERROR : 0);
+        std::string sortAuthor = b->sortAuthor.empty() ? b->author : b->sortAuthor;
+        std::string sortTitle = b->sortTitle.empty() ? b->title : b->sortTitle;
+        std::string folder = b->path.substr(0, b->path.rfind('/'));
+        c.key[Catalog::AUTHOR] = fold(sortAuthor) + '\0' + fold(sortTitle);
+        c.groupName[Catalog::AUTHOR] = b->author;
+        c.key[Catalog::TITLE] = fold(sortTitle);
+        c.key[Catalog::FOLDER] = fold(folder) + '\0' + fold(sortTitle);
+        c.groupName[Catalog::FOLDER] = folder;
+        books.push_back(std::move(c));
+    }
+    const std::string path = "/sdcard/book_data/catalog-bench";
+    size_t n = books.size();
+    int64_t t0 = esp_timer_get_time();
+    bool written = Catalog::writeRun(path, 1, 1, 0, books);
+    int64_t t1 = esp_timer_get_time();
+    books.clear();
+    books.shrink_to_fit();
+    Catalog::Run run;
+    if (!written || !run.open(path)) {
+        printf("catalog bench: error the run was not %s (%s)\n", written ? "opened" : "written", strerror(errno));
+        return;
+    }
+    printf("catalog bench: %u books written in %lld ms, opened in %lld ms\n", (unsigned)n,
+           (long long)(esp_timer_get_time() - t0) / 1000 - (esp_timer_get_time() - t1) / 1000, (long long)(esp_timer_get_time() - t1) / 1000);
+    static const char *names[] = {"author", "title", "folder"};
+    for (int o = 0; o < Catalog::ORDERS; o++) {
+        int64_t from = esp_timer_get_time(), slowest = 0;
+        int screens = 0;
+        std::vector<Catalog::Book> shown;
+        for (uint32_t first = 0; first < run.count(); first += 10, screens++) {
+            int64_t s = esp_timer_get_time();
+            run.screen((Catalog::Order)o, first, 10, shown);
+            slowest = std::max(slowest, esp_timer_get_time() - s);
+        }
+        int64_t all = esp_timer_get_time() - from;
+        printf("catalog bench: %s order: %d screens of ten in %lld ms (%.1f ms each, the slowest %.1f)\n", names[o], screens,
+               (long long)all / 1000, all / 1000.0 / std::max(1, screens), slowest / 1000.0);
+    }
+    int64_t s = esp_timer_get_time();
+    uint32_t found = run.lowerBound(Catalog::AUTHOR, "m");
+    printf("catalog bench: a search in %.1f ms (position %u)\n", (esp_timer_get_time() - s) / 1000.0, (unsigned)found);
+}
 // A book the host asked to open by its path ("open PATH"), and a listing of the library's
 // books it asked for ("library"); the main loop serves both, as it owns the books.
 static char openRequest[256];
@@ -124,6 +190,11 @@ bool Console::line(const char *line)
     if(strncmp(line, "chapter ", 8) == 0)
     {
         chapterRequested = atoi(line + 8);
+        return true;
+    }
+    if(strcmp(line, "catalog bench") == 0)
+    {
+        catalogBenchRequested = true;
         return true;
     }
     if(strncmp(line, "resume check", 12) == 0)
@@ -429,6 +500,11 @@ bool Console::serve(bool &noticeShown)
             ESP_LOGI(TAG, "chapter %d: opened", chapter);
         }
         served = true;
+    }
+    if(catalogBenchRequested)
+    {
+        catalogBenchRequested = false;
+        catalogBench();
     }
     if(resumeCheckRequested != -2)
     {
