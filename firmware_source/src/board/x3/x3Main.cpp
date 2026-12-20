@@ -32,6 +32,7 @@
 #include "bookHandler.h"
 #include "console.h"
 #include "debugDump.h"
+#include "displayList.h"
 #include "device.h"
 #include "menuHandler.h"
 #include "miniCSS.h"
@@ -179,6 +180,7 @@ static void stallMonitor(void *task) noexcept
 // TEMPORARY: the last few passes that threw, kept for the console's "stall" (a log line is
 // lost when no host is reading the console).
 RTC_NOINIT_ATTR static uint32_t failMagic, failCount;
+static const uint32_t FAIL_MAGIC = 0xfa11ed02;
 RTC_NOINIT_ATTR static char failWhat[4][96];
 
 // A pass of the main loop threw, most likely for want of memory, and its work was abandoned
@@ -190,8 +192,8 @@ static void recoverFromShortage(const char *what) noexcept
     static int inARow = 0;
     static int64_t last = 0;
     Memory::report("main loop", what);
-    if (failMagic != STALL_MAGIC) {
-        failMagic = STALL_MAGIC;
+    if (failMagic != FAIL_MAGIC) {
+        failMagic = FAIL_MAGIC;
         failCount = 0;
     }
     snprintf(failWhat[failCount % 4], sizeof failWhat[0], "%lld s: %s; %u free, largest %u", (long long)(esp_timer_get_time() / 1000000),
@@ -223,7 +225,7 @@ static void recoverFromShortage(const char *what) noexcept
 
 static void reportStall()
 {
-    if (failMagic == STALL_MAGIC)
+    if (failMagic == FAIL_MAGIC)
         for (uint32_t i = failCount > 4 ? failCount - 4 : 0; i < failCount; i++) printf("stall: pass threw at %s\n", failWhat[i % 4]);
     if (stallMagic != STALL_MAGIC) {
         printf("stall: none recorded\n");
@@ -233,6 +235,9 @@ static void reportStall()
     for (uint32_t i = 0; i < stallCount && i < 96; i++) printf(" 0x%08lx", (unsigned long)stallWords[i]);
     printf("\n");
 }
+
+// The console asked for the shown frame (FBDUMP lines).
+static std::atomic<bool> dumpOwed{false};
 
 // The console's lines, read from the USB-Serial/JTAG port as they come.
 static void consoleTask(void *) noexcept
@@ -246,7 +251,8 @@ static void consoleTask(void *) noexcept
             line[length] = 0;
             if (length) {
                 // The shown frame, as FBDUMP lines (debugDump.h), for a host to draw.
-                if (strcmp(line, "fbdump") == 0) dumpDisplayedScreens();
+                // The main loop dumps it: the frame's other planes are drawn for it.
+                if (strcmp(line, "fbdump") == 0) dumpOwed = true;
                 // TEMPORARY: the main task's state and the code addresses on its stack, from
                 // its saved stack pointer up, for addr2line: where it waits.
                 else if (strcmp(line, "stall") == 0) reportStall();
@@ -376,11 +382,13 @@ static void pass()
     if (!device.drawOwed) device.bookHandler->saveOwed();
     device.consoleAsked = false;
     readyOwed |= Console::serve(noticeShown);
+    if (dumpOwed.exchange(false)) dumpDisplayedScreens();
     if (!device.drawOwed && esp_timer_get_time() >= epd.draftsFinishDue() && !device.pressWaiting()) epd.finishDrafts();
     if (readyOwed && !device.inputPending() && !device.pressWaiting() && !device.drawOwed && !epd.draftsPending()) {
         ESP_LOGI("EPD_MAIN", "ready %u", (unsigned)device.lastPress);
-        ESP_LOGI(TAG, "memory: %u free, largest %u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
-                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));   // TEMPORARY
+        ESP_LOGI(TAG, "memory: %u free, largest %u; display list %d of %d%s", (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT), DisplayList::used(), DisplayList::capacity(),
+                 DisplayList::spoiled() ? ", spoiled" : "");   // TEMPORARY
         readiedPress = device.lastPress;
         readyOwed = false;
     }

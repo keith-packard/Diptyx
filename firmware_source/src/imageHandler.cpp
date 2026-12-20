@@ -1275,6 +1275,7 @@ void Image::floydSteinbergDither() {
     if (margins) {
         int twice = 2 * linear[imageData[0]];
         marginLevel = twice >= BETWEEN[0] ? 0 : twice >= BETWEEN[1] ? 1 : twice > BETWEEN[2] ? 2 : 3;
+        if (BOARD_ONE_PLANE) marginLevel = twice >= REFLECTANCE[0] + REFLECTANCE[3] ? 0 : 3;
     }
 
     const int width = imageWidth;
@@ -1300,6 +1301,8 @@ void Image::floydSteinbergDither() {
             // between dark gray and black to black.
             int twice = 2 * value;
             int level = twice >= BETWEEN[0] ? 0 : twice >= BETWEEN[1] ? 1 : twice > BETWEEN[2] ? 2 : 3;
+            // A frame of one plane keeps pictures as drawn, in black and white (displayList.h).
+            if (BOARD_ONE_PLANE) level = twice >= REFLECTANCE[0] + REFLECTANCE[3] ? 0 : 3;
             int quantized = REFLECTANCE[level];
             pixel = 255 - level * 85;   // white 255, light gray 170, dark gray 85, black 0
 

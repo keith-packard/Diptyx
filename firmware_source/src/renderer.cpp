@@ -1,6 +1,7 @@
 #include "allocation.h"
 #include "profile.h"
 #include "frame.h"
+#include "displayList.h"
 #include <cmath>
 #include "lineBreak.h"
 #include "ninep.h"
@@ -30,6 +31,16 @@
 
 
 static const char *TAG = "renderer";
+
+// Drawing inside a primitive the display list already holds (a scaled glyph's rectangles),
+// which it is not to record again.
+static int quietDrawing = 0;
+
+// Whether drawing into frame now goes into the display list (displayList.h).
+static bool recordInto(const unsigned char *frame)
+{
+    return BOARD_ONE_PLANE && !quietDrawing && DisplayList::recording(frame);
+}
 
 
 // HTML's named entities, a constant table kept in flash (as a hash map, built by a static
@@ -655,6 +666,13 @@ void Renderer::drawOutlineGlyph(int x, int baseline, const OutlineFont::Glyph &g
                     int px = x + glyph.left + c + slant + pass;
                     if (px < 0 || px >= EPD_HEIGHT) continue;
                     unsigned char *low = framebuffer + (bitY >> 3) + ((EPD_HEIGHT - 1) - px) * (EPD_WIDTH / 8);
+                    if (BOARD_ONE_PLANE) {
+                        // The plane of the threshold: ink darkens to the level, white text
+                        // lightens to its inverse (displayList.h).
+                        if (color) { if (level >= threshold) *low |= bit; }
+                        else if (3 - level < threshold) *low &= ~bit;
+                        continue;
+                    }
                     unsigned char *high = low + PLANE_BYTES;
                     int now = (*low & bit) ? ((*high & bit) ? 3 : 2) : ((*high & bit) ? 1 : 0);
                     int want = color ? std::max(now, level) : std::min(now, 3 - level);
@@ -685,18 +703,21 @@ void Renderer::drawOutlineGlyph(int x, int baseline, const OutlineFont::Glyph &g
                     int px = x + glyph.left + c + slant + pass;
                     if (px < 0 || px >= EPD_HEIGHT) continue;
                     unsigned char *low = column + ((EPD_HEIGHT - 1) - px) * (EPD_WIDTH / 8);
-                    if (color) { low[0] |= bit; low[PLANE_BYTES] |= bit; }
-                    else { low[0] &= ~bit; low[PLANE_BYTES] &= ~bit; }
+                    if (color) { low[0] |= bit; if (!BOARD_ONE_PLANE) low[PLANE_BYTES] |= bit; }
+                    else { low[0] &= ~bit; if (!BOARD_ONE_PLANE) low[PLANE_BYTES] &= ~bit; }
                 }
             }
             continue;
         }
+        // Its pixels as rectangles, which the display list has as the glyph itself.
+        quietDrawing++;
         for (int c = 0; c < glyph.width; c++)
         {
             if (!glyph.level(r, c)) continue;
             for (int pass = 0; pass <= overstrike; pass++)
                 drawRectangle(x + (glyph.left + c + slant + pass) * scale, baseline + k * scale, scale, scale, color);
         }
+        quietDrawing--;
     }
 }
 
@@ -723,8 +744,10 @@ int Renderer::drawShapedGlyphs(int x, int baseline, const std::vector<OutlineFon
     int32_t pen = 0; // in 64ths of a pixel
     for (const auto &g : glyphs) {
         const OutlineFont::Glyph &glyph = face.glyphById(g.glyph, true);
-        drawOutlineGlyph(x + ((pen + g.xOffset + 32) >> 6), baseline + ((g.yOffset + 32) >> 6), glyph, overstrike,
-                         style.italic && !realItalic, 1, color);
+        int gx = x + ((pen + g.xOffset + 32) >> 6), gy = baseline + ((g.yOffset + 32) >> 6);
+        if (recordInto(framebuffer))
+            DisplayList::glyph(&face, g.glyph, true, true, gx, gy, overstrike, style.italic && !realItalic, 1, color);
+        drawOutlineGlyph(gx, gy, glyph, overstrike, style.italic && !realItalic, 1, color);
         pen += g.advance;
     }
     return ((pen + 32) >> 6) + overstrike;
@@ -764,6 +787,8 @@ int Renderer::drawTextCharacter(int x, int baseline, int index, const FontHandle
     bool gray = scale == 1;
     const OutlineFont::Glyph &glyph = face.glyph(index, gray);
     bool overstrike = style.bold && !realBold;
+    if (recordInto(framebuffer))
+        DisplayList::glyph(&face, index, false, gray, x, baseline, overstrike, style.italic && !realItalic, scale, color);
     drawOutlineGlyph(x, baseline, glyph, overstrike, style.italic && !realItalic, scale, color);
     return (glyph.advance + overstrike) * scale;
 }
@@ -1138,6 +1163,8 @@ int Renderer::drawFaceText(OutlineFont &face, int x, int baseline, const std::st
     int start = x;
     for (int c : text) {
         const OutlineFont::Glyph &glyph = face.glyph(c, true);
+        // Drawn again as drawOutlineGlyph draws it, which inks as inkLevel does.
+        if (recordInto(framebuffer)) DisplayList::glyph(&face, c, false, true, x, baseline, false, false, 1, color);
         for (int r = 0; r < glyph.rows; r++)
             for (int col = 0; col < glyph.width; col++) {
                 int level = glyph.level(r, col);
@@ -1152,6 +1179,7 @@ void Renderer::drawNamePicture(const FontHandler::NamePicture &picture, int x, i
 {
     // Rows run down from the top, as a glyph's do: row r is at baseline + top - 1 - r.
     x = mirrorX(x + picture.left, picture.width) - picture.left;
+    if (recordInto(framebuffer)) DisplayList::raw(x + picture.left, baseline + picture.top - picture.rows, picture.width, picture.rows);
     for (int r = 0; r < picture.rows; r++)
         for (int col = 0; col < picture.width; col++) {
             int level = picture.level(r, col);
@@ -1287,6 +1315,7 @@ void Renderer::drawRectangle(int startx, int starty, int lengthx, int lengthy, b
     int x0 = std::max(startx, 0), x1 = std::min(startx + lengthx, (int)EPD_HEIGHT);
     int y0 = std::max(starty, 0), y1 = std::min(starty + lengthy, (int)EPD_WIDTH);
     if (x0 >= x1 || y0 >= y1) return;
+    if (recordInto(framebuffer)) DisplayList::rect(x0, y0, x1 - x0, y1 - y0, ink);
     // The rows as flipped rows, bits counted from the top of each byte.
     int first = (EPD_WIDTH - 1) - (y1 - 1), last = (EPD_WIDTH - 1) - y0;
     int firstByte = first >> 3, lastByte = last >> 3;
@@ -1297,8 +1326,8 @@ void Renderer::drawRectangle(int startx, int starty, int lengthx, int lengthy, b
             unsigned char mask = 0xFF;
             if (b == firstByte) mask &= firstMask;
             if (b == lastByte) mask &= lastMask;
-            if (ink) { column[b] |= mask; column[PLANE_BYTES + b] |= mask; }
-            else { column[b] &= ~mask; column[PLANE_BYTES + b] &= ~mask; }
+            if (ink) { column[b] |= mask; if (!BOARD_ONE_PLANE) column[PLANE_BYTES + b] |= mask; }
+            else { column[b] &= ~mask; if (!BOARD_ONE_PLANE) column[PLANE_BYTES + b] &= ~mask; }
         }
     }
 }
@@ -1396,19 +1425,21 @@ void Renderer::drawPixel(int x, int y, bool ink)
     int byteLoc = (flippedY / 8) + flippedX * (EPD_WIDTH / 8);
     int bitLoc = 7 - (flippedY % 8);
 
+    if (recordInto(framebuffer)) DisplayList::rect(x, y, 1, 1, ink);
     // Both planes: black or white.
     if (ink) {
         framebuffer[byteLoc] |= (1 << bitLoc);
-        framebuffer[PLANE_BYTES + byteLoc] |= (1 << bitLoc);
+        if (!BOARD_ONE_PLANE) framebuffer[PLANE_BYTES + byteLoc] |= (1 << bitLoc);
     } else {
         framebuffer[byteLoc] &= ~(1 << bitLoc);
-        framebuffer[PLANE_BYTES + byteLoc] &= ~(1 << bitLoc);
+        if (!BOARD_ONE_PLANE) framebuffer[PLANE_BYTES + byteLoc] &= ~(1 << bitLoc);
     }
 }
 
 void Renderer::moveRowsDown(int from, int to, int rows)
 {
     if (!framebuffer) return;
+    if (recordInto(framebuffer)) DisplayList::moveRows(from, to, rows);
     // Page row p is the framebuffer's row EPD_WIDTH - p (drawImage).
     for (int p = to - 1; p >= from; p--)
         for (int x = 0; x < EPD_HEIGHT; x++) drawLevel(x, EPD_WIDTH - (p + rows), levelAt(x, EPD_WIDTH - p));
@@ -1420,6 +1451,8 @@ void Renderer::copyRect(const unsigned char *source, int sourceX, int sourceY, i
 {
     unsigned char *target = framebuffer;
     if (!target || !source) return;
+    // A picture's pixels, which the display list keeps as drawn.
+    if (recordInto(target)) DisplayList::raw(x, EPD_WIDTH - (y + height) + 1, width, height);   // drawPixel's y
     for (int r = 0; r < height; r++)
         for (int c = 0; c < width; c++) {
             framebuffer = const_cast<unsigned char *>(source);
@@ -1437,6 +1470,8 @@ int Renderer::levelAt(int x, int y) const
     int flippedY = (EPD_WIDTH  - 1) - y;
     int byteLoc = (flippedY / 8) + flippedX * (EPD_WIDTH / 8);
     unsigned char bit = 1 << (7 - (flippedY % 8));
+    // One plane holds whether the pixel reaches the threshold, as if black.
+    if (BOARD_ONE_PLANE) return (framebuffer[byteLoc] & bit) ? 3 : 0;
     bool low = framebuffer[byteLoc] & bit, high = framebuffer[PLANE_BYTES + byteLoc] & bit;
     return low ? (high ? 3 : 2) : (high ? 1 : 0);
 }
@@ -1444,6 +1479,11 @@ int Renderer::levelAt(int x, int y) const
 void Renderer::inkLevel(int x, int y, int level, bool color)
 {
     if (level <= 0) return;
+    if (BOARD_ONE_PLANE) {
+        // The threshold's plane alone: darkened to the level, or lightened to its inverse.
+        if (color ? level >= threshold : 3 - level < threshold) drawLevel(x, y, color ? 3 : 0);
+        return;
+    }
     int now = levelAt(x, y);
     drawLevel(x, y, color ? std::max(now, level) : std::min(now, 3 - level));
 }
@@ -1457,6 +1497,10 @@ void Renderer::drawLevel(int x, int y, int level)
     int flippedY = (EPD_WIDTH  - 1) - y;
     int byteLoc = (flippedY / 8) + flippedX * (EPD_WIDTH / 8);
     unsigned char bit = 1 << (7 - (flippedY % 8));
+    if (BOARD_ONE_PLANE) {
+        if (level >= threshold) framebuffer[byteLoc] |= bit; else framebuffer[byteLoc] &= ~bit;
+        return;
+    }
     // Low plane: dark gray and black; high plane: light gray and black.
     bool low = level >= 2, high = level == 1 || level == 3;
     if (low) framebuffer[byteLoc] |= bit; else framebuffer[byteLoc] &= ~bit;
@@ -1625,6 +1669,7 @@ void Renderer::drawBattery(unsigned char* framebuffer,int level,bool overBook)
 void Renderer::clearScreenBuffer(void)
 {
     if (!framebuffer) return;
+    if (DisplayList::recording(framebuffer)) DisplayList::clear();
     fullBleed.erase(this->framebuffer);
     for(int i=0;i<FRAME_BYTES;i++)
     {
@@ -1635,6 +1680,7 @@ void Renderer::clearScreenBuffer(void)
 void Renderer::clearScreenBuffer(unsigned char* framebuffer)
 {
     if (!framebuffer) return;
+    if (DisplayList::recording(framebuffer)) DisplayList::clear();
     fullBleed.erase(framebuffer);
     for(int i=0;i<FRAME_BYTES;i++)
     {
@@ -1680,9 +1726,19 @@ void Renderer::drawImageUnguarded(Image& image,int startX, int startY)
     const uint8_t *pixels = image.imageData.data();
     int firstX = std::max(0, -startX), endX = std::min(w, EPD_HEIGHT - startX);
     int firstY = std::max(0, 1 - startY), endY = std::min(h, EPD_WIDTH - startY + 1);
+    // Kept as drawn, in black and white (Image::floydSteinbergDither), in every plane.
+    if (recordInto(framebuffer)) DisplayList::raw(startX, EPD_WIDTH - startY - h + 1, w, h);   // drawPixel's y
     for (int x = firstX; x < endX; x++)
     {
         unsigned char *low = framebuffer + ((EPD_HEIGHT - 1) - (x + startX)) * (EPD_WIDTH / 8);
+        if (BOARD_ONE_PLANE) {
+            for (int y = firstY; y < endY; y++) {
+                int bitY = y + startY - 1;
+                unsigned char bit = 1 << (7 - (bitY & 7));
+                if (255 - pixels[x + y * w] >= 128) low[bitY >> 3] |= bit; else low[bitY >> 3] &= ~bit;
+            }
+            continue;
+        }
         unsigned char *high = low + PLANE_BYTES;
         for (int y = firstY; y < endY; y++)
         {

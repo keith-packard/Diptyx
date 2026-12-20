@@ -1,6 +1,7 @@
 #include "cacheStats.h"
 #include "cachePool.h"
 #include "allocation.h"
+#include "displayList.h"
 #include "profile.h"
 /*
  * SPDX-License-Identifier: MIT
@@ -398,6 +399,8 @@ std::vector<int> OutlineFont::strikeSizes() const
 
 void OutlineFont::close()
 {
+    // A display list naming this face can no longer draw it again.
+    if (face) DisplayList::forgetFace(this);
     clearCache();
     // Before the face, whose tables HarfBuzz's face reads through it.
     if (hbFont) hb_font_destroy(hbFont);

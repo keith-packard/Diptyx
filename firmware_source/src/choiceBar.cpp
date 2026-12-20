@@ -49,6 +49,7 @@ void ChoiceBar::draw(bool draft)
     std::vector<std::string> lines = renderer->wrapUiText(message, false, m.pixels, width);
     int top = MARGIN + key + gap + lines.size() * m.line + MARGIN / 2;
     memcpy(leftPage, under.data(), under.size());
+    if (DisplayList::recording(leftPage)) DisplayList::spoil("the choice bar's page copied back");
     renderer->framebuffer = leftPage;
     renderer->drawRectangle(0, 0, EPD_HEIGHT, top, false);
     renderer->drawRectangle(0, top, EPD_HEIGHT, 2, true);

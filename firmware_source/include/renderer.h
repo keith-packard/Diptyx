@@ -183,6 +183,9 @@ public:
     void drawScreenPartial(bool screenID,int partialMinX,int partialMinY,int partialMaxX,int partialMaxY);
     void deepSleep(void);
     unsigned char* framebuffer;
+    // On a board of one plane, the level of ink a pixel needs to be inked in the frame: 1 as
+    // drawn, 2 or 3 while the display list draws the panel's other planes (displayList.h).
+    int threshold = 1;
     Epd epd;
     FontHandler fontHandler;
     // Characters set, measured, and drawn as books and the interface both set them.

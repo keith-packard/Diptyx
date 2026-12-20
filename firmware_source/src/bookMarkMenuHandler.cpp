@@ -66,7 +66,10 @@ std::string BookMarkMenuHandler::label(int index, bool brief) const
 void BookMarkMenuHandler::drawMenu()
 {
     if (preservedFramebuffer) memcpy(leftPageFrameBuffer, preservedFramebuffer, FRAME_BYTES);
-    else memset(leftPageFrameBuffer, 0, FRAME_BYTES);
+    else {
+        memset(leftPageFrameBuffer, 0, FRAME_BYTES);
+        if (DisplayList::recording(leftPageFrameBuffer)) DisplayList::clear();
+    }
 
     renderer->framebuffer = leftPageFrameBuffer;
     int ascender, descender, lineHeight;

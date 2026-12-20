@@ -279,7 +279,10 @@ int NotificationHandler::drawSplashNotice(const Engraving *left, const Engraving
             renderer->drawBitmap(shownArt);
             art = shownArt;
         } else if (shown == noticeLeft) {
-        } else if (shown) memcpy(noticeLeft, shown, FRAME_BYTES);
+        } else if (shown) {
+            memcpy(noticeLeft, shown, FRAME_BYTES);
+            if (DisplayList::recording(noticeLeft)) DisplayList::spoil("a shown page copied in");
+        }
         else {
             renderer->framebuffer = noticeLeft;
             renderer->clearScreenBuffer();

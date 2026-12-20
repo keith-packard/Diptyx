@@ -39,6 +39,7 @@ FrameLoan::FrameLoan()
     loanUsed = 0;
     loanBlocks = 0;
     lent = true;
+    DisplayList::clear();   // the frame no longer holds what it drew
 }
 
 FrameLoan::~FrameLoan()
@@ -46,6 +47,7 @@ FrameLoan::~FrameLoan()
     if (!lent) return;
     if (loanBlocks) ESP_LOGE(TAG, "frame loan: %d blocks not given back", loanBlocks);
     memset(loaned, 0, FRAME_BYTES);
+    DisplayList::clear();
     loaned = nullptr;
 }
 
