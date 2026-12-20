@@ -6,6 +6,7 @@
 #include <dirent.h>
 #include "esp_log.h"
 #include "board.h"
+#include "catalog.h"
 #include "renderer.h"
 #include <map>
 #include <sys/stat.h>
@@ -248,6 +249,12 @@ public:
     void listBooks(bool loaded = false, bool writeIndexNow = true);
     void organize();
     void addBook(const std::string &path);
+    // The book at path, its file of size and time, as the library's catalog lists it
+    // (catalog.h): from its record when the record is this file's, else read from the book,
+    // as addBook reads it, its record written. Nothing of it is kept in memory.
+    bool catalogEntry(const std::string &path, uint64_t size, time_t modified, Catalog::Book &entry);
+    // TEMPORARY, for testing: every book read for the catalog, its record neither read nor written.
+    static bool catalogReadsBooks;
     void removeBook(const std::string &path);
     void updateReadPage(const std::string &bookPath, int newPageCount);
 

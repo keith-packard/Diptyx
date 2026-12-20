@@ -14,6 +14,10 @@ public:
     // While set, drawing a spread stops for a press waiting, returning false, as the
     // reader's prerendering of the spreads beside the one shown does.
     bool giveWayToInput = false;
+    // load reads only what the library lists (title, authors, sort names, series): for the
+    // catalog (BookHandler::catalogEntry), without the table of contents or the chapters
+    // inflated onto the card.
+    bool metadataOnly = false;
     virtual bool indexChapters() = 0;
     // Paginating in the background: beginIndexing gives every chapter an estimated page
     // count (or, for formats that paginate quickly, counts them all), then countChapter lays

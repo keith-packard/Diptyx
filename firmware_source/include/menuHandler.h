@@ -169,6 +169,11 @@ class MenuHandler
         std::shared_ptr<MenuElement> notesMenu;
         std::vector<std::string> notePaths; // each note listed, in the notes menu's order after New note
         void openNotes();
+        // Without PSRAM, the library from the catalog on the card (libraryCatalog.h): brought
+        // up to date, then its authors listed, each with its books. Made as it is entered.
+        void openCatalogLibrary();
+        // Open the book at path: from its record, else read as the library reads it.
+        void openBookAt(const std::string &path);
         // Show the notes, as a note closes.
         void showNotes();
         Library library; // the one browsed

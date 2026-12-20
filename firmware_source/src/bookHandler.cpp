@@ -1828,6 +1828,77 @@ void BookHandler::addBook(const std::string &path)
     saveBook(book);
 }
 
+// Folded to lower case (ASCII), for keys that sort as the library does.
+static std::string foldKey(const std::string &s)
+{
+    std::string f = s;
+    for (char &c : f)
+        if (c >= 'A' && c <= 'Z') c = c - 'A' + 'a';
+    return f;
+}
+
+bool BookHandler::catalogReadsBooks = false;
+
+bool BookHandler::catalogEntry(const std::string &path, uint64_t size, time_t modified, Catalog::Book &entry)
+{
+    std::string fileName = path.substr(path.find_last_of('/') + 1);
+    std::string file = fileFingerprint(size, modified);
+    Book *book = catalogReadsBooks ? nullptr : readRecord(recordPath(fileName));
+    auto unwind_book = Memory::onUnwind([&] { delete book; });
+    // The record serves when it is this file's, and was not a failure of other firmware or of
+    // another state of the file (parseFingerprint), which is tried again as listBooks would.
+    if (book && (book->path != path || book->fileFingerprint != file || book->partial ||
+                 (book->badParse && book->parseFingerprint != parseFingerprint(path)))) {
+        delete book;
+        book = nullptr;
+    }
+    if (!book) {
+        // Read as addBook reads a new book, its record written, but kept in no list.
+        Device &dev = Device::getInstance();
+        Book::RenderSettings currentRS {dev.renderSettings.fontSize, dev.renderSettings.fontBold,
+                                        dev.renderSettings.marginsHorizontal, dev.renderSettings.marginsVertical};
+        book = new Book(path, fileName, "", "", 0, 0, std::vector<int>{}, currentRS);
+        ESP_LOGI(TAG, "Cataloguing new book: %s", path.c_str());
+        rtc_setCurrentlyParsing(path);
+        std::unique_ptr<FileParser> fileParser = createFileParser(path);
+        if (fileParser) fileParser->metadataOnly = true;
+        if (fileParser && fileParser->load(book)) {
+            book->renderSettings.fontSize = -1;
+            if (incompleteMetadata(book)) book->parseFingerprint = parseFingerprint(path);
+        } else {
+            book->title = fileName;
+            book->author = "error during parsing";
+            book->badParse = true;
+            book->parseFingerprint = parseFingerprint(path);
+        }
+        rtc_clearCurrentlyParsing();
+        book->fileFingerprint = file;
+        if (!catalogReadsBooks) saveBook(book);
+    }
+    // Its fields and keys, as the library sorts: by its sort author, then title; by its sort
+    // title; and by its folder, then title (catalog.h).
+    entry = Catalog::Book();
+    entry.title = book->title;
+    entry.author = book->author;
+    entry.path = path;
+    entry.record = fileName + ".json";
+    entry.progress = book->totalPageCount > 1 ? (uint16_t)std::min(1000, 1000 * book->currentPage / book->totalPageCount) : 0;
+    entry.flags = (book->favorite ? Catalog::FAVORITE : 0) | (book->badParse ? Catalog::PARSE_ERROR : 0);
+    entry.fileSize = (uint32_t)size;
+    entry.fileTime = (uint32_t)modified;
+    std::string sortAuthor = book->sortAuthor.empty() ? book->author : book->sortAuthor;
+    std::string sortTitle = book->sortTitle.empty() ? book->title : book->sortTitle;
+    std::string folder = path.substr(0, path.rfind('/'));
+    entry.key[Catalog::AUTHOR] = foldKey(sortAuthor) + '\0' + foldKey(sortTitle);
+    entry.groupName[Catalog::AUTHOR] = book->author;
+    entry.key[Catalog::TITLE] = foldKey(sortTitle);
+    entry.key[Catalog::FOLDER] = foldKey(folder) + '\0' + foldKey(sortTitle);
+    entry.groupName[Catalog::FOLDER] = folder;
+    delete book;
+    book = nullptr;
+    return true;
+}
+
 // A book file deleted while the device runs. Call organize() after the changes.
 void BookHandler::removeBook(const std::string &path)
 {
