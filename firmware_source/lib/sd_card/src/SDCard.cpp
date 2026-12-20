@@ -42,9 +42,15 @@ SDCard::SDCard(const char *mount_point,
     // clock, data out, and data in), selected by GPIO12, powered by GPIO13 high; the bus is
     // brought up by whichever comes first. 20 MHz, as the probe found it ran.
     ESP_LOGI(TAG, "Initializing SD card over SPI");
+    // Off first, then on: a reset (a host opening the console's port resets the chip) can come
+    // in the middle of a command to the card, which keeps its power through it and then
+    // answers no command until its power is cut.
     gpio_reset_pin(GPIO_NUM_13);
     gpio_set_direction(GPIO_NUM_13, GPIO_MODE_OUTPUT);
+    gpio_set_level(GPIO_NUM_13, 0);
+    vTaskDelay(pdMS_TO_TICKS(100));
     gpio_set_level(GPIO_NUM_13, 1);
+    vTaskDelay(pdMS_TO_TICKS(50));
     spi_bus_config_t bus = {};
     bus.mosi_io_num = cmd;
     bus.miso_io_num = d0;

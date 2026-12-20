@@ -213,7 +213,8 @@ static void pass()
         !device.pressWaiting())
         epd.SleepBoth();
     // Not yet: counting a book's pages in idle time took the memory its pages are drawn with,
-    // so its pages keep their estimated numbers for now.
+    // so its pages keep their estimated numbers for now (to try again: it was last tried as
+    // the device's card was lost to a reset, 2026-12-20).
     // if (device.state == Device::State::Reading && device.reader->book && !device.inputPending() && !device.drawOwed)
     //     device.reader->paginateInBackground();
 }
@@ -240,6 +241,9 @@ static void mainTask(void *) noexcept
         device.notificationHandler = notices;
         if (!device.sd->mountedSuccesfully) {
             notices->drawSDcardErrorNotification();
+            // Tried again in half a minute, as well as at the power button: a card that failed
+            // once (left mid-command by a reset) mounts when its power is cut and restored.
+            esp_sleep_enable_timer_wakeup(30ULL * 1000 * 1000);
             Device::shutdown();
         }
         memoryReport("card");
