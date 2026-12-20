@@ -38,6 +38,14 @@ CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH=y
 # What is left of the flash path, startup, time, the timer, and libc's abort stays in IRAM
 # whatever is asked: each can leave IRAM only with flash auto-suspend (their Kconfig).
 CONFIG_SPI_FLASH_ROM_IMPL=y
+# The X3's flash is found as a generic chip, which none of the vendors' drivers claims; each
+# kept about 124 bytes of DRAM.
+CONFIG_SPI_FLASH_SUPPORT_ISSI_CHIP=n
+CONFIG_SPI_FLASH_SUPPORT_MXIC_CHIP=n
+CONFIG_SPI_FLASH_SUPPORT_GD_CHIP=n
+CONFIG_SPI_FLASH_SUPPORT_WINBOND_CHIP=n
+CONFIG_SPI_FLASH_SUPPORT_BOYA_CHIP=n
+CONFIG_SPI_FLASH_SUPPORT_TH_CHIP=n
 CONFIG_FREERTOS_PLACE_FUNCTIONS_INTO_FLASH=y
 CONFIG_RINGBUF_PLACE_FUNCTIONS_INTO_FLASH=y
 CONFIG_LIBC_MISC_IN_IRAM=n

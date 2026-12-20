@@ -1,4 +1,5 @@
 #include "fileParser.h"
+#include <algorithm>
 #include "Epub.h"
 #include "TxtParser.h"
 #include "CbzParser.h"

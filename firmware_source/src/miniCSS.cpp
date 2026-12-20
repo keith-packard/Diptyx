@@ -6,7 +6,7 @@
 #include "esp_heap_caps.h"
 #include <cstdint>
 #include "xmlTree.h"
-#include <sstream>
+#include "split.h"
 #include <algorithm>
 #include <strings.h>
 #include <string.h>
@@ -136,10 +136,9 @@ static bool isFontSize(const std::string &token)
 static void declare(StyleMap &styles, const std::string &property, const std::string &value)
 {
     if (property == "margin" || property == "padding") {
-        std::istringstream in(value);
         std::string part[4];
         int n = 0;
-        while (n < 4 && in >> part[n]) n++;
+        forEachWord(value, [&](std::string_view word) { if (n < 4) part[n++] = word; });
         if (n == 0) return;
         std::string top = part[0], right = n > 1 ? part[1] : part[0], bottom = n > 2 ? part[2] : part[0], left = n > 3 ? part[3] : right;
         styles[property + "-top"] = top;
@@ -148,22 +147,21 @@ static void declare(StyleMap &styles, const std::string &property, const std::st
         styles[property + "-left"] = left;
     } else if (property == "font") {
         // [style] [variant] [weight] size[/line-height] family
-        std::istringstream in(lower(value));
-        std::string token;
         std::string family;
         bool sized = false;
-        while (in >> token) {
+        forEachWord(lower(value), [&](std::string_view word) {
+            std::string token(word);
             if (sized) family += (family.empty() ? "" : " ") + token;
             else if (token == "italic" || token == "oblique") styles["font-style"] = token;
             else if (token == "small-caps") styles["font-variant"] = token;
             else if (token == "bold" || token == "bolder" || token == "lighter" || (token.size() == 3 && isdigit((unsigned char)token[0]) && token[1] == '0'))
                 styles["font-weight"] = token;
-            else if (token == "normal") continue;
+            else if (token == "normal") return;
             else if (isFontSize(token)) {
                 styles["font-size"] = token.substr(0, token.find('/'));
                 sized = true;
             }
-        }
+        });
         if (!family.empty()) styles["font-family"] = family;
     } else if (property == "list-style") {
         styles["list-style-type"] = value;
@@ -175,15 +173,14 @@ static void declare(StyleMap &styles, const std::string &property, const std::st
 StyleMap parse_declarations(const std::string &block)
 {
     StyleMap styles;
-    std::istringstream rules(block);
-    std::string line;
-    while (std::getline(rules, line, ';')) {
+    forEachField(block, ';', [&](std::string_view field) {
+        std::string line(field);
         size_t colon = line.find(':');
-        if (colon == std::string::npos) continue;
+        if (colon == std::string::npos) return;
         std::string key = lower(trim(line.substr(0, colon)));
         std::string value = trim(line.substr(colon + 1));
         if (!key.empty() && !value.empty()) declare(styles, key, value);
-    }
+    });
     return styles;
 }
 
@@ -252,13 +249,13 @@ void StyleSheet::addFontFace(const StyleMap &declarations, const std::string &ba
     if (found != declarations.end()) {
         // normal, bold, a weight, or a variable font's range of them.
         std::vector<int> weights;
-        std::istringstream words(lower(trim(found->second)));
-        for (std::string word; words >> word;) {
+        forEachWord(lower(trim(found->second)), [&](std::string_view w) {
+            std::string word(w);
             if (word == "normal") weights.push_back(400);
             else if (word == "bold" || word == "bolder") weights.push_back(700);
             else if (word == "lighter") weights.push_back(100);
-            else if (int w = atoi(word.c_str()); w >= 1 && w <= 1000) weights.push_back(w);
-        }
+            else if (int n = atoi(word.c_str()); n >= 1 && n <= 1000) weights.push_back(n);
+        });
         if (!weights.empty()) {
             face.weightLow = std::min(weights.front(), weights.back());
             face.weightHigh = std::max(weights.front(), weights.back());
@@ -417,10 +414,13 @@ void StyleSheet::addRule(const std::string &selectors, const StyleMap &declarati
     if (!normal.empty()) shared[0] = std::make_shared<const StyleMap>(std::move(normal));
     if (!important.empty()) shared[1] = std::make_shared<const StyleMap>(std::move(important));
 
-    std::istringstream list(selectors);
+    // Each selector of the list, between commas, as forEachField takes them (split.h).
     std::string text;
-    while (std::getline(list, text, ',')) {
-        text = trim(text);
+    for (size_t from = 0; from < selectors.size();) {
+        size_t comma = selectors.find(',', from);
+        if (comma == std::string::npos) comma = selectors.size();
+        text = trim(selectors.substr(from, comma - from));
+        from = comma + 1;
         // ::first-letter (or CSS 2's :first-letter) styles the first letter of what the rest
         // of the selector matches.
         bool firstLetter = false;

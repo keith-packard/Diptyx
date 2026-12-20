@@ -1,6 +1,7 @@
 #include "cacheStats.h"
 #include "allocation.h"
 #include "profile.h"
+#include <algorithm>
 #include "frame.h"
 #include "esp_app_desc.h"
 #include <climits>
@@ -38,12 +39,24 @@ PageShowcase pageShowcase;
 // examples on" on the console), so pictures of the menus name no one's network. Only what
 // the menus show changes; joining still uses the saved networks.
 static bool exampleNetworks = false;
-static const Wifi::Network EXAMPLE_NETWORKS[] = {
+// Literals, kept in flash, made networks when shown.
+static const struct ExampleNetwork {
+    const char *ssid;
+    int rssi, channel;
+    bool open;
+} EXAMPLE_NETWORKS[] = {
     {"Example Home", -46, 6, false},
     {"Example Café", -58, 1, true},
     {"Example Library", -67, 11, false},
     {"Example Neighbor", -81, 6, false},
 };
+
+static std::vector<Wifi::Network> exampleNetworkList()
+{
+    std::vector<Wifi::Network> list;
+    for (const ExampleNetwork &n : EXAMPLE_NETWORKS) list.push_back({n.ssid, n.rssi, n.channel, n.open});
+    return list;
+}
 
 static std::vector<Wifi::KnownNetwork> knownNetworksShown()
 {
@@ -64,7 +77,7 @@ void MenuHandler::showExampleNetworks(bool on)
 {
     build();
     exampleNetworks = on;
-    if (on && !wifiNetworks.empty()) wifiNetworks.assign(std::begin(EXAMPLE_NETWORKS), std::end(EXAMPLE_NETWORKS));
+    if (on && !wifiNetworks.empty()) wifiNetworks = exampleNetworkList();
     layoutWifiMenu();
     updateWifiShortcut();
 }
@@ -1217,7 +1230,7 @@ void MenuHandler::pollWifiScan()
 {
     build();
     if (!wifiScanning || !Wifi::scanResults(wifiNetworks)) return;
-    if (exampleNetworks) wifiNetworks.assign(std::begin(EXAMPLE_NETWORKS), std::end(EXAMPLE_NETWORKS));
+    if (exampleNetworks) wifiNetworks = exampleNetworkList();
     wifiScanning = false;
     if (!wifiScanWasConnected) Wifi::stop();
     layoutWifiMenu();
@@ -1519,8 +1532,12 @@ bool MenuHandler::restoreLibraryPlace(const LibraryPlace &place)
 // by mDNS as they answer: calibre's content servers (_calibre._tcp, whose feed is at the
 // path its TXT record gives, /opds by default) and other OPDS servers (_opds._tcp). Wi-Fi
 // is joined for the search, and kept while the libraries are browsed.
-// Public catalogs whose books download as EPUB without a login.
-static const MenuHandler::Library BUILT_IN_LIBRARIES[] = {
+// Public catalogs whose books download as EPUB without a login. Literals, kept in flash, each
+// made a Library as it is listed (a table of Libraries was built in RAM at every start).
+struct BuiltInLibrary {
+    const char *name, *url, *search, *detail;
+};
+static const BuiltInLibrary BUILT_IN_LIBRARIES[] = {
     // Gutenberg's feeds name a search description that is not there; this is its search.
     {"Project Gutenberg", "https://www.gutenberg.org/ebooks.opds/", "https://www.gutenberg.org/ebooks/search.opds/?query={searchTerms}",
      N_("Over 75,000 free books")},
@@ -1811,7 +1828,14 @@ void MenuHandler::openLibraries()
     librariesMenu->selectedChildIndex = 0;
     discovered.clear();
     // The built-in catalogs, calibre's content server, then those added by address.
-    for (const Library &builtIn : BUILT_IN_LIBRARIES) addLibraryItem(builtIn);
+    for (const BuiltInLibrary &builtIn : BUILT_IN_LIBRARIES) {
+        Library library;
+        library.name = builtIn.name;
+        library.url = builtIn.url;
+        library.search = builtIn.search;
+        library.detail = builtIn.detail;
+        addLibraryItem(library);
+    }
     calibreFound = false;
     calibreLibrary = std::make_shared<ActionElement>(renderer, N_("Calibre"),
                                                      N_("Looking for Calibre's content server"), nullptr);

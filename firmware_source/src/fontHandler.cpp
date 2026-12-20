@@ -26,7 +26,7 @@
 #include <map>
 #include <unordered_map>
 #include <unordered_set>
-#include <sstream>
+#include "split.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -244,9 +244,7 @@ void FontHandler::readNamePictures()
     if (fgets(line, sizeof line, f) && strcmp(line, NAME_PICTURES_MAGIC) == 0) {
         while (fgets(line, sizeof line, f)) {
             std::vector<std::string> fields;
-            std::stringstream in(std::string(line).substr(0, strcspn(line, "\n")));
-            std::string field;
-            while (std::getline(in, field, '\t')) fields.push_back(field);
+            forEachField(std::string_view(line, strcspn(line, "\n")), '\t', [&](std::string_view field) { fields.emplace_back(field); });
             if (fields.size() != 9) break;
             NamePicture picture;
             picture.family = fields[0];
@@ -1727,9 +1725,7 @@ static std::map<std::string, FontIndexEntry> readFontIndex()
     }
     while (fgets(line, sizeof line, f)) {
         std::vector<std::string> fields;
-        std::stringstream in(std::string(line).substr(0, strcspn(line, "\n")));
-        std::string field;
-        while (std::getline(in, field, '\t')) fields.push_back(field);
+        forEachField(std::string_view(line, strcspn(line, "\n")), '\t', [&](std::string_view field) { fields.emplace_back(field); });
         if (fields.size() < 4) continue;
         FontIndexEntry entry;
         entry.size = atol(fields[1].c_str());
@@ -1744,9 +1740,9 @@ static std::map<std::string, FontIndexEntry> readFontIndex()
             entry.setsText = fields[8] == "1";
             entry.fontClass = atoi(fields[9].c_str());
             if (fields.size() > 10) {
-                std::stringstream strikes(fields[10]);
-                std::string strike;
-                while (std::getline(strikes, strike, ',')) if (!strike.empty()) entry.strikes.push_back(atoi(strike.c_str()));
+                forEachField(fields[10], ',', [&](std::string_view strike) {
+                    if (!strike.empty()) entry.strikes.push_back(atoi(std::string(strike).c_str()));
+                });
             }
             if (fields.size() > 11) entry.kind = atoi(fields[11].c_str());
             if (fields.size() > 12) entry.weight = atoi(fields[12].c_str());

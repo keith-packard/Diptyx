@@ -81,7 +81,13 @@ static void heapBlocks()
         size_t skip, seen, count;
         Entry entries[100];
     };
-    static Chunk c;
+    // Allocated as the command runs, not kept in static data.
+    std::unique_ptr<Chunk> owned(new (std::nothrow) Chunk);
+    if (!owned) {
+        printf("blocks: no memory for the list\n");
+        return;
+    }
+    Chunk &c = *owned;
     for (size_t from = 0;; from += 100) {
         c.skip = from;
         c.seen = 0;

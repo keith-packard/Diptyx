@@ -1,6 +1,7 @@
 #include "cacheStats.h"
 #include "allocation.h"
 #include "profile.h"
+#include "split.h"
 #include <htmlParser.h>
 #include <strings.h>
 #include <algorithm>
@@ -48,16 +49,14 @@ inline bool matches(std::string_view tag_name,
 
 static std::string normalize_path(const std::string& path) {
     std::vector<std::string> parts;
-    std::stringstream ss(path);
-    std::string item;
-    while (std::getline(ss, item, '/')) {
-        if (item.empty() || item == ".") continue;
+    forEachField(path, '/', [&](std::string_view item) {
+        if (item.empty() || item == ".") return;
         if (item == "..") {
             if (!parts.empty()) parts.pop_back();
         } else {
-            parts.push_back(item);
+            parts.emplace_back(item);
         }
-    }
+    });
 
     // Reconstruct normalized path
     std::string normalized;
