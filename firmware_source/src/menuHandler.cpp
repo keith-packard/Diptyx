@@ -314,29 +314,31 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
         mainMenu->addChild(notesMenu);
     }
     mainMenu->addChild(settingsMenu);
-    mainMenu->addChild(fileTransferButton);
+    // Each made on every board, as the menus update them, but listed only where the board can
+    // do what it does (board.h).
+    if (BOARD_USB_DRIVE) mainMenu->addChild(fileTransferButton);
     webTransferItem = std::make_shared<ActionElement>(renderer, std::string(), std::string(), [this]() { toggleWebTransfer(); });
-    mainMenu->addChild(webTransferItem);
+    if (BOARD_RADIOS) mainMenu->addChild(webTransferItem);
     calibreItem = std::make_shared<ActionElement>(renderer, std::string(), std::string(), [this]() { toggleCalibre(); });
-    mainMenu->addChild(calibreItem);
+    if (BOARD_RADIOS) mainMenu->addChild(calibreItem);
     updateCalibreItem();
     librariesMenu = std::make_shared<MenuElement>(renderer, N_("Network libraries"),
                                                   N_("Book catalogs online and nearby"));
-    mainMenu->addChild(librariesMenu);
+    if (BOARD_RADIOS) mainMenu->addChild(librariesMenu);
     // A catalog is entered from the libraries, and returns to them, without being one of them.
     catalogMenu = std::make_shared<MenuElement>(renderer, N_("Catalog"), std::string());
     catalogMenu->setParent(librariesMenu);
     updateWebTransferItem();
-    mainMenu->addChild(manualButton);
+    if (BOARD_ASSETS) mainMenu->addChild(manualButton);
     mainMenu->addChild(versionButton);
     settingsMenu->addChild(readSettingsMenu);
     settingsMenu->addChild(deviceSettingsMenu);
     settingsMenu->addChild(einkSettingsMenu);
     wifiMenu = std::make_shared<MenuElement>(renderer, N_("Wi-Fi"), N_("Join a network"));
-    settingsMenu->addChild(wifiMenu);
+    if (BOARD_RADIOS) settingsMenu->addChild(wifiMenu);
     bluetoothMenu = std::make_shared<MenuElement>(renderer, N_("Bluetooth"),
                                                   N_("Keyboards and page-turn remotes"));
-    settingsMenu->addChild(bluetoothMenu);
+    if (BOARD_RADIOS) settingsMenu->addChild(bluetoothMenu);
     updateWifiShortcut();
     layoutFontSelect();
     updateFontSize();
@@ -2271,6 +2273,8 @@ std::string MenuHandler::wifiStatus()
 // password. Without a known network it is left out.
 void MenuHandler::updateWifiShortcut()
 {
+    // Its place is after the Wi-Fi menu, which a board without radios does not list.
+    if (!BOARD_RADIOS) return;
     build();
     std::shared_ptr<UIElement> item;
     std::string ssid, password;
