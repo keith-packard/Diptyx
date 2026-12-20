@@ -248,6 +248,9 @@ public:
     // abandoned says it did, and the chapter's count is not to be used.
     bool abandonOnInput = false;
     bool abandoned = false;
+    // Memory ran out partway, so the rest of the chapter was left out: its pages, drawn,
+    // stand, but its count is not to be used.
+    bool ranOutOfMemory = false;
     // Stop laying out at this text node, once its page is known; reachedStop says it was.
     int stopAtElement = -1;
     bool reachedStop = false;

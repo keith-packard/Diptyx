@@ -1716,6 +1716,7 @@ void HtmlParser::parse()
     } catch (const std::bad_alloc &) {
       ESP_LOGE(TAG, "Memory ran out, so the rest of the chapter is left out");
       doneParsing = true;
+      ranOutOfMemory = true;
     }
   }
   else

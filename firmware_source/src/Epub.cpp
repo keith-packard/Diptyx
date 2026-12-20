@@ -1392,6 +1392,14 @@ bool EpubParser::countChapter(int chapter, bool abandonOnInput)
             delete parser; parser = nullptr;
             return false;
         }
+        // Counted short, it keeps what it had: an estimate stays one (Reader::paginateStep
+        // then stops counting the book).
+        if(parser->ranOutOfMemory)
+        {
+            ESP_LOGW(TAG, "chapter %d: memory ran out counting it; its count is not kept", chapter);
+            delete parser; parser = nullptr;
+            return true;
+        }
         if(book->currentPageChapterIndex == chapter) position = parser->bookMarks.back().pageIndex;
         parser->bookMarks.pop_back();
         book->bookMarks = parser->bookMarks;
@@ -1419,7 +1427,15 @@ bool EpubParser::countChapter(int chapter, bool abandonOnInput)
             book->chapterSides[chapter] = usedSide ? parser->startSide : -1;
         }
         if((int)book->pageStarts.size() < (int)book->chapterPageCounts.size()) book->pageStarts.resize(book->chapterPageCounts.size());
-        book->pageStarts[chapter] = std::move(starts);
+        // Without PSRAM, only the chapters beside the reading position keep their pages'
+        // starts, as the resume points are kept: twenty bytes a page, a whole book's ran the
+        // X3 out of memory as it was counted. The others are laid out from their starts.
+        if(BOARD_PSRAM || std::abs(chapter - positionChapter) <= 1) book->pageStarts[chapter] = std::move(starts);
+        else decltype(book->pageStarts)::value_type().swap(book->pageStarts[chapter]);
+        if(!BOARD_PSRAM)
+            for(int c = 0; c < (int)book->pageStarts.size(); c++)
+                if(std::abs(c - positionChapter) > 1 && !book->pageStarts[c].empty())
+                    decltype(book->pageStarts)::value_type().swap(book->pageStarts[c]);
         // A few of the places reading may resume, evenly through the chapter, in place of any
         // found before.
         if(chapter < (int)book->resumes.size()) decltype(book->resumes)::value_type().swap(book->resumes[chapter]);
