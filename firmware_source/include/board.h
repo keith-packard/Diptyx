@@ -58,6 +58,9 @@
 // The frame is one plane, any ink, and what drew its grays is kept in a display list,
 // drawn again for each plane the panel takes (displayList.h): two planes were 104 KB of the
 // heap. (The simulator may set it 0, to compare.)
+// No notes: they are written with a Bluetooth keyboard, and the X3 has no Bluetooth (decided
+// 2026-12-20; a BLE stack would take a third of the memory free with a book open).
+#define BOARD_NOTES 0
 #ifndef BOARD_ONE_PLANE
 #define BOARD_ONE_PLANE 1
 #endif
@@ -77,6 +80,8 @@
 // 256 KB, dithered pictures 3 MB, glyphs 1 MB), so none takes from another.
 #define BOARD_CACHE_POOL ((1024 + 256 + 3 * 1024 + 1024) * 1024)
 #define BOARD_ONE_PLANE 0
+// Notes, written with a Bluetooth keyboard (noteEditor.h).
+#define BOARD_NOTES 1
 #define EPD_WIDTH    648
 #define EPD_HEIGHT   480
 #define BOARD_DPI    138.3

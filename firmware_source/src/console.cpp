@@ -228,7 +228,9 @@ bool Console::line(const char *line)
     if(strncmp(line, "type ", 5) == 0 || strncmp(line, "key ", 4) == 0)
     {
         // Typed as a keyboard types: into an open note, else an open text box.
+#if BOARD_NOTES
         NoteEditor::instance().console(line);
+#endif
         return true;
     }
     // "cache stats" prints each cache's counts, "cache reset" zeroes them, and "cache forget
@@ -340,7 +342,9 @@ static void printScreen()
         cJSON_free(text);
         cJSON_Delete(root);
     }
+#if BOARD_NOTES
     else if(device.state == Device::State::Notes) json = NoteEditor::instance().screenJson();
+#endif
     else json = device.state == Device::State::USB_FileTransfer ? "{\"mode\":\"transfer\"}" : "{\"mode\":\"manual\"}";
     printf("screen: %s\n", json.c_str());
 }

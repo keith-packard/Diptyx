@@ -308,9 +308,11 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
     //librarySubMenuElement->addChild(librarySettingsBox);
 
     mainMenu->addChild(libraryMenu);
-    notesMenu = std::make_shared<MenuElement>(renderer, N_("Notes"),
-                                              N_("Write notes with a Bluetooth keyboard"));
-    mainMenu->addChild(notesMenu);
+    if (BOARD_NOTES) {
+        notesMenu = std::make_shared<MenuElement>(renderer, N_("Notes"),
+                                                  N_("Write notes with a Bluetooth keyboard"));
+        mainMenu->addChild(notesMenu);
+    }
     mainMenu->addChild(settingsMenu);
     mainMenu->addChild(fileTransferButton);
     webTransferItem = std::make_shared<ActionElement>(renderer, std::string(), std::string(), [this]() { toggleWebTransfer(); });
@@ -644,7 +646,7 @@ void MenuHandler::middleButtonAction()
                 //if(!this->buzzDisabled) Device::buzz();
                 if(menu->children[menu->selectedChildIndex]==wifiMenu) refreshWifiMenu();
                 if(menu->children[menu->selectedChildIndex]==librariesMenu) openLibraries();
-                if(menu->children[menu->selectedChildIndex]==notesMenu) openNotes();
+                if(notesMenu && menu->children[menu->selectedChildIndex]==notesMenu) openNotes();
                 if(menu->children[menu->selectedChildIndex]==bluetoothMenu) openBluetooth();
                 this->currentElement = menu->children[menu->selectedChildIndex];
                 renderer->epd.forceRefresh();
@@ -1014,7 +1016,7 @@ void MenuHandler::rightButtonAction()
         favoriteBooksFolder->initChildren();
         drawMenu();
     }
-    else if(currentElement == notesMenu && menu->selectedChildIndex >= 1 &&
+    else if(notesMenu && currentElement == notesMenu && menu->selectedChildIndex >= 1 &&
             menu->selectedChildIndex - 1 < (int)notePaths.size())
     {
         // Right offers to delete a note, as it marks a book a favorite; Center opens it.
@@ -1784,6 +1786,7 @@ void MenuHandler::textCharacter(int character)
 
 void MenuHandler::openNotes()
 {
+#if BOARD_NOTES
     build();
     notesMenu->children.clear();
     notesMenu->selectedChildIndex = 0;
@@ -1809,10 +1812,12 @@ void MenuHandler::openNotes()
             }
         })));
     }
+#endif
 }
 
 void MenuHandler::showNotes()
 {
+    if (!BOARD_NOTES) return;
     build();
     openNotes();
     currentElement = notesMenu;
