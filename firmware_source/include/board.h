@@ -40,6 +40,9 @@
 #endif
 #define BOARD_NAME   "Xteink X3"
 #define BOARD_PAGES  1
+// An ESP32-C3: about 250 KB of RAM in all, and no PSRAM, so caches of content keep little or
+// nothing.
+#define BOARD_PSRAM  0
 #define EPD_WIDTH    792
 #define EPD_HEIGHT   528
 
@@ -48,6 +51,8 @@
 // Two pages of 480 by 648, each 5.83 inches across its diagonal (UC8179).
 #define BOARD_NAME   "Diptyx"
 #define BOARD_PAGES  2
+// An ESP32-S3 with 8 MB of PSRAM.
+#define BOARD_PSRAM  1
 #define EPD_WIDTH    648
 #define EPD_HEIGHT   480
 #define BOARD_DPI    138.3

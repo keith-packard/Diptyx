@@ -1719,7 +1719,8 @@ static const int CHAPTER_STREAMS = 2;
 // Hits are readings of a chapter kept, whole or in part; misses, those of one not kept, and
 // missBytes every byte inflated, for a kept chapter's rest too; drops, chapters let go before
 // all was kept (memory short, or a stream given up), or all at once.
-static CacheStats::Counter chapterStats("chapters", 1024 * 1024);   // its budget
+// Without PSRAM none is kept: each reading inflates its chapter from the book.
+static CacheStats::Counter chapterStats("chapters", BOARD_PSRAM ? 1024 * 1024 : 0);   // its budget
 
 void EpubParser::dropChapter(ChapterText *chapter)
 {
