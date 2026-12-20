@@ -31,6 +31,7 @@
 #include "cJSON.h"
 #include "note.h"
 #include "noteEditor.h"
+#include "libraryCatalog.h"
 #include "engravings.h"
 
 PageShowcase pageShowcase;
@@ -649,6 +650,7 @@ void MenuHandler::middleButtonAction()
                 if(menu->children[menu->selectedChildIndex]==wifiMenu) refreshWifiMenu();
                 if(menu->children[menu->selectedChildIndex]==librariesMenu) openLibraries();
                 if(notesMenu && menu->children[menu->selectedChildIndex]==notesMenu) openNotes();
+                if(!BOARD_PSRAM && menu->children[menu->selectedChildIndex]==libraryMenu) openCatalogLibrary();
                 if(menu->children[menu->selectedChildIndex]==bluetoothMenu) openBluetooth();
                 this->currentElement = menu->children[menu->selectedChildIndex];
                 renderer->epd.forceRefresh();
@@ -1817,6 +1819,71 @@ void MenuHandler::openNotes()
 #endif
 }
 
+void MenuHandler::openCatalogLibrary()
+{
+    build();
+    libraryMenu->children.clear();
+    libraryMenu->selectedChildIndex = 0;
+    Device &device = Device::getInstance();
+    // The book left for the library is closed, saved first: its pages and caches took most
+    // of the memory a book read for the catalog needs (the X3 ran out with one open).
+    device.bookHandler->saveOwed();
+    if (device.reader && device.reader->book) {
+        device.bookHandler->saveBook(device.reader->book);
+        device.reader->close();
+    }
+    device.notificationHandler->drawNotification(N_("Reading the library"));
+    int count = LibraryCatalog::update();
+    if (count <= 0) {
+        libraryMenu->addChild(std::make_shared<ActionElement>(renderer, N_("No books"),
+                                                              N_("Books go anywhere on the card"), nullptr));
+        return;
+    }
+    // Each author, the books whose author keys agree up to their first NUL (catalog.h), with
+    // that author's books in title order; an author's count in its description.
+    std::shared_ptr<MenuElement> author;
+    std::string authorKey;
+    auto describe = [](const std::shared_ptr<MenuElement> &menu) {
+        if (menu) menu->elementDescription = Translation::format(Translation::ngettext("%s book", "%s books", menu->children.size()),
+                                                                  {std::to_string(menu->children.size())});
+    };
+    LibraryCatalog::forEach(Catalog::AUTHOR, [&](const Catalog::Book &book, const std::string &key) {
+        std::string group = key.substr(0, key.find('\0'));
+        if (!author || group != authorKey) {
+            describe(author);
+            author = std::make_shared<MenuElement>(renderer, book.author.empty() ? std::string("?") : book.author, std::string());
+            libraryMenu->addChild(author);
+            authorKey = group;
+        }
+        std::string path = book.path;
+        author->addChild(std::make_shared<ActionElement>(renderer, book.title, book.author, [this, path]() { openBookAt(path); }));
+        return true;
+    });
+    describe(author);
+}
+
+void MenuHandler::openBookAt(const std::string &path)
+{
+    build();   // the console opens books before the menus are first shown
+    Device &device = Device::getInstance();
+    BookHandler &handler = *device.bookHandler;
+    if (device.state == Device::State::Reading && device.reader && device.reader->book) handler.saveBook(device.reader->book);
+    Book *book = handler.findBookByPath(path);
+    if (!book) book = handler.openBeforeListing(path);
+    if (!book) {
+        handler.addBook(path);
+        book = handler.findBookByPath(path);
+    }
+    if (!book) {
+        device.notificationHandler->drawErrorNotification(path, _("This book could not be read."));
+        return;
+    }
+    // The library's items are made again when it is next entered.
+    libraryMenu->children.clear();
+    device.state = Device::State::Menu;
+    openBook(book);
+}
+
 void MenuHandler::showNotes()
 {
     if (!BOARD_NOTES) return;
@@ -2885,7 +2952,12 @@ bool MenuHandler::drafting() const
 }
 
 void MenuHandler::drawMenu() {
-    build(); owe(Owed::Menu); }
+    build();
+    // The library from the catalog, made when it is shown without being entered (leaving a
+    // book returns to it).
+    if (!BOARD_PSRAM && currentElement == libraryMenu && libraryMenu->children.empty()) openCatalogLibrary();
+    owe(Owed::Menu);
+}
 void MenuHandler::drawMenuSelection() {
     build(); owe(Owed::Selection); }
 void MenuHandler::drawValuePartial() {

@@ -207,8 +207,12 @@ static bool pruneOutsideMetadata(const xml::XMLElement &element)
 {
   const xml::XMLNode *parent = element.Parent();
   const xml::XMLElement *parentElement = parent ? parent->ToElement() : nullptr;
-  return parentElement && strcmp(localName(parentElement->Name()), "package") == 0 &&
-         strcmp(localName(element.Name()), "metadata") != 0;
+  if (!parentElement) return false;
+  const char *parentName = localName(parentElement->Name()), *name = localName(element.Name());
+  // The metadata's description, which nothing reads, is left out too: a publisher's blurb,
+  // often as escaped HTML, was 15 KB in one book, which the X3 could not give in one piece.
+  return (strcmp(parentName, "package") == 0 && strcmp(name, "metadata") != 0) ||
+         (strcmp(parentName, "metadata") == 0 && strcmp(name, "description") == 0);
 }
 
 namespace {
@@ -561,6 +565,9 @@ while (cover)
     ESP_LOGI(TAG, "Missing cover");
   }
   auto cover_item = cover ? cover->Attribute("content") : nullptr;
+  // The library's listing needs the metadata alone: a technical book's manifest, hundreds of
+  // pictures, gathered its items' names into a string larger than the X3 could give.
+  if (metadataOnly) return true;
   // The manifest gives the names of the files, and the spine their order. Both are read as
   // a stream, a second reading of the package, as the tree above was read without them.
   OpfStream opf;
@@ -883,13 +890,16 @@ bool EpubParser::load(Book *activeBook)
 #if defined(DIPTYX_X3_HARDWARE)
   { extern void heapCensus(const char *); heapCensus("load"); }   // TEMPORARY
 #endif
-  FontHandler &fonts = Device::getInstance().renderer->fontHandler;
-  fonts.useBook(m_path);
-  // This book's fonts are written out as they are needed, by this parser, on a board that
-  // uses books' fonts (board.h); elsewhere the book's families resolve by their kinds.
-  if (BOARD_CARD_FONTS)
-    fonts.offerBookFonts(this, [this](const std::string &path, int &fontClass) { return cache_font(path, fontClass); });
-  Hyphenator::forget(); // the patterns of the books before; this one's load as its text needs them
+  // Read for the library's listing, the book being read keeps its fonts and patterns.
+  if (!metadataOnly) {
+    FontHandler &fonts = Device::getInstance().renderer->fontHandler;
+    fonts.useBook(m_path);
+    // This book's fonts are written out as they are needed, by this parser, on a board that
+    // uses books' fonts (board.h); elsewhere the book's families resolve by their kinds.
+    if (BOARD_CARD_FONTS)
+      fonts.offerBookFonts(this, [this](const std::string &path, int &fontClass) { return cache_font(path, fontClass); });
+    Hyphenator::forget(); // the patterns of the books before; this one's load as its text needs them
+  }
   ESP_LOGI(TAG, "memory: %u internal, %u PSRAM free, largest block %u",
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_CONTENT),
            (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_CONTENT));
@@ -905,7 +915,7 @@ bool EpubParser::load(Book *activeBook)
   {
     return false;
   }
-  if (m_spine.empty())
+  if (m_spine.empty() && !metadataOnly)   // not read for the listing
   {
     ESP_LOGE(TAG, "Empty spine");
     return false;
@@ -918,8 +928,8 @@ bool EpubParser::load(Book *activeBook)
   }
   // The table of contents is only used for navigation, so a book without a usable one
   // still opens, with an empty chapter list.
-  bool tocParsed = false;
-  if (!m_toc_ncx_item.empty())
+  bool tocParsed = metadataOnly;   // not wanted for the library's listing
+  if (!tocParsed && !m_toc_ncx_item.empty())
   {
     tocParsed = parse_toc_ncx_file();
   }
@@ -946,7 +956,7 @@ bool EpubParser::load(Book *activeBook)
   // Without PSRAM, the chapters and style sheets are inflated onto the card now, while the
   // frame is lent for the window, so laying them out later reads them as files
   // (ZipFile::cache_item). Once a book's are there, this only finds them.
-  if (!BOARD_PSRAM)
+  if (!BOARD_PSRAM && !metadataOnly)
   {
     int64_t from = esp_timer_get_time();
     int cached = 0;

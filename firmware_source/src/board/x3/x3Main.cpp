@@ -248,6 +248,32 @@ static void reportStall()
 static std::atomic<bool> dumpOwed{false};
 // The console asked for the fonts open (OutlineFont::report), which only the main task uses.
 static std::atomic<bool> facesOwed{false};
+// TEMPORARY: the console asked how many books and folders the card holds ("books").
+static std::atomic<bool> booksOwed{false};
+
+static void countBooks()
+{
+    int books = 0, folders = 0, deepest = 0;
+    int64_t from = esp_timer_get_time();
+    std::vector<std::pair<std::string, int>> pending{{"/sdcard", 0}};
+    while (!pending.empty()) {
+        auto [dir, depth] = pending.back();
+        pending.pop_back();
+        DIR *d = opendir(dir.c_str());
+        if (!d) continue;
+        folders++;
+        deepest = std::max(deepest, depth);
+        while (struct dirent *e = readdir(d)) {
+            std::string name = e->d_name;
+            if (name.empty() || name[0] == '.' || name == "book_data" || name == "System Volume Information") continue;
+            if (e->d_type == DT_DIR) pending.push_back({dir + "/" + name, depth + 1});
+            else if (name.size() > 5 && strcasecmp(name.c_str() + name.size() - 5, ".epub") == 0) books++;
+        }
+        closedir(d);
+    }
+    printf("books: %d books in %d folders, %d deep, counted in %lld ms\n", books, folders, deepest,
+           (long long)((esp_timer_get_time() - from) / 1000));
+}
 
 // The console's lines, read from the USB-Serial/JTAG port as they come.
 static void consoleTask(void *) noexcept
@@ -264,6 +290,15 @@ static void consoleTask(void *) noexcept
                 // The main loop dumps it: the frame's other planes are drawn for it.
                 if (strcmp(line, "fbdump") == 0) dumpOwed = true;
                 else if (strcmp(line, "faces") == 0) facesOwed = true;   // TEMPORARY
+                else if (strcmp(line, "books") == 0) booksOwed = true;   // TEMPORARY
+                // TEMPORARY: the catalog's runs removed, so the library is catalogued again
+                // when next shown; "fresh", every book read rather than its record.
+                else if (strncmp(line, "recatalog", 9) == 0) {
+                    BookHandler::catalogReadsBooks = strstr(line, "fresh") != nullptr;
+                    for (int n = 1;; n++)
+                        if (unlink(("/sdcard/book_data/catalog/run-" + std::to_string(n)).c_str()) != 0) break;
+                    printf("recatalog: runs removed%s\n", BookHandler::catalogReadsBooks ? "; books to be read" : "");
+                }
                 // TEMPORARY: the main task's state and the code addresses on its stack, from
                 // its saved stack pointer up, for addr2line: where it waits.
                 else if (strcmp(line, "stall") == 0) reportStall();
@@ -406,6 +441,7 @@ static void pass()
     readyOwed |= Console::serve(noticeShown);
     if (dumpOwed.exchange(false)) dumpDisplayedScreens();
     if (facesOwed.exchange(false)) OutlineFont::report();
+    if (booksOwed.exchange(false)) countBooks();
     if (!device.drawOwed && esp_timer_get_time() >= epd.draftsFinishDue() && !device.pressWaiting()) epd.finishDrafts();
     if (readyOwed && !device.inputPending() && !device.pressWaiting() && !device.drawOwed && !epd.draftsPending()) {
         ESP_LOGI("EPD_MAIN", "ready %u", (unsigned)device.lastPress);
@@ -439,7 +475,7 @@ static void mainTask(void *) noexcept
     Memory::guarded("main", [] {
         Memory::setMainTask();
         Memory::setWaker(Device::wake);
-        static cJSON_Hooks hooks = {memoryAllocate, free};
+        static cJSON_Hooks hooks = {memoryAllocate, memoryFree};   // an arena's blocks too (allocation.h)
         cJSON_InitHooks(&hooks);
         Device &device = Device::getInstance();
         memoryReport("main task");
