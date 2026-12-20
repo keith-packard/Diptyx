@@ -246,6 +246,8 @@ static void reportStall()
 
 // The console asked for the shown frame (FBDUMP lines).
 static std::atomic<bool> dumpOwed{false};
+// The console asked for the fonts open (OutlineFont::report), which only the main task uses.
+static std::atomic<bool> facesOwed{false};
 
 // The console's lines, read from the USB-Serial/JTAG port as they come.
 static void consoleTask(void *) noexcept
@@ -261,6 +263,7 @@ static void consoleTask(void *) noexcept
                 // The shown frame, as FBDUMP lines (debugDump.h), for a host to draw.
                 // The main loop dumps it: the frame's other planes are drawn for it.
                 if (strcmp(line, "fbdump") == 0) dumpOwed = true;
+                else if (strcmp(line, "faces") == 0) facesOwed = true;   // TEMPORARY
                 // TEMPORARY: the main task's state and the code addresses on its stack, from
                 // its saved stack pointer up, for addr2line: where it waits.
                 else if (strcmp(line, "stall") == 0) reportStall();
@@ -402,6 +405,7 @@ static void pass()
     device.consoleAsked = false;
     readyOwed |= Console::serve(noticeShown);
     if (dumpOwed.exchange(false)) dumpDisplayedScreens();
+    if (facesOwed.exchange(false)) OutlineFont::report();
     if (!device.drawOwed && esp_timer_get_time() >= epd.draftsFinishDue() && !device.pressWaiting()) epd.finishDrafts();
     if (readyOwed && !device.inputPending() && !device.pressWaiting() && !device.drawOwed && !epd.draftsPending()) {
         ESP_LOGI("EPD_MAIN", "ready %u", (unsigned)device.lastPress);

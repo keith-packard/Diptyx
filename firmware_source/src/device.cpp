@@ -372,6 +372,8 @@ void Device::loadSettings() {
 void Device::applyMenuFont()
 {
     auto &families = renderer->fontHandler.families;
+    // Without a Menu font setting, the menus are in the book's family (board.h).
+    if (!BOARD_MENU_FONT) deviceSettings.menuFont = renderSettings.fontFamily;
     if (deviceSettings.menuFont < 0 || deviceSettings.menuFont >= (int)families.size())
         deviceSettings.menuFont = renderer->fontHandler.familyIndex(""); // Vera Sans
     renderer->fontHandler.setUiFamily(families[deviceSettings.menuFont].name);
@@ -403,6 +405,7 @@ void Device::loadFont()
     if(renderSettings.fontFamily < 0 || renderSettings.fontFamily >= (int)families.size()) renderSettings.fontFamily = renderer->fontHandler.familyIndex("");
     renderer->fontHandler.loadFont(renderSettings.fontFamily, renderSettings.fontPoints);
     renderSettings.fontPoints = renderer->fontHandler.currentFont.pixels;
+    if (!BOARD_MENU_FONT && deviceSettings.menuFont != renderSettings.fontFamily) applyMenuFont();
 }
 
 #if defined(DIPTYX_X3_HARDWARE)
