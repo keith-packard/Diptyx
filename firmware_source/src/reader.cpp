@@ -15,14 +15,29 @@
 
 static const char *TAG = "reader";
 
+// The frame every screen of a board of one page is drawn in: its pages, menus, and notices.
+unsigned char *boardFrame()
+{
+    static unsigned char *frame = (unsigned char *)calloc(FRAME_BYTES, 1);
+    return frame;
+}
+
 Reader::Reader()
 {
-    leftPageFrameBuffer = (unsigned char*)calloc(FRAME_BYTES,sizeof(unsigned char));
-    leftPageFrameBufferNext = (unsigned char*)calloc(FRAME_BYTES,sizeof(unsigned char));
-    leftPageFrameBufferPrevious = (unsigned char*)calloc(FRAME_BYTES,sizeof(unsigned char));
-    rightPageFrameBuffer = (unsigned char*)calloc(FRAME_BYTES,sizeof(unsigned char));
-    rightPageFrameBufferNext = (unsigned char*)calloc(FRAME_BYTES,sizeof(unsigned char));
-    rightPageFrameBufferPrevious = (unsigned char*)calloc(FRAME_BYTES,sizeof(unsigned char));
+    // A board of one page has the one frame: no right pages, and no spreads laid out ahead,
+    // a turn laying its page out after the press.
+    if (BOARD_PAGES == 1) {
+        leftPageFrameBuffer = boardFrame();
+        leftPageFrameBufferNext = leftPageFrameBufferPrevious = nullptr;
+        rightPageFrameBuffer = rightPageFrameBufferNext = rightPageFrameBufferPrevious = nullptr;
+    } else {
+        leftPageFrameBuffer = (unsigned char*)calloc(FRAME_BYTES,sizeof(unsigned char));
+        leftPageFrameBufferNext = (unsigned char*)calloc(FRAME_BYTES,sizeof(unsigned char));
+        leftPageFrameBufferPrevious = (unsigned char*)calloc(FRAME_BYTES,sizeof(unsigned char));
+        rightPageFrameBuffer = (unsigned char*)calloc(FRAME_BYTES,sizeof(unsigned char));
+        rightPageFrameBufferNext = (unsigned char*)calloc(FRAME_BYTES,sizeof(unsigned char));
+        rightPageFrameBufferPrevious = (unsigned char*)calloc(FRAME_BYTES,sizeof(unsigned char));
+    }
     // The open book's cached chapters and pictures give way when memory runs short.
     Memory::onShortage([] {
         Reader *reader = Device::getInstance().reader;
@@ -33,6 +48,8 @@ Reader::Reader()
 
 Reader::~Reader()
 {
+    // A board of one page's frame is every screen's (boardFrame), and outlives its readers.
+    if (BOARD_PAGES == 1) return;
     free(leftPageFrameBuffer);
     free(leftPageFrameBufferNext);
     free(leftPageFrameBufferPrevious);
@@ -51,6 +68,7 @@ int countBlackPixels(unsigned char* framebuffer)
 {
     size_t len = EPD_HEIGHT*EPD_WIDTH/8;
     int sum = 0;
+    if (!framebuffer) return 0;
     for (size_t i = 0; i < len; i++)
         sum += pop8(framebuffer[i]);
 
@@ -115,6 +133,7 @@ void Reader::doWhileListening(std::function<void()> func)
 // comes to it. Returns whether it is ready.
 bool Reader::prerender(int offset)
 {
+    if (!leftPageFrameBufferNext) return false;   // nowhere to lay it out (a board of one page)
     bool next = offset > 0;
     fileParser->giveWayToInput = true;
     bool ready = renderPages(next ? leftPageFrameBufferNext : leftPageFrameBufferPrevious,
@@ -269,6 +288,7 @@ void Reader::prepareOwed()
 {
     if (!book || state != State::Reading || owed != Owed::Turn || shownStale) return;
     if (turnsOwed != 1 && turnsOwed != -1) return;
+    if (!leftPageFrameBufferNext) return;
     if (turnsOwed > 0 ? nextReady : previousReady) return;
     int offset = BOARD_PAGES * turnsOwed;
     book->currentPage -= offset;
@@ -299,7 +319,8 @@ void Reader::drawOwed()
     if (what == Owed::None) return;
     if (what == Owed::Turn && !shownStale) {
         if (turns == 0) return;   // turned back to the spread shown
-        if (turns == 1 || turns == -1) {
+        // Without spreads laid out ahead, a turn lays its page out where it is shown.
+        if ((turns == 1 || turns == -1) && leftPageFrameBufferNext) {
             // From the spread shown to the one laid out beside it.
             book->currentPage -= BOARD_PAGES * turns;
             if (turns > 0) showNext();

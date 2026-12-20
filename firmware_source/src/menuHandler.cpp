@@ -83,8 +83,14 @@ static std::shared_ptr<ActionElement> leading(std::shared_ptr<ActionElement> ite
 MenuHandler::MenuHandler(Renderer *renderer)
 {
     this->renderer = renderer;
-    this->leftPageFrameBuffer = (unsigned char*)calloc(FRAME_BYTES,sizeof(unsigned char));
-    this->rightPageFrameBuffer = (unsigned char*)calloc(FRAME_BYTES,sizeof(unsigned char));
+    // A board of one page draws its menus in the frame its pages are drawn in.
+    if (BOARD_PAGES == 1) {
+        this->leftPageFrameBuffer = boardFrame();
+        this->rightPageFrameBuffer = nullptr;
+    } else {
+        this->leftPageFrameBuffer = (unsigned char*)calloc(FRAME_BYTES,sizeof(unsigned char));
+        this->rightPageFrameBuffer = (unsigned char*)calloc(FRAME_BYTES,sizeof(unsigned char));
+    }
     mainMenu = std::make_shared<MenuElement>(renderer, std::string(N_("Diptyx E-reader")),std::string(""));
     libraryMenu = std::make_shared<MenuElement>(renderer, std::string(N_("Library")),std::string(N_("Open & read books")));
     settingsMenu = std::make_shared<MenuElement>(renderer, std::string(N_("Settings")),std::string(N_("Edit main settings, render settings, etc.")));
@@ -2822,9 +2828,9 @@ void MenuHandler::showMenu()
     // Book settings shows a book page on the right. Opened from a book, it is the book's right
     // page. While the settings still match the book's, the page is copied as it was; after a
     // change, it is laid out again from its first word with the new settings. Otherwise it
-    // is a sample page.
+    // is a sample page. A board of one page has no right page for it.
     bool bookPage = false;
-    if(currentElement==readSettingsMenu)
+    if(BOARD_PAGES > 1 && currentElement==readSettingsMenu)
     {
         renderer->clearScreenBuffer(rightPageFrameBuffer);
         Reader *reader = Device::getInstance().reader;

@@ -31,3 +31,6 @@
 // black and white, which is what the panels' black-and-white updates send.
 #define PLANE_BYTES (PAGE_PIXELS / 8)
 #define FRAME_BYTES (2 * PLANE_BYTES)
+
+// The frame every screen is drawn in on a board of one page (reader.cpp).
+unsigned char *boardFrame();

@@ -618,6 +618,7 @@ int Renderer::drawCharacter(int x, int y, int UTF8Index, bool bold,bool italics,
 void Renderer::drawOutlineGlyph(int x, int baseline, const OutlineFont::Glyph &glyph, bool overstrike, bool slanted, int scale,
                                 bool color)
 {
+    if (!framebuffer) return;   // a page the board does not have (board.h)
     for (int r = 0; r < glyph.rows; r++)
     {
         int k = glyph.top - 1 - r; // row above the baseline
@@ -1269,6 +1270,7 @@ void Renderer::drawString(int x, int y, std::vector<int> intArray, int size, std
 // 24,000 calls of drawPixel.
 void Renderer::drawRectangle(int startx, int starty, int lengthx, int lengthy, bool ink)
 {
+    if (!framebuffer) return;
     int x0 = std::max(startx, 0), x1 = std::min(startx + lengthx, (int)EPD_HEIGHT);
     int y0 = std::max(starty, 0), y1 = std::min(starty + lengthy, (int)EPD_WIDTH);
     if (x0 >= x1 || y0 >= y1) return;
@@ -1368,6 +1370,7 @@ void Renderer::drawInset(const Engraving *engraving)
 
 void Renderer::drawPixel(int x, int y, bool ink)
 {
+    if (!framebuffer) return;
     if (x < 0 || x >= EPD_HEIGHT) return;
     if (y < 0 || y >= EPD_WIDTH) return;
 
@@ -1389,6 +1392,7 @@ void Renderer::drawPixel(int x, int y, bool ink)
 
 void Renderer::moveRowsDown(int from, int to, int rows)
 {
+    if (!framebuffer) return;
     // Page row p is the framebuffer's row EPD_WIDTH - p (drawImage).
     for (int p = to - 1; p >= from; p--)
         for (int x = 0; x < EPD_HEIGHT; x++) drawLevel(x, EPD_WIDTH - (p + rows), levelAt(x, EPD_WIDTH - p));
@@ -1399,6 +1403,7 @@ void Renderer::moveRowsDown(int from, int to, int rows)
 void Renderer::copyRect(const unsigned char *source, int sourceX, int sourceY, int width, int height, int x, int y)
 {
     unsigned char *target = framebuffer;
+    if (!target || !source) return;
     for (int r = 0; r < height; r++)
         for (int c = 0; c < width; c++) {
             framebuffer = const_cast<unsigned char *>(source);
@@ -1411,7 +1416,7 @@ void Renderer::copyRect(const unsigned char *source, int sourceX, int sourceY, i
 
 int Renderer::levelAt(int x, int y) const
 {
-    if (x < 0 || x >= EPD_HEIGHT || y < 0 || y >= EPD_WIDTH) return 0;
+    if (!framebuffer || x < 0 || x >= EPD_HEIGHT || y < 0 || y >= EPD_WIDTH) return 0;
     int flippedX = (EPD_HEIGHT - 1) - x;
     int flippedY = (EPD_WIDTH  - 1) - y;
     int byteLoc = (flippedY / 8) + flippedX * (EPD_WIDTH / 8);
@@ -1429,6 +1434,7 @@ void Renderer::inkLevel(int x, int y, int level, bool color)
 
 void Renderer::drawLevel(int x, int y, int level)
 {
+    if (!framebuffer) return;
     if (x < 0 || x >= EPD_HEIGHT) return;
     if (y < 0 || y >= EPD_WIDTH) return;
     int flippedX = (EPD_HEIGHT - 1) - x;
@@ -1454,7 +1460,7 @@ static const int DOG_EAR_PIXELS = boardPixels(112); // a fold of about 48 of the
 void Renderer::drawBookMark(unsigned char* framebuffer,bool ink)
 {
     this->framebuffer = framebuffer;
-    if (!ink) return;
+    if (!ink || !framebuffer) return;
     const int em = DOG_EAR_PIXELS;
     int fold = lroundf(DOG_EAR_SIDE * DOG_EAR_FOLD * em);
     drawRectangle(EPD_HEIGHT - fold, EPD_WIDTH - fold, fold, fold, false);
@@ -1466,7 +1472,7 @@ void Renderer::drawBookMark(unsigned char* framebuffer,bool ink)
 void Renderer::drawPageOverlay(unsigned char* framebuffer,int currentPage,int totalPages,bool pageEstimated,bool totalEstimated)
 {
     this->framebuffer = framebuffer;
-    if(totalPages < 2 || fullBleed.count(framebuffer)) return;
+    if(!framebuffer || totalPages < 2 || fullBleed.count(framebuffer)) return;
     // The parts, each upright or in italics.
     std::vector<std::pair<std::string, bool>> parts;
     if(!Device::getInstance().deviceSettings.showPagePercentage)
@@ -1483,6 +1489,7 @@ void Renderer::drawPageOverlay(unsigned char* framebuffer,int currentPage,int to
 void Renderer::drawVoltage(unsigned char* framebuffer,float voltage)
 {
     this->framebuffer = framebuffer;
+    if (!framebuffer) return;
     std::string voltageString = std::to_string(voltage).substr(0, 4) + "V";
     int voltageStringLength = voltageString.length();
     int coordx = EPD_HEIGHT - GLYPH_WIDTH/2 -  (GLYPH_WIDTH*(voltageStringLength/2+4));
@@ -1493,7 +1500,7 @@ void Renderer::drawVoltage(unsigned char* framebuffer,float voltage)
 void Renderer::drawBattery(unsigned char* framebuffer,int level,bool overBook)
 {
     this->framebuffer = framebuffer;
-    if (fullBleed.count(framebuffer)) return;
+    if (!framebuffer || fullBleed.count(framebuffer)) return;
     // Over a book, the status line is the book's and keeps its places. Over the menus in a
     // right-to-left interface, its items are mirrored as the menus are: each in the place
     // across from its own, the battery still drawn as it is.
@@ -1601,6 +1608,7 @@ void Renderer::drawBattery(unsigned char* framebuffer,int level,bool overBook)
 
 void Renderer::clearScreenBuffer(void)
 {
+    if (!framebuffer) return;
     fullBleed.erase(this->framebuffer);
     for(int i=0;i<FRAME_BYTES;i++)
     {
@@ -1610,6 +1618,7 @@ void Renderer::clearScreenBuffer(void)
 
 void Renderer::clearScreenBuffer(unsigned char* framebuffer)
 {
+    if (!framebuffer) return;
     fullBleed.erase(framebuffer);
     for(int i=0;i<FRAME_BYTES;i++)
     {
@@ -1640,6 +1649,7 @@ void Renderer::drawImage(Image& image,int startX, int startY)
 
 void Renderer::drawImageUnguarded(Image& image,int startX, int startY)
 {
+    if (!framebuffer) return;
     if (image.imageData.empty() || image.imageWidth == 0 || image.imageHeight == 0) {
     ESP_LOGE(TAG, "No image data available for drawing");
     return;
