@@ -16,11 +16,11 @@
 .\" PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
 .\" FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
 .\" OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-.TH DIPTYX-SIMULATOR 1 2026-12-16 "diptyx 1.2.0+keithp5" "User Commands"
+.TH DUODECIMO-SIMULATOR 1 2026-12-20 "duodecimo 1.2.0+keithp6" "User Commands"
 .SH NAME
-diptyx-simulator \- the Diptyx e-reader's interface, on a computer
+duodecimo-simulator \- the Duodecimo e-reader firmware, on a computer
 .SH SYNOPSIS
-.B diptyx-simulator
+.B duodecimo-simulator
 .RB [ \-\-card
 .IR dir ]
 .RB [ \-\-state
@@ -40,10 +40,14 @@ diptyx-simulator \- the Diptyx e-reader's interface, on a computer
 .IR costs ]
 .RB [ \-v ]
 .SH DESCRIPTION
-.B diptyx-simulator
-runs the firmware of the Diptyx, a dual-screen e-paper e-reader, on a computer: its menus,
-its books, its notices, and its translations, laid out and drawn by the firmware's own code
-into a window showing the two pages as the panels show them, in their four grays.
+.B duodecimo-simulator
+runs Duodecimo, the firmware of the Diptyx (a dual-screen e-paper e-reader) and the Xteink X3,
+on a computer: its menus, its books, its notices, and its translations, laid out and drawn by
+the firmware's own code into a window showing the pages as the panels show them, in their
+four grays.
+Each build simulates one board: the Diptyx's two pages by default, or the X3's one when
+built with
+.BR \-DBOARD=x3 .
 It is for trying the reader without one, for translators checking their work in place, and
 for testing.
 .PP
@@ -54,7 +58,7 @@ The fonts installed on the computer are in the card's
 .I fonts
 folder too, found through fontconfig, so a book or a language needing them finds them.
 Collections installed with the simulator (in
-.IR /usr/share/diptyx-simulator/card )
+.IR /usr/share/duodecimo-simulator/card )
 are on every user's card as well, each user's own files coming first.
 .SH KEYS
 .TP
@@ -75,7 +79,7 @@ back: from a book to its menu, or up a level
 .TP
 .B F12
 a picture of the pages,
-.IR diptyx-N.png ,
+.IR duodecimo-N.png ,
 in the current folder
 .PP
 While a note or a text box is open, the keyboard types into it, as a keyboard connected to
@@ -86,19 +90,23 @@ pastes the computer's clipboard, and what a note cuts or copies goes onto it.
 .TP
 .BI \-\-card " dir"
 the folder standing in for the SD card (default:
-.IR ~/.local/share/diptyx ,
+.IR ~/.local/share/duodecimo ,
 or
-.I $XDG_DATA_HOME/diptyx )
+.IR $XDG_DATA_HOME/duodecimo ;
+.I diptyx
+in its place if only that exists, as the simulator kept it before)
 .TP
 .BI \-\-state " dir"
 where the settings, which the reader keeps in its flash, are kept (default:
-.IR ~/.config/diptyx ,
+.IR ~/.config/duodecimo ,
 or
-.I $XDG_CONFIG_HOME/diptyx )
+.IR $XDG_CONFIG_HOME/duodecimo ;
+.I diptyx
+in its place if only that exists)
 .TP
 .BI \-\-assets " dir"
 the folder holding the reader's built-in manual (default:
-.IR /usr/share/diptyx-simulator/assets )
+.IR /usr/share/duodecimo-simulator/assets )
 .TP
 .BI \-\-scale " n"
 the window's size, as a multiple of the panels' pixels
@@ -144,7 +152,7 @@ them (among them
 and
 .BI "show " name ),
 and the firmware's log is written there, so
-.BR diptyx (1)'s
+.BR duodecimo (1)'s
 test harness, and the reader's tests with
 .BR "pytest \-\-simulator" ,
 drive the simulator as they drive a reader.
@@ -203,20 +211,30 @@ stat, folder, entry, other) and the block size the reader's files are buffered b
 print the firmware's log on standard error
 .SH ENVIRONMENT
 .TP
-.B DIPTYX_CARD_TRACE
+.B DUODECIMO_CARD_TRACE
 a file for a line for each call reaching the card, for studying its pattern
+.TP
+.B DUODECIMO_PANEL_TRACE
+a file for every byte sent to the panels, with the panel and the data or command line each
+went to
+.PP
+Each is also read under its earlier name,
+.B DIPTYX_CARD_TRACE
+or
+.BR DIPTYX_PANEL_TRACE ,
+when the new one is unset.
 .SH FILES
 .TP
-.I ~/.config/diptyx/nvs.bin
+.I ~/.config/duodecimo/nvs.bin
 the settings
 .TP
-.I ~/.local/share/diptyx/book_data
+.I ~/.local/share/duodecimo/book_data
 the reader's records of its books
 .SH REPORTING BUGS
 Report problems and ask questions as issues at
-.UR https://github.com/keith-packard/Diptyx/issues
+.UR https://github.com/keith-packard/duodecimo/issues
 .UE ,
-and send changes as pull requests there. The original Diptyx project does not support this
-firmware or its tools.
+and send changes as pull requests there. Diptyx's original project, by Martijn den Hoed,
+does not support this firmware or its tools.
 .SH SEE ALSO
-.BR diptyx (1)
+.BR duodecimo (1)

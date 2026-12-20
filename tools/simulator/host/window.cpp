@@ -24,7 +24,7 @@
 //   Left, Right: the page buttons       Up, Down: the joystick      Enter, Space: Center
 //   Page Up, Page Down: a chapter in a book, a page of a menu or list
 //   Escape, Backspace: back, from a book to its menu or up a level
-//   F12: a picture of the pages, diptyx-N.png in the current folder
+//   F12: a picture of the pages, duodecimo-N.png in the current folder
 // While a note or a text box is open, the keyboard types into it, as a Bluetooth keyboard
 // does, in the computer's layout; Ctrl+V pastes the computer's clipboard, and what a note
 // cuts or copies goes onto it.
@@ -119,7 +119,9 @@ int windowLoop(double scale)
         fprintf(stderr, "SDL: %s\n", SDL_GetError());
         return 1;
     }
-    SDL_Window *window = SDL_CreateWindow("Diptyx", (int)(WIDTH * scale), (int)(HEIGHT * scale), SDL_WINDOW_RESIZABLE);
+    // Titled with the board simulated.
+    SDL_Window *window = SDL_CreateWindow("Duodecimo (" BOARD_NAME ")", (int)(WIDTH * scale), (int)(HEIGHT * scale),
+                                          SDL_WINDOW_RESIZABLE);
     SDL_Renderer *renderer = window ? SDL_CreateRenderer(window, nullptr) : nullptr;
     SDL_Texture *texture = renderer ? SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGB24, SDL_TEXTUREACCESS_STREAMING, WIDTH, HEIGHT) : nullptr;
     if (!texture) {
@@ -148,7 +150,7 @@ int windowLoop(double scale)
                 typeKey(event.key);
             } else if (event.type == SDL_EVENT_KEY_DOWN) {
                 if (event.key.key == SDLK_F12) {
-                    std::string name = "diptyx-" + std::to_string(++shots) + ".png";
+                    std::string name = "duodecimo-" + std::to_string(++shots) + ".png";
                     simCommand("shot " + name);
                 } else if (const char *command = commandFor(event.key.key)) {
                     simCommand(command);

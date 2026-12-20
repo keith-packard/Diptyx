@@ -19,11 +19,11 @@
 # OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 # DEALINGS IN THE SOFTWARE.
 #
-# The Diptyx interface on a computer: the firmware's menus, reader, notes, and settings,
+# Duodecimo on a computer: the firmware's menus, reader, notes, and settings,
 # built for the host with SDL3 drawing the two panels and the keyboard standing in for the
 # buttons, a folder standing in for the card. For translators, testing, and pictures.
 cmake_minimum_required(VERSION 3.20)
-project(diptyx-simulator C CXX ASM)
+project(duodecimo-simulator C CXX ASM)
 
 set(FW "${CMAKE_CURRENT_SOURCE_DIR}/../../firmware_source" CACHE PATH "The firmware's source folder")
 option(SANITIZE "Build with AddressSanitizer and UBSan" OFF)
@@ -198,45 +198,61 @@ list(TRANSFORM PNG_ZLIB PREPEND "${FW}/lib/png/PNGdec/src/")
 list(TRANSFORM PNG_ZLIB APPEND ".c")
 
 file(GLOB HOST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/host/*.cpp")
-add_executable(diptyx-simulator ${HOST_SOURCES} "${CMAKE_CURRENT_BINARY_DIR}/embedded.S" ${FIRMWARE_SOURCES}
+add_executable(duodecimo-simulator ${HOST_SOURCES} "${CMAKE_CURRENT_BINARY_DIR}/embedded.S" ${FIRMWARE_SOURCES}
     "${FW}/components/expat/lib/xcs.c" "${FW}/components/expat/lib/xmlparse.c"
     "${FW}/components/expat/lib/xmlrole.c" "${FW}/components/expat/lib/xmltok.c"
     "${FW}/lib/miniz/miniz_custom.c" "${FW}/lib/JPEGDEC-master/src/JPEGDEC.cpp"
     "${FW}/lib/png/PNGdec/src/PNGdec.cpp" ${PNG_ZLIB} "${FW}/lib/tjpgd3/src/tjpgd.c"
     "${FW}/lib/stb_image/src/stb_image.c")
-target_link_libraries(diptyx-simulator PRIVATE sim-freetype sim-harfbuzz sim-settings)
-# Its icon (icon/make-icon), as the program's first icon resource on Windows, which Explorer,
-# the Start menu's shortcuts, and the uninstall entry show.
+target_link_libraries(duodecimo-simulator PRIVATE sim-freetype sim-harfbuzz sim-settings)
+# Its icon, drawn by art/logo.5c (run where it is, as the logo's pictures are) into
+# logo/icons with the logo's other pictures: an SVG, PNGs at 16 to 512 px, and an .ico for
+# Windows, where it is the program's first icon resource, which Explorer, the Start menu's
+# shortcuts, and the uninstall entry show.
+set(ICON_DIR "${CMAKE_CURRENT_BINARY_DIR}/logo/icons")
+set(ICON_SIZES 16 24 32 48 64 128 256 512)
+set(ICON_ICO "${ICON_DIR}/duodecimo-simulator.ico")
+set(ICONS "${ICON_DIR}/duodecimo-simulator.svg" "${ICON_ICO}")
+foreach(size ${ICON_SIZES})
+    list(APPEND ICONS "${ICON_DIR}/duodecimo-simulator-${size}.png")
+endforeach()
+add_custom_command(OUTPUT ${ICONS}
+    COMMAND ${NICKLE} logo.5c "${CMAKE_CURRENT_BINARY_DIR}/logo"
+    WORKING_DIRECTORY "${FW}/art"
+    DEPENDS "${FW}/art/logo.5c"
+    COMMENT "Drawing the simulator's icon" VERBATIM)
+add_custom_target(icons ALL DEPENDS ${ICONS})
 if(WIN32)
     enable_language(RC)
     file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/icon.rc"
-         CONTENT "1 ICON \"${CMAKE_CURRENT_SOURCE_DIR}/icon/diptyx-simulator.ico\"\n")
-    target_sources(diptyx-simulator PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/icon.rc")
+         CONTENT "1 ICON \"${ICON_ICO}\"\n")
+    target_sources(duodecimo-simulator PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/icon.rc")
+    set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/icon.rc" PROPERTIES OBJECT_DEPENDS "${ICON_ICO}")
 endif()
 # --tlsf: ESP-IDF's heap allocator (TLSF, BSD-3-Clause), from its PlatformIO install, so the
 # simulator's free memory breaks up as the device's does. Not under the sanitizers, which
 # replace malloc themselves, nor on Windows.
 set(IDF_HEAP "$ENV{HOME}/.platformio/packages/framework-espidf/components/heap" CACHE PATH "ESP-IDF's heap component")
 if(NOT WIN32 AND NOT SANITIZE AND EXISTS "${IDF_HEAP}/tlsf/tlsf.c")
-    target_sources(diptyx-simulator PRIVATE "${IDF_HEAP}/tlsf/tlsf.c" "${CMAKE_CURRENT_SOURCE_DIR}/../heap/tlsfHeap.cpp")
-    target_compile_definitions(diptyx-simulator PRIVATE HAVE_TLSF)
-    target_include_directories(diptyx-simulator PRIVATE "${IDF_HEAP}/tlsf" "${IDF_HEAP}/tlsf/include"
+    target_sources(duodecimo-simulator PRIVATE "${IDF_HEAP}/tlsf/tlsf.c" "${CMAKE_CURRENT_SOURCE_DIR}/../heap/tlsfHeap.cpp")
+    target_compile_definitions(duodecimo-simulator PRIVATE HAVE_TLSF)
+    target_include_directories(duodecimo-simulator PRIVATE "${IDF_HEAP}/tlsf" "${IDF_HEAP}/tlsf/include"
         "${CMAKE_CURRENT_SOURCE_DIR}/../heap")
-    target_link_libraries(diptyx-simulator PRIVATE ${CMAKE_DL_LIBS})
+    target_link_libraries(duodecimo-simulator PRIVATE ${CMAKE_DL_LIBS})
 endif()
 if(WIN32)
     # Everything but SDL3 linked in, so SDL3.dll is the only file beside the program.
-    target_link_libraries(diptyx-simulator PRIVATE winhttp ws2_32 iphlpapi -static)
+    target_link_libraries(duodecimo-simulator PRIVATE winhttp ws2_32 iphlpapi -static)
     # A window program, so Windows opens no console for it; run from a command prompt, it
     # writes to that prompt's console (host/sim.cpp, attachConsole).
-    set_target_properties(diptyx-simulator PROPERTIES WIN32_EXECUTABLE TRUE)
+    set_target_properties(duodecimo-simulator PROPERTIES WIN32_EXECUTABLE TRUE)
 else()
-    target_link_libraries(diptyx-simulator PRIVATE PkgConfig::CURL pthread)
+    target_link_libraries(duodecimo-simulator PRIVATE PkgConfig::CURL pthread)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        target_link_libraries(diptyx-simulator PRIVATE PkgConfig::FONTCONFIG)
+        target_link_libraries(duodecimo-simulator PRIVATE PkgConfig::FONTCONFIG)
         # fontconfig brings the system's FreeType, which it calls; the firmware's own FreeType
         # and HarfBuzz, linked in, are not exported to take its place.
-        target_link_options(diptyx-simulator PRIVATE "-Wl,--exclude-libs,ALL")
+        target_link_options(duodecimo-simulator PRIVATE "-Wl,--exclude-libs,ALL")
     endif()
 endif()
 # The version shown on the splash and in the menu: given (a package's, built without git), or
@@ -252,35 +268,35 @@ endif()
 if(NOT SIM_VERSION)
     set(SIM_VERSION "unknown")
 endif()
-target_compile_definitions(diptyx-simulator PRIVATE "SIM_VERSION=\"${SIM_VERSION}\"")
+target_compile_definitions(duodecimo-simulator PRIVATE "SIM_VERSION=\"${SIM_VERSION}\"")
 # The manual and the firmware's other assets, from its data/ folder unless --assets names one.
 set(SIM_ASSETS "${FW}/data" CACHE PATH "The folder /assets is, by default")
 get_filename_component(SIM_ASSETS "${SIM_ASSETS}" ABSOLUTE)
-target_compile_definitions(diptyx-simulator PRIVATE "SIM_ASSETS=\"${SIM_ASSETS}\"")
+target_compile_definitions(duodecimo-simulator PRIVATE "SIM_ASSETS=\"${SIM_ASSETS}\"")
 # zlib's copy in PNGdec is old-style C, which is its own; its warnings are not ours to fix.
 set_source_files_properties(${PNG_ZLIB} PROPERTIES COMPILE_OPTIONS "-Wno-old-style-definition")
 if(WIN32)
     # Expat takes Windows' rand_s as its entropy source there, whatever XML_POOR_ENTROPY says.
-    target_sources(diptyx-simulator PRIVATE "${FW}/components/expat/lib/random_rand_s.c")
+    target_sources(duodecimo-simulator PRIVATE "${FW}/components/expat/lib/random_rand_s.c")
     # JPEGDEC's source reads its header by its own folder, past windows/JPEGDEC.h.
     set_source_files_properties("${FW}/lib/JPEGDEC-master/src/JPEGDEC.cpp" PROPERTIES COMPILE_OPTIONS
         "-include;${CMAKE_CURRENT_SOURCE_DIR}/windows/jpegdec-source.h")
 endif()
 if(SDL3_FOUND)
-    target_link_libraries(diptyx-simulator PRIVATE SDL3::SDL3)
-    target_compile_definitions(diptyx-simulator PRIVATE HAVE_SDL3)
+    target_link_libraries(duodecimo-simulator PRIVATE SDL3::SDL3)
+    target_compile_definitions(duodecimo-simulator PRIVATE HAVE_SDL3)
 endif()
 if(CJSON_FOUND)
-    target_link_libraries(diptyx-simulator PRIVATE PkgConfig::CJSON)
+    target_link_libraries(duodecimo-simulator PRIVATE PkgConfig::CJSON)
 else()
     # The firmware's own cJSON, the registry's espressif/cjson in its managed components
     # (ESP-IDF 6 no longer carries one).
     set(IDF_JSON "${FW}/managed_components/espressif__cjson/cJSON"
         CACHE PATH "cJSON's sources, when the system has no libcjson")
-    target_sources(diptyx-simulator PRIVATE "${IDF_JSON}/cJSON.c")
-    target_include_directories(diptyx-simulator PRIVATE "${IDF_JSON}")
+    target_sources(duodecimo-simulator PRIVATE "${IDF_JSON}/cJSON.c")
+    target_include_directories(duodecimo-simulator PRIVATE "${IDF_JSON}")
 endif()
-target_compile_options(diptyx-simulator PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-include;${FW}/include/ZipFile.h>")
+target_compile_options(duodecimo-simulator PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-include;${FW}/include/ZipFile.h>")
 # Paths under /sdcard, /littlefs, and /assets are the host's folders (host/paths.cpp).
 if(WIN32)
     # mkdir and stat are mapped by windows/compat.h; the rest by the linker, as on Linux.
@@ -294,7 +310,7 @@ else()
     list(APPEND WRAPPED fread fseek fseeko fseeko64 ftell ftello ftello64 rewind fflush)
 endif()
 foreach(call ${WRAPPED})
-    target_link_options(diptyx-simulator PRIVATE "-Wl,--wrap=${call}")
+    target_link_options(duodecimo-simulator PRIVATE "-Wl,--wrap=${call}")
 endforeach()
 
 # The card's shared files (card.cmake): the sample book, from our edition as the tree carries
@@ -329,24 +345,25 @@ else()
 endif()
 
 # Installed on Linux, as a package does: the program, its manual and the firmware's other
-# assets in share/diptyx-simulator/assets (where host/paths.cpp looks, beside the program's
-# folder), its man page, its desktop entry, and its icon in the hicolor theme: the whole logo
-# as SVG, and the small drawing at 16 and 32 px, where the lettering cannot be read.
+# assets in share/duodecimo-simulator/assets (where host/paths.cpp looks, beside the program's
+# folder), its man page, its desktop entry, and its icon in the hicolor theme, as SVG and at
+# each size drawn.
 if(NOT WIN32)
     include(GNUInstallDirs)
-    install(TARGETS diptyx-simulator RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(TARGETS duodecimo-simulator RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
     install(FILES "${FW}/data/userManual.epub" "${FW}/data/firmwareVersion.epub"
-            DESTINATION ${CMAKE_INSTALL_DATADIR}/diptyx-simulator/assets)
-    install(FILES diptyx-simulator.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
-    install(FILES diptyx-simulator.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
-    install(FILES icon/diptyx-simulator.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
-    foreach(size 16 32)
-        install(FILES icon/diptyx-simulator-${size}.png DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/${size}x${size}/apps
-                RENAME diptyx-simulator.png)
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/duodecimo-simulator/assets)
+    install(FILES duodecimo-simulator.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
+    install(FILES duodecimo-simulator.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+    install(FILES "${ICON_DIR}/duodecimo-simulator.svg" DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+    foreach(size ${ICON_SIZES})
+        install(FILES "${ICON_DIR}/duodecimo-simulator-${size}.png"
+                DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/${size}x${size}/apps
+                RENAME duodecimo-simulator.png)
     endforeach()
     # The card's shared files, where host/paths.cpp looks for them beside the program.
     if(Python3_FOUND)
-        install(DIRECTORY "${CMAKE_BINARY_DIR}/card/" DESTINATION ${CMAKE_INSTALL_DATADIR}/diptyx-simulator/card)
+        install(DIRECTORY "${CMAKE_BINARY_DIR}/card/" DESTINATION ${CMAKE_INSTALL_DATADIR}/duodecimo-simulator/card)
     endif()
 endif()
 
@@ -362,16 +379,16 @@ if(WIN32 AND SDL3_MINGW)
         string(REGEX REPLACE "^v" "" SIM_VERSION "${SIM_VERSION}")
         string(REGEX REPLACE "-([0-9]+)-g" "+\\1.g" SIM_VERSION "${SIM_VERSION}")
         string(REPLACE "-dirty" ".dirty" SIM_VERSION "${SIM_VERSION}")
-        set(INSTALLER "${CMAKE_BINARY_DIR}/diptyx-simulator-${SIM_VERSION}-setup.exe")
+        set(INSTALLER "${CMAKE_BINARY_DIR}/duodecimo-simulator-${SIM_VERSION}-setup.exe")
         add_custom_command(OUTPUT "${INSTALLER}"
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/windows/stage.py"
-                --program "$<TARGET_FILE:diptyx-simulator>" --sdl "${SDL3_MINGW}" --firmware "${FW}"
+                --program "$<TARGET_FILE:duodecimo-simulator>" --sdl "${SDL3_MINGW}" --firmware "${FW}"
                 --cjson "${IDF_JSON}" --collections "${COLLECTIONS}" --out "${CMAKE_BINARY_DIR}/stage"
             COMMAND "${MAKENSIS}" -V2 "-DSTAGE=${CMAKE_BINARY_DIR}/stage" "-DVERSION=${SIM_VERSION}"
-                "-DOUTFILE=${INSTALLER}" "${CMAKE_CURRENT_SOURCE_DIR}/windows/installer.nsi"
-            DEPENDS diptyx-simulator "${CMAKE_CURRENT_SOURCE_DIR}/windows/stage.py"
+                "-DICON=${ICON_ICO}" "-DOUTFILE=${INSTALLER}" "${CMAKE_CURRENT_SOURCE_DIR}/windows/installer.nsi"
+            DEPENDS duodecimo-simulator "${CMAKE_CURRENT_SOURCE_DIR}/windows/stage.py"
                 "${CMAKE_CURRENT_SOURCE_DIR}/windows/installer.nsi" "${COLLECTIONS}/index.json"
-                "${CMAKE_CURRENT_SOURCE_DIR}/icon/diptyx-simulator.ico"
+                "${ICON_ICO}"
             COMMENT "Building ${INSTALLER}" VERBATIM)
         add_custom_target(installer DEPENDS "${INSTALLER}")
     endif()

@@ -119,7 +119,7 @@ extern "C" void host_log(char level, const char *tag, const char *fmt, ...)
 {
     Clock::Uncounted simulators;   // the device's log costs it little; the host's is not its
     // With a console (--console), the log goes there as the device's goes to its port, its
-    // lines formatted as ESP-IDF formats them, which a host reads (diptyx.harness); debug
+    // lines formatted as ESP-IDF formats them, which a host reads (duodecimo.harness); debug
     // lines are left out, as the device's log level leaves them out.
     if (Sim::console && level != 'D') {
         // Written whole, as one line, so lines from other threads do not run into it.

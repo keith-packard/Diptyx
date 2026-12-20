@@ -19,7 +19,7 @@
 # DEALINGS IN THE SOFTWARE.
 
 # The card's shared files, which the simulator reads as if on each user's card (installed in
-# share/diptyx-simulator/card): the sample book, made from our edition by alice.py, and the
+# share/duodecimo-simulator/card): the sample book, made from our edition by alice.py, and the
 # interface's translations, each with only the entries a speaker has confirmed (one with none
 # is left out, and so are the pseudo-locales, which are for testing).
 #

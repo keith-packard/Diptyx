@@ -243,7 +243,7 @@ Response get(const std::string &url, const std::function<bool(const char *, size
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, (long)timeoutMs);
-    curl_easy_setopt(curl, CURLOPT_USERAGENT, "Diptyx simulator");
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, "Duodecimo simulator");
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, written);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &transfer);
     curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, header);

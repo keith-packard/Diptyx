@@ -80,12 +80,33 @@ static std::string programFolder()
     return slash == std::string::npos ? "." : program.substr(0, slash);
 }
 
+const char *environment(const char *name)
+{
+    for (const char *prefix : {"DUODECIMO_", "DIPTYX_"}) {
+        const char *value = getenv((std::string(prefix) + name).c_str());
+        if (value) return value;
+    }
+    return nullptr;
+}
+
+// A folder of the simulator's in parent: the one named name, unless only the one named as
+// the simulator was first named (old) exists, which then goes on holding the card or the
+// settings it has.
+static std::string ownFolder(const std::string &parent, const char *separator, const char *name, const char *old)
+{
+    struct stat st;
+    std::string folder = parent + separator + name, earlier = parent + separator + old;
+    if (hostStat(folder.c_str(), &st) != 0 && hostStat(earlier.c_str(), &st) == 0 && S_ISDIR(st.st_mode))
+        return earlier;
+    return folder;
+}
+
 // Where the simulator keeps its card and its settings unless told: the system's places for
-// a user's data and settings.
-//   Linux and the like (XDG): the card in $XDG_DATA_HOME/diptyx/card (~/.local/share), the
-//                             settings in $XDG_CONFIG_HOME/diptyx (~/.config)
-//   Windows:                  %APPDATA%\Diptyx\card and %APPDATA%\Diptyx\settings
-//   macOS:                    ~/Library/Application Support/Diptyx/card and .../settings
+// a user's data and settings, in a duodecimo folder, or a diptyx one if only it exists.
+//   Linux and the like (XDG): the card in $XDG_DATA_HOME/duodecimo (~/.local/share), the
+//                             settings in $XDG_CONFIG_HOME/duodecimo (~/.config)
+//   Windows:                  %LOCALAPPDATA%\Duodecimo and %APPDATA%\Duodecimo
+//   macOS:                    ~/Library/Application Support/Duodecimo/card and .../settings
 // Each entry of a folder moved into another, then the folder removed: the card and settings
 // as the simulator kept them first, a level deeper than now.
 static void moveEntries(const std::string &from, const std::string &to)
@@ -118,8 +139,8 @@ void useDefaults()
 #if defined(_WIN32)
     // The card in the local application data, which a roaming profile does not copy, and the
     // settings, small, in the roaming one.
-    data = env("LOCALAPPDATA") + "\\Diptyx";
-    config = env("APPDATA") + "\\Diptyx";
+    data = ownFolder(env("LOCALAPPDATA"), "\\", "Duodecimo", "Diptyx");
+    config = ownFolder(env("APPDATA"), "\\", "Duodecimo", "Diptyx");
     if (card.empty() && state.empty()) {
         moveEntries(config + "\\card", data);
         moveEntries(config + "\\settings", config);
@@ -127,7 +148,7 @@ void useDefaults()
     if (card.empty()) card = data;
     if (state.empty()) state = config;
 #elif defined(__APPLE__)
-    data = config = env("HOME") + "/Library/Application Support/Diptyx";
+    data = config = ownFolder(env("HOME") + "/Library/Application Support", "/", "Duodecimo", "Diptyx");
     if (card.empty()) card = data + "/card";
     if (state.empty()) state = config + "/settings";
 #else
@@ -136,28 +157,28 @@ void useDefaults()
     config = env("XDG_CONFIG_HOME");
     if (config.empty()) config = env("HOME") + "/.config";
     if (card.empty()) {
-        moveEntries(data + "/diptyx/card", data + "/diptyx");
-        card = data + "/diptyx";
+        card = ownFolder(data, "/", "duodecimo", "diptyx");
+        moveEntries(card + "/card", card);
     }
-    if (state.empty()) state = config + "/diptyx";
+    if (state.empty()) state = ownFolder(config, "/", "duodecimo", "diptyx");
 #endif
     // The manual and the firmware's other assets: installed beside the program (assets on
-    // Windows, ../share/diptyx-simulator/assets in a Linux package), else the build's.
+    // Windows, ../share/duodecimo-simulator/assets in a Linux package), else the build's.
     if (assets.empty()) {
         std::string here = programFolder();
         struct stat st;
-        for (const std::string &candidate : {here + "/assets", here + "/../share/diptyx-simulator/assets"})
+        for (const std::string &candidate : {here + "/assets", here + "/../share/duodecimo-simulator/assets"})
             if (assets.empty() && hostStat((candidate + "/userManual.epub").c_str(), &st) == 0) assets = candidate;
         if (assets.empty()) assets = SIM_ASSETS;
     }
     // The collections installed with the program, for every user (fonts, hyphenation,
     // translations, sample books), read as if on each user's card, whose own files come
-    // first: card beside the program on Windows, ../share/diptyx-simulator/card in a Linux
+    // first: card beside the program on Windows, ../share/duodecimo-simulator/card in a Linux
     // package.
     if (collections.empty()) {
         std::string here = programFolder();
         struct stat st;
-        for (const std::string &candidate : {here + "/card", here + "/../share/diptyx-simulator/card"})
+        for (const std::string &candidate : {here + "/card", here + "/../share/duodecimo-simulator/card"})
             if (collections.empty() && hostStat(candidate.c_str(), &st) == 0 && S_ISDIR(st.st_mode))
                 collections = candidate;
     }

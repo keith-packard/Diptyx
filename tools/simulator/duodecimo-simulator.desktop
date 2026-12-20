@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Duodecimo simulator
+GenericName=E-reader simulator
+Comment=The Duodecimo e-reader firmware's interface and books, on a computer
+Exec=duodecimo-simulator
+Icon=duodecimo-simulator
+Terminal=false
+Categories=Office;Viewer;
+Keywords=ebook;epub;e-reader;Duodecimo;Diptyx;

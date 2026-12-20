@@ -24,12 +24,12 @@
 // part that takes presses: latched as the device latches them and acted on by the firmware's
 // own dispatch (Device::dispatchPresses).
 //
-// Usage: diptyx-simulator [--card DIR] [--state DIR] [--assets DIR] [--scale N]
-//                         [--soft-keyboard] [--headless] [-v]
-//   --card    the folder standing in for the card (default: ~/.local/share/diptyx on Linux,
-//             %LOCALAPPDATA%\Diptyx on Windows; Paths::useDefaults)
-//   --state   where settings and /littlefs are kept (default: ~/.config/diptyx on Linux,
-//             %APPDATA%\Diptyx on Windows)
+// Usage: duodecimo-simulator [--card DIR] [--state DIR] [--assets DIR] [--scale N]
+//                            [--soft-keyboard] [--headless] [-v]
+//   --card    the folder standing in for the card (default: ~/.local/share/duodecimo on
+//             Linux, %LOCALAPPDATA%\Duodecimo on Windows; Paths::useDefaults)
+//   --state   where settings and /littlefs are kept (default: ~/.config/duodecimo on Linux,
+//             %APPDATA%\Duodecimo on Windows)
 //   --assets  the folder /assets is, with the manual (default: the firmware's data/ folder)
 //   --scale   the window's size, as a multiple of the panels' pixels
 //   --soft-keyboard  notes and text boxes show the soft keyboard, as a device without a
@@ -42,11 +42,11 @@
 //              open note or text box), quit
 //   --console PATH a pseudo-terminal linked at PATH stands for the device's console port:
 //              the console's commands that drive the interface (console.cpp) and "status",
-//              with the firmware's log, so diptyx.harness and the device tests drive the
+//              with the firmware's log, so duodecimo.harness and the device tests drive the
 //              simulator as they drive the device (pytest --simulator); not on Windows
 //   --model    the device's time, modeled (host/clock.h): presses MS NAME..., wait MS,
 //              scenario NAME, console LINE, and clock as commands; --cpu-ratio R and
-//              --card-costs SPEC adjust it (diptyx-simulator.1)
+//              --card-costs SPEC adjust it (duodecimo-simulator.1)
 #include "paths.h"
 #include "allocation.h"
 #include "console.h"
@@ -118,7 +118,7 @@ void restart()
     _exit(1);
 }
 
-// A page's frame as the screen dump reads it (host/diptyx/console.py): x from the right of
+// A page's frame as the screen dump reads it (host/duodecimo/console.py): x from the right of
 // the panel's byte rows, y down them, a bit in each plane: low and high, four grays. Drawn
 // into the page kept, as a copy made for each update came from the emulated heap (--tlsf),
 // which the device's panels take nothing from.
@@ -159,7 +159,7 @@ uint32_t updates() { return shownUpdates; }
 
 bool savePng(const std::string &path)
 {
-    // The pages, a gutter of 24 pixels between them, on gray, as diptyx capture draws them.
+    // The pages, a gutter of 24 pixels between them, on gray, as duodecimo capture draws them.
     const int border = 24, pageW = EPD_HEIGHT, pageH = EPD_WIDTH;
     const int width = BOARD_PAGES * pageW + (BOARD_PAGES + 1) * border, height = pageH + 2 * border;
     std::vector<uint8_t> image(width * height, 160);

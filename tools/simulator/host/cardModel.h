@@ -49,7 +49,7 @@ void lookup();
 void folder(size_t entries);
 void other();
 Response::Kinds totals(bool resetPeak);
-// A scenario's name, in the trace ($DIPTYX_CARD_TRACE).
+// A scenario's name, in the trace ($DUODECIMO_CARD_TRACE).
 void mark(const std::string &name);
 
 }

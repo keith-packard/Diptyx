@@ -31,11 +31,12 @@
 // fseek, ftell, rewind, and fflush on a card stream are taken here first (the linker's --wrap,
 // host/paths.cpp), with the caller's sizes, as picolibc takes them. The calls reaching the card
 // layer are counted under its names and the kinds of the per-press accounts (response.h), and
-// with --model, cost the device's time for them. $DIPTYX_CARD_TRACE names a file for a line
+// with --model, cost the device's time for them. $DUODECIMO_CARD_TRACE names a file for a line
 // for each (O id path, R/W id offset bytes, C id, M scenario), for studying the pattern.
 #include "cardModel.h"
 #include "cacheStats.h"
 #include "clock.h"
+#include "paths.h"
 #include "response.h"
 
 #include <algorithm>
@@ -108,7 +109,7 @@ namespace {
 FILE *trace()
 {
     static FILE *f = [] {
-        const char *path = getenv("DIPTYX_CARD_TRACE");
+        const char *path = Paths::environment("CARD_TRACE");
         return path ? __real_fopen(path, "w") : nullptr;
     }();
     return f;

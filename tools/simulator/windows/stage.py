@@ -68,13 +68,13 @@ def main():
     program = os.path.join(args.out, "program")
     licenses = os.path.join(program, "licenses")
     os.makedirs(licenses)
-    shutil.copy(args.program, os.path.join(program, "diptyx-simulator.exe"))
+    shutil.copy(args.program, os.path.join(program, "duodecimo-simulator.exe"))
     shutil.copy(os.path.join(args.sdl, "bin", "SDL3.dll"), program)
     shutil.copytree(os.path.join(fw, "data"), os.path.join(program, "assets"))
 
     # Each license's text, and what it covers (NOTICES.txt).
     copies = {
-        "Diptyx.txt": (os.path.join(fw, "..", "host", "LICENSE"), "The Diptyx firmware and this simulator"),
+        "Duodecimo.txt": (os.path.join(fw, "..", "host", "LICENSE"), "The Duodecimo firmware and this simulator"),
         "SDL3.txt": (os.path.join(args.sdl, "..", "LICENSE.txt"), "SDL3, the window and keyboard (SDL3.dll)"),
         "FreeType.txt": (os.path.join(fw, "components", "freetype", "freetype", "docs", "FTL.TXT"),
                          "FreeType, under the FreeType License"),
@@ -88,7 +88,7 @@ def main():
         "Vera-DejaVu.txt": (os.path.join(fw, "src", "fonts", "LICENSE-Vera-DejaVu.txt"),
                             "The built-in Bitstream Vera and DejaVu fonts, and the interface's icons drawn from DejaVu"),
     }
-    notices = ["The notices of what the Diptyx simulator is made of, and what each covers.", ""]
+    notices = ["The notices of what the Duodecimo simulator is made of, and what each covers.", ""]
     for name, (path, what) in copies.items():
         shutil.copy(path, os.path.join(licenses, name))
         notices.append(f"{name}: {what}")

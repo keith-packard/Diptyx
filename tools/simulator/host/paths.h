@@ -39,6 +39,9 @@ const char *onCard(const char *path);
 std::string sharedFolder(const char *path);
 // Fill in the card and settings folders not given, by the system's conventions, and make them.
 void useDefaults();
+// The environment's DUODECIMO_NAME, else DIPTYX_NAME as the simulator was first named, or
+// null if neither is set (NAME given without its prefix, as "CARD_TRACE").
+const char *environment(const char *name);
 }
 struct stat;
 int hostStat(const char *path, struct stat *st);

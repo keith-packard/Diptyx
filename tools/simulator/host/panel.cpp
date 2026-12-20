@@ -36,6 +36,7 @@
 #include "panelDecoder.h"
 #include "clock.h"
 #include "device.h"
+#include "paths.h"
 #include "renderer.h"
 #include "sim.h"
 
@@ -215,9 +216,10 @@ esp_err_t spi_device_transmit(spi_device_handle_t, spi_transaction_t *t)
     size_t bytes = (t->length + 7) / 8;
     const uint8_t *data = static_cast<const uint8_t *>(t->tx_buffer);
     int64_t at = Clock::now();
-    // Every byte sent, with the panel and data/command line it went to ($DIPTYX_PANEL_TRACE),
-    // for comparing what two builds of the driver send.
-    static FILE *trace = getenv("DIPTYX_PANEL_TRACE") ? fopen(getenv("DIPTYX_PANEL_TRACE"), "wb") : nullptr;
+    // Every byte sent, with the panel and data/command line it went to
+    // ($DUODECIMO_PANEL_TRACE), for comparing what two builds of the driver send.
+    static const char *tracePath = Paths::environment("PANEL_TRACE");
+    static FILE *trace = tracePath ? fopen(tracePath, "wb") : nullptr;
     if (trace) {
         Clock::Uncounted uncounted;
         std::lock_guard<std::mutex> g(lock);
