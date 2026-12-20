@@ -69,8 +69,11 @@ public:
         }
     };
 
-    OutlineFont() = default;
+    OutlineFont();
     ~OutlineFont();
+    // Each font open: its face, source, size, and glyphs, a line each (the console's
+    // "faces"). Only from the task that uses the fonts.
+    static void report();
     OutlineFont(const OutlineFont &) = delete;
     OutlineFont &operator=(const OutlineFont &) = delete;
 
@@ -177,6 +180,9 @@ private:
     friend struct GlyphMember;
     int outlineAdvance(int codepoint);
     void activate();
+    // Every font, open or not, linked through itself, for report.
+    static OutlineFont *first;
+    OutlineFont *next = nullptr, *previous = nullptr;
     FT_FaceRec_ *face = nullptr;
     // This font's size on the face. A face serves several fonts, each at its own size, made
     // current (activate) before anything that depends on it.

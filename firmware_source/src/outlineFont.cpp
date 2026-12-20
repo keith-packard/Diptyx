@@ -56,19 +56,36 @@ static const char *TAG = "outlineFont";
 // cached chapters and pictures give way, as they do for operator new: a large font's
 // tables (Noto Sans CJK JP's regular and bold take about 1 MB) otherwise failed to load
 // while the caches held the room.
+// TEMPORARY: on the X3, the heap FreeType holds, for the console's "faces".
+static long freetypeBytes = 0;
+static void counted(void *block, int sign)
+{
+#if defined(DIPTYX_X3_HARDWARE)
+    if (block) freetypeBytes += sign * (long)heap_caps_get_allocated_size(block);
+#else
+    (void)block, (void)sign;
+#endif
+}
+
 static void *psramAlloc(FT_Memory, long size)
 {
     void *block = Memory::allocate(size, MALLOC_CAP_CONTENT);
-    return block ? block : Memory::allocate(size);
+    if (!block) block = Memory::allocate(size);
+    counted(block, 1);
+    return block;
 }
 static void psramFree(FT_Memory, void *block)
 {
+    counted(block, -1);
     free(block);
 }
 static void *psramRealloc(FT_Memory, long, long newSize, void *block)
 {
+    counted(block, -1);
     void *moved = heap_caps_realloc(block, newSize, MALLOC_CAP_CONTENT);
-    return moved ? moved : Memory::reallocate(block, newSize);
+    if (!moved) moved = Memory::reallocate(block, newSize);
+    counted(moved ? moved : block, 1);
+    return moved;
 }
 
 static FT_Library library()
@@ -108,9 +125,44 @@ static bool isSymbolBlock(FT_ULong c)
 }
 static const int TEXT_CHARACTERS = 20;
 
+OutlineFont *OutlineFont::first = nullptr;
+
+OutlineFont::OutlineFont()
+{
+    next = first;
+    if (first) first->previous = this;
+    first = this;
+}
+
 OutlineFont::~OutlineFont()
 {
     close();
+    if (previous) previous->next = next;
+    else first = next;
+    if (next) next->previous = previous;
+}
+
+void OutlineFont::report()
+{
+    int fonts = 0, faces = 0;
+    size_t glyphBytes = 0;
+    for (OutlineFont *f = first; f; f = f->next) {
+        if (!f->face) continue;
+        fonts++;
+        bool firstOfFace = true;
+        for (OutlineFont *g = first; g != f; g = g->next) firstOfFace &= g->face != f->face;
+        faces += firstOfFace;
+        size_t bytes = 0;
+        for (const auto &entry : f->cache) bytes += (size_t)entry.second.rows * entry.second.pitch;
+        glyphBytes += bytes;
+        printf("faces: %p face %p%s %s %s, %d px%s, %s, %u glyphs %u bytes%s\n", (void *)f, (void *)f->face,
+               firstOfFace ? "" : " (shared)", f->face->family_name ? f->face->family_name : "?",
+               f->face->style_name ? f->face->style_name : "?", f->pixels, f->ownSize ? " (own size)" : "",
+               !f->streamPath.empty() ? f->streamPath.c_str() : f->data ? "in memory" : "file", (unsigned)f->cache.size(),
+               (unsigned)bytes, f->hbFont ? ", shaped" : "");
+    }
+    printf("faces: %d fonts open on %d FreeType faces, %u bytes of glyphs; FreeType holds %ld bytes\n", fonts, faces,
+           (unsigned)glyphBytes, freetypeBytes);
 }
 
 // A face of a font collection (.ttc, .otc) is named by its file and its index: FILE#N.
