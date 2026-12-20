@@ -156,6 +156,11 @@ and the firmware's log is written there, so
 test harness, and the reader's tests with
 .BR "pytest \-\-simulator" ,
 drive the simulator as they drive a reader.
+In place of the reader's screen dump, which a line coding change asks for,
+.BI "shot " file.png
+writes the screens there and answers
+.BI "shot " file.png
+once written, so a tour of the interface is captured from the simulator.
 Not on Windows.
 .TP
 .B \-\-model

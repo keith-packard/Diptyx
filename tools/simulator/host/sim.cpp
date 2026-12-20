@@ -43,7 +43,8 @@
 //   --console PATH a pseudo-terminal linked at PATH stands for the device's console port:
 //              the console's commands that drive the interface (console.cpp) and "status",
 //              with the firmware's log, so duodecimo.harness and the device tests drive the
-//              simulator as they drive the device (pytest --simulator); not on Windows
+//              simulator as they drive the device (pytest --simulator), and "shot PATH" in
+//              place of the device's screen dump, for tours; not on Windows
 //   --model    the device's time, modeled (host/clock.h): presses MS NAME..., wait MS,
 //              scenario NAME, console LINE, and clock as commands; --cpu-ratio R and
 //              --card-costs SPEC adjust it (duodecimo-simulator.1)
@@ -715,6 +716,13 @@ static void consoleLine(const char *line)
     }
     if (Clock::modeled && strncmp(line, "wait ", 5) == 0) {
         consoleWaitMs = atoll(line + 5);
+        return;
+    }
+    if (strncmp(line, "shot ", 5) == 0) {
+        // The screens as shown, as the headless "shot" writes them ("shot PATH" once written),
+        // in place of the device's screen dump, which a line coding change asks for and a
+        // pseudo-terminal cannot carry: so a host's tours (ux-tour --simulator) capture here.
+        simCommand(line);
         return;
     }
     if (strcmp(line, "status") == 0) printStatus();
