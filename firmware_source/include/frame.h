@@ -22,10 +22,12 @@
 
 #pragma once
 
-// A page's frame: two bit planes of 648 by 480 pixels, the low plane first. A pixel's two
+#include "board.h"
+
+// A page's frame: two bit planes of a page's pixels (board.h), the low plane first. A pixel's two
 // bits are its level of ink: white 00, light gray 10 (high, low), dark gray 01, black 11, as
 // the panels' gray update takes them (the high plane sent as its old data, the low as new).
 // Drawing in black and white sets both planes alike, so the low plane alone is the page in
 // black and white, which is what the panels' black-and-white updates send.
-#define PLANE_BYTES (648 * 480 / 8)
+#define PLANE_BYTES (PAGE_PIXELS / 8)
 #define FRAME_BYTES (2 * PLANE_BYTES)

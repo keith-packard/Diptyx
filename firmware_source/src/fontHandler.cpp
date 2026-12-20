@@ -72,8 +72,8 @@ FontHandler::UiFont FontHandler::uiFonts[3] = {
 };
 
 // Outline fonts offer whole point sizes from MIN_POINTS to MAX_POINTS, stepping by two above
-// STEP_POINTS. Bitmap fonts offer their strikes' sizes. At MAX_POINTS an em is 138 px, and a
-// line of the 480 px page holds about three words.
+// STEP_POINTS. Bitmap fonts offer their strikes' sizes. At MAX_POINTS an em is an inch, and a
+// line of the Diptyx's 3.5 inch page holds about three words.
 static const int MIN_POINTS = 6, STEP_POINTS = 24, MAX_POINTS = 72;
 
 // These foundries begin many family names ("ITC Garamond", "Bitstream Vera Sans"). Others

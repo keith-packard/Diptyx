@@ -30,6 +30,12 @@ option(SANITIZE "Build with AddressSanitizer and UBSan" OFF)
 # The firmware's profile (profile.h) and per-press accounts (response.h), as the device's
 # -D DIPTYX_PROFILE build gives them, for --model's predictions.
 option(PROFILE "Build with the firmware's profile and per-press accounts" OFF)
+# The board simulated (firmware_source/include/board.h): diptyx, or x3 for the Xteink X3.
+set(BOARD "diptyx" CACHE STRING "The board simulated: diptyx or x3")
+set_property(CACHE BOARD PROPERTY STRINGS diptyx x3)
+if(NOT BOARD MATCHES "^(diptyx|x3)$")
+    message(FATAL_ERROR "BOARD must be diptyx or x3, not ${BOARD}")
+endif()
 if(WIN32)
     # SDL3's MinGW release (SDL3-devel-*-mingw), its x86_64-w64-mingw32 folder; HTTP is
     # WinHTTP's, and cJSON is built from source.
@@ -79,6 +85,9 @@ target_compile_definitions(sim-settings INTERFACE __LINUX__ DIPTYX_SIMULATOR NO_
 target_compile_options(sim-settings INTERFACE -g ${OPT} $<$<COMPILE_LANGUAGE:CXX>:-Wno-deprecated-declarations>)
 if(PROFILE)
     target_compile_definitions(sim-settings INTERFACE DIPTYX_PROFILE)
+endif()
+if(BOARD STREQUAL "x3")
+    target_compile_definitions(sim-settings INTERFACE DIPTYX_BOARD_X3)
 endif()
 if(WIN32)
     # MinGW's gaps in POSIX (windows/compat.h), read first everywhere, and the headers it

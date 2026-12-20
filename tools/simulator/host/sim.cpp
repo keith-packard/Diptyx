@@ -103,7 +103,7 @@ bool verbose = false;
 bool console = false;
 bool softKeyboard = false;
 static char **arguments;
-static std::vector<uint8_t> pages[2] = {std::vector<uint8_t>(480 * 648, 255), std::vector<uint8_t>(480 * 648, 255)};
+static std::vector<uint8_t> pages[2] = {std::vector<uint8_t>(PAGE_PIXELS, 255), std::vector<uint8_t>(PAGE_PIXELS, 255)};
 static std::atomic<uint32_t> shownUpdates{0};
 static std::mutex pagesLock;
 
@@ -127,10 +127,10 @@ void showPage(bool left, const unsigned char *frame)
     static const uint8_t GRAYS[2][2] = {{255, 170}, {85, 0}};
     std::lock_guard<std::mutex> guard(pagesLock);
     std::vector<uint8_t> &page = pages[left];
-    for (int y = 0; y < 648; y++)
-        for (int x = 0; x < 480; x++) {
-            int at = y / 8 + (479 - x) * (648 / 8), bit = 1 << (7 - y % 8);
-            page[y * 480 + x] = GRAYS[(frame[at] & bit) != 0][(frame[at + PLANE_BYTES] & bit) != 0];
+    for (int y = 0; y < EPD_WIDTH; y++)
+        for (int x = 0; x < EPD_HEIGHT; x++) {
+            int at = y / 8 + (EPD_HEIGHT - 1 - x) * (EPD_WIDTH / 8), bit = 1 << (7 - y % 8);
+            page[y * EPD_HEIGHT + x] = GRAYS[(frame[at] & bit) != 0][(frame[at + PLANE_BYTES] & bit) != 0];
         }
     shownUpdates++;
 }
@@ -140,14 +140,15 @@ uint32_t updates() { return shownUpdates; }
 
 bool savePng(const std::string &path)
 {
-    // Both pages, a gutter of 24 pixels between them, on gray, as diptyx capture draws them.
-    const int border = 24, width = 2 * 480 + 3 * border, height = 648 + 2 * border;
+    // The pages, a gutter of 24 pixels between them, on gray, as diptyx capture draws them.
+    const int border = 24, pageW = EPD_HEIGHT, pageH = EPD_WIDTH;
+    const int width = BOARD_PAGES * pageW + (BOARD_PAGES + 1) * border, height = pageH + 2 * border;
     std::vector<uint8_t> image(width * height, 160);
     {
         std::lock_guard<std::mutex> guard(pagesLock);
-        for (int side = 0; side < 2; side++)
-            for (int y = 0; y < 648; y++)
-                memcpy(&image[(border + y) * width + border + side * (480 + border)], &pages[side == 0][y * 480], 480);
+        for (int side = 0; side < BOARD_PAGES; side++)
+            for (int y = 0; y < pageH; y++)
+                memcpy(&image[(border + y) * width + border + side * (pageW + border)], &pages[side == 0][y * pageW], pageW);
     }
     size_t length = 0;
     void *png = tdefl_write_image_to_png_file_in_memory_ex(image.data(), width, height, 1, &length, 6, false);

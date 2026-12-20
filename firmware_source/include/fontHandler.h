@@ -1,5 +1,6 @@
 #pragma once
 #include <stdlib.h>
+#include "board.h"
 #include <string>
 #include <vector>
 #include <memory>
@@ -32,8 +33,8 @@ public:
         std::string stylePaths[4];  // the family's faces, indexed by bold + 2 * italic
     };
 
-    // The panels are 5.83 inches across their 648 by 480 pixel diagonal.
-    static constexpr double PANEL_DPI = 138.3;
+    // The panel's pixels to the inch (board.h).
+    static constexpr double PANEL_DPI = BOARD_DPI;
     // This names a size in tenths of a point as the menu shows it, such as "9 pt" or "6.5 pt".
     static std::string sizeName(int decipoints);
     // This returns a family name without a leading foundry name.

@@ -26,6 +26,7 @@
 // Arduino/epd5in83b_V2/epdif.cpp), whose interface to the panel's pins and SPI it keeps.
 
 #include "epdif.h"
+#include "frame.h"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
@@ -152,7 +153,7 @@ int EpdIf::initSPI(void) {
         buscfg.quadwp_io_num = -1;
         buscfg.quadhd_io_num = -1;
         buscfg.data4_io_num = buscfg.data5_io_num = buscfg.data6_io_num = buscfg.data7_io_num = -1;
-        buscfg.max_transfer_sz = 38880;
+        buscfg.max_transfer_sz = PLANE_BYTES;
 
     spi_device_interface_config_t devcfg = {};
     // 20 MHz, with the clock and data lines driven harder (GPIO_DRIVE_CAP_1) to sharpen their

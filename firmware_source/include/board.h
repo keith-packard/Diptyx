@@ -1,0 +1,53 @@
+/*
+ * SPDX-License-Identifier: MIT
+ *
+ * Copyright © 2026 Keith Packard
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of this
+ * software and associated documentation files (the "Software"), to deal in the Software
+ * without restriction, including without limitation the rights to use, copy, modify, merge,
+ * publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+ * to whom the Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all copies or
+ * substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+ * PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+ * FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+ * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+ * DEALINGS IN THE SOFTWARE.
+ */
+
+#pragma once
+
+// The board the firmware is built for, chosen when it is built: the Diptyx unless
+// DIPTYX_BOARD_X3 is defined, for the Xteink X3.
+//
+// A page is held as the panels take it, turned: EPD_WIDTH is a page's height, which is the
+// length of a frame's rows, and EPD_HEIGHT is its width, the number of rows. So a page is
+// EPD_HEIGHT pixels across and EPD_WIDTH down, as it is read.
+
+#if defined(DIPTYX_BOARD_X3)
+
+// One page of 528 by 792 on a 3.7 inch panel (UC8279d).
+#define BOARD_NAME   "Xteink X3"
+#define BOARD_PAGES  1
+#define EPD_WIDTH    792
+#define EPD_HEIGHT   528
+#define BOARD_DPI    259.0
+
+#else
+
+// Two pages of 480 by 648, each 5.83 inches across its diagonal (UC8179).
+#define BOARD_NAME   "Diptyx"
+#define BOARD_PAGES  2
+#define EPD_WIDTH    648
+#define EPD_HEIGHT   480
+#define BOARD_DPI    138.3
+
+#endif
+
+// A page's pixels: one plane of a frame (frame.h).
+#define PAGE_PIXELS  (EPD_WIDTH * EPD_HEIGHT)

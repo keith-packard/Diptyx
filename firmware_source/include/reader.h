@@ -3,6 +3,7 @@
 #include <list>
 #include <vector>
 #include <string.h>
+#include "board.h"
 #include "htmlParser.h"
 #include <fileParser.h>
 #include "bookHandler.h"
@@ -12,8 +13,6 @@ extern "C" {
 // Display resolution
 #define GLYPH_WIDTH 16
 #define GLYPH_HEIGHT 16
-#define EPD_WIDTH       648
-#define EPD_HEIGHT      480
 }
 
 

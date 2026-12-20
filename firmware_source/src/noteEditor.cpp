@@ -39,7 +39,7 @@
 
 static const char *TAG = "NOTES";
 
-// A page, upright: the panels are 648 by 480, turned.
+// A page, upright: the panels hold it turned (board.h).
 static const int PAGE_W = EPD_HEIGHT, PAGE_H = EPD_WIDTH;
 static const int PAGE_BYTES = FRAME_BYTES;
 static const int MARGIN_X = 28, MARGIN_TOP = 28, MARGIN_BOTTOM = 44;  // the bottom holds the page number
@@ -1429,7 +1429,7 @@ void NoteEditor::drawFormatBar(int page)
     std::string font = f >= 0 && f < (int)fonts.families.size() ? fonts.families[f].label : "";
     // The size typing takes, in points, as the reader's own settings give sizes.
     int typed = pixelsFor(s) * (CharFormat::size(typing) ? CharFormat::size(typing) : 100) / 100;
-    std::string size = std::to_string((typed * 72 + 69) / 138) + " pt";
+    std::string size = std::to_string(lround(typed * 72 / FontHandler::PANEL_DPI)) + " pt";
     if (typing & CharFormat::BOLD) size += " bold";
     if (typing & CharFormat::ITALIC) size += " italic";
     std::string before = std::string(NoteStyle::name(s.kind)) + " · ";

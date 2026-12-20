@@ -35,7 +35,7 @@ extern bool console;
 extern bool softKeyboard;
 // Start the program again, with its arguments (esp_restart).
 [[noreturn]] void restart();
-// The panels as shown: each page 480 by 648, a byte of gray per pixel (0 black, 255 white),
+// The panels as shown: each page upright (board.h), a byte of gray per pixel (0 black, 255 white),
 // and a count that grows with each update.
 const std::vector<uint8_t> &page(bool left);
 uint32_t updates();

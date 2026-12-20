@@ -30,6 +30,7 @@
 // cuts or copies goes onto it.
 #ifdef HAVE_SDL3
 #include "sim.h"
+#include "board.h"
 #include "bluetooth.h"
 #include "device.h"
 
@@ -42,8 +43,9 @@ void simCommand(const std::string &command);
 void simPass();
 bool simQuitting();
 
-static const int BORDER = 24, PAGE_W = 480, PAGE_H = 648;
-static const int WIDTH = 2 * PAGE_W + 3 * BORDER, HEIGHT = PAGE_H + 2 * BORDER;
+// The board's pages (board.h), upright, side by side.
+static const int BORDER = 24, PAGE_W = EPD_HEIGHT, PAGE_H = EPD_WIDTH;
+static const int WIDTH = BOARD_PAGES * PAGE_W + (BOARD_PAGES + 1) * BORDER, HEIGHT = PAGE_H + 2 * BORDER;
 
 // A key's command (host/sim.cpp's run), as a Bluetooth keyboard's keys press the buttons.
 static const char *commandFor(SDL_Keycode key)
@@ -158,7 +160,7 @@ int windowLoop(double scale)
         if (!copied.empty()) SDL_SetClipboardText(copied.c_str());
         if (Sim::updates() != drawn) {
             drawn = Sim::updates();
-            for (int side = 0; side < 2; side++) {
+            for (int side = 0; side < BOARD_PAGES; side++) {
                 const std::vector<uint8_t> &page = Sim::page(side == 0);
                 for (int y = 0; y < PAGE_H; y++) {
                     uint8_t *row = &pixels[((BORDER + y) * WIDTH + BORDER + side * (PAGE_W + BORDER)) * 3];

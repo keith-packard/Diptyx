@@ -14,8 +14,6 @@ extern "C" {
 // Display resolution
 //#define GLYPH_WIDTH 8
 //#define GLYPH_HEIGHT 16
-//#define EPD_WIDTH       648
-//#define EPD_HEIGHT      480
 
 typedef unsigned int    UWORD;
 typedef unsigned char   UBYTE;

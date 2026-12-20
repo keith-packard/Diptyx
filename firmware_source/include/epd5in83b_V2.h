@@ -29,16 +29,13 @@
 #define EPD5IN83B_V2_H
 
 #include <vector>
+#include "board.h"
 #include "epdif.h"
 #include <functional>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-// Display resolution
-#define EPD_WIDTH       648
-#define EPD_HEIGHT      480
 
 typedef unsigned int    UWORD;
 typedef unsigned char   UBYTE;

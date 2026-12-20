@@ -444,8 +444,8 @@ void Reader::showNext()
     {
         if(Device::getInstance().deviceSettings.smartImageDetect)
         {
-            if( (100*abs(countBlackPixels(leftPageFrameBufferNext)-countBlackPixels(leftPageFrameBuffer)))/(648*480)>15 ||  
-            (100*abs(countBlackPixels(rightPageFrameBufferNext)-countBlackPixels(rightPageFrameBuffer)))/(648*480)>15) //if the image is small and the overall page blackness level doesn't change too much, we don't need a full refresh
+            if( (100*abs(countBlackPixels(leftPageFrameBufferNext)-countBlackPixels(leftPageFrameBuffer)))/PAGE_PIXELS>15 ||  
+            (100*abs(countBlackPixels(rightPageFrameBufferNext)-countBlackPixels(rightPageFrameBuffer)))/PAGE_PIXELS>15) //if the image is small and the overall page blackness level doesn't change too much, we don't need a full refresh
             {
                 renderer->epd.forceRefresh();
             }
@@ -511,8 +511,8 @@ void Reader::showPrevious()
         {
             if(Device::getInstance().deviceSettings.smartImageDetect)
             {
-                if( (100*abs(countBlackPixels(leftPageFrameBufferPrevious)-countBlackPixels(leftPageFrameBuffer)))/(648*480)>15 ||  
-                (100*abs(countBlackPixels(rightPageFrameBufferPrevious)-countBlackPixels(rightPageFrameBuffer)))/(648*480)>15) //if the image is small and the overall page blackness level doesn't change too much, we don't need a full refresh
+                if( (100*abs(countBlackPixels(leftPageFrameBufferPrevious)-countBlackPixels(leftPageFrameBuffer)))/PAGE_PIXELS>15 ||  
+                (100*abs(countBlackPixels(rightPageFrameBufferPrevious)-countBlackPixels(rightPageFrameBuffer)))/PAGE_PIXELS>15) //if the image is small and the overall page blackness level doesn't change too much, we don't need a full refresh
                 {
                     renderer->epd.forceRefresh();
                 }    

@@ -1,6 +1,7 @@
 #pragma once
 #include <stdlib.h>
 #include <vector>
+#include "board.h"
 #include "renderer.h"
 #include "styleHandler.h"
 #include "imageHandler.h"
@@ -10,8 +11,6 @@ extern "C" {
 // Display resolution
 #define GLYPH_WIDTH 16
 #define GLYPH_HEIGHT 16
-#define EPD_WIDTH       648
-#define EPD_HEIGHT      480
 }
 
 class ContentParser {
