@@ -1,4 +1,6 @@
 #include "byteSource.h"
+#include "board.h"
+#include "frame.h"
 #include "allocation.h"
 #include "profile.h"
 
@@ -6,6 +8,7 @@
 #include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include "ZipFile.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -52,10 +55,37 @@ static bool locate(mz_zip_archive &zip, const char *filename, mz_uint32 &index)
 }
 
 
+// miniz's allocations: its large ones (an inflate window, the extraction's state and tables,
+// a read buffer) from the frame while it is lent (FrameLoan), the rest from the heap, through
+// the firmware's allocator, so the caches give way to them.
+static void *zipAlloc(void *, size_t items, size_t size)
+{
+  size_t bytes = items * size;
+  if (bytes >= 4096)
+    if (void *lent = FrameLoan::take(bytes)) return lent;
+  return memoryAllocate(bytes);
+}
+
+static void zipFree(void *, void *address)
+{
+  if (!FrameLoan::give(address)) memoryFree(address);
+}
+
+static void *zipRealloc(void *, void *address, size_t items, size_t size)
+{
+  // miniz grows only the archive's own arrays, made as it opens, before any loan; a block of
+  // the loan, whose size is not known here, is refused, which miniz takes as out of memory.
+  if (FrameLoan::holds(address)) return nullptr;
+  return memoryReallocate(address, items * size);
+}
+
 ZipFile::ZipFile(const char *filename)
 {
   m_filename = filename;
     memset(&m_zip_archive, 0, sizeof(m_zip_archive));
+    m_zip_archive.m_pAlloc = zipAlloc;
+    m_zip_archive.m_pFree = zipFree;
+    m_zip_archive.m_pRealloc = zipRealloc;
    // vTaskDelay(5);
 //ESP_LOGE(TAG, "OPENING A NEW ZIP FILE");
     m_file = fopen(m_filename.c_str(), "rb");
@@ -133,7 +163,7 @@ uint8_t *ZipFile::read_file_to_memory(const char *filename, size_t *size)
   uint64_t t3 = esp_timer_get_time();
   // allocate memory for the file
   size_t file_size = file_stat.m_uncomp_size;
-  uint8_t *file_data = (uint8_t *)calloc(file_size + 1, 1);
+  uint8_t *file_data = (uint8_t *)memoryCallocate(file_size + 1, 1);   // the caches give way to it
   if (!file_data)
   {
     ESP_LOGE(TAG, "Failed to allocate memory for %s\n", file_stat.m_filename);
@@ -301,12 +331,143 @@ private:
   mz_zip_reader_extract_iter_state *iter = nullptr;
 };
 
+// A file of the zip inflated whole into memory of its own size, from the lent frame when
+// there is a loan (FrameLoan), which it gives back.
+class InflatedSource : public ByteSource {
+public:
+  InflatedSource(uint8_t *data, size_t size) : data(data) { length = size; }
+  ~InflatedSource() override
+  {
+    if (!FrameLoan::give(data)) memoryFree(data);
+  }
+  size_t read(uint8_t *buffer, size_t n) override
+  {
+    size_t got = n < length - position ? n : length - position;
+    memcpy(buffer, data + position, got);
+    position += got;
+    return got;
+  }
+  bool seek(size_t to) override
+  {
+    if (to > length) return false;
+    position = to;
+    return true;
+  }
+private:
+  uint8_t *data;
+};
+
+// Without PSRAM, a file this small is inflated whole: the stream's window and tables (42 KB,
+// besides its read buffer) cost more than the file. Inflating it whole needs no window, as
+// the file is its own, and only its compressed bytes to read from; into the frame while it is
+// lent (FrameLoan), else into the heap, but there only a file of INFLATE_HEAP or less: a
+// chapter's 20 KB in one block, in a heap that small, is often not to be had, and the card's
+// cache of inflated items (cache_item) serves the rest as files.
+static const size_t INFLATE_WHOLE = BOARD_PSRAM ? 0 : 24 * 1024;
+static const size_t INFLATE_HEAP = BOARD_PSRAM ? 0 : 2 * 1024;
+
+// A file the zip stores without compressing it, read in place from the zip's file through a
+// handle of its own: no inflate state or window at all.
+class StoredSource : public ByteSource {
+public:
+  StoredSource(FILE *file, long base, size_t size) : file(file), base(base) { length = size; }
+  ~StoredSource() override { fclose(file); }
+  size_t read(uint8_t *buffer, size_t n) override
+  {
+    if (n > length - position) n = length - position;
+    size_t got = n ? fread(buffer, 1, n, file) : 0;
+    position += got;
+    return got;
+  }
+  bool seek(size_t to) override
+  {
+    if (to > length || fseek(file, base + (long)to, SEEK_SET) != 0) return false;
+    position = to;
+    return true;
+  }
+private:
+  FILE *file;
+  long base;
+};
+
+// The card's cache of inflated items, for a board without PSRAM (cache_item): each named by
+// its CRC-32 and size, so a book's chapters, once inflated, are read from the card as files.
+static const char ITEM_CACHE[] = "/sdcard/book_data/items";
+
+static std::string itemCachePath(const mz_zip_archive_file_stat &stat)
+{
+  char name[40];
+  snprintf(name, sizeof name, "/%08lx-%lu", (unsigned long)stat.m_crc32, (unsigned long)stat.m_uncomp_size);
+  return std::string(ITEM_CACHE) + name;
+}
+
+bool ZipFile::cache_item(const char *filename)
+{
+  if (BOARD_PSRAM) return false;
+  mz_uint32 index;
+  mz_zip_archive_file_stat stat;
+  if (!locate(m_zip_archive, filename, index) || !mz_zip_reader_file_stat(&m_zip_archive, index, &stat)) return false;
+  if (stat.m_method == 0 || stat.m_uncomp_size <= INFLATE_HEAP) return false;   // read in place, or whole
+  std::string path = itemCachePath(stat);
+  struct stat st;
+  if (::stat(path.c_str(), &st) == 0 && (uint64_t)st.st_size == stat.m_uncomp_size) return true;
+  mkdir(ITEM_CACHE, 0755);
+  std::string part = path + ".part";
+  FILE *out = fopen(part.c_str(), "wb");
+  if (!out) return false;
+  auto write = [](void *opaque, mz_uint64, const void *data, size_t n) noexcept -> size_t {
+    return fwrite(data, 1, n, static_cast<FILE *>(opaque));
+  };
+  bool ok = mz_zip_reader_extract_to_callback(&m_zip_archive, index, write, out, 0);
+  ok = fclose(out) == 0 && ok;
+  if (ok) {
+    remove(path.c_str());
+    ok = rename(part.c_str(), path.c_str()) == 0;
+  }
+  if (!ok) {
+    remove(part.c_str());
+    ESP_LOGW(TAG, "cannot cache %s inflated", filename);
+  }
+  return ok;
+}
+
 std::unique_ptr<ByteSource> ZipFile::open_stream(const char *filename)
 {
   mz_uint32 index;
   mz_zip_archive_file_stat stat;
   if (!locate(m_zip_archive, filename, index) || !mz_zip_reader_file_stat(&m_zip_archive, index, &stat))
     return nullptr;
+  if (!BOARD_PSRAM && stat.m_method == 0 && !(stat.m_bit_flag & 1)) {
+    // Stored: read in place, past its local header (a signature, 26 bytes, the name's and
+    // extra field's lengths, then those fields).
+    FILE *file = fopen(m_filename.c_str(), "rb");
+    uint8_t header[30];
+    if (file && fseek(file, (long)stat.m_local_header_ofs, SEEK_SET) == 0 && fread(header, 1, 30, file) == 30 &&
+        header[0] == 'P' && header[1] == 'K' && header[2] == 3 && header[3] == 4) {
+      long base = (long)stat.m_local_header_ofs + 30 + (header[26] | header[27] << 8) + (header[28] | header[29] << 8);
+      if (fseek(file, base, SEEK_SET) == 0) return std::unique_ptr<ByteSource>(new StoredSource(file, base, (size_t)stat.m_uncomp_size));
+    }
+    if (file) fclose(file);
+    ESP_LOGW(TAG, "cannot read %s in place", filename);
+  }
+  size_t size = (size_t)stat.m_uncomp_size;
+  uint8_t *data = size <= INFLATE_WHOLE ? static_cast<uint8_t *>(FrameLoan::take(size + 1)) : nullptr;
+  // Without PSRAM, a file not inflated into the frame is read from the card, inflated there
+  // once, unless it is small.
+  if (!BOARD_PSRAM && !data && size > INFLATE_HEAP && cache_item(filename)) {
+    if (FILE *file = fopen(itemCachePath(stat).c_str(), "rb")) return std::unique_ptr<ByteSource>(new FileSource(file));
+  }
+  if (size <= INFLATE_WHOLE) {
+    if (!data) data = static_cast<uint8_t *>(memoryAllocate(size + 1));
+    if (!data) return nullptr;
+    std::unique_ptr<ByteSource> source(new InflatedSource(data, size));
+    if (!mz_zip_reader_extract_to_mem(&m_zip_archive, index, data, size, 0)) {
+      ESP_LOGE(TAG, "cannot inflate %s: %s", filename, mz_zip_get_error_string(m_zip_archive.m_last_error));
+      return nullptr;
+    }
+    data[size] = 0;
+    return source;
+  }
   std::unique_ptr<ZipSource> source(new ZipSource(&m_zip_archive, index, (size_t)stat.m_uncomp_size));
   if (!source->start()) return nullptr;
   return source;

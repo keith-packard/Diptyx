@@ -201,6 +201,6 @@ private:
         uint8_t known; // INDEX_KNOWN, ADVANCE_KNOWN
     };
     static const uint8_t INDEX_KNOWN = 1, ADVANCE_KNOWN = 2;
-    FixedCache<CodeInfo, BOARD_PSRAM ? 9 : 7> codes;   // a face's, 128 without PSRAM
+    FixedCache<CodeInfo, BOARD_PSRAM ? 9 : 6> codes;   // a face's, 64 without PSRAM: each size of a face has its own
     uint32_t glyphIndex(int codepoint);
 };

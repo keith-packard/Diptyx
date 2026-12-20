@@ -17,7 +17,7 @@ NotificationHandler::NotificationHandler(Renderer *renderer)
     // first book opened did, which left a frame for good in the middle of the free memory
     // the books that follow need whole.
     // A board of one page keeps no copy: a notice over the engraving draws it again.
-    if (BOARD_PAGES > 1) artLeft = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM);
+    if (BOARD_PAGES > 1) artLeft = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_CONTENT);
 }
 
 // Notices are centered lines above a rule, in the interface font at the menu text size,
@@ -264,7 +264,7 @@ int NotificationHandler::drawSplashNotice(const Engraving *left, const Engraving
         renderer->framebuffer = noticeLeft;
         renderer->clearScreenBuffer();
         renderer->drawBitmap(left);
-        if (BOARD_PAGES > 1 && !artLeft) artLeft = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM);
+        if (BOARD_PAGES > 1 && !artLeft) artLeft = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_CONTENT);
         if (artLeft) memcpy(artLeft, noticeLeft, FRAME_BYTES);
     } else {
         // Over the engraving still shown, from its copy, or drawn again; otherwise over the

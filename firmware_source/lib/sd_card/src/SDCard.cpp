@@ -6,7 +6,14 @@
 #include "esp_log.h"
 #include "esp_vfs_fat.h"
 #include "diskio_sdmmc.h"
+#include "board.h"
+#if defined(DIPTYX_BOARD_X3)
+#include "driver/gpio.h"
+#include "driver/sdspi_host.h"
+#include "driver/spi_common.h"
+#else
 #include "driver/sdmmc_host.h"
+#endif
 #include "sdmmc_cmd.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -30,6 +37,41 @@ SDCard::SDCard(const char *mount_point,
     mount_config.max_files = CARD_HANDLES;
     mount_config.allocation_unit_size = 16 * 1024;
 
+#if defined(DIPTYX_BOARD_X3)
+    // The X3's card is on the SPI bus it shares with the panel (clk, cmd, and d0 are its
+    // clock, data out, and data in), selected by GPIO12, powered by GPIO13 high; the bus is
+    // brought up by whichever comes first. 20 MHz, as the probe found it ran.
+    ESP_LOGI(TAG, "Initializing SD card over SPI");
+    gpio_reset_pin(GPIO_NUM_13);
+    gpio_set_direction(GPIO_NUM_13, GPIO_MODE_OUTPUT);
+    gpio_set_level(GPIO_NUM_13, 1);
+    spi_bus_config_t bus = {};
+    bus.mosi_io_num = cmd;
+    bus.miso_io_num = d0;
+    bus.sclk_io_num = clk;
+    bus.quadwp_io_num = -1;
+    bus.quadhd_io_num = -1;
+    bus.max_transfer_sz = 4096;
+    ret = spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO);
+    if (ret != ESP_OK && ret != ESP_ERR_INVALID_STATE) {
+        lastError = firstError = ret;
+        ESP_LOGE(TAG, "No SPI bus for the card (%s)", esp_err_to_name(ret));
+        return;
+    }
+    sdmmc_host_t host = SDSPI_HOST_DEFAULT();
+    host.slot = SPI2_HOST;
+    host.max_freq_khz = SDMMC_FREQ_DEFAULT;
+    sdspi_device_config_t slot = SDSPI_DEVICE_CONFIG_DEFAULT();
+    slot.gpio_cs = GPIO_NUM_12;
+    slot.host_id = SPI2_HOST;
+    for (attempts = 1; attempts <= MAX_MOUNT_ATTEMPTS; attempts++) {
+        ret = esp_vfs_fat_sdspi_mount(CardFs::UNDER, &host, &slot, &mount_config, &m_card);
+        if (attempts == 1) firstError = ret;
+        if (ret == ESP_OK) break;
+        ESP_LOGW(TAG, "Mount attempt %d failed (%s)", attempts, esp_err_to_name(ret));
+        vTaskDelay(pdMS_TO_TICKS(100 * attempts));
+    }
+#else
     ESP_LOGI(TAG, "Initializing SD card using SDMMC 1-bit mode");
 
     // Use SDMMC host
@@ -68,6 +110,7 @@ SDCard::SDCard(const char *mount_point,
         ESP_LOGW(TAG, "Mount attempt %d failed (%s)", attempts, esp_err_to_name(ret));
         vTaskDelay(pdMS_TO_TICKS(100 * attempts));
     }
+#endif
     lastError = ret;
 
     if (ret != ESP_OK) {

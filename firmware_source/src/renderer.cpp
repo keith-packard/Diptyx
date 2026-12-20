@@ -32,7 +32,13 @@
 static const char *TAG = "renderer";
 
 
-static const std::unordered_map<std::string, int> htmlEntities = {
+// HTML's named entities, a constant table kept in flash (as a hash map, built by a static
+// constructor at every start, it took about 9.5 KB of RAM), searched in order: they are rare
+// in text, and the commonest come first.
+static const struct {
+    const char *name;
+    int codepoint;
+} htmlEntities[] = {
     // Basic XML / HTML entities
     {"amp",    0x0026}, // &  Ampersand
     {"lt",     0x003C}, // <  Less than
@@ -352,9 +358,11 @@ void decodeHtmlEntities(const std::vector<int>& input, std::vector<int>& output,
                     }
                 } else {
                     // Named entity
-                    auto it = htmlEntities.find(entity);
-                    if (it != htmlEntities.end()) {
-                        codepoint = it->second;
+                    for (const auto &named : htmlEntities) {
+                        if (entity == named.name) {
+                            codepoint = named.codepoint;
+                            break;
+                        }
                     }
                 }
 
@@ -1345,6 +1353,9 @@ static void drawEngravingRowBody(PNGDRAW *row)
 void Renderer::drawBitmap(const Engraving *engraving, int x, int top)
 {
     ProfileSpan span(PROFILE_ENGRAVING);
+    // A board of one page has none yet: the engravings are drawn for the Diptyx's page, and
+    // their decoder's 58 KB is a quarter of the X3's memory. Its notices are drawn without.
+    if (BOARD_PAGES == 1) return;
     // The decoder holds its inflate window and buffers, about 50 KB, too much for a stack.
     std::unique_ptr<PNG> png(new (std::nothrow) PNG);
     if (!png) {

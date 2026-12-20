@@ -2518,9 +2518,16 @@ XML_Parse64(XML_Parser parser, const char *s, size_t len, XML_Bool isFinal) {
     nLeftOver = s + len - end;
     assert(nLeftOver <= len);
 
+    // Diptyx: without context bytes, the comparison is of 0 with an unsigned size, which
+    // GCC 14's -Wtype-limits finds always false; chosen by the preprocessor instead, as the
+    // other uses of XML_CONTEXT_BYTES are.
+#if XML_CONTEXT_BYTES > 0
     const size_t contextSize = (XML_CONTEXT_BYTES > eventContextSize)
                                    ? XML_CONTEXT_BYTES
                                    : eventContextSize;
+#else
+    const size_t contextSize = eventContextSize;
+#endif
 
     const size_t bytesToCopy
         = (contextSize > len - nLeftOver) ? len : (contextSize + nLeftOver);

@@ -21,6 +21,7 @@
  */
 
 #include "allocation.h"
+#include "board.h"
 
 #include <atomic>
 #include <cstdint>
@@ -148,8 +149,8 @@ void Memory::setMainTask() { mainTask = xTaskGetCurrentTaskHandle(); }
 void Memory::report(const char *where, const char *what) noexcept
 {
     ESP_LOGE(TAG, "%s: %s; PSRAM %u free, largest %u; internal %u free", where, what,
-             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
-             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_CONTENT),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_CONTENT),
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
 }
 
@@ -181,8 +182,8 @@ static void *allocate(std::size_t size, void *caller)
     failed++;
     ESP_LOGE(TAG, "%s allocation of %u bytes failed, from %p; PSRAM %u free, largest %u",
              test ? "test: injected" : "out of memory:", (unsigned)size, caller,
-             (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
-             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_CONTENT),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_CONTENT));
     throw std::bad_alloc();
 }
 

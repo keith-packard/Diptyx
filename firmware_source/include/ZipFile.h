@@ -34,6 +34,10 @@ public:
   bool extract_to(const char *filename, const std::function<bool(size_t, const uint8_t *, size_t)> &write);
   // A file of the zip, inflated in pieces as it is read (ByteSource); null if it is not found.
   std::unique_ptr<ByteSource> open_stream(const char *filename);
+  // On a board without PSRAM, inflate a large file of the zip into the card's cache of
+  // inflated items (book_data/items), if it is not there already, so open_stream reads it
+  // from there with no inflate window. Whether it is there now.
+  bool cache_item(const char *filename);
   // Return the uncompressed sizes of files in the zip file, with 0 for any not found.
   std::vector<size_t> file_sizes(const std::vector<std::string> &filenames);
 };

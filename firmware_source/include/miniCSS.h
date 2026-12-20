@@ -1,15 +1,59 @@
 #pragma once
 
+#include <deque>
+#include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace xml { class XMLElement; }
 
 // A StyleMap holds a declaration block's properties, with shorthands expanded into the
-// properties they set.
-using StyleMap = std::unordered_map<std::string, std::string>;
+// properties they set: a short array of each property and its value, in the order they were
+// first set. A property's name is interned (cssProperty), so the many declarations of a book's
+// style sheet share one copy of each, the common ones in a constant table in flash; as a hash
+// map of strings, each declaration cost a node and its name besides, and a book's sheet came
+// to tens of KB.
+std::string_view cssProperty(std::string_view name);
+class StyleMap {
+public:
+    using Entry = std::pair<std::string_view, std::string>;
+    using iterator = std::vector<Entry>::iterator;
+    using const_iterator = std::vector<Entry>::const_iterator;
+    std::string &operator[](std::string_view property)
+    {
+        for (Entry &entry : entries)
+            if (entry.first == property) return entry.second;
+        entries.emplace_back(cssProperty(property), std::string());
+        return entries.back().second;
+    }
+    iterator find(std::string_view property)
+    {
+        for (auto it = entries.begin(); it != entries.end(); ++it)
+            if (it->first == property) return it;
+        return entries.end();
+    }
+    const_iterator find(std::string_view property) const
+    {
+        for (auto it = entries.begin(); it != entries.end(); ++it)
+            if (it->first == property) return it;
+        return entries.end();
+    }
+    iterator begin() { return entries.begin(); }
+    iterator end() { return entries.end(); }
+    const_iterator begin() const { return entries.begin(); }
+    const_iterator end() const { return entries.end(); }
+    bool empty() const { return entries.empty(); }
+    size_t size() const { return entries.size(); }
+    void clear() { entries.clear(); }
+    void shrink() { entries.shrink_to_fit(); }
+
+private:
+    std::vector<Entry> entries;
+};
 
 std::string trim(const std::string& str);
 // This parses the declarations of a block or a style attribute.
@@ -29,6 +73,13 @@ public:
     static void prepareDefaults();
     // Read css, whose @font-face URLs are relative to the file at base.
     void parse(const std::string &css, const std::string &base = "");
+    // A book's sheet read as it streams in, read filling a buffer and returning how much it
+    // filled (0 at the end): in pieces that each end where a rule closes, so the sheet is
+    // never held whole, nor copied without its comments.
+    void parseStream(const std::function<size_t(char *, size_t)> &read, const std::string &base = "");
+private:
+    size_t parseStartFree = 0;   // the heap's free bytes as a streamed sheet's parse began
+public:
     // A FontFace is a font the book supplies (@font-face). It records the family as CSS
     // names it, lowercased, the face's style, and its file, a URL relative to base. Its
     // weight is a range, for a variable font, or one weight (low and high the same).
@@ -60,7 +111,8 @@ private:
     };
     struct Rule {
         std::vector<Compound> selector;
-        StyleMap declarations;
+        // Shared by the rules of one selector list ("h1, h2, h3 { ... }"), each a rule of its own.
+        std::shared_ptr<const StyleMap> declarations;
         int priority;                     // origin and importance, then specificity
         int order;
         bool firstLetter = false;         // it styles the element's first letter (::first-letter)
@@ -72,8 +124,15 @@ private:
     // A sheet's rules are shared by its copies (each chapter starts from the reader's defaults
     // or a sheet kept from an earlier chapter) until one of them parses more.
     struct Data {
+        // The reader's defaults, a layer below a book's rules that every sheet shares rather
+        // than copies (writable); and how many rules it holds, which a book's rules' orders
+        // follow.
+        std::shared_ptr<const Data> base;
+        size_t baseRules = 0;
+        bool defaults = false;   // this is the reader's defaults
+        bool full = false;   // its rules reached their budget (StyleSheet::addRule)
         std::vector<FontFace> fontFaces;
-        std::vector<Rule> rules;
+        std::deque<Rule> rules;   // in blocks of a few, not one that doubles as it grows
         std::unordered_map<std::string, std::vector<int>> index; // rules by their last compound's key
         std::vector<int> firstLetterRules;
         // Computed declarations by an element's name, id, classes, and style attribute, for
@@ -93,7 +152,7 @@ private:
         StyleMap styles; // the result for an element not memoized
         StyleMap firstLetter;
         std::string memoKey, key;
-        std::vector<int> candidates;
+        std::vector<const Rule *> candidates;
         std::vector<const Rule *> matching;
         Work() = default;
         Work(const Work &) {}

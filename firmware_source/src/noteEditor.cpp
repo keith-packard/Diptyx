@@ -161,7 +161,7 @@ bool NoteEditor::open(const std::string &path)
         unsaved = false;
     }
     for (unsigned char *&page : shown)
-        if (!page) page = (unsigned char *)heap_caps_malloc(PAGE_BYTES, MALLOC_CAP_SPIRAM);
+        if (!page) page = (unsigned char *)heap_caps_malloc(PAGE_BYTES, MALLOC_CAP_CONTENT);
     paragraph = note.paragraphs.size() - 1;
     position = note.paragraphs[paragraph].text.size();
     typing = position ? note.paragraphs[paragraph].marks[position - 1] : 0;

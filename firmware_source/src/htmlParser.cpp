@@ -921,14 +921,11 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
                   styleSheet = *kept;
                   registerFontFaces();
               } else {
-                  size_t css_size;
-                  uint8_t* raw_css = css_path.empty() ? nullptr : this->epub->get_item_contents(css_path, &css_size); // empty on the web
-                  if (raw_css) {
-                      std::string css(reinterpret_cast<char *>(raw_css), css_size); // construct with length
-                      free(raw_css);
+                  // Read as it streams in, never held whole (none on the web).
+                  long css_size = css_path.empty() ? -1 : this->epub->parseStyleSheet(css_path, styleSheet, css_path);
+                  if (css_size >= 0) {
                       if (sheetsShared) styleSheetStats.missBytes += css_size;
                       else inlineStyleStats.miss(css_size);
-                      styleSheet.parse(css, css_path);
                       registerFontFaces();
                   }
                   if (sheetsShared) this->epub->keepStyleSheet(sequence, styleSheet);
@@ -1886,6 +1883,7 @@ std::string HtmlParser::reopeningText(const xml::XMLElement &element, const std:
 
 void HtmlParser::recordResume(int page)
 {
+  if (!resumes) return;
   const OpenElement *at = nullptr;
   for (auto open = openElements.rbegin(); open != openElements.rend() && !at; ++open)
     if (!open->resumeState.empty()) at = &*open;

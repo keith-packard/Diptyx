@@ -160,14 +160,15 @@ uint8_t searchSRGB(int linear)
 }
 
 // Every linear value's sRGB value, 32 KB in PSRAM, made once: the search took eight steps
-// for each pixel a resize wrote. Null if it cannot be allocated, when each is searched.
+// for each pixel a resize wrote. Null if it cannot be allocated, when each is searched, and
+// without PSRAM, where 32 KB is an eighth of the memory.
 const uint8_t *srgbValues()
 {
     static uint8_t *table;
-    static bool tried;
+    static bool tried = !BOARD_PSRAM;
     if (!tried) {
         tried = true;
-        table = (uint8_t *)heap_caps_malloc(LINEAR_MAX + 1, MALLOC_CAP_SPIRAM);
+        table = (uint8_t *)heap_caps_malloc(LINEAR_MAX + 1, MALLOC_CAP_CONTENT);
         if (table) {
             // Walking up the linear table: the nearest of the two values each lies between,
             // as the search finds it.
@@ -1142,6 +1143,12 @@ void Image::scaleImage(int targetW, int targetH) {
 // on the page in the average gray of its edges.
 void Image::decodeToPage(int width, int height)
 {
+    // Not yet without PSRAM: a picture is decoded whole before it is scaled, a cover to
+    // 400 KB. Its place on the page, from its size, is kept; it is drawn blank.
+    if (!BOARD_PSRAM) {
+        std::vector<uint8_t>().swap(imageData);
+        return;
+    }
     try {
         decodeToPageUnguarded(width, height);
     } catch (const std::bad_alloc &) {

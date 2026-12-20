@@ -1,6 +1,8 @@
 // Diptyx: miniz.c and miniz.h of the release, named miniz_custom; the profile hooks below
 #include "profile.h"
 #include "miniz_custom.h"
+#include <limits.h>   // Diptyx: for the checks of 64-bit longs and sizes below
+#include <stdint.h>
 /**************************************************************************
  *
  * Copyright 2013-2014 RAD Game Tools and Valve Software
@@ -325,8 +327,11 @@ mz_ulong mz_crc32(mz_ulong crc, const mz_uint8 *ptr, size_t buf_len)
         memset(&stream, 0, sizeof(stream));
 
         /* In case mz_ulong is 64-bits (argh I hate longs). */
+        /* Diptyx: only then, as with 32-bit longs the comparison is always false (-Wtype-limits). */
+#if ULONG_MAX > 0xFFFFFFFFUL
         if ((mz_uint64)(source_len | *pDest_len) > 0xFFFFFFFFU)
             return MZ_PARAM_ERROR;
+#endif
 
         stream.next_in = pSource;
         stream.avail_in = (mz_uint32)source_len;
@@ -568,8 +573,11 @@ mz_ulong mz_crc32(mz_ulong crc, const mz_uint8 *ptr, size_t buf_len)
         memset(&stream, 0, sizeof(stream));
 
         /* In case mz_ulong is 64-bits (argh I hate longs). */
+        /* Diptyx: only then, as with 32-bit longs the comparison is always false (-Wtype-limits). */
+#if ULONG_MAX > 0xFFFFFFFFUL
         if ((mz_uint64)(*pSource_len | *pDest_len) > 0xFFFFFFFFU)
             return MZ_PARAM_ERROR;
+#endif
 
         stream.next_in = pSource;
         stream.avail_in = (mz_uint32)*pSource_len;
@@ -6342,7 +6350,13 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
                 pState->m_zip64 = MZ_TRUE;
                 /*return mz_zip_set_error(pZip, MZ_ZIP_TOO_MANY_FILES); */
             }
+            /* Diptyx: a buffer can pass 4 GB only where size_t is 64 bits; elsewhere the
+               comparison is always false (-Wtype-limits). */
+#if SIZE_MAX > 0xFFFFFFFFU
             if (((mz_uint64)buf_size > 0xFFFFFFFF) || (uncomp_size > 0xFFFFFFFF))
+#else
+            if (uncomp_size > 0xFFFFFFFF)
+#endif
             {
                 pState->m_zip64 = MZ_TRUE;
                 /*return mz_zip_set_error(pZip, MZ_ZIP_ARCHIVE_TOO_LARGE); */

@@ -1092,7 +1092,13 @@ extern "C"
     enum
     {
         /* Note: These enums can be reduced as needed to save memory or stack space - they are pretty conservative. */
+        /* Diptyx: a read buffer of 4 KB on a board without PSRAM (the Xteink X3), whose heap is */
+        /* about 300 KB in all and seldom has 64 KB in one piece. */
+#if defined(DIPTYX_BOARD_X3)
+        MZ_ZIP_MAX_IO_BUF_SIZE = 4 * 1024,
+#else
         MZ_ZIP_MAX_IO_BUF_SIZE = 64 * 1024,
+#endif
         MZ_ZIP_MAX_ARCHIVE_FILENAME_SIZE = 512,
         MZ_ZIP_MAX_ARCHIVE_FILE_COMMENT_SIZE = 512
     };

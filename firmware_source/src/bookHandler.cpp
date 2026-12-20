@@ -659,7 +659,7 @@ bool BookHandler::loadIndex()
     if (!f) return false;
     // picolibc gives a file a 128-byte buffer (BUFSIZ), and reads through it: 1.3 s for the
     // index's 1.5 MB, against 0.9 s through one of 32 KB.
-    char *buffer = (char *)heap_caps_malloc(32768, MALLOC_CAP_SPIRAM);
+    char *buffer = (char *)heap_caps_malloc(32768, MALLOC_CAP_CONTENT);
     if (buffer) setvbuf(f, buffer, _IOFBF, 32768);
     struct FreeAfter { char *p; ~FreeAfter() { heap_caps_free(p); } } freeBuffer{buffer};
     std::string header = "DIPTYX-LIBRARY " + std::to_string(INDEX_VERSION) + "\n";
@@ -840,6 +840,8 @@ void BookHandler::summarize(Book *book)
     book->partial = true;
 }
 
+static std::string parseFingerprint(const std::string &path);
+
 Book *BookHandler::openBeforeListing(const std::string &path)
 {
     // The manual is opened after the listing, as findBookByPath finds it: the caller deletes
@@ -848,10 +850,14 @@ Book *BookHandler::openBeforeListing(const std::string &path)
     std::string name = path.substr(path.find_last_of('/') + 1);
     Book *book = readRecord(recordPath(name));
     struct stat st;
-    if (!book || book->path != path || book->partial || book->badParse || stat(path.c_str(), &st) != 0) {
+    // A book that could not be read by other firmware, or in another state of its file, is
+    // tried again, as the listing would (parseFingerprint).
+    if (!book || book->path != path || book->partial || (book->badParse && book->parseFingerprint == parseFingerprint(path)) ||
+        stat(path.c_str(), &st) != 0) {
         delete book;
         return nullptr;
     }
+    book->badParse = false;
     // The position file may be ahead of the record.
     FILE *f = fopen((std::string(bookDataPath()) + "/" POSITION_NAME).c_str(), "r");
     auto unwind_f = Memory::onUnwind([&] { if (f) fclose(f); });
@@ -889,7 +895,7 @@ void BookHandler::writeIndex()
         return;
     }
     // Through a buffer of 32 KB, as it is read: picolibc's 128 bytes took 2.5 s for 671 books.
-    char *buffer = (char *)heap_caps_malloc(32768, MALLOC_CAP_SPIRAM);
+    char *buffer = (char *)heap_caps_malloc(32768, MALLOC_CAP_CONTENT);
     if (buffer) setvbuf(f, buffer, _IOFBF, 32768);
     struct FreeAfter { char *p; ~FreeAfter() { heap_caps_free(p); } } freeBuffer{buffer};
     bool ok = fprintf(f, "DIPTYX-LIBRARY %d\n", INDEX_VERSION) > 0;

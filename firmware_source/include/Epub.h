@@ -56,6 +56,7 @@ private:
   // The page each spine item asks to begin on, from its itemref's properties
   // (page-spread-left or -right, or rendition:page-spread-*): 0 any, 1 left, 2 right.
   std::vector<int> m_spineSides;
+  std::vector<std::string> m_styleSheetItems;   // without PSRAM, the CSS files to cache as it loads
   // the toc of the EPUB file
   std::vector<EpubTocEntry> m_toc;
   // the base path for items in the EPUB file
@@ -209,6 +210,9 @@ public:
   const std::string &get_author();
   const std::string &get_cover_image_item();
   uint8_t *get_item_contents(const std::string &item_href, size_t *size = nullptr);
+  // Parse a style sheet of the book into sheet as it is read (StyleSheet::parseStream); its
+  // size, or -1 when it cannot be read.
+  long parseStyleSheet(const std::string &item_href, StyleSheet &sheet, const std::string &base);
 
   std::string &get_spine_item(int spine_index);
   int get_spine_item_id(std::string spine_key);

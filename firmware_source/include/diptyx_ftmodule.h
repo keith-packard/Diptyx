@@ -25,14 +25,25 @@
  * FT_CONFIG_MODULES_H (set in platformio.ini). The panels are monochrome, so only the
  * monochrome rasterizer is kept; bitmap font formats (BDF, PCF, Windows FNT), SVG and
  * SDF rendering, and rarer outline formats (CID, Type 42, PFR, HVF) are left out.
+ *
+ * A board without card or book fonts (board.h's BOARD_CARD_FONTS) reads only its built-in
+ * faces, all TrueType or bitmap-only OpenType, each with its own hints: it keeps only the
+ * TrueType driver and the sfnt tables, as CFF's and Type 1's drivers and the autohinter
+ * cost memory when FreeType starts (the CFF driver's subroutine cache alone is 4 KB).
  */
+#if !defined(DIPTYX_BOARD_X3)
 FT_USE_MODULE( FT_Module_Class, autofit_module_class )
+#endif
 FT_USE_MODULE( FT_Driver_ClassRec, tt_driver_class )
+#if !defined(DIPTYX_BOARD_X3)
 FT_USE_MODULE( FT_Driver_ClassRec, t1_driver_class )
 FT_USE_MODULE( FT_Driver_ClassRec, cff_driver_class )
 FT_USE_MODULE( FT_Module_Class, psaux_module_class )
+#endif
 FT_USE_MODULE( FT_Module_Class, psnames_module_class )
+#if !defined(DIPTYX_BOARD_X3)
 FT_USE_MODULE( FT_Module_Class, pshinter_module_class )
+#endif
 FT_USE_MODULE( FT_Module_Class, sfnt_module_class )
 FT_USE_MODULE( FT_Renderer_Class, ft_raster1_renderer_class )
 FT_USE_MODULE( FT_Renderer_Class, ft_smooth_renderer_class )

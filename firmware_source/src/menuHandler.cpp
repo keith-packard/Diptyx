@@ -15,10 +15,12 @@
 #include "device.h"
 #include "esp_log.h"
 #include "usbMassStorage.h"
+#if !defined(DIPTYX_BOARD_X3)   // the X3 has no USB OTG
 #include "tinyusb.h"
 #include "tinyusb_cdc_acm.h"
 #include "tinyusb_console.h"
 #include "tinyusb_default_config.h"
+#endif
 #include "http.h"
 #include "opds.h"
 #include "mdns.h"
@@ -60,6 +62,7 @@ static bool savedNetworkShown(std::string &ssid, std::string &password)
 
 void MenuHandler::showExampleNetworks(bool on)
 {
+    build();
     exampleNetworks = on;
     if (on && !wifiNetworks.empty()) wifiNetworks.assign(std::begin(EXAMPLE_NETWORKS), std::end(EXAMPLE_NETWORKS));
     layoutWifiMenu();
@@ -91,91 +94,100 @@ MenuHandler::MenuHandler(Renderer *renderer)
         this->leftPageFrameBuffer = (unsigned char*)calloc(FRAME_BYTES,sizeof(unsigned char));
         this->rightPageFrameBuffer = (unsigned char*)calloc(FRAME_BYTES,sizeof(unsigned char));
     }
-    mainMenu = std::make_shared<MenuElement>(renderer, std::string(N_("Diptyx E-reader")),std::string(""));
-    libraryMenu = std::make_shared<MenuElement>(renderer, std::string(N_("Library")),std::string(N_("Open & read books")));
-    settingsMenu = std::make_shared<MenuElement>(renderer, std::string(N_("Settings")),std::string(N_("Edit main settings, render settings, etc.")));
-    deviceSettingsMenu = std::make_shared<MenuElement>(renderer, std::string(N_("Device settings")),std::string(N_("Edit device behaviour")));
-    readSettingsMenu = std::make_shared<MenuElement>(renderer, std::string(N_("Book settings")),std::string(N_("Edit the reading experience")));
-    einkSettingsMenu = std::make_shared<MenuElement>(renderer, std::string(N_("E-ink settings")),std::string(N_("Edit E-ink display behaviour")));
+    // Without PSRAM, the menus are made when first used (build): about 18 KB of items, which
+    // reading a book needs more.
+    if (BOARD_PSRAM) build();
+}
+
+void MenuHandler::build()
+{
+    if (built) return;
+    built = true;
+    mainMenu = std::make_shared<MenuElement>(renderer, N_("Diptyx E-reader"),std::string(""));
+    libraryMenu = std::make_shared<MenuElement>(renderer, N_("Library"),N_("Open & read books"));
+    settingsMenu = std::make_shared<MenuElement>(renderer, N_("Settings"),N_("Edit main settings, render settings, etc."));
+    deviceSettingsMenu = std::make_shared<MenuElement>(renderer, N_("Device settings"),N_("Edit device behaviour"));
+    readSettingsMenu = std::make_shared<MenuElement>(renderer, N_("Book settings"),N_("Edit the reading experience"));
+    einkSettingsMenu = std::make_shared<MenuElement>(renderer, N_("E-ink settings"),N_("Edit E-ink display behaviour"));
     // A menu short enough for the left page shows an inset on the right: the readers beside
     // the main menu, the compositor beside the library, and the pressman beside the settings.
     libraryMenu->inset = ENGRAVING_LIBRARY_INSET;
     for (auto menu : {settingsMenu, deviceSettingsMenu, einkSettingsMenu}) menu->inset = ENGRAVING_SETTINGS_INSET;
 
 
-    auto horizontalMarginBox = std::make_shared<ValueElement>(renderer, std::string(N_("Horizontal margin")),std::string(N_("Distance between text & display edge")),
-    std::vector<int> {0,4*SPACING_ONE,8*SPACING_ONE,12*SPACING_ONE,16*SPACING_ONE}, std::vector<std::string> {std::string(N_("None")),std::string(N_("4 pt")),std::string(N_("8 pt")),std::string(N_("12 pt")),std::string(N_("16 pt"))},&(Device::getInstance().renderSettings.marginsHorizontal) );
+    auto horizontalMarginBox = std::make_shared<ValueElement>(renderer, N_("Horizontal margin"),N_("Distance between text & display edge"),
+    std::vector<int> {0,4*SPACING_ONE,8*SPACING_ONE,12*SPACING_ONE,16*SPACING_ONE}, std::vector<Label> {N_("None"),N_("4 pt"),N_("8 pt"),N_("12 pt"),N_("16 pt")},&(Device::getInstance().renderSettings.marginsHorizontal) );
 
-    auto verticalMarginBox = std::make_shared<ValueElement>(renderer, std::string(N_("Vertical margin")),std::string(N_("Distance between text & display edge")),
-    std::vector<int> {0,4*SPACING_ONE,8*SPACING_ONE,12*SPACING_ONE,16*SPACING_ONE}, std::vector<std::string> {std::string(N_("None")),std::string(N_("4 pt")),std::string(N_("8 pt")),std::string(N_("12 pt")),std::string(N_("16 pt"))},&(Device::getInstance().renderSettings.marginsVertical));
+    auto verticalMarginBox = std::make_shared<ValueElement>(renderer, N_("Vertical margin"),N_("Distance between text & display edge"),
+    std::vector<int> {0,4*SPACING_ONE,8*SPACING_ONE,12*SPACING_ONE,16*SPACING_ONE}, std::vector<Label> {N_("None"),N_("4 pt"),N_("8 pt"),N_("12 pt"),N_("16 pt")},&(Device::getInstance().renderSettings.marginsVertical));
 
-    auto batteryVoltageBox = std::make_shared<ValueElement>(renderer, std::string(N_("Battery indicator")),std::string(N_("Show or hide battery indicator")),
-    std::vector<int> {0,1}, std::vector<std::string> {std::string(N_("Off")),std::string(N_("On"))},&(Device::getInstance().deviceSettings.displayBattery));
+    auto batteryVoltageBox = std::make_shared<ValueElement>(renderer, N_("Battery indicator"),N_("Show or hide battery indicator"),
+    std::vector<int> {0,1}, std::vector<Label> {N_("Off"),N_("On")},&(Device::getInstance().deviceSettings.displayBattery));
 
-    auto lineSpaceBox = std::make_shared<ValueElement>(renderer, std::string(N_("Line height")),std::string(N_("As the book sets it, or scaled")),
-    std::vector<int> {LINE_HEIGHTS[0],LINE_HEIGHTS[1],LINE_HEIGHTS[2],LINE_HEIGHTS[3],LINE_HEIGHTS[4],LINE_HEIGHTS[5],LINE_HEIGHTS[6]}, std::vector<std::string> {std::string("90%"),std::string(N_("As book")),std::string("110%"),std::string("125%"),std::string("150%"),std::string("175%"),std::string("200%")},&(Device::getInstance().renderSettings.lineHeight));
+    auto lineSpaceBox = std::make_shared<ValueElement>(renderer, N_("Line height"),N_("As the book sets it, or scaled"),
+    std::vector<int> {LINE_HEIGHTS[0],LINE_HEIGHTS[1],LINE_HEIGHTS[2],LINE_HEIGHTS[3],LINE_HEIGHTS[4],LINE_HEIGHTS[5],LINE_HEIGHTS[6]}, std::vector<Label> {"90%",N_("As book"),"110%","125%","150%","175%","200%"},&(Device::getInstance().renderSettings.lineHeight));
 
-    auto paragraphSpacingBox = std::make_shared<ValueElement>(renderer, std::string(N_("Paragraph spacing")),std::string(N_("Space between paragraphs")),
-    std::vector<int> {-1,0,SPACING_ONE/4,SPACING_ONE/2,3*SPACING_ONE/4,SPACING_ONE}, std::vector<std::string> {std::string(N_("As book")),std::string(N_("None")),std::string(N_("1/4 line")),std::string(N_("1/2 line")),std::string(N_("3/4 line")),std::string(N_("1 line"))},&(Device::getInstance().renderSettings.paragraphSpacing));
+    auto paragraphSpacingBox = std::make_shared<ValueElement>(renderer, N_("Paragraph spacing"),N_("Space between paragraphs"),
+    std::vector<int> {-1,0,SPACING_ONE/4,SPACING_ONE/2,3*SPACING_ONE/4,SPACING_ONE}, std::vector<Label> {N_("As book"),N_("None"),N_("1/4 line"),N_("1/2 line"),N_("3/4 line"),N_("1 line")},&(Device::getInstance().renderSettings.paragraphSpacing));
 
-    auto paragraphIndentBox = std::make_shared<ValueElement>(renderer, std::string(N_("Paragraph indent")),std::string(N_("First line's indent")),
-    std::vector<int> {-1,0,SPACING_ONE,2*SPACING_ONE,3*SPACING_ONE}, std::vector<std::string> {std::string(N_("As book")),std::string(N_("None")),std::string(N_("1em")),std::string(N_("2em")),std::string(N_("3em"))},&(Device::getInstance().renderSettings.paragraphIndent));
+    auto paragraphIndentBox = std::make_shared<ValueElement>(renderer, N_("Paragraph indent"),N_("First line's indent"),
+    std::vector<int> {-1,0,SPACING_ONE,2*SPACING_ONE,3*SPACING_ONE}, std::vector<Label> {N_("As book"),N_("None"),N_("1em"),N_("2em"),N_("3em")},&(Device::getInstance().renderSettings.paragraphIndent));
 
-    auto textBoldBox = std::make_shared<ValueElement>(renderer, std::string(N_("Default font weight")),std::string(N_("Default boldness of text in books")),
-    std::vector<int> {0,1}, std::vector<std::string> {std::string(N_("Auto")),std::string(N_("Bold"))},&(Device::getInstance().renderSettings.fontBold));
+    auto textBoldBox = std::make_shared<ValueElement>(renderer, N_("Default font weight"),N_("Default boldness of text in books"),
+    std::vector<int> {0,1}, std::vector<Label> {N_("Auto"),N_("Bold")},&(Device::getInstance().renderSettings.fontBold));
 
-    auto fontUsageBox = std::make_shared<ValueElement>(renderer, std::string(N_("Use my font for")),std::string(N_("Text in your font rather than the book's")),
-    std::vector<int> {0,1,2}, std::vector<std::string> {std::string(N_("All")),std::string(N_("Body")),std::string(N_("None"))},&(Device::getInstance().renderSettings.fontUsage));
+    auto fontUsageBox = std::make_shared<ValueElement>(renderer, N_("Use my font for"),N_("Text in your font rather than the book's"),
+    std::vector<int> {0,1,2}, std::vector<Label> {N_("All"),N_("Body"),N_("None")},&(Device::getInstance().renderSettings.fontUsage));
     // Always hyphenates by the language's patterns unless the book's CSS says not to, which
     // departs from CSS's default (only the soft hyphens a book holds) for evener justified text.
-    auto hyphenationBox = std::make_shared<ValueElement>(renderer, std::string(N_("Hyphenation")),std::string(N_("Words broken at the ends of lines")),
-    std::vector<int> {HYPHENATE_ALWAYS,HYPHENATE_BOOK,HYPHENATE_OFF}, std::vector<std::string> {std::string(N_("Always")),std::string(N_("Book's choice")),std::string(N_("Off"))},&(Device::getInstance().renderSettings.hyphenation));
+    auto hyphenationBox = std::make_shared<ValueElement>(renderer, N_("Hyphenation"),N_("Words broken at the ends of lines"),
+    std::vector<int> {HYPHENATE_ALWAYS,HYPHENATE_BOOK,HYPHENATE_OFF}, std::vector<Label> {N_("Always"),N_("Book's choice"),N_("Off")},&(Device::getInstance().renderSettings.hyphenation));
 
     // Where a chapter begins when its book does not say (break-before: left or right, or its
     // spine's page-spread): on the next page, as CSS breaks a page, or on a new spread.
-    auto chapterStartBox = std::make_shared<ValueElement>(renderer, std::string(N_("Chapters begin")),std::string(N_("Unless the book chooses a side")),
-    std::vector<int> {CHAPTERS_NEXT_PAGE,CHAPTERS_NEW_SPREAD}, std::vector<std::string> {std::string(N_("Next page")),std::string(N_("New spread"))},&(Device::getInstance().renderSettings.chapterStart));
+    auto chapterStartBox = std::make_shared<ValueElement>(renderer, N_("Chapters begin"),N_("Unless the book chooses a side"),
+    std::vector<int> {CHAPTERS_NEXT_PAGE,CHAPTERS_NEW_SPREAD}, std::vector<Label> {N_("Next page"),N_("New spread")},&(Device::getInstance().renderSettings.chapterStart));
 
-    auto showPagePercentageBox = std::make_shared<ValueElement>(renderer, std::string(N_("Page display")),std::string(N_("Page number or percentage")),
-    std::vector<int> {1,0}, std::vector<std::string> {std::string(N_("Percentage")),std::string(N_("Number"))},&(Device::getInstance().deviceSettings.showPagePercentage));
+    auto showPagePercentageBox = std::make_shared<ValueElement>(renderer, N_("Page display"),N_("Page number or percentage"),
+    std::vector<int> {1,0}, std::vector<Label> {N_("Percentage"),N_("Number")},&(Device::getInstance().deviceSettings.showPagePercentage));
 
-    auto displayRefreshBox = std::make_shared<ValueElement>(renderer, std::string(N_("Full refresh interval")),std::string(N_("Fully refresh displays after x pages")),
-    std::vector<int> {0,1,2,3,4,5}, std::vector<std::string> {std::string("0"),std::string("1"),std::string("2"),std::string("3"),std::string("4"),std::string("5")},&(Device::getInstance().deviceSettings.displayRefresh));
+    auto displayRefreshBox = std::make_shared<ValueElement>(renderer, N_("Full refresh interval"),N_("Fully refresh displays after x pages"),
+    std::vector<int> {0,1,2,3,4,5}, std::vector<Label> {"0","1","2","3","4","5"},&(Device::getInstance().deviceSettings.displayRefresh));
 
-    auto buzzerBox = std::make_shared<ValueElement>(renderer, std::string(N_("Haptic buzzer")),std::string(N_("Buzz on presses and notices")),
-    std::vector<int> {0,1}, std::vector<std::string> {std::string(N_("Off")),std::string(N_("On"))},&(Device::getInstance().deviceSettings.buzzerEnabled));
+    auto buzzerBox = std::make_shared<ValueElement>(renderer, N_("Haptic buzzer"),N_("Buzz on presses and notices"),
+    std::vector<int> {0,1}, std::vector<Label> {N_("Off"),N_("On")},&(Device::getInstance().deviceSettings.buzzerEnabled));
 
-    auto buzzerIntensityBox = std::make_shared<ValueElement>(renderer, std::string(N_("Buzzer intensity")),std::string(N_("Strength of buzzes")),
-    std::vector<int> {1,2,3,4,5,6,7,8,9}, std::vector<std::string> {std::string("1"),std::string("2"),std::string("3"),std::string("4"),std::string("5"),std::string("6"),std::string("7"),std::string("8"),std::string("9")},&(Device::getInstance().deviceSettings.buzzerIntensity));
+    auto buzzerIntensityBox = std::make_shared<ValueElement>(renderer, N_("Buzzer intensity"),N_("Strength of buzzes"),
+    std::vector<int> {1,2,3,4,5,6,7,8,9}, std::vector<Label> {"1","2","3","4","5","6","7","8","9"},&(Device::getInstance().deviceSettings.buzzerIntensity));
 
-    auto nightModeBox = std::make_shared<ValueElement>(renderer, std::string(N_("Dark mode")),std::string(N_("Invert all colors")),
-    std::vector<int> {0,1}, std::vector<std::string> {std::string(N_("Off")),std::string(N_("On"))},&(Device::getInstance().deviceSettings.nightMode));
+    auto nightModeBox = std::make_shared<ValueElement>(renderer, N_("Dark mode"),N_("Invert all colors"),
+    std::vector<int> {0,1}, std::vector<Label> {N_("Off"),N_("On")},&(Device::getInstance().deviceSettings.nightMode));
 
-    auto sunlightModeBox = std::make_shared<ValueElement>(renderer, std::string(N_("Sunlight mode")),std::string(N_("Less ghosting in sunlight, but slower")),
-    std::vector<int> {0,1}, std::vector<std::string> {std::string(N_("Off")),std::string(N_("On"))},&(Device::getInstance().deviceSettings.sunlightMode));
+    auto sunlightModeBox = std::make_shared<ValueElement>(renderer, N_("Sunlight mode"),N_("Less ghosting in sunlight, but slower"),
+    std::vector<int> {0,1}, std::vector<Label> {N_("Off"),N_("On")},&(Device::getInstance().deviceSettings.sunlightMode));
 
-    auto standbyTimeoutBox = std::make_shared<ValueElement>(renderer, std::string(N_("Standby timeout")),std::string(N_("Minutes idle before standby")),
-    std::vector<int> {0,2,5,10,20}, std::vector<std::string> {std::string(N_("Never")),std::string("2"),std::string("5"),std::string("10"),std::string("20")},&(Device::getInstance().deviceSettings.standbyTimeout));
+    auto standbyTimeoutBox = std::make_shared<ValueElement>(renderer, N_("Standby timeout"),N_("Minutes idle before standby"),
+    std::vector<int> {0,2,5,10,20}, std::vector<Label> {N_("Never"),"2","5","10","20"},&(Device::getInstance().deviceSettings.standbyTimeout));
 
-    auto standbyScreenBox = std::make_shared<ValueElement>(renderer, std::string(N_("Standby screen")),std::string(N_("What standby shows")),
-    std::vector<int> {0,1,2}, std::vector<std::string> {std::string(N_("None")),std::string(N_("Current book")),std::string(N_("Custom"))},&(Device::getInstance().deviceSettings.standbyScreen));
+    auto standbyScreenBox = std::make_shared<ValueElement>(renderer, N_("Standby screen"),N_("What standby shows"),
+    std::vector<int> {0,1,2}, std::vector<Label> {N_("None"),N_("Current book"),N_("Custom")},&(Device::getInstance().deviceSettings.standbyScreen));
 
-    auto storeDataOnSDBox = std::make_shared<ValueElement>(renderer, std::string(N_("Data storage location")),std::string(N_("Location to store book data files")),
-    std::vector<int> {0,1}, std::vector<std::string> {std::string(N_("Internal")),std::string(N_("SD"))},&(Device::getInstance().deviceSettings.storeDataOnSD));
+    auto storeDataOnSDBox = std::make_shared<ValueElement>(renderer, N_("Data storage location"),N_("Location to store book data files"),
+    std::vector<int> {0,1}, std::vector<Label> {N_("Internal"),N_("SD")},&(Device::getInstance().deviceSettings.storeDataOnSD));
 
-    auto smartImageDetectBox = std::make_shared<ValueElement>(renderer, std::string(N_("Smart image updates")),std::string(N_("Limit full screen updates to large images")),
-    std::vector<int> {0,1}, std::vector<std::string> {std::string(N_("Off")),std::string(N_("On"))},&(Device::getInstance().deviceSettings.smartImageDetect));
+    auto smartImageDetectBox = std::make_shared<ValueElement>(renderer, N_("Smart image updates"),N_("Limit full screen updates to large images"),
+    std::vector<int> {0,1}, std::vector<Label> {N_("Off"),N_("On")},&(Device::getInstance().deviceSettings.smartImageDetect));
 
-     auto sunlightFullRefreshBox = std::make_shared<ValueElement>(renderer, std::string(N_("Sunlight mode full refresh")),std::string(N_("Force full refresh in sunlight mode")),
-    std::vector<int> {0,1}, std::vector<std::string> {std::string(N_("Off")),std::string(N_("On"))},&(Device::getInstance().deviceSettings.sunlightFullRefresh));
+     auto sunlightFullRefreshBox = std::make_shared<ValueElement>(renderer, N_("Sunlight mode full refresh"),N_("Force full refresh in sunlight mode"),
+    std::vector<int> {0,1}, std::vector<Label> {N_("Off"),N_("On")},&(Device::getInstance().deviceSettings.sunlightFullRefresh));
 
-    auto doubleTapBox = std::make_shared<ValueElement>(renderer, std::string(N_("Page button double press")),std::string(N_("Twice quickly changes chapter")),
-    std::vector<int> {0,333,500,667}, std::vector<std::string> {std::string(N_("Off")),std::string(N_("1/3 s")),std::string(N_("1/2 s")),std::string(N_("2/3 s"))},&(Device::getInstance().deviceSettings.doubleTapMs));
-    auto doubleTapJoystickBox = std::make_shared<ValueElement>(renderer, std::string(N_("Joystick double press")),std::string(N_("Twice quickly jumps a page of a list")),
-    std::vector<int> {0,200,250,333}, std::vector<std::string> {std::string(N_("Off")),std::string(N_("1/5 s")),std::string(N_("1/4 s")),std::string(N_("1/3 s"))},&(Device::getInstance().deviceSettings.doubleTapJoystickMs));
+    auto doubleTapBox = std::make_shared<ValueElement>(renderer, N_("Page button double press"),N_("Twice quickly changes chapter"),
+    std::vector<int> {0,333,500,667}, std::vector<Label> {N_("Off"),N_("1/3 s"),N_("1/2 s"),N_("2/3 s")},&(Device::getInstance().deviceSettings.doubleTapMs));
+    auto doubleTapJoystickBox = std::make_shared<ValueElement>(renderer, N_("Joystick double press"),N_("Twice quickly jumps a page of a list"),
+    std::vector<int> {0,200,250,333}, std::vector<Label> {N_("Off"),N_("1/5 s"),N_("1/4 s"),N_("1/3 s")},&(Device::getInstance().deviceSettings.doubleTapJoystickMs));
 
-    auto standbyShutdownBox = std::make_shared<ValueElement>(renderer, std::string(N_("Shutdown timer")),std::string(N_("Shutdown after long standby")),
-    std::vector<int> {0,1,2,3,7,14,21,28}, std::vector<std::string> {std::string(N_("disabled")),std::string(N_("1 day")),std::string(N_("2 days")),std::string(N_("3 days")),std::string(N_("1 week")),std::string(N_("2 weeks")),std::string(N_("3 weeks")),std::string(N_("4 weeks"))},&(Device::getInstance().deviceSettings.standbyShutdown));
+    auto standbyShutdownBox = std::make_shared<ValueElement>(renderer, N_("Shutdown timer"),N_("Shutdown after long standby"),
+    std::vector<int> {0,1,2,3,7,14,21,28}, std::vector<Label> {N_("disabled"),N_("1 day"),N_("2 days"),N_("3 days"),N_("1 week"),N_("2 weeks"),N_("3 weeks"),N_("4 weeks")},&(Device::getInstance().deviceSettings.standbyShutdown));
 
 
     
@@ -192,14 +204,14 @@ MenuHandler::MenuHandler(Renderer *renderer)
         vcomNames.push_back(valueName);
     }
 
-    auto vcomLeftBox = std::make_shared<ValueElement>(renderer, std::string(N_("Vcom voltage left")),std::string(N_("Don't edit, refer to the web-docs")),
+    auto vcomLeftBox = std::make_shared<ValueElement>(renderer, N_("Vcom voltage left"),N_("Don't edit, refer to the web-docs"),
     vcomValues, vcomNames,&(Device::getInstance().deviceSettings.vcomLeft));
 
-    auto vcomRightBox = std::make_shared<ValueElement>(renderer, std::string(N_("Vcom voltage right")),std::string(N_("Don't edit, refer to the web-docs")),
+    auto vcomRightBox = std::make_shared<ValueElement>(renderer, N_("Vcom voltage right"),N_("Don't edit, refer to the web-docs"),
     vcomValues, vcomNames,&(Device::getInstance().deviceSettings.vcomRight));
 
-    fontSizeBox = std::make_shared<ValueElement>(renderer, std::string(N_("Font size")),std::string(N_("Size of the text in books")),
-    std::vector<int> {1}, std::vector<std::string> {"placeholder"},&(Device::getInstance().renderSettings.fontPoints));
+    fontSizeBox = std::make_shared<ValueElement>(renderer, N_("Font size"),N_("Size of the text in books"),
+    std::vector<int> {1}, std::vector<Label> {"placeholder"},&(Device::getInstance().renderSettings.fontPoints));
     fontSizeBox->picker = true;
 
     auto manualButton = leading(std::make_shared<ActionElement>(
@@ -265,11 +277,11 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
 
 
     
-    auto dropDownTestBox = std::make_shared<DropdownElement>(renderer, std::string(N_("Sort by")),
-    std::vector<int> {1,0,2}, std::vector<std::string> {std::string(N_("Folder")),std::string(N_("Author")),std::string(N_("Title"))},reinterpret_cast<int*>(&(Device::getInstance().deviceSettings.bookSortingMethod)),    []() {Device::getInstance().menuHandler->layoutLibraryMenu();});
+    auto dropDownTestBox = std::make_shared<DropdownElement>(renderer, N_("Sort by"),
+    std::vector<int> {1,0,2}, std::vector<std::string> {N_("Folder"),N_("Author"),N_("Title")},reinterpret_cast<int*>(&(Device::getInstance().deviceSettings.bookSortingMethod)),    []() {Device::getInstance().menuHandler->layoutLibraryMenu();});
     
     //dropdown item for book sorting: author, folder, alphabetic
-    //auto librarySettingsBox = std::make_shared<HorizontalActionElement>(renderer, std::string(N_("Settings")), []() {});
+    //auto librarySettingsBox = std::make_shared<HorizontalActionElement>(renderer, N_("Settings"), []() {});
 
     librarySubMenuElement = std::make_shared<HorizontalMenuElement>(renderer, std::string("SubMenu"),std::string(""));
 
@@ -283,8 +295,8 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
     //librarySubMenuElement->addChild(librarySettingsBox);
 
     mainMenu->addChild(libraryMenu);
-    notesMenu = std::make_shared<MenuElement>(renderer, std::string(N_("Notes")),
-                                              std::string(N_("Write notes with a Bluetooth keyboard")));
+    notesMenu = std::make_shared<MenuElement>(renderer, N_("Notes"),
+                                              N_("Write notes with a Bluetooth keyboard"));
     mainMenu->addChild(notesMenu);
     mainMenu->addChild(settingsMenu);
     mainMenu->addChild(fileTransferButton);
@@ -293,11 +305,11 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
     calibreItem = std::make_shared<ActionElement>(renderer, std::string(), std::string(), [this]() { toggleCalibre(); });
     mainMenu->addChild(calibreItem);
     updateCalibreItem();
-    librariesMenu = std::make_shared<MenuElement>(renderer, std::string(N_("Network libraries")),
-                                                  std::string(N_("Book catalogs online and nearby")));
+    librariesMenu = std::make_shared<MenuElement>(renderer, N_("Network libraries"),
+                                                  N_("Book catalogs online and nearby"));
     mainMenu->addChild(librariesMenu);
     // A catalog is entered from the libraries, and returns to them, without being one of them.
-    catalogMenu = std::make_shared<MenuElement>(renderer, std::string(N_("Catalog")), std::string());
+    catalogMenu = std::make_shared<MenuElement>(renderer, N_("Catalog"), std::string());
     catalogMenu->setParent(librariesMenu);
     updateWebTransferItem();
     mainMenu->addChild(manualButton);
@@ -305,10 +317,10 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
     settingsMenu->addChild(readSettingsMenu);
     settingsMenu->addChild(deviceSettingsMenu);
     settingsMenu->addChild(einkSettingsMenu);
-    wifiMenu = std::make_shared<MenuElement>(renderer, std::string(N_("Wi-Fi")), std::string(N_("Join a network")));
+    wifiMenu = std::make_shared<MenuElement>(renderer, N_("Wi-Fi"), N_("Join a network"));
     settingsMenu->addChild(wifiMenu);
-    bluetoothMenu = std::make_shared<MenuElement>(renderer, std::string(N_("Bluetooth")),
-                                                  std::string(N_("Keyboards and page-turn remotes")));
+    bluetoothMenu = std::make_shared<MenuElement>(renderer, N_("Bluetooth"),
+                                                  N_("Keyboards and page-turn remotes"));
     settingsMenu->addChild(bluetoothMenu);
     updateWifiShortcut();
     layoutFontSelect();
@@ -332,22 +344,22 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
             names.push_back(languages[i].name);
             if (languages[i].tag == Translation::current()) languageChoice = i;
         }
-        languageBox = std::make_shared<ValueElement>(renderer, std::string(N_("Language")), std::string(N_("The language of the menus")),
+        languageBox = std::make_shared<ValueElement>(renderer, N_("Language"), N_("The language of the menus"),
                                                      values, names, &languageChoice);
         languageBox->picker = true;
         deviceSettingsMenu->addChild(languageBox);
     }
     menuFontBox = familyPicker(N_("Menu font"), N_("Typeface of the text in menus"), &(Device::getInstance().deviceSettings.menuFont));
     deviceSettingsMenu->addChild(menuFontBox);
-    menuSizeBox = std::make_shared<ValueElement>(renderer, std::string(N_("Menu text size")),std::string(N_("Size of the text in menus")),
-    std::vector<int> {boardPixels(15)}, std::vector<std::string> {N_("8 pt")}, &(Device::getInstance().deviceSettings.menuPixels));
+    menuSizeBox = std::make_shared<ValueElement>(renderer, N_("Menu text size"),N_("Size of the text in menus"),
+    std::vector<int> {boardPixels(15)}, std::vector<Label> {N_("8 pt")}, &(Device::getInstance().deviceSettings.menuPixels));
     menuSizeBox->picker = true;
     deviceSettingsMenu->addChild(menuSizeBox);
-    auto repeatDelayBox = std::make_shared<ValueElement>(renderer, std::string(N_("Key repeat delay")),std::string(N_("Hold time before a button repeats")),
-    std::vector<int> {0,300,500,750,1000}, std::vector<std::string> {N_("Off"),N_("0.3 s"),N_("0.5 s"),N_("0.75 s"),N_("1 s")},&(Device::getInstance().deviceSettings.repeatDelay));
+    auto repeatDelayBox = std::make_shared<ValueElement>(renderer, N_("Key repeat delay"),N_("Hold time before a button repeats"),
+    std::vector<int> {0,300,500,750,1000}, std::vector<Label> {N_("Off"),N_("0.3 s"),N_("0.5 s"),N_("0.75 s"),N_("1 s")},&(Device::getInstance().deviceSettings.repeatDelay));
     deviceSettingsMenu->addChild(repeatDelayBox);
-    auto repeatIntervalBox = std::make_shared<ValueElement>(renderer, std::string(N_("Key repeat interval")),std::string(N_("Time between repeats while held")),
-    std::vector<int> {100,200,300,500}, std::vector<std::string> {N_("0.1 s"),N_("0.2 s"),N_("0.3 s"),N_("0.5 s")},&(Device::getInstance().deviceSettings.repeatInterval));
+    auto repeatIntervalBox = std::make_shared<ValueElement>(renderer, N_("Key repeat interval"),N_("Time between repeats while held"),
+    std::vector<int> {100,200,300,500}, std::vector<Label> {N_("0.1 s"),N_("0.2 s"),N_("0.3 s"),N_("0.5 s")},&(Device::getInstance().deviceSettings.repeatInterval));
     deviceSettingsMenu->addChild(repeatIntervalBox);
     deviceSettingsMenu->addChild(batteryVoltageBox);
     readSettingsMenu->addChild(textBoldBox);
@@ -357,10 +369,10 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
     readSettingsMenu->addChild(showPagePercentageBox);
     // Dark and sunlight modes are the whole device's, in Device settings; they are here too,
     // as the in-book menu opens Book settings, so they can be changed while reading.
-    readSettingsMenu->addChild(std::make_shared<ValueElement>(renderer, std::string(N_("Dark mode")), std::string(N_("Invert all colors")),
-        std::vector<int> {0,1}, std::vector<std::string> {std::string(N_("Off")),std::string(N_("On"))}, &(Device::getInstance().deviceSettings.nightMode)));
-    readSettingsMenu->addChild(std::make_shared<ValueElement>(renderer, std::string(N_("Sunlight mode")), std::string(N_("Less ghosting in sunlight, but slower")),
-        std::vector<int> {0,1}, std::vector<std::string> {std::string(N_("Off")),std::string(N_("On"))}, &(Device::getInstance().deviceSettings.sunlightMode)));
+    readSettingsMenu->addChild(std::make_shared<ValueElement>(renderer, N_("Dark mode"), N_("Invert all colors"),
+        std::vector<int> {0,1}, std::vector<Label> {N_("Off"),N_("On")}, &(Device::getInstance().deviceSettings.nightMode)));
+    readSettingsMenu->addChild(std::make_shared<ValueElement>(renderer, N_("Sunlight mode"), N_("Less ghosting in sunlight, but slower"),
+        std::vector<int> {0,1}, std::vector<Label> {N_("Off"),N_("On")}, &(Device::getInstance().deviceSettings.sunlightMode)));
     readSettingsMenu->addChild(restoreBookSettingsButton);
     deviceSettingsMenu->addChild(buzzerBox);
     deviceSettingsMenu->addChild(buzzerIntensityBox);
@@ -377,15 +389,15 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
         zones.push_back(i);
         zoneNames.push_back(TIME_ZONES[i].name);
     }
-    deviceSettingsMenu->addChild(std::make_shared<ValueElement>(renderer, std::string(N_("Time zone")), std::string(N_("For the clock")),
+    deviceSettingsMenu->addChild(std::make_shared<ValueElement>(renderer, N_("Time zone"), N_("For the clock"),
                                                                 zones, zoneNames, &(Device::getInstance().deviceSettings.timeZone)));
     deviceSettingsMenu->addChild(storeDataOnSDBox);
     // The remedy for a library or card that looks wrong, and the step after running
     // upstream's firmware: the card checked, space a crash lost freed, and then, on a card
     // with nothing else wrong, every book's record and details read again at a restart. A
     // damaged card is left for a computer to repair, as reading it again would not help.
-    cardCheckItem = std::make_shared<ActionElement>(renderer, std::string(N_("Check card and library")),
-                                                    std::string(N_("Free lost space, read every book again")), [this]() {
+    cardCheckItem = std::make_shared<ActionElement>(renderer, N_("Check card and library"),
+                                                    N_("Free lost space, read every book again"), [this]() {
         Device &device = Device::getInstance();
         device.notificationHandler->drawNotification(N_("Checking the card"));
         CardCheck::Report report;
@@ -412,6 +424,7 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
     einkSettingsMenu->addChild(vcomLeftBox);
     einkSettingsMenu->addChild(vcomRightBox);
     //drawMenu();
+    if (!BOARD_PSRAM) updateMenuSize();   // made late, after the start filled the rest
 }
 
 std::string MenuHandler::cardCheckSummary(bool ok, const CardCheck::Report &r, const std::string &why)
@@ -430,6 +443,7 @@ std::string MenuHandler::cardCheckSummary(bool ok, const CardCheck::Report &r, c
 
 void MenuHandler::showCardCheck(bool ok, const CardCheck::Report &report, const std::string &why, bool notice)
 {
+    build();
     cardCheckItem->elementExtraDescription = cardCheckSummary(ok, report, why);
     Device &device = Device::getInstance();
     if (notice && (!ok || report.damaged()) && device.state == Device::State::Menu) {
@@ -463,6 +477,7 @@ static void movePicker(ValueElement &value, int step)
 
 void MenuHandler::upButtonAction() //all this type checking is kinda crazy, and should really be handled by the objects themselves
 {
+    build();
     if(textEntry) { finishTextEntry(textEntry->up()); return; }
     if(choiceBar) return;
     if (auto menu = std::static_pointer_cast<MenuElement>(currentElement)) {
@@ -521,6 +536,7 @@ void MenuHandler::upButtonAction() //all this type checking is kinda crazy, and 
 
 void MenuHandler::downButtonAction()
 {
+    build();
     if(textEntry) { finishTextEntry(textEntry->down()); return; }
     if(choiceBar) return;
     if (auto menu = std::static_pointer_cast<MenuElement>(currentElement)) {
@@ -577,6 +593,7 @@ void MenuHandler::downButtonAction()
 
 void MenuHandler::doubleTapDownAction(bool pageKey)
 {
+    build();
     auto menu = std::static_pointer_cast<MenuElement>(currentElement);
     if (pageKey) menu->pageDown();
     else menu->nextPage();
@@ -585,6 +602,7 @@ void MenuHandler::doubleTapDownAction(bool pageKey)
 
 void MenuHandler::doubleTapUpAction(bool pageKey)
 {
+    build();
     auto menu = std::static_pointer_cast<MenuElement>(currentElement);
     if (pageKey) menu->pageUp();
     else menu->prevPage();
@@ -593,6 +611,7 @@ void MenuHandler::doubleTapUpAction(bool pageKey)
 
 void MenuHandler::middleButtonAction()
 {
+    build();
     if(textEntry) { textEntry->press(); return; }
     if(choiceBar) {
         int chosen = choiceBar->chosen();
@@ -708,6 +727,7 @@ int fontGroup(const FontHandler::fontFamily &fam) { return FontHandler::familyGr
 
 void MenuHandler::openFontPicker(const std::shared_ptr<ValueElement> &value)
 {
+    build();
     auto settings = currentElement;
     FontHandler &fonts = renderer->fontHandler;
     int current = value->values.empty() ? -1 : value->values[value->selectedValueIndex];
@@ -814,6 +834,7 @@ void MenuHandler::openFontPicker(const std::shared_ptr<ValueElement> &value)
 
 void MenuHandler::applyValue(const std::shared_ptr<ValueElement> &valueElement)
 {
+    build();
     valueElement->writeValue();
     if(valueElement->valueAdress==&(Device::getInstance().deviceSettings.storeDataOnSD))
     {
@@ -858,6 +879,7 @@ void MenuHandler::applyValue(const std::shared_ptr<ValueElement> &valueElement)
 
 std::shared_ptr<ValueElement> MenuHandler::findValue(const std::string &name)
 {
+    build();
     std::shared_ptr<ValueElement> found;
     std::function<void(const std::shared_ptr<UIElement> &)> search = [&](const std::shared_ptr<UIElement> &element) {
         if (found || !element) return;
@@ -876,6 +898,7 @@ std::shared_ptr<ValueElement> MenuHandler::findValue(const std::string &name)
 // is not found at first.
 std::shared_ptr<ValueElement> MenuHandler::findSetting(const std::string &name)
 {
+    build();
     std::shared_ptr<ValueElement> found = findValue(name);
     if (!found && bluetoothMenu) {
         layoutBluetoothMenu();
@@ -887,6 +910,7 @@ std::shared_ptr<ValueElement> MenuHandler::findSetting(const std::string &name)
 // The shown menu's selection moved to the item of that name; returns its index, or -1.
 int MenuHandler::selectByName(const std::string &name)
 {
+    build();
     auto menu = std::static_pointer_cast<MenuElement>(currentElement);
     if (!menu || textEntry || choiceBar) return -1;
     for (size_t i = 0; i < menu->children.size(); i++)
@@ -902,6 +926,7 @@ int MenuHandler::selectByName(const std::string &name)
 
 std::string MenuHandler::valueByName(const std::string &name)
 {
+    build();
     std::shared_ptr<ValueElement> found = findSetting(name);
     if (!found) return "no such setting";
     found->ReadValue();
@@ -911,6 +936,7 @@ std::string MenuHandler::valueByName(const std::string &name)
 
 std::string MenuHandler::setByName(const std::string &name, const std::string &value)
 {
+    build();
     std::shared_ptr<ValueElement> found = findSetting(name);
     if (!found) return "no such setting";
     int index = -1;
@@ -933,6 +959,7 @@ std::string MenuHandler::setByName(const std::string &name, const std::string &v
 
 void MenuHandler::rightButtonAction()
 {
+    build();
     auto menu = std::static_pointer_cast<MenuElement>(currentElement);
     if(menu->selectedChildIndex>=menu->children.size()) return;
     if(menu->children.size()>0 && menu->children[menu->selectedChildIndex]->getType()==UIElementType::HorizontalMenu)
@@ -982,7 +1009,7 @@ void MenuHandler::rightButtonAction()
         std::string title = menu->children[menu->selectedChildIndex]->elementName;
         int selected = menu->selectedChildIndex;
         choiceBar = std::make_unique<ChoiceBar>(renderer, leftPageFrameBuffer, Translation::format(_("Delete %s?"), {Renderer::isolated(title)}),
-                                                std::vector<std::string>{_("Keep it"), _("Delete it")}, 0);
+                                                std::vector<std::string> {_("Keep it"), _("Delete it")}, 0);
         choiceDone = [this, path, selected](int chosen) {
             if (chosen == 1) {
                 remove(path.c_str());
@@ -1061,6 +1088,7 @@ void MenuHandler::openBook(Book *book)
 // was open stays where it was.
 void MenuHandler::openBookSettings(Book *book)
 {
+    build();
     bookToReturnTo = book;
     elementBeforeBookSettings = currentElement;
     currentElement = readSettingsMenu;
@@ -1070,6 +1098,7 @@ void MenuHandler::openBookSettings(Book *book)
 
 void MenuHandler::rightPageAction()
 {
+    build();
     if(textEntry) { finishTextEntry(textEntry->right()); return; }
     if(choiceBar) { choiceBar->right(); return; }
     rightButtonAction();
@@ -1077,6 +1106,7 @@ void MenuHandler::rightPageAction()
 
 void MenuHandler::leftPageAction()
 {
+    build();
     if(textEntry) { finishTextEntry(textEntry->left()); return; }
     if(choiceBar) { choiceBar->left(); return; }
     // Leaving the libraries ends the search for them, and the radio, unless the web server
@@ -1128,6 +1158,7 @@ std::string MenuHandler::clockLine()
 // for the next minute.
 bool MenuHandler::tickClock()
 {
+    build();
     if (!spread() || textEntry || Device::getInstance().resting) return false;
     std::string now = Device::getInstance().clockText();
     if (now.empty()) return false;
@@ -1144,6 +1175,7 @@ bool MenuHandler::tickClock()
 // and redrawn when the panels power down after each one.
 void MenuHandler::refreshStatus()
 {
+    build();
     // A drawing owed draws the status line with it.
     if (owed != Owed::None) return;
     bool owed = renderer->epd.idleRefreshPending;
@@ -1174,6 +1206,7 @@ static std::string signalWords(int rssi)
 // networks a scan finds when it answers (MenuHandler::pollWifiScan).
 void MenuHandler::refreshWifiMenu()
 {
+    build();
     wifiScanWasConnected = Wifi::connected();
     wifiScanning = Wifi::startScan();
     wifiNetworks.clear();
@@ -1182,6 +1215,7 @@ void MenuHandler::refreshWifiMenu()
 
 void MenuHandler::pollWifiScan()
 {
+    build();
     if (!wifiScanning || !Wifi::scanResults(wifiNetworks)) return;
     if (exampleNetworks) wifiNetworks.assign(std::begin(EXAMPLE_NETWORKS), std::end(EXAMPLE_NETWORKS));
     wifiScanning = false;
@@ -1192,11 +1226,12 @@ void MenuHandler::pollWifiScan()
 
 void MenuHandler::layoutWifiMenu()
 {
+    build();
     std::string selected = wifiMenu->children.empty() ? "" : wifiMenu->children[wifiMenu->selectedChildIndex]->elementName;
     std::vector<Wifi::KnownNetwork> known = knownNetworksShown();
     wifiMenu->children.clear();
     wifiMenu->selectedChildIndex = 0;
-    wifiMenu->addChild(std::make_shared<ActionElement>(renderer, std::string(N_("Status")), wifiStatus(), [this]() { drawMenu(); }, clockLine()));
+    wifiMenu->addChild(std::make_shared<ActionElement>(renderer, N_("Status"), wifiStatus(), [this]() { drawMenu(); }, clockLine()));
     for (const auto &network : wifiNetworks)
     {
         if (network.ssid.empty()) continue; // a hidden network
@@ -1214,14 +1249,14 @@ void MenuHandler::layoutWifiMenu()
         wifiMenu->addChild(item);
     }
     if (wifiScanning)
-        wifiMenu->addChild(std::make_shared<ActionElement>(renderer, std::string(N_("Looking for networks…")), std::string(), nullptr));
+        wifiMenu->addChild(std::make_shared<ActionElement>(renderer, N_("Looking for networks…"), std::string(), nullptr));
     else if (wifiNetworks.empty())
-        wifiMenu->addChild(std::make_shared<ActionElement>(renderer, std::string(N_("No networks found")), std::string(N_("Look again")),
+        wifiMenu->addChild(std::make_shared<ActionElement>(renderer, N_("No networks found"), N_("Look again"),
                                                            [this]() { refreshWifiMenu(); drawMenu(); }));
     // The networks joined before, most recent first, each forgotten by choosing it.
     if (!known.empty())
     {
-        auto savedMenu = std::make_shared<MenuElement>(renderer, std::string(N_("Saved networks")),
+        auto savedMenu = std::make_shared<MenuElement>(renderer, N_("Saved networks"),
                                                        Translation::format(Translation::ngettext("%s network; choose one to forget it",
                                                                                                  "%s networks; choose one to forget it", known.size()),
                                                                            {std::to_string(known.size())}));
@@ -1250,7 +1285,7 @@ void MenuHandler::layoutWifiMenu()
     }
     // The name the device answers to on the network, typed, or automatic when cleared.
     std::string given = Wifi::deviceName();
-    wifiMenu->addChild(leading(std::make_shared<ActionElement>(renderer, std::string(N_("Device name")),
+    wifiMenu->addChild(leading(std::make_shared<ActionElement>(renderer, N_("Device name"),
                                                        given.empty() ? Translation::format(_("Automatic: %s"), {Wifi::hostname() + ".local"})
                                                                      : Translation::format(_("%1$s, as %2$s"), {Renderer::isolated(given), Wifi::hostname() + ".local"}),
                                                        [this, given]() {
@@ -1268,7 +1303,7 @@ void MenuHandler::layoutWifiMenu()
     // The password the web page asks for, and calibre's connection answers with. It is shown
     // only in the box the item opens, not in the menu, where anyone nearby could read it.
     std::string password = Wifi::accessPassword();
-    wifiMenu->addChild(leading(std::make_shared<ActionElement>(renderer, std::string(N_("Password")),
+    wifiMenu->addChild(leading(std::make_shared<ActionElement>(renderer, N_("Password"),
                                                                std::string(password.empty() ? N_("None: the web page is open to the network")
                                                                                             : N_("Asked for by the web page and Calibre")),
                                                                [this, password]() {
@@ -1429,6 +1464,7 @@ MenuHandler::LibraryPlace MenuHandler::libraryPlace()
 
 bool MenuHandler::restoreLibraryPlace(const LibraryPlace &place)
 {
+    build();
     if (!place.inLibrary) return false;
     // The menus on the way down, as far as they are still there.
     std::shared_ptr<MenuElement> menu = libraryMenu;
@@ -1573,11 +1609,13 @@ static const uint32_t LIBRARY_SEARCH_MS = 3000;
 
 void MenuHandler::addLibraryItem(const Library &found)
 {
+    build();
     librariesMenu->addChild(libraryItem(found));
 }
 
 std::shared_ptr<UIElement> MenuHandler::libraryItem(const Library &found)
 {
+    build();
     // A catalog takes the login given for it before, kept by its key.
     Library entry = found;
     if (entry.user.empty() && entry.password.empty())
@@ -1600,6 +1638,7 @@ std::shared_ptr<UIElement> MenuHandler::libraryItem(const Library &found)
 
 void MenuHandler::openBluetooth()
 {
+    build();
     bluetoothMenu->selectedChildIndex = 0;
     bluetoothSeen = Bluetooth::changes();
     layoutBluetoothMenu();
@@ -1607,6 +1646,7 @@ void MenuHandler::openBluetooth()
 
 void MenuHandler::layoutBluetoothMenu()
 {
+    build();
     std::string selected = bluetoothMenu->children.empty() ? "" : bluetoothMenu->children[bluetoothMenu->selectedChildIndex]->elementName;
     bluetoothMenu->children.clear();
     bluetoothMenu->selectedChildIndex = 0;
@@ -1615,32 +1655,32 @@ void MenuHandler::layoutBluetoothMenu()
     // On but stopped after its idle time: its Status starts it again (as do opening a note
     // and the next boot).
     bool resting = on && !Bluetooth::running();
-    auto onBox = std::make_shared<ValueElement>(renderer, std::string(N_("Bluetooth")),
-        std::string(N_("For keyboards and page-turn remotes")), std::vector<int>{0, 1},
-        std::vector<std::string>{N_("Off"), N_("On")}, &device.deviceSettings.bluetooth);
+    auto onBox = std::make_shared<ValueElement>(renderer, N_("Bluetooth"),
+        N_("For keyboards and page-turn remotes"), std::vector<int>{0, 1},
+        std::vector<Label> {N_("Off"), N_("On")}, &device.deviceSettings.bluetooth);
     onBox->ReadValue(); // made anew with each layout
     bluetoothMenu->addChild(onBox);
     if (on) {
-        auto idleBox = std::make_shared<ValueElement>(renderer, std::string(N_("Turn off when idle")),
-            std::string(N_("Minutes without a key")),
-            std::vector<int>{0, 5, 10, 15, 30}, std::vector<std::string>{N_("Never"), "5", "10", "15", "30"},
+        auto idleBox = std::make_shared<ValueElement>(renderer, N_("Turn off when idle"),
+            N_("Minutes without a key"),
+            std::vector<int>{0, 5, 10, 15, 30}, std::vector<Label> {N_("Never"), "5", "10", "15", "30"},
             &device.deviceSettings.bluetoothIdle);
         idleBox->ReadValue();
         bluetoothMenu->addChild(idleBox);
     }
     if (resting)
-        bluetoothMenu->addChild(std::make_shared<ActionElement>(renderer, std::string(N_("Status")),
-            std::string(N_("Stopped when idle; choose to start")), [this]() {
+        bluetoothMenu->addChild(std::make_shared<ActionElement>(renderer, N_("Status"),
+            N_("Stopped when idle; choose to start"), [this]() {
             Bluetooth::start();
             layoutBluetoothMenu();
             drawMenu();
         }));
     if (on && !resting) {
         std::string connected = Bluetooth::connectedName();
-        bluetoothMenu->addChild(std::make_shared<ActionElement>(renderer, std::string(N_("Status")),
-            connected.empty() ? std::string(N_("Not connected: press a key")) : Translation::format(_("Connected to %s"), {Renderer::isolated(connected)}),
+        bluetoothMenu->addChild(std::make_shared<ActionElement>(renderer, N_("Status"),
+            connected.empty() ? N_("Not connected: press a key") : Translation::format(_("Connected to %s"), {Renderer::isolated(connected)}),
             [this]() { drawMenu(); }));
-        bluetoothMenu->addChild(leading(std::make_shared<ActionElement>(renderer, std::string(N_("Find keyboards and remotes")),
+        bluetoothMenu->addChild(leading(std::make_shared<ActionElement>(renderer, N_("Find keyboards and remotes"),
             std::string(Bluetooth::scanning() ? N_("Searching...") : N_("Set the keyboard to pairing mode")), [this]() {
             Bluetooth::scan(10);
             layoutBluetoothMenu();
@@ -1649,14 +1689,14 @@ void MenuHandler::layoutBluetoothMenu()
         std::vector<Bluetooth::Paired> paired = Bluetooth::paired();
         std::vector<std::string> found = Bluetooth::foundNames();
         for (int i = 0; i < (int)found.size(); i++)
-            bluetoothMenu->addChild(leading(std::make_shared<ActionElement>(renderer, found[i], std::string(N_("Choose to pair")), [this, i, found]() {
+            bluetoothMenu->addChild(leading(std::make_shared<ActionElement>(renderer, found[i], N_("Choose to pair"), [this, i, found]() {
                 Bluetooth::connectFound(i);
                 Device::getInstance().notificationHandler->drawNotification(Translation::format(_("Connecting to %s..."), {Renderer::isolated(found[i])}));
             })));
         for (const Bluetooth::Paired &p : paired)
             bluetoothMenu->addChild(leading(std::make_shared<ActionElement>(renderer, p.name, N_("Paired: choose to forget it"), [this, p]() {
                 choiceBar = std::make_unique<ChoiceBar>(renderer, leftPageFrameBuffer, Translation::format(_("Forget %s?"), {Renderer::isolated(p.name)}),
-                                                        std::vector<std::string>{N_("Keep it"), N_("Forget it")}, 0);
+                                                        std::vector<std::string> {N_("Keep it"), N_("Forget it")}, 0);
                 choiceDone = [this, p](int chosen) {
                     if (chosen == 1) Bluetooth::forget(p.address);
                     layoutBluetoothMenu();
@@ -1671,6 +1711,7 @@ void MenuHandler::layoutBluetoothMenu()
 
 void MenuHandler::pollBluetooth()
 {
+    build();
     uint32_t passkey;
     if (Bluetooth::takePasskey(passkey)) {
         char text[96];
@@ -1699,6 +1740,7 @@ void MenuHandler::pollBluetooth()
 // arrows, Enter for Done, and Escape for Cancel.
 void MenuHandler::textKey(const Bluetooth::KeyEvent &e)
 {
+    build();
     if (!textEntry || !e.down || e.page != 7) return;
     switch (e.usage) {
     case 0x28: case 0x58: finishTextEntry(TextEntry::Outcome::Done); return;
@@ -1713,6 +1755,7 @@ void MenuHandler::textKey(const Bluetooth::KeyEvent &e)
 
 void MenuHandler::textCharacter(int character)
 {
+    build();
     if (!textEntry) return;
     std::string text;
     if (character < 0x80) text += (char)character;
@@ -1724,11 +1767,12 @@ void MenuHandler::textCharacter(int character)
 
 void MenuHandler::openNotes()
 {
+    build();
     notesMenu->children.clear();
     notesMenu->selectedChildIndex = 0;
     notePaths.clear();
-    notesMenu->addChild(leading(std::make_shared<ActionElement>(renderer, std::string(N_("New note")),
-                                                                std::string(N_("Start a note")), []() { NoteEditor::instance().open(""); })));
+    notesMenu->addChild(leading(std::make_shared<ActionElement>(renderer, N_("New note"),
+                                                                N_("Start a note"), []() { NoteEditor::instance().open(""); })));
     for (const std::string &path : Note::list()) {
         std::string title;
         if (!Note::isNote(path, &title)) continue;
@@ -1752,6 +1796,7 @@ void MenuHandler::openNotes()
 
 void MenuHandler::showNotes()
 {
+    build();
     openNotes();
     currentElement = notesMenu;
     renderer->epd.forceRefresh();
@@ -1760,6 +1805,7 @@ void MenuHandler::showNotes()
 
 void MenuHandler::openLibraries()
 {
+    build();
     stopLibrarySearch();
     librariesMenu->children.clear();
     librariesMenu->selectedChildIndex = 0;
@@ -1767,16 +1813,16 @@ void MenuHandler::openLibraries()
     // The built-in catalogs, calibre's content server, then those added by address.
     for (const Library &builtIn : BUILT_IN_LIBRARIES) addLibraryItem(builtIn);
     calibreFound = false;
-    calibreLibrary = std::make_shared<ActionElement>(renderer, std::string(N_("Calibre")),
-                                                     std::string(N_("Looking for Calibre's content server")), nullptr);
+    calibreLibrary = std::make_shared<ActionElement>(renderer, N_("Calibre"),
+                                                     N_("Looking for Calibre's content server"), nullptr);
     librariesMenu->addChild(calibreLibrary);
     for (Library &kept : readCatalogs())
         if (kept.saved) {
             kept.detail = kept.url;
             addLibraryItem(kept);
         }
-    librariesMenu->addChild(leading(std::make_shared<ActionElement>(renderer, std::string(N_("Catalog by address")),
-                                                            std::string(N_("Type the address of an OPDS catalog")), [this]() {
+    librariesMenu->addChild(leading(std::make_shared<ActionElement>(renderer, N_("Catalog by address"),
+                                                            N_("Type the address of an OPDS catalog"), [this]() {
         textEntry = std::make_unique<TextEntry>(renderer, leftPageFrameBuffer, rightPageFrameBuffer, N_("Catalog by address"),
                                                 N_("Type the address of the catalog's OPDS feed, then choose Done."), "https://");
         textEntryDone = [this](const std::string &url) {
@@ -1807,7 +1853,7 @@ void MenuHandler::openLibraries()
                         : joined == Wifi::Result::WrongPassword ? Translation::format(_("The password for %s was not accepted"), {name})
                         : Translation::format(_("Could not connect to %s"), {name});
         calibreLibrary->elementDescription = N_("Not searched for without a network");
-        librariesMenu->addChild(std::make_shared<ActionElement>(renderer, std::string(N_("Not connected")), why, nullptr));
+        librariesMenu->addChild(std::make_shared<ActionElement>(renderer, N_("Not connected"), why, nullptr));
         std::rotate(librariesMenu->children.begin(), librariesMenu->children.end() - 1, librariesMenu->children.end());
         librariesMenu->selectedChildIndex = 1;
         updateWifiShortcut();
@@ -1824,6 +1870,7 @@ void MenuHandler::openLibraries()
 // Called by the main loop: libraries found are added to the menu, redrawn when shown.
 void MenuHandler::pollLibrarySearch()
 {
+    build();
     bool added = false;
     for (auto it = librarySearches.begin(); it != librarySearches.end();) {
         mdns_result_t *results = nullptr;
@@ -1884,6 +1931,7 @@ void MenuHandler::pollLibrarySearch()
 
 void MenuHandler::stopLibrarySearch()
 {
+    build();
     if (librarySearches.empty()) return;
     for (auto &search : librarySearches) mdns_query_async_delete(search.search);
     librarySearches.clear();
@@ -1900,6 +1948,7 @@ static const int64_t FEED_LIFETIME_US = 15 * 60 * 1000000LL;
 
 void MenuHandler::openCatalog(const std::string &url, bool forward, int selected)
 {
+    build();
     if (forward && !catalogUrl.empty()) catalogHistory.push_back({catalogUrl, catalogMenu->selectedChildIndex});
     catalogUrl = url;
     NotificationHandler *notices = Device::getInstance().notificationHandler;
@@ -1959,11 +2008,11 @@ void MenuHandler::openCatalog(const std::string &url, bool forward, int selected
         notices->drawNotification(message);
         vTaskDelay(pdMS_TO_TICKS(3000));
         if (refused)
-            catalogMenu->addChild(leading(std::make_shared<ActionElement>(renderer, std::string(N_("Log in")),
-                                                                          library.plainLogin ? std::string(N_("Sent unencrypted, readable on the network"))
-                                                                                             : std::string(N_("Type the user name and password it asks for")),
+            catalogMenu->addChild(leading(std::make_shared<ActionElement>(renderer, N_("Log in"),
+                                                                          library.plainLogin ? N_("Sent unencrypted, readable on the network")
+                                                                                             : N_("Type the user name and password it asks for"),
                                                                           [this, url]() { askForLogin(url); })));
-        catalogMenu->addChild(std::make_shared<ActionElement>(renderer, std::string(N_("Try again")), url,
+        catalogMenu->addChild(std::make_shared<ActionElement>(renderer, N_("Try again"), url,
                                                               [this, url]() { openCatalog(url, false); drawMenu(); }));
         renderer->epd.forceRefresh();
         return;
@@ -1980,7 +2029,7 @@ void MenuHandler::openCatalog(const std::string &url, bool forward, int selected
     // description to read it from.
     if (!library.search.empty() || !feed.search.empty()) {
         std::string described = feed.search;
-        catalogMenu->addChild(leading(std::make_shared<ActionElement>(renderer, std::string(N_("Search")), std::string(N_("Find books by title, author, or subject")), [this, described]() {
+        catalogMenu->addChild(leading(std::make_shared<ActionElement>(renderer, N_("Search"), N_("Find books by title, author, or subject"), [this, described]() {
             textEntry = std::make_unique<TextEntry>(renderer, leftPageFrameBuffer, rightPageFrameBuffer, Translation::format(_("Search %s"), {Renderer::isolated(library.name)}),
                                                     N_("Type words from a title, an author, or a subject, then choose Done."));
             textEntryDone = [this, described](const std::string &terms) {
@@ -2041,12 +2090,12 @@ void MenuHandler::openCatalog(const std::string &url, bool forward, int selected
     }
     if (!feed.next.empty()) {
         std::string next = feed.next;
-        catalogMenu->addChild(leading(std::make_shared<ActionElement>(renderer, std::string(N_("More")), std::string(N_("The next page")),
+        catalogMenu->addChild(leading(std::make_shared<ActionElement>(renderer, N_("More"), N_("The next page"),
                                                               [this, next]() { openCatalog(next); drawMenu(); })));
     }
     // A catalog added by address can be removed from its first feed.
     if (library.saved && catalogHistory.empty()) {
-        catalogMenu->addChild(std::make_shared<ActionElement>(renderer, std::string(N_("Remove from Network libraries")),
+        catalogMenu->addChild(std::make_shared<ActionElement>(renderer, N_("Remove from Network libraries"),
                                                               library.url, [this]() {
             Library removed = library;
             removed.saved = false;
@@ -2065,6 +2114,7 @@ void MenuHandler::openCatalog(const std::string &url, bool forward, int selected
 // again with it.
 void MenuHandler::askForLogin(const std::string &url)
 {
+    build();
     textEntry = std::make_unique<TextEntry>(renderer, leftPageFrameBuffer, rightPageFrameBuffer, _("User name"),
                                             Translation::format(_("Type the user name for %s, then choose Done."), {Renderer::isolated(library.name)}), library.user);
     textEntryDone = [this, url](const std::string &user) {
@@ -2094,6 +2144,7 @@ void MenuHandler::askForLogin(const std::string &url)
 // fast partial waveform.
 void MenuHandler::showProgress(int64_t received, int64_t length)
 {
+    build();
     int64_t now = esp_timer_get_time();
     bool done = length > 0 && received >= length;
     if (received > 0 && !done && now - progressShownAt < 1000000) return;   // once a second
@@ -2118,6 +2169,7 @@ void MenuHandler::showProgress(int64_t received, int64_t length)
 // The loading bar shows its progress; once it is in the library, its item says so.
 void MenuHandler::downloadBook(const Opds::Link &link, const std::string &title, std::shared_ptr<ActionElement> item)
 {
+    build();
     NotificationHandler *notices = Device::getInstance().notificationHandler;
     std::string name;
     for (unsigned char c : title) name += (isalnum(c) || c >= 0x80 || strchr(" -_,.'()", c)) ? (char)c : '_';
@@ -2163,7 +2215,7 @@ void MenuHandler::downloadBook(const Opds::Link &link, const std::string &title,
     // Once downloaded, the book can be opened at once, or the catalog browsed further.
     if (!downloaded.empty()) {
         choiceBar = std::make_unique<ChoiceBar>(renderer, leftPageFrameBuffer, Translation::format(_("Downloaded %s."), {Renderer::isolated(title)}),
-                                                std::vector<std::string>{_("Back to the catalog"), _("Open book")}, 1);
+                                                std::vector<std::string> {_("Back to the catalog"), _("Open book")}, 1);
         choiceDone = [this, downloaded](int chosen) {
             Book *book = chosen == 1 ? Device::getInstance().bookHandler->findBookByPath(downloaded) : nullptr;
             if (book) openBook(book);
@@ -2190,6 +2242,7 @@ std::string MenuHandler::wifiStatus()
 // password. Without a known network it is left out.
 void MenuHandler::updateWifiShortcut()
 {
+    build();
     std::shared_ptr<UIElement> item;
     std::string ssid, password;
     size_t known = knownNetworksShown().size();
@@ -2205,10 +2258,10 @@ void MenuHandler::updateWifiShortcut()
                 drawMenu();
             });
         else if (known == 1)
-            item = std::make_shared<ActionElement>(renderer, Translation::format(_("Connect to %s"), {Renderer::isolated(ssid)}), std::string(N_("With its saved password")),
+            item = std::make_shared<ActionElement>(renderer, Translation::format(_("Connect to %s"), {Renderer::isolated(ssid)}), N_("With its saved password"),
                                                    [this]() { connectKnown(); });
         else
-            item = std::make_shared<ActionElement>(renderer, std::string(N_("Connect to Wi-Fi")),
+            item = std::make_shared<ActionElement>(renderer, N_("Connect to Wi-Fi"),
                                                    Translation::format(Translation::ngettext("The strongest in range of its %s saved network",
                                                                                 "The strongest in range of its %s saved networks", known),
                                                        {std::to_string(known)}),
@@ -2233,6 +2286,7 @@ void MenuHandler::updateWifiShortcut()
 // The main menu's item for the web server, after Transfer files: what starts it, or, while it runs, where to find it.
 void MenuHandler::updateWebTransferItem()
 {
+    build();
     if (WebServer::running()) {
         // What the server last did takes the address's line, so a transfer from a browser or
         // the diptyx tool shows on the device as it goes.
@@ -2252,6 +2306,7 @@ void MenuHandler::updateWebTransferItem()
 // used, until stopped here, by standby, or after WEB_IDLE_US without a request.
 void MenuHandler::toggleWebTransfer()
 {
+    build();
     NotificationHandler *notices = Device::getInstance().notificationHandler;
     if (WebServer::running()) stopWebTransfer();
     else {
@@ -2279,6 +2334,7 @@ void MenuHandler::toggleWebTransfer()
 
 void MenuHandler::stopWebTransfer()
 {
+    build();
     if (!WebServer::running()) return;
     WebServer::stop();
     releaseRadio();
@@ -2290,15 +2346,17 @@ void MenuHandler::stopWebTransfer()
 // why it ended.
 void MenuHandler::updateCalibreItem()
 {
+    build();
     std::string status = Calibre::status();
     calibreItem->elementName = Calibre::running() ? N_("Disconnect from Calibre") : N_("Connect to Calibre");
-    calibreItem->elementDescription = status.empty() ? std::string(N_("Calibre's wireless connection")) : status;
+    calibreItem->elementDescription = status.empty() ? N_("Calibre's wireless connection") : status;
 }
 
 // Rejoin the network and look for calibre, or disconnect from it. The session runs until
 // calibre disconnects, until stopped here, or by standby.
 void MenuHandler::toggleCalibre()
 {
+    build();
     NotificationHandler *notices = Device::getInstance().notificationHandler;
     if (Calibre::running()) stopCalibre();
     else {
@@ -2326,6 +2384,7 @@ void MenuHandler::toggleCalibre()
 // Calibre is told of every book in the library, to fetch or delete.
 void MenuHandler::publishCardToCalibre()
 {
+    build();
     std::vector<Calibre::CardBook> card;
     for (Book *book : Device::getInstance().bookHandler->bookList)
         // A book that could not be read has no author, only the library's label for it.
@@ -2337,11 +2396,13 @@ void MenuHandler::publishCardToCalibre()
 // When calibre ends the session, the radio stops, unless something else uses it.
 void MenuHandler::calibreEnded()
 {
+    build();
     if (currentElement != librariesMenu && currentElement != catalogMenu) releaseRadio();
 }
 
 void MenuHandler::stopCalibre()
 {
+    build();
     if (!Calibre::running()) return;
     Calibre::stop();
     releaseRadio();
@@ -2413,6 +2474,7 @@ void MenuHandler::reportConnection(Wifi::Result result, const std::string &ssid)
 
 void MenuHandler::leftButtonAction()
 {
+    build();
     if (auto menu = std::static_pointer_cast<MenuElement>(currentElement)) {
         if(menu->children.size()>0 && menu->children[menu->selectedChildIndex]->getType()==UIElementType::HorizontalMenu)
         {
@@ -2485,6 +2547,7 @@ void MenuHandler::leftButtonAction()
 
 void MenuHandler::layoutLibraryMenu()
 {
+    build();
     libraryMenu->children.clear();
 
     favoriteBooksFolder->initChildren();
@@ -2607,6 +2670,7 @@ void MenuHandler::layoutLibraryMenu()
 
 void MenuHandler::SetBookElementActive(Book* book)
 {
+    build();
     if (book == nullptr)
         return;
 
@@ -2635,6 +2699,7 @@ void MenuHandler::SetBookElementActive(Book* book)
 
 
 void MenuHandler::updateSettingsValues() {
+    build();
     // Only values read settings: a menu's actions (such as Device settings' Check card and library)
     // are no ValueElements, and casting one to read it fails at every start.
     for (const auto &menu : {readSettingsMenu, deviceSettingsMenu, einkSettingsMenu})
@@ -2648,6 +2713,7 @@ void MenuHandler::updateSettingsValues() {
 // index. The book font and menu font settings both use it.
 std::shared_ptr<ValueElement> MenuHandler::familyPicker(const std::string &name, const std::string &description, int *setting)
 {
+    build();
     auto picker = std::make_shared<ValueElement>(renderer, name, description, std::vector<int>(), std::vector<std::string>(), setting);
     fillFamilyPicker(*picker);
     picker->infinitescrolling = true;
@@ -2657,6 +2723,7 @@ std::shared_ptr<ValueElement> MenuHandler::familyPicker(const std::string &name,
 
 void MenuHandler::fillFamilyPicker(ValueElement &picker)
 {
+    build();
     picker.values.clear();
     picker.valueDescriptions.clear();
     for(int i=0;i<(int)renderer->fontHandler.families.size();i++)
@@ -2670,6 +2737,7 @@ void MenuHandler::fillFamilyPicker(ValueElement &picker)
 
 void MenuHandler::refillFontPickers()
 {
+    build();
     fillFamilyPicker(*fontSelectBox);
     fillFamilyPicker(*menuFontBox);
     updateFontSize();
@@ -2678,17 +2746,20 @@ void MenuHandler::refillFontPickers()
 
 bool MenuHandler::showingFontPickers() const
 {
+    if (!built) return false;   // nothing shown yet
     return currentElement == readSettingsMenu || currentElement == deviceSettingsMenu;
 }
 
 void MenuHandler::layoutFontSelect()
 {
+    build();
     fontSelectBox = familyPicker(N_("Font"), N_("Font used for text in books"), &(Device::getInstance().renderSettings.fontFamily));
     readSettingsMenu->addChild(fontSelectBox);
 }
 
 void MenuHandler::updateFontSelect()
 {
+    build();
     for(int i=0;i<fontSelectBox->valueDescriptions.size();i++)
     {
         if(renderer->fontHandler.families[fontSelectBox->values[i]].name==renderer->fontHandler.currentFont.family) fontSelectBox->selectedValueIndex=i;
@@ -2699,6 +2770,7 @@ void MenuHandler::updateFontSelect()
 // Offer a family's sizes in a size picker, selecting the one nearest pixels, and return it.
 int MenuHandler::fillSizePicker(ValueElement &picker, int family, int pixels)
 {
+    build();
     auto &families = renderer->fontHandler.families;
     picker.values.clear();
     picker.valueDescriptions.clear();
@@ -2716,6 +2788,7 @@ int MenuHandler::fillSizePicker(ValueElement &picker, int family, int pixels)
 
 void MenuHandler::updateFontSize()
 {
+    build();
     // The font picker shows display names, and its values are family indexes.
     fillSizePicker(*fontSizeBox, fontSelectBox->values[fontSelectBox->selectedValueIndex], Device::getInstance().renderSettings.fontPoints);
 }
@@ -2724,12 +2797,14 @@ void MenuHandler::updateFontSize()
 // nearest one.
 void MenuHandler::updateMenuSize()
 {
+    if (!built) return;   // the size picker is filled as the menus are made (build)
     Device &device = Device::getInstance();
     device.deviceSettings.menuPixels = fillSizePicker(*menuSizeBox, device.deviceSettings.menuFont, device.deviceSettings.menuPixels);
 }
 
 void MenuHandler::updateFont()
 {
+    build();
     int family = fontSelectBox->values[fontSelectBox->selectedValueIndex];
     int fontSize = fontSizeBox->values[fontSizeBox->selectedValueIndex];
     renderer->fontHandler.loadFont(family, fontSize);
@@ -2740,6 +2815,7 @@ void MenuHandler::updateFont()
 // page on the right.
 bool MenuHandler::spread() const
 {
+    if (!built) return false;   // nothing shown yet
     return BOARD_PAGES > 1 && currentElement != readSettingsMenu;
 }
 
@@ -2747,6 +2823,7 @@ bool MenuHandler::spread() const
 // the battery is drawn on the right page.
 void MenuHandler::renderMenu()
 {
+    build();
     renderer->framebuffer = this->leftPageFrameBuffer;
     std::static_pointer_cast<MenuElement>(currentElement)->renderElement(spread() ? rightPageFrameBuffer : nullptr);
     // The battery is on the spread's second page, which ↩ leaves free: the left one, when
@@ -2768,16 +2845,21 @@ bool MenuHandler::drafting() const
     return !Device::getInstance().deviceSettings.sunlightMode;
 }
 
-void MenuHandler::drawMenu() { owe(Owed::Menu); }
-void MenuHandler::drawMenuSelection() { owe(Owed::Selection); }
-void MenuHandler::drawValuePartial() { owe(Owed::Value); }
-void MenuHandler::drawEntry() { owe(Owed::Selection); }
+void MenuHandler::drawMenu() {
+    build(); owe(Owed::Menu); }
+void MenuHandler::drawMenuSelection() {
+    build(); owe(Owed::Selection); }
+void MenuHandler::drawValuePartial() {
+    build(); owe(Owed::Value); }
+void MenuHandler::drawEntry() {
+    build(); owe(Owed::Selection); }
 
 // Record what the screen owes, keeping the most asked for since it was last drawn: a value's
 // redraw is part of the selection's, and both of the whole menu's. Unless the main loop is
 // acting on input, it is drawn at once.
 void MenuHandler::owe(Owed what)
 {
+    build();
     owed = std::max(owed, what);
     if (Device::getInstance().deferDraws) Device::getInstance().drawOwed = true;
     else drawOwed();
@@ -2785,6 +2867,7 @@ void MenuHandler::owe(Owed what)
 
 void MenuHandler::drawOwed()
 {
+    build();
     Owed what = owed;
     owed = Owed::None;
     switch (what) {
@@ -2796,7 +2879,8 @@ void MenuHandler::drawOwed()
 }
 
 void MenuHandler::showMenu()
-{   ESP_LOGD("MenuHandler", "Draw menu called");
+{
+    build();   ESP_LOGD("MenuHandler", "Draw menu called");
     // While the keyboard is open, it is what the menu shows; redraws (a change in USB
     // power, say) draw it again rather than the menu under it.
     if(textEntry) { textEntry->show(); return; }
@@ -2873,6 +2957,7 @@ void MenuHandler::showMenu()
 // horizontal and vertical margins, one value when they are equal.
 std::string MenuHandler::showcasePage()
 {
+    build();
     std::string page(pageShowcase.getPage(), pageShowcase.size());
     auto escaped = [](const std::string &text) {
         std::string out;
@@ -2902,6 +2987,7 @@ std::string MenuHandler::showcasePage()
 // two pages update together.
 void MenuHandler::showSelection()
 {
+    build();
     // An open text box or choice bar is what the menu shows, and draws its own changes.
     if (textEntry) { textEntry->drawChange(drafting()); return; }
     if (choiceBar) { choiceBar->draw(drafting()); return; }
@@ -2934,7 +3020,8 @@ void MenuHandler::showSelection()
 }
 
 void MenuHandler::showValue()
-{ESP_LOGI("MenuHandler", "Draw value called");
+{
+    build();ESP_LOGI("MenuHandler", "Draw value called");
     if (textEntry || choiceBar) { showSelection(); return; }
     Device::getInstance().clearButtonLatches();
     Device::getInstance().setLatchTimeOut(200000);
@@ -2980,6 +3067,7 @@ void MenuHandler::showValue()
 // text box over the menu adds "entry":{"title":...,"prompt":...,"text":...}.
 std::string MenuHandler::screenJson()
 {
+    build();
     static const char *const kinds[] = {"menu", "value", "book", "folder", "action", "choice", "action", "choice", "other"};
     auto menu = std::static_pointer_cast<MenuElement>(currentElement);
     cJSON *root = cJSON_CreateObject();

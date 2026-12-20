@@ -285,7 +285,13 @@
 
     /* CVT and storage are not persistent in FreeType */
     /* reset them after they might have been modified */
+#if TT_SHARED_STACK
+    /* Diptyx: the stack is the driver's, shared by every size. */
+    exec->stack   = ( (TT_Driver)face->root.driver )->stack;
+    exec->storage = exec->kept;
+#else
     exec->storage = exec->stack   + exec->stackSize;
+#endif
     exec->cvt     = exec->storage + exec->storeSize;
 
     /* free previous glyph code range */

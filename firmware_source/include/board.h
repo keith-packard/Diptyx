@@ -31,6 +31,12 @@
 
 #if defined(DIPTYX_BOARD_X3)
 
+// The X3's own hardware (its buttons' ladders, fuel gauge, and power), which the simulator's X3
+// stands in for with the simulated board's.
+#if !defined(DIPTYX_SIMULATOR)
+#define DIPTYX_X3_HARDWARE 1
+#endif
+
 // One page of 528 by 792 on a 3.7 inch panel (UC8279d), 259 pixels to the inch. It is held
 // closer than the Diptyx, so sizes are reckoned at a lower, nominal resolution, as phones'
 // are: text is smaller to the hand than its size in points says, and reads as large. At 180,
@@ -48,7 +54,7 @@
 #define BOARD_CARD_FONTS 0
 // The caches of content share this (cachePool.h), each up to its own cap, the glyphs keeping
 // a page's.
-#define BOARD_CACHE_POOL (48 * 1024)
+#define BOARD_CACHE_POOL (10 * 1024)
 #define EPD_WIDTH    792
 #define EPD_HEIGHT   528
 
@@ -68,6 +74,14 @@
 #define EPD_HEIGHT   480
 #define BOARD_DPI    138.3
 
+#endif
+
+// Where content goes (pages, glyphs, books' text): PSRAM on a board with it, which leaves
+// internal RAM for the radios; else the one heap. A use of it includes esp_heap_caps.h.
+#if BOARD_PSRAM
+#define MALLOC_CAP_CONTENT MALLOC_CAP_SPIRAM
+#else
+#define MALLOC_CAP_CONTENT MALLOC_CAP_8BIT
 #endif
 
 // A page's pixels: one plane of a frame (frame.h).

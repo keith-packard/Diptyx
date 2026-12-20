@@ -164,13 +164,11 @@ const Hyphenator *Hyphenator::forLanguage(int id)
         if (tag == "en-gb") start = en_gb_hyph_start, end = en_gb_hyph_end;
         else if (tag == "en-us" || tag == "en") start = en_us_hyph_start, end = en_us_hyph_end;
         if (start) {
-            Source source;
-            source.memory = (const char *)start;
-            source.size = end - start;
+            // Read where it is, in flash: packed, US English took 40 KB, British 65.
             auto candidate = std::make_unique<Hyphenator>();
-            if (parseFitting(*candidate, source, tags[id])) {
-                ESP_LOGI(TAG, "%s: built-in %s, %u patterns in %u bytes", tags[id].c_str(), tag == "en-gb" ? "en-gb" : "en-us",
-                         (unsigned)candidate->count, (unsigned)candidate->table.size());
+            if (candidate->useBuiltIn((const char *)start, (const char *)end)) {
+                ESP_LOGI(TAG, "%s: built-in %s, %u patterns, read in place", tags[id].c_str(), tag == "en-gb" ? "en-gb" : "en-us",
+                         (unsigned)candidate->count);
                 hyphenator = std::move(candidate);
                 break;
             }
@@ -277,8 +275,9 @@ bool Hyphenator::parse(Source &source)
     return count > 0;
 }
 
-const uint8_t *Hyphenator::find(const char *key, size_t length, bool &longer) const
+bool Hyphenator::find(const char *key, size_t length, bool &longer, uint8_t *digits) const
 {
+    if (rawPatterns) return findBuiltIn(key, length, longer, digits);
     const char *base = table.data();
     auto next = [&](size_t at) { size_t letters = (unsigned char)base[at]; return at + 1 + letters + (codePoints(base + at + 1, letters) + 2) / 2; };
     // A longer pattern beginning with the key sorts right after it, as a prefix sorts first.
@@ -297,7 +296,7 @@ const uint8_t *Hyphenator::find(const char *key, size_t length, bool &longer) co
     }
     if (low == 0) {
         longer = !blocks.empty() && extends(blocks[0]);
-        return nullptr;
+        return false;
     }
     size_t at = blocks[low - 1];
     while (at < table.size()) {
@@ -305,15 +304,142 @@ const uint8_t *Hyphenator::find(const char *key, size_t length, bool &longer) co
         int order = compareLetters(base + at + 1, letters, key, length);
         if (order == 0) {
             longer = extends(next(at));
-            return (const uint8_t *)base + at + 1 + letters;
+            const uint8_t *packed = (const uint8_t *)base + at + 1 + letters;
+            int gaps = codePoints(base + at + 1, letters) + 1;
+            for (int k = 0; k < gaps; k++) digits[k] = (packed[k >> 1] >> ((k & 1) * 4)) & 15;
+            return true;
         }
         if (order > 0) {
             longer = extends(at);
-            return nullptr;
+            return false;
         }
         at = next(at);
     }
-    return nullptr;
+    return false;
+}
+
+// A pattern line's letters, without its digits, into letters (at most 255 bytes); its
+// length, or -1 when it is longer.
+static int lineLetters(const char *line, const char *end, char *letters)
+{
+    int n = 0;
+    for (const char *c = line; c < end && *c != '\n'; c++) {
+        if (*c >= '0' && *c <= '9') continue;
+        if (n == 255) return -1;
+        letters[n++] = *c;
+    }
+    return n;
+}
+
+static const char *lineAfter(const char *line, const char *end)
+{
+    const char *newline = (const char *)memchr(line, '\n', end - line);
+    return newline ? newline + 1 : end;
+}
+
+bool Hyphenator::useBuiltIn(const char *begin, const char *end)
+{
+    // Its header's lengths, then where its patterns and exceptions begin and end. An embedded
+    // file may end in a null.
+    while (end > begin && end[-1] == 0) end--;
+    const char *line = begin;
+    while (line < end) {
+        const char *next = lineAfter(line, end);
+        if (!strncmp(line, "left ", 5)) left = std::max(1, atoi(line + 5));
+        else if (!strncmp(line, "right ", 6)) right = std::max(1, atoi(line + 6));
+        else if (!strncmp(line, "patterns\n", 9)) {
+            line = next;
+            break;
+        }
+        line = next;
+    }
+    rawPatterns = line;
+    char letters[256];
+    while (line < end && strncmp(line, "exceptions\n", 11)) {
+        const char *next = lineAfter(line, end);
+        int n = lineLetters(line, end, letters);
+        longest = std::max(longest, n >= 0 ? codePoints(letters, n) : 0);
+        count++;
+        line = next;
+    }
+    rawPatternsEnd = line;
+    rawExceptions = line < end ? lineAfter(line, end) : end;
+    rawExceptionsEnd = end;
+    return count > 0;
+}
+
+bool Hyphenator::findBuiltIn(const char *key, size_t length, bool &longer, uint8_t *digits) const
+{
+    char letters[256];
+    auto startOf = [&](const char *at) {
+        while (at > rawPatterns && at[-1] != '\n') at--;
+        return at;
+    };
+    // The first line whose letters do not sort before the key.
+    const char *low = rawPatterns, *high = rawPatternsEnd;
+    while (low < high) {
+        const char *line = startOf(low + (high - low) / 2);
+        int n = lineLetters(line, rawPatternsEnd, letters);
+        if (n >= 0 && compareLetters(letters, n, key, length) < 0) low = lineAfter(line, rawPatternsEnd);
+        else high = line;
+    }
+    auto extends = [&](const char *line) {
+        if (line >= rawPatternsEnd) return false;
+        int n = lineLetters(line, rawPatternsEnd, letters);
+        return n > (int)length && memcmp(letters, key, length) == 0;
+    };
+    longer = false;
+    if (low >= rawPatternsEnd) return false;
+    int n = lineLetters(low, rawPatternsEnd, letters);
+    if (n != (int)length || memcmp(letters, key, length) != 0) {
+        longer = extends(low);
+        return false;
+    }
+    // Its digits: one a gap, the gap before each letter and the one after the last.
+    int gap = 0;
+    digits[0] = 0;
+    for (const char *c = low; c < rawPatternsEnd && *c != '\n'; c++) {
+        unsigned char b = *c;
+        if (b >= '0' && b <= '9') digits[gap] = b - '0';
+        else if ((b & 0xC0) != 0x80) digits[++gap] = 0;
+    }
+    longer = extends(lineAfter(low, rawPatternsEnd));
+    return true;
+}
+
+bool Hyphenator::exception(const std::string &letters, std::string &marks) const
+{
+    if (!rawPatterns) {
+        auto found = exceptions.find(letters);
+        if (found == exceptions.end()) return false;
+        marks = found->second;
+        return true;
+    }
+    // "as-so-ciate": the letters, then 1 at each gap a "-" marks, as parse reads them.
+    for (const char *line = rawExceptions; line < rawExceptionsEnd;) {
+        const char *next = lineAfter(line, rawExceptionsEnd);
+        const char *stop = next > line && next[-1] == '\n' ? next - 1 : next;
+        size_t matched = 0;
+        bool same = true;
+        for (const char *c = line; c < stop && same; c++) {
+            if (*c == '-') continue;
+            same = matched < letters.size() && letters[matched] == *c;
+            matched++;
+        }
+        if (same && matched == letters.size()) {
+            marks.clear();
+            for (const char *c = line; c < stop; c++) {
+                if (*c == '-') {
+                    if (!marks.empty()) marks.back() = 1;
+                    continue;
+                }
+                if (((unsigned char)*c & 0xC0) != 0x80) marks += (char)0;
+            }
+            return true;
+        }
+        line = next;
+    }
+    return false;
 }
 
 void Hyphenator::breaks(const int *word, int n, std::vector<bool> &out) const
@@ -323,9 +449,8 @@ void Hyphenator::breaks(const int *word, int n, std::vector<bool> &out) const
     std::string letters;
     for (int i = 0; i < n; i++) appendUtf8(letters, word[i]);
     // An exception gives the word's breaks outright.
-    auto exception = exceptions.find(letters);
-    if (exception != exceptions.end()) {
-        const std::string &marks = exception->second;
+    std::string marks;
+    if (exception(letters, marks)) {
         for (int p = 1; p < n && p < (int)marks.size(); p++)
             out[p] = marks[p - 1] && p >= left && n - p >= right;
         return;
@@ -339,15 +464,15 @@ void Hyphenator::breaks(const int *word, int n, std::vector<bool> &out) const
     s.push_back('.');
     std::vector<uint8_t> points(s.size() + 1, 0);
     std::string key;
+    std::vector<uint8_t> digits(longest + 2);
     for (size_t i = 0; i < s.size(); i++) {
         key.clear();
         for (size_t j = i; j < s.size() && (int)(j - i) < longest; j++) {
             appendUtf8(key, s[j]);
             bool longer;
-            const uint8_t *digits = find(key.data(), key.size(), longer);
-            if (digits)
+            if (find(key.data(), key.size(), longer, digits.data()))
                 for (size_t k = 0; k <= j - i + 1; k++)
-                    points[i + k] = std::max<uint8_t>(points[i + k], (digits[k >> 1] >> ((k & 1) * 4)) & 15);
+                    points[i + k] = std::max<uint8_t>(points[i + k], digits[k]);
             if (!longer) break;   // no pattern begins with these letters and goes on
         }
     }

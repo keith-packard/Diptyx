@@ -229,10 +229,12 @@ public:
     // restarts the startup deadline, and "status" reports it as startup=STEP:COUNT.
     static void startupProgress(const char *step = nullptr);
     static void buzz() {
+#if !defined(DIPTYX_X3_HARDWARE)   // the X3 has no buzzer
         if(!Device::getInstance().deviceSettings.buzzerEnabled) return;
         gpio_set_level(GPIO_NUM_47, 1);
         vTaskDelay(Device::getInstance().deviceSettings.buzzerIntensity);
         gpio_set_level(GPIO_NUM_47, 0);
+#endif
     }
 
     static void dubbleBuzz()
@@ -243,6 +245,11 @@ public:
     }
 
     static void waitForDisplays(); // let a refresh in flight finish before cutting power
+#if defined(DIPTYX_X3_HARDWARE)
+    // The X3 has no power latch: off is deep sleep, which its power button (GPIO3, low when
+    // pressed) wakes from, a wake being a start afresh.
+    static void shutdown();
+#else
     static void shutdown() {
         waitForDisplays();
         gpio_hold_dis(GPIO_NUM_38); //disable the hold on the power pin
@@ -267,8 +274,9 @@ public:
             else if(esp_timer_get_time() - pressedAt >= 30000) esp_restart();
             vTaskDelay(pdMS_TO_TICKS(10));
         }
-        
+
     };
+#endif
     void saveAppState();
     void loadAppState();
     void errorBlinkLED(int count);

@@ -57,7 +57,7 @@ static const char *TAG = "outlineFont";
 // while the caches held the room.
 static void *psramAlloc(FT_Memory, long size)
 {
-    void *block = Memory::allocate(size, MALLOC_CAP_SPIRAM);
+    void *block = Memory::allocate(size, MALLOC_CAP_CONTENT);
     return block ? block : Memory::allocate(size);
 }
 static void psramFree(FT_Memory, void *block)
@@ -66,7 +66,7 @@ static void psramFree(FT_Memory, void *block)
 }
 static void *psramRealloc(FT_Memory, long, long newSize, void *block)
 {
-    void *moved = heap_caps_realloc(block, newSize, MALLOC_CAP_SPIRAM);
+    void *moved = heap_caps_realloc(block, newSize, MALLOC_CAP_CONTENT);
     return moved ? moved : Memory::reallocate(block, newSize);
 }
 
@@ -87,9 +87,11 @@ static FT_Library library()
     // fit only vertical positions and leave stem widths to the pixel grid.
     FT_UInt interpreter = TT_INTERPRETER_VERSION_35;
     FT_Property_Set(ftLibrary, "truetype", "interpreter-version", &interpreter);
-    FT_UInt engine = FT_HINTING_FREETYPE;
-    FT_Property_Set(ftLibrary, "cff", "hinting-engine", &engine);
-    FT_Property_Set(ftLibrary, "type1", "hinting-engine", &engine);
+    if (BOARD_CARD_FONTS) {
+        FT_UInt engine = FT_HINTING_FREETYPE;
+        FT_Property_Set(ftLibrary, "cff", "hinting-engine", &engine);
+        FT_Property_Set(ftLibrary, "type1", "hinting-engine", &engine);
+    }
     return ftLibrary;
 }
 
@@ -708,7 +710,7 @@ const OutlineFont::Glyph &OutlineFont::render(int key, uint32_t index, bool gray
         glyph.depth = 2;
         glyph.pitch = (glyph.width + 3) / 4;
         size_t bytes = (size_t)glyph.pitch * glyph.rows;
-        if (bytes) glyph.bits = (uint8_t *)heap_caps_calloc(1, bytes, MALLOC_CAP_SPIRAM);
+        if (bytes) glyph.bits = (uint8_t *)heap_caps_calloc(1, bytes, MALLOC_CAP_CONTENT);
         if (!glyph.bits) { glyph.width = glyph.rows = 0; return glyph; }
         glyphBytes += bytes;
         glyphStats.holds(glyphBytes, glyphCount);
@@ -730,7 +732,7 @@ const OutlineFont::Glyph &OutlineFont::render(int key, uint32_t index, bool gray
     size_t bytes = (size_t)glyph.pitch * glyph.rows;
     if (bytes && slot->bitmap.pixel_mode == FT_PIXEL_MODE_MONO)
     {
-        glyph.bits = (uint8_t *)heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM);
+        glyph.bits = (uint8_t *)heap_caps_malloc(bytes, MALLOC_CAP_CONTENT);
         if (glyph.bits) {
             memcpy(glyph.bits, slot->bitmap.buffer, bytes);
             glyphBytes += bytes;
@@ -821,7 +823,8 @@ namespace {
 struct ShapedHeader {
     uint32_t hash, keyBytes, count;
 };
-const size_t SHAPED_SLOTS = 4096; // a power of two; at most three quarters are used
+// A power of two; at most three quarters are used. Without PSRAM, an eighth of the block.
+const size_t SHAPED_SLOTS = BOARD_PSRAM ? 4096 : 256;
 const size_t SHAPED_HALF = (SHAPED_BUDGET - SHAPED_SLOTS * sizeof(uint32_t)) / 2;
 uint8_t *shapedBlock = nullptr;   // the index, then the two halves
 uint32_t *shapedIndex = nullptr;  // each slot a word's offset from shapedWords plus 1, or 0
