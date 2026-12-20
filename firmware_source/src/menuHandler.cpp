@@ -365,7 +365,7 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
         deviceSettingsMenu->addChild(languageBox);
     }
     menuFontBox = familyPicker(N_("Menu font"), N_("Typeface of the text in menus"), &(Device::getInstance().deviceSettings.menuFont));
-    deviceSettingsMenu->addChild(menuFontBox);
+    if (BOARD_MENU_FONT) deviceSettingsMenu->addChild(menuFontBox);
     menuSizeBox = std::make_shared<ValueElement>(renderer, N_("Menu text size"),N_("Size of the text in menus"),
     std::vector<int> {boardPixels(15)}, std::vector<Label> {N_("8 pt")}, &(Device::getInstance().deviceSettings.menuPixels));
     menuSizeBox->picker = true;
@@ -2838,6 +2838,12 @@ void MenuHandler::updateFont()
     int fontSize = fontSizeBox->values[fontSizeBox->selectedValueIndex];
     renderer->fontHandler.loadFont(family, fontSize);
     Device::getInstance().renderSettings.fontPoints = renderer->fontHandler.currentFont.pixels;
+    // The menus follow the book's family where they have none of their own (board.h).
+    if (!BOARD_MENU_FONT && Device::getInstance().deviceSettings.menuFont != family) {
+        Device::getInstance().renderSettings.fontFamily = family;
+        Device::getInstance().applyMenuFont();
+        updateMenuSize();
+    }
 }
 
 // Menus spread their items across both pages, except Book settings, which shows a book
