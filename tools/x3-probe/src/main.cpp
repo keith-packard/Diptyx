@@ -319,6 +319,7 @@ const int PANEL_W = 792, PANEL_H = 528, ROW_BYTES = PANEL_W / 8;
 spi_device_handle_t panelSpi;
 uint8_t page[ROW_BYTES * PANEL_H], old[ROW_BYTES * PANEL_H];
 std::function<void()> drawPage[2];
+void panelUpdate(const char *what);
 
 void panelCommand(uint8_t command, const uint8_t *data = nullptr, size_t length = 0)
 {
@@ -465,6 +466,18 @@ void panelShow()
     panelCommand(0x02);
     panelWait("power off");
     panelCommand(0x50, {0xD7});                                  // later refreshes
+    // The frame clock: a 40-frame update at each PLL setting, every table at ground so nothing
+    // is driven, its time giving the frame's length.
+    memcpy(old, page, sizeof page);
+    for (int i = 0; i < 5; i++) panelTable(0x20 + i, GROUND | 40, 0, 0, 0);
+    static const uint8_t plls[] = {0x0F, 0x18};
+    for (uint8_t pll : plls) {
+        panelCommand(0x30, {pll});
+        char what[40];
+        snprintf(what, sizeof what, "PLL 0x%02x, 40 frames", pll);
+        panelUpdate(what);
+    }
+    panelCommand(0x30, {0x0F});
 }
 
 // A page turn to the other page: the old page and the new, and only the pixels that change
@@ -472,9 +485,9 @@ void panelShow()
 // Diptyx), white and black at once.
 int shownPage = 0;
 
-// A number in seven-segment digits 40 wide and 80 tall, its top left at screen column c and
-// row r (portrait, as the pages are drawn).
-void drawNumber(int c, int r, int n)
+// A number in seven-segment digits 40 wide and 80 tall, or half that at size 2, its top left
+// at screen column c and row r (portrait, as the pages are drawn).
+void drawNumber(int c, int r, int n, int size = 1)
 {
     auto box = [](int c0, int r0, int c1, int r1) {
         for (int y = r0; y < r1; y++)
@@ -485,9 +498,9 @@ void drawNumber(int c, int r, int n)
     static const uint8_t digits[10] = {0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F};
     char text[8];
     snprintf(text, sizeof text, "%d", n);
-    for (const char *p = text; *p; p++, c += 56) {
+    for (const char *p = text; *p; p++, c += 56 / size) {
         uint8_t s = digits[*p - '0'];
-        const int w = 40, h = 80, t = 8;
+        const int w = 40 / size, h = 80 / size, t = 8 / size;
         if (s & 0x01) box(c, r, c + w, r + t);                              // a, top
         if (s & 0x02) box(c + w - t, r, c + w, r + h / 2);                  // b, upper right
         if (s & 0x04) box(c + w - t, r + h / 2, c + w, r + h);              // c, lower right
@@ -498,44 +511,125 @@ void drawNumber(int c, int r, int n)
     }
 }
 
-// A turn of the given step, its number painted at the top: 1, 10 frames to the new level;
-// 2 and 3, a shake of 3 or 6 frames the other way first; 4, a full update.
-void panelTurn(int step)
+// Sends the old and new planes and runs one update with the tables loaded.
+void panelUpdate(const char *what)
 {
-    memcpy(old, page, sizeof page);
-    shownPage ^= 1;
-    drawPage[shownPage]();
-    drawNumber(PANEL_H / 2 - 20, 30, step);
-    const uint8_t T = 10, F = 20;
-    if (step == 4) {
-        panelTable(0x20, GROUND | F, GROUND | F, GROUND | F, 0);
-        panelTable(0x21, BLACK | F, WHITE | F, GROUND | F, 0);
-        panelTable(0x22, BLACK | F, WHITE | F, GROUND | F, 0);
-        panelTable(0x23, BLACK | F, WHITE | F, BLACK | F, 0);
-        panelTable(0x24, BLACK | F, WHITE | F, BLACK | F, 0);
-    } else {
-        const uint8_t S = step == 1 ? 0 : step == 2 ? 3 : 6;
-        panelTable(0x20, GROUND | (S + T), 0, 0, 0);
-        panelTable(0x21, GROUND | (S + T), 0, 0, 0);                 // white stays
-        panelTable(0x24, GROUND | (S + T), 0, 0, 0);                 // black stays
-        if (S) {
-            panelTable(0x22, BLACK | S, WHITE | T, 0, 0);            // black to white
-            panelTable(0x23, WHITE | S, BLACK | T, 0, 0);            // white to black
-        } else {
-            panelTable(0x22, WHITE | T, 0, 0, 0);
-            panelTable(0x23, BLACK | T, 0, 0, 0);
-        }
-    }
     panelCommand(0x10, old, sizeof old);
     panelCommand(0x13, page, sizeof page);
     panelCommand(0x04);
     panelWait("power on");
     panelCommand(0x12);
-    char what[48];
-    snprintf(what, sizeof what, "turn to page %d, step %d", shownPage + 1, step);
     panelWait(what);
     panelCommand(0x02);
     panelWait("power off");
+}
+
+// A full update's tables: every pixel to black, to white, then to its own level, F frames each.
+void fullTables(uint8_t F)
+{
+    panelTable(0x20, GROUND | F, GROUND | F, GROUND | F, 0);
+    panelTable(0x21, BLACK | F, WHITE | F, GROUND | F, 0);
+    panelTable(0x22, BLACK | F, WHITE | F, GROUND | F, 0);
+    panelTable(0x23, BLACK | F, WHITE | F, BLACK | F, 0);
+    panelTable(0x24, BLACK | F, WHITE | F, BLACK | F, 0);
+}
+
+void ink(int c, int r)
+{
+    if (c >= 0 && c < PANEL_H && r >= 0 && r < PANEL_W) page[c * ROW_BYTES + r / 8] &= ~(0x80 >> (r & 7));
+}
+
+// Steps 1 to 4: a full update to the other page at 20, 15, 10, or 6 frames a phase, the step
+// painted at the top. Step 5: from a clean white page, 16 bands, each driven toward black for
+// as many frames as its label, built up in updates of 1, 2, 4, and 8 frames. Step 6: four
+// bands at 0, 3, 6, and 10 frames in one update, a table for each.
+void panelTurn(int step)
+{
+    char what[48];
+    memcpy(old, page, sizeof page);
+    if (step <= 4) {
+        static const uint8_t frames[] = {20, 15, 10, 6};
+        shownPage ^= 1;
+        drawPage[shownPage]();
+        drawNumber(PANEL_H / 2 - 20, 30, step);
+        fullTables(frames[step - 1]);
+        snprintf(what, sizeof what, "full update, %d frames a phase", frames[step - 1]);
+        panelUpdate(what);
+        return;
+    }
+    // Both gray steps begin from a clean white page.
+    memset(page, 0xFF, sizeof page);
+    fullTables(20);
+    panelUpdate("full update to white");
+    const int BAND = 46, TOP = 30, LEFT = 80, RIGHT = PANEL_H - 20;
+    auto band = [&](int i, int frames) {   // its label, inked by the tables for black
+        drawNumber(10, TOP + i * BAND + 10, frames, 2);
+    };
+    if (step == 5) {
+        // The labels first, at full black, then the bands, a bit of their count an update.
+        memcpy(old, page, sizeof page);
+        for (int i = 0; i < 16; i++) band(i, i);
+        panelTable(0x20, GROUND | 10, 0, 0, 0);
+        panelTable(0x21, GROUND | 10, 0, 0, 0);
+        panelTable(0x22, GROUND | 10, 0, 0, 0);
+        panelTable(0x23, BLACK | 10, 0, 0, 0);
+        panelTable(0x24, GROUND | 10, 0, 0, 0);
+        panelUpdate("labels");
+        static uint8_t labels[ROW_BYTES * PANEL_H];
+        memcpy(labels, page, sizeof page);
+        // The ramp at the fastest frame clock (7.7 ms a frame, against 11.7 ms at 0x0F).
+        panelCommand(0x30, {0x18});
+        for (int bit = 0; bit < 4; bit++) {
+            // Old all white and new the bands with this bit, so only they take the white to
+            // black table; the labels, already black, are not in either plane.
+            memset(old, 0xFF, sizeof old);
+            memset(page, 0xFF, sizeof page);
+            for (int i = 0; i < 16; i++)
+                if (i & (1 << bit))
+                    for (int r = TOP + i * BAND; r < TOP + i * BAND + BAND - 6; r++)
+                        for (int c = LEFT; c < RIGHT; c++) ink(c, r);
+            const uint8_t w = (uint8_t)(1 << bit);
+            panelTable(0x20, GROUND | w, 0, 0, 0);
+            panelTable(0x21, GROUND | w, 0, 0, 0);
+            panelTable(0x22, GROUND | w, 0, 0, 0);
+            panelTable(0x23, BLACK | w, 0, 0, 0);
+            panelTable(0x24, GROUND | w, 0, 0, 0);
+            snprintf(what, sizeof what, "ramp, %d frames", w);
+            panelUpdate(what);
+        }
+        panelCommand(0x30, {0x0F});
+        // What the screen now holds, as near as one bit can say: the labels.
+        memcpy(page, labels, sizeof page);
+        return;
+    }
+    // Step 6: the four tables pick the four grays by the old and new planes' bits:
+    // white-white 0 frames, black-white 3, white-black 6, black-black 10.
+    static const int levels[4] = {0, 3, 6, 10};
+    memset(old, 0xFF, sizeof old);
+    memset(page, 0xFF, sizeof page);
+    for (int i = 0; i < 4; i++) {
+        const bool oldBlack = i == 1 || i == 3, newBlack = i >= 2;
+        for (int r = TOP + i * 4 * BAND; r < TOP + i * 4 * BAND + 3 * BAND; r++)
+            for (int c = LEFT; c < RIGHT; c++) {
+                if (oldBlack) old[c * ROW_BYTES + r / 8] &= ~(0x80 >> (r & 7));
+                if (newBlack) ink(c, r);
+            }
+    }
+    panelTable(0x20, GROUND | 10, 0, 0, 0);
+    panelTable(0x21, GROUND | 10, 0, 0, 0);
+    panelTable(0x22, BLACK | 3, GROUND | 7, 0, 0);
+    panelTable(0x23, BLACK | 6, GROUND | 4, 0, 0);
+    panelTable(0x24, BLACK | 10, 0, 0, 0);
+    panelUpdate("four grays");
+    // Then the labels, at full black, over the white margin.
+    memcpy(old, page, sizeof page);
+    memset(page, 0xFF, sizeof page);
+    for (int i = 0; i < 4; i++) drawNumber(10, TOP + i * 4 * BAND + BAND, levels[i], 2);
+    memset(old, 0xFF, sizeof old);
+    panelTable(0x22, GROUND | 10, 0, 0, 0);
+    panelTable(0x23, BLACK | 10, 0, 0, 0);
+    panelTable(0x24, GROUND | 10, 0, 0, 0);
+    panelUpdate("labels");
 }
 
 void wifi()
@@ -596,9 +690,15 @@ extern "C" void app_main()
         adc_oneshot_read(adc, ADC_CHANNEL_1, &a1);
         adc_oneshot_read(adc, ADC_CHANNEL_2, &a2);
         int power = gpio_get_level(POWER_BUTTON);
-        bool next = a1 < 749, again = a1 > 3312 && a1 < 3812;
+        // A press is taken from two like readings 20 ms apart, as the ladder passes through
+        // other buttons' ranges on its way down.
+        int a1b = 0;
+        vTaskDelay(pdMS_TO_TICKS(20));
+        adc_oneshot_read(adc, ADC_CHANNEL_1, &a1b);
+        bool next = a1 < 749 && a1b < 749;
+        bool again = a1 > 3312 && a1 < 3812 && a1b > 3312 && a1b < 3812;
         if ((next || again) && !held) {
-            if (next || step < 0) step = (step + 1) % 4;
+            if (next || step < 0) step = (step + 1) % 6;
             panelTurn(step + 1);
         }
         held = a1 < 3812;
