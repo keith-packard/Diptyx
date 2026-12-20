@@ -150,10 +150,12 @@ def cmap(path):
 # On the page the firmware draws the flap alone (U+E001, the bezel standing in for the
 # edges), larger, matching DOG_EAR_* in renderer.cpp. Its lines are hinted: the outer
 # points rounded to the pixel grid, and each inner point a stroke (cvt 0) from its edge,
-# never under a pixel, so the lines stay one pixel wide at the smallest menu sizes. A
-# diagonal line reads lighter than a straight one of the same width, so the diagonal's inner
-# corners are three strokes (cvt 1) along the legs from the outer ones, never under two
-# pixels: about 1.4 times the legs' width, which is a pixel at menu sizes.
+# never under a pixel, so the lines stay one pixel wide at the smallest menu sizes. Glyphs
+# are drawn in gray, each pixel's coverage to the nearest of four levels of ink, and a
+# diagonal one pixel across covers no pixel whole: each row is two half-covered pixels, light
+# gray. So the diagonal's inner corners are three strokes (cvt 1) along the legs from the
+# outer ones, never under three pixels: with the leg's pixel inside it, the diagonal is two
+# pixels across, and each row has a pixel it covers whole, black, between two half-covered.
 DOG_EAR_SIDE = 0.72    # the square's side, in ems
 DOG_EAR_CENTER = 0.36  # its center's height above the baseline, in ems
 DOG_EAR_FOLD = 0.6     # the fold's legs, as a fraction of the side
@@ -211,9 +213,9 @@ def draw_dog_ear(pen, units, edges=True):
         for point in rounded[axis]:
             program += [f"PUSHB[ ] {point}", "MDAP[1]"]
         for point, origin, cvt in placed[axis]:
-            # The minimum distance: a pixel, or two for the diagonal's corners (64ths), past
-            # the one-pixel legs, so the diagonal is never under a pixel
-            program += [f"PUSHB[ ] {128 if cvt else 64}", "SMD[ ]"]
+            # The minimum distance: a pixel, or three for the diagonal's corners (64ths), so
+            # past the one-pixel legs the diagonal is two pixels across
+            program += [f"PUSHB[ ] {192 if cvt else 64}", "SMD[ ]"]
             # MDRP[01100]: the outline's distance, rounded, at least the minimum
             program += [f"PUSHB[ ] {origin}", "SRP0[ ]", f"PUSHB[ ] {point}", "MDRP[01100]"]
     return x1 + x0, program                                              # the advance
