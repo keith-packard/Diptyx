@@ -63,6 +63,62 @@ namespace Memory {
     void *allocate(size_t bytes, uint32_t caps = 0);
     void *reallocate(void *p, size_t bytes);
 
+    // A block of memory that a bounded job allocates from, given back whole when the job is
+    // done, so the job leaves no holes in the heap: the X3's heap broke up into pieces too
+    // small for a book's next read, though most of it was free.
+    //
+    // While one is current, the main task's operator new and the C allocators that free
+    // through memoryFree (memoryAllocate, memoryCallocate, memoryReallocate: Expat, miniz,
+    // cJSON) take from it. It is a chain of chunks taken from the heap as they are needed,
+    // each of chunk bytes, or larger for a block that needs it, so it grows in pieces the
+    // heap can give even when broken up; a block is a freed one that fits, else bumped from
+    // the newest chunk. A chunk that cannot be had leaves the block to the heap.
+    // Memory::allocate, whose callers free with plain free, never takes from it. What a job
+    // keeps is made under a Pause, from the heap. reset gives every chunk back, once every
+    // block has been freed. Should blocks outlive the arena, its chunks are kept until the
+    // last of them is freed, which is logged.
+    class Arena {
+    public:
+        explicit Arena(size_t chunk = 8 * 1024);
+        ~Arena();
+        Arena(const Arena &) = delete;
+        Arena &operator=(const Arena &) = delete;
+        // Empty again, its chunks given back; false (and nothing changed) while blocks taken
+        // from it are held.
+        bool reset();
+        // The most its chunks have held at once, and in use by blocks, since it was made.
+        size_t peakChunks() const { return highestChunks; }
+        size_t peakUse() const { return highestUse; }
+        // Allocations go to the heap while one is held.
+        struct Pause {
+            Pause();
+            ~Pause();
+            Arena *was;
+        };
+        // For the allocators: a block from the current arena, or null; and whether a block
+        // is an arena's, freed or reallocated if it is.
+        static void *take(size_t bytes, void *caller = nullptr);
+        // Each block still held, with what allocated it (a code address, for addr2line) and
+        // its first bytes, to the log: the allocations that outlive the job.
+        void reportHeld(const char *where) const;
+        static bool give(void *block);
+        static bool resize(void *block, size_t bytes, void *&moved);
+        struct Chunk;
+        struct Free;
+    private:
+        Chunk *chunks = nullptr;      // the newest first
+        Free *freed = nullptr;        // blocks freed, for reuse
+        size_t chunkBytes;
+        size_t chunkTotal = 0, use = 0, highestChunks = 0, highestUse = 0;
+        int held = 0;
+        Arena *previous = nullptr;
+        Chunk *owner(const void *block) const;
+        void *allocate(size_t bytes, void *caller);
+        void release(void *block, Chunk *chunk);
+        void giveChunksBack();
+        friend struct ArenaKept;
+    };
+
     // Held while a cache's containers are being changed, so a failed allocation in the middle
     // of it does not free them underneath.
     struct Busy {

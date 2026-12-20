@@ -57,6 +57,8 @@ int Hyphenator::languageId(const std::string &tag)
     if (normal.empty()) return -1;
     for (size_t i = 0; i < tags.size(); i++)
         if (tags[i] == normal) return (int)i;
+    // Kept for good, so never in an arena a job reads a book in (allocation.h).
+    Memory::Arena::Pause lasting;
     tags.push_back(normal);
     return (int)tags.size() - 1;
 }

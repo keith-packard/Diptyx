@@ -12,7 +12,8 @@
 #include <stdlib.h>
 void *memoryAllocate(size_t bytes);
 void *memoryReallocate(void *p, size_t bytes);
+void memoryFree(void *p);
 #define STBI_MALLOC(bytes) memoryAllocate(bytes)
 #define STBI_REALLOC(p, bytes) memoryReallocate(p, bytes)
-#define STBI_FREE(p) free(p)
+#define STBI_FREE(p) memoryFree(p)   // Diptyx: as memoryAllocate's blocks may be an arena's (allocation.h)
 #include "stb_image.h"
