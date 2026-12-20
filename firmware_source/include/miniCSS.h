@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <deque>
 #include <functional>
 #include <memory>
@@ -101,26 +102,59 @@ private:
     // The reader's defaults, parsed once; every other sheet starts as a copy of them.
     struct Defaults {};
     explicit StyleSheet(Defaults);
+    // A sheet's names (tags, classes, ids), each kept once in blocks of a kilobyte or more and
+    // named by its place: a selector's compounds hold places, not strings of their own, as a
+    // publisher's sheet of hundreds of rules held each name in a string, and its classes in a
+    // vector, of every rule. A copy shares the blocks written so far, and writes into new ones.
+    struct NamePool {
+        static constexpr uint32_t NONE = UINT32_MAX;
+        std::vector<std::shared_ptr<char[]>> blocks;
+        std::vector<uint32_t> sizes;
+        uint32_t used = 0;   // of the last block
+        NamePool() = default;
+        NamePool(const NamePool &other) : blocks(other.blocks), sizes(other.sizes), used(UINT32_MAX) {}
+        NamePool &operator=(const NamePool &other)
+        {
+            blocks = other.blocks;
+            sizes = other.sizes;
+            used = UINT32_MAX;
+            return *this;
+        }
+        uint32_t add(const std::string &name);
+        const char *at(uint32_t place) const { return blocks[place >> 16].get() + (place & 0xFFFF); }
+    };
+    // A compound of a selector: its tag, id, and classes as places in the sheet's names.
     struct Compound {
-        std::string tag;                  // empty for any element
-        std::string id;
-        std::vector<std::string> classes;
+        uint32_t tag = NamePool::NONE;    // none for any element
+        uint32_t id = NamePool::NONE;
+        uint32_t classFirst = 0;          // its classes' places, in the sheet's classNames
+        uint16_t classCount = 0;
         char combinator = ' ';            // how the compound before it relates: ' ', '>', '+', or '~'
         bool firstChild = false;          // :first-child (and :only-child)
         bool lastChild = false;           // :last-child (and :only-child)
     };
     struct Rule {
-        std::vector<Compound> selector;
+        uint32_t compoundFirst = 0;       // its selector's compounds, in the sheet's compounds
+        uint16_t compoundCount = 0;
+        bool contextual = false;          // a combinator, or a position among siblings
+        bool firstLetter = false;         // it styles the element's first letter (::first-letter)
         // Shared by the rules of one selector list ("h1, h2, h3 { ... }"), each a rule of its own.
         std::shared_ptr<const StyleMap> declarations;
         int priority;                     // origin and importance, then specificity
         int order;
-        bool firstLetter = false;         // it styles the element's first letter (::first-letter)
+    };
+    struct Data;
+    // A rule found for an element, and the sheet's layer it is in, which holds its compounds.
+    struct Found {
+        const Data *layer;
+        const Rule *rule;
+        bool operator<(const Found &other) const { return rule < other.rule; }
+        bool operator==(const Found &other) const { return rule == other.rule; }
     };
     void parse(const std::string &css, int origin, const std::string &base);
     void addFontFace(const StyleMap &declarations, const std::string &base);
     void addRule(const std::string &selectors, const StyleMap &declarations, int origin);
-    static bool matches(const std::vector<Compound> &selector, int last, const xml::XMLElement *element);
+    static bool matches(const Data &layer, const Rule &rule, int last, const xml::XMLElement *element);
     // A sheet's rules are shared by its copies (each chapter starts from the reader's defaults
     // or a sheet kept from an earlier chapter) until one of them parses more.
     struct Data {
@@ -133,7 +167,13 @@ private:
         bool full = false;   // its rules reached their budget (StyleSheet::addRule)
         std::vector<FontFace> fontFaces;
         std::deque<Rule> rules;   // in blocks of a few, not one that doubles as it grows
-        std::unordered_map<std::string, std::vector<int>> index; // rules by their last compound's key
+        std::deque<Compound> compounds;
+        std::deque<uint32_t> classNames;
+        NamePool names;
+        // Rules by a hash of their last compound's key (its id, first class, or tag): sorted
+        // pairs of the hash and the rule's index. A hash that two keys share only adds
+        // candidates, which matching then sets aside.
+        std::deque<std::pair<uint32_t, uint32_t>> index;
         std::vector<int> firstLetterRules;
         // Computed declarations by an element's name, id, classes, and style attribute, for
         // elements no rule with a combinator could match, whose context then does not matter.
@@ -152,7 +192,7 @@ private:
         StyleMap styles; // the result for an element not memoized
         StyleMap firstLetter;
         std::string memoKey, key;
-        std::vector<const Rule *> candidates;
+        std::vector<Found> candidates;
         std::vector<const Rule *> matching;
         Work() = default;
         Work(const Work &) {}

@@ -5,6 +5,7 @@
 #include <string.h>
 #include <dirent.h>
 #include "esp_log.h"
+#include "board.h"
 #include "renderer.h"
 #include <map>
 #include <sys/stat.h>
@@ -171,8 +172,10 @@ public:
         std::string reopen;
     };
     std::vector<std::vector<Resume>> resumes;
-    static constexpr size_t RESUME_BUDGET = 96 * 1024;
-    static constexpr size_t RESUMES_PER_CHAPTER = 32;
+    // Without PSRAM, a few, kept for the chapters nearest the reading position: about one
+    // chapter's, the rest made again as their chapters are laid out.
+    static constexpr size_t RESUME_BUDGET = BOARD_PSRAM ? 96 * 1024 : 4 * 1024;
+    static constexpr size_t RESUMES_PER_CHAPTER = BOARD_PSRAM ? 32 : 8;
     // Keep a chapter's resume points, letting go of those of the chapters farthest from
     // nearChapter (the reading position's) to stay within the budget.
     void keepResumes(int chapter, std::vector<Resume> &&points, int nearChapter);
