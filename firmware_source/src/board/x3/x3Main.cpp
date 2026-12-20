@@ -39,6 +39,7 @@
 #include "reader.h"
 #include "renderer.h"
 #include "translation.h"
+#include "x3Io.h"
 #include "SDCard.h"
 #include "cJSON.h"
 #include "driver/usb_serial_jtag.h"
@@ -177,9 +178,36 @@ static void openBook(const std::string &path)
 // One pass of the main loop, as the simulator's: presses latched and dispatched, what they
 // owe drawn, the console's requests done, drafts finished, the panel powered down after its
 // hold, and the book counted in idle time.
+// The power button held a second and a half: the reading position saved, a notice drawn, and
+// deep sleep, from which the button starts the X3 afresh, at the book being read. (Standby
+// after idle time waits for a sure sign of USB power: the gauge's current reads none on a full
+// battery, plugged in or not.)
+static void powerButton()
+{
+    static int64_t heldSince = 0;
+    if (!X3Io::powerDown()) {
+        heldSince = 0;
+        return;
+    }
+    int64_t now = esp_timer_get_time();
+    if (!heldSince) heldSince = now;
+    if (now - heldSince < 1500000) return;
+    Device &device = Device::getInstance();
+    ESP_LOGI(TAG, "power button: sleeping");
+    if (device.state == Device::State::Reading && device.reader && device.reader->book) {
+        device.reader->settle();
+        device.bookHandler->savePosition(device.reader->book);
+        device.bookHandler->saveOwed();
+    }
+    device.saveAppState();
+    device.notificationHandler->drawNotification(_("Off; the power button starts it"));
+    Device::shutdown();
+}
+
 static void pass()
 {
     Device &device = Device::getInstance();
+    powerButton();
     static bool noticeShown = false;
     static unsigned readiedPress = 0;
     static bool readyOwed = true;
