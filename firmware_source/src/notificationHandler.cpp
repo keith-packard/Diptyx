@@ -16,7 +16,8 @@ NotificationHandler::NotificationHandler(Renderer *renderer)
     // Made now, with the other frames, rather than when the first engraving is drawn: the
     // first book opened did, which left a frame for good in the middle of the free memory
     // the books that follow need whole.
-    artLeft = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM);
+    // A board of one page keeps no copy: a notice over the engraving draws it again.
+    if (BOARD_PAGES > 1) artLeft = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM);
 }
 
 // Notices are centered lines above a rule, in the interface font at the menu text size,
@@ -263,14 +264,21 @@ int NotificationHandler::drawSplashNotice(const Engraving *left, const Engraving
         renderer->framebuffer = noticeLeft;
         renderer->clearScreenBuffer();
         renderer->drawBitmap(left);
-        if (!artLeft) artLeft = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM);
+        if (BOARD_PAGES > 1 && !artLeft) artLeft = (unsigned char *)heap_caps_malloc(FRAME_BYTES, MALLOC_CAP_SPIRAM);
         if (artLeft) memcpy(artLeft, noticeLeft, FRAME_BYTES);
     } else {
-        // Over the engraving still shown, from its copy; otherwise over the page shown.
+        // Over the engraving still shown, from its copy, or drawn again; otherwise over the
+        // page shown, which on a board of one page is still in the frame.
         const unsigned char *shown = renderer->epd.shown(true);
         if (artShown && artLeft) {
             memcpy(noticeLeft, artLeft, FRAME_BYTES);
             art = shownArt;
+        } else if (artShown && BOARD_PAGES == 1) {
+            renderer->framebuffer = noticeLeft;
+            renderer->clearScreenBuffer();
+            renderer->drawBitmap(shownArt);
+            art = shownArt;
+        } else if (shown == noticeLeft) {
         } else if (shown) memcpy(noticeLeft, shown, FRAME_BYTES);
         else {
             renderer->framebuffer = noticeLeft;
