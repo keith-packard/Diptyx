@@ -688,9 +688,24 @@ void Image::prepare()
 }
 
 
+// Without PSRAM, a picture is drawn only if decoding it holds this many bytes or fewer: a
+// PNG is decoded whole before it is scaled, a JPEG at as little as an eighth on a side, then
+// scaled, then dithered, each a copy of its pixels (a cover took 400 KB). The rest keep their
+// place on the page, drawn blank, until pictures are decoded in bands (TEMPORARY).
+static const long PICTURE_BUDGET = 48000;
+
 void Image::decodeAndScale(int targetW, int targetH)
 {
     ProfileSpan span(PROFILE_IMAGE);
+    if (!BOARD_PSRAM) {
+        prepare();   // the picture's own size, from its header
+        long source = (long)imageWidth * imageHeight, target = (long)targetW * targetH;
+        long need = format == ImageFormat::PNG ? source : std::max(target * 4, source / 64);
+        if (source <= 0 || need > PICTURE_BUDGET) {
+            std::vector<uint8_t>().swap(imageData);
+            return;
+        }
+    }
     try {
         decodeAndScaleUnguarded(targetW, targetH);
     } catch (const std::bad_alloc &) {
@@ -1143,9 +1158,8 @@ void Image::scaleImage(int targetW, int targetH) {
 // on the page in the average gray of its edges.
 void Image::decodeToPage(int width, int height)
 {
-    // Not yet without PSRAM: a picture is decoded whole before it is scaled, a cover to
-    // 400 KB. Its place on the page, from its size, is kept; it is drawn blank.
-    if (!BOARD_PSRAM) {
+    // Without PSRAM, a page of a picture (fillPage's copy at the page's size) is too much.
+    if (!BOARD_PSRAM && (long)width * height > PICTURE_BUDGET) {
         std::vector<uint8_t>().swap(imageData);
         return;
     }
