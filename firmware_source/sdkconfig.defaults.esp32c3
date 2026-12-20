@@ -34,6 +34,10 @@ CONFIG_FREERTOS_WATCHPOINT_END_OF_STACK=y
 # sleep, and panic stay in IRAM; their interrupts are held off during a flash write, when
 # the writing task holds the only core anyway.
 CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH=y
+# The flash driver from the C3's ROM rather than ESP-IDF's copy in IRAM: 7.7 KB of RAM.
+# What is left of the flash path, startup, time, the timer, and libc's abort stays in IRAM
+# whatever is asked: each can leave IRAM only with flash auto-suspend (their Kconfig).
+CONFIG_SPI_FLASH_ROM_IMPL=y
 CONFIG_FREERTOS_PLACE_FUNCTIONS_INTO_FLASH=y
 CONFIG_RINGBUF_PLACE_FUNCTIONS_INTO_FLASH=y
 CONFIG_LIBC_MISC_IN_IRAM=n

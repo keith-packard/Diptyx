@@ -417,6 +417,18 @@ void FontHandler::addBuiltinSerif()
     families.push_back(fam);
 }
 
+void FontHandler::releaseUiFonts()
+{
+    bool any = false;
+    for (UiFont &font : uiFonts) {
+        any |= !font.sizes.empty() || font.base;
+        font.sizes.clear();
+        font.base.reset();
+    }
+    // textFace's last face may have been one of them.
+    if (any) forgetTextFace();
+}
+
 // An interface font at a pixel size: a face of the chosen family, else a file in
 // /sdcard/fonts of the same name, else the built-in font. The file is read once, and each
 // size shares it.
