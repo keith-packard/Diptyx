@@ -22,6 +22,7 @@
 
 #pragma once
 #include <stdint.h>
+#include "board.h"
 #include <list>
 #include <memory>
 #include <string>
@@ -198,6 +199,6 @@ private:
         uint8_t known; // INDEX_KNOWN, ADVANCE_KNOWN
     };
     static const uint8_t INDEX_KNOWN = 1, ADVANCE_KNOWN = 2;
-    FixedCache<CodeInfo, 9> codes;
+    FixedCache<CodeInfo, BOARD_PSRAM ? 9 : 7> codes;   // a face's, 128 without PSRAM
     uint32_t glyphIndex(int codepoint);
 };

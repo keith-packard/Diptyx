@@ -200,7 +200,8 @@ public:
     // name the character's block whether it has it, opening each from the card, and the
     // mathematical symbols of MacKay's Information Theory asked about 37 families each, 2,200
     // faces opened, 32 of the 59 seconds the book took to open on the device.
-    FixedCache<int, 12> characterFamilies;
+    // Without PSRAM, and without the card's families (board.h), each of these is a small part.
+    FixedCache<int, BOARD_PSRAM ? 12 : 7> characterFamilies;
     // fonts.chars' first line for these families, and whether the file holds another's.
     std::string characterFamiliesHeader;
     bool characterFamiliesStale = true;
@@ -208,15 +209,15 @@ public:
     void keepCharacterFamily(int c, int fontClass, int family);
     // TextSetter::chooseFace's choices, by character, style family, and context. A book's own
     // families are numbered anew for each book, so they are forgotten when the book changes.
-    FixedCache<int, 12> faceChoices;
+    FixedCache<int, BOARD_PSRAM ? 12 : 8> faceChoices;
     // Code points no family with their range has, found as a search fails, so text holding
     // one is not searched for again: each search opens the range's faces on the card.
-    FixedCache<bool, 8> uncoverable;
+    FixedCache<bool, BOARD_PSRAM ? 8 : 5> uncoverable;
     // familyHas's answers for the card's and the built-in families, by family and code point,
     // so asking again opens no face: a search for a character's family asks dozens, more than
     // the faces kept open (familyFaces), for each character. They depend only on the card's
     // families, so they are kept from book to book; a book's own families are not kept.
-    FixedCache<bool, 10> familyCoverage;
+    FixedCache<bool, BOARD_PSRAM ? 10 : 6> familyCoverage;
     // Allocate the tables kept as long as the firmware runs, at startup, so they lie at the
     // bottom of the heap rather than wherever it had room when a book first needed them.
     void reserveCaches();

@@ -195,9 +195,11 @@ struct FontBlock {
     unsigned char data[FONT_BLOCK];
 };
 // 64 blocks, 65 KB: in a trace of two books opened and read and the menus, 64 blocks of 1 KB
-// left 230 of 1,679 card reads, 32 left 281, and 128 left 174.
-static FixedCache<FontBlock, 6> fontBlocks;
-static CacheStats::Counter fontBlockStats("font blocks", sizeof(FontBlock) << 6);
+// left 230 of 1,679 card reads, 32 left 281, and 128 left 174. A board without the card's
+// fonts reads none from it: 4 blocks.
+static const unsigned FONT_BLOCK_BITS = BOARD_CARD_FONTS ? 6 : 2;
+static FixedCache<FontBlock, FONT_BLOCK_BITS> fontBlocks;
+static CacheStats::Counter fontBlockStats("font blocks", sizeof(FontBlock) << FONT_BLOCK_BITS);
 
 static bool releaseFontBlocks()
 {
@@ -423,8 +425,10 @@ void OutlineFont::close()
 // what its entry in the font's map and in the order of use take. 1 MB holds the 4,100
 // characters of 紅樓夢 (Gutenberg 24264) in Unifont, about 525 KB, or in a CJK outline font
 // at book size, about twice the bitmaps; a Latin book uses a few hundred glyphs. Without a budget, every CJK book opened added its
-// characters to the fallback's cache for as long as the device ran.
-static CacheStats::Counter glyphStats("glyphs", 1024 * 1024), advanceStats("advances"), indexStats("glyph indexes");
+// characters to the fallback's cache for as long as the device ran. Without PSRAM, 24 KB: a
+// page of Latin text, a few hundred glyphs at about 100 bytes.
+static CacheStats::Counter glyphStats("glyphs", BOARD_PSRAM ? 1024 * 1024 : 24 * 1024), advanceStats("advances"),
+    indexStats("glyph indexes");
 static size_t glyphBytes, glyphCount;
 static const size_t GLYPH_ENTRY_BYTES = 96;
 static std::list<UsedGlyph> glyphsUsed;   // most recently used first
@@ -790,7 +794,7 @@ static_assert(sizeof(int) == sizeof(hb_codepoint_t), "text is shaped from its co
 // order of use allocated several small blocks for every word, 7,700 of them for an Urdu
 // book, which stayed in the middle of the heap, holding the space around them apart, until
 // another book's words displaced them one by one.
-static const size_t SHAPED_BUDGET = 512 * 1024;
+static const size_t SHAPED_BUDGET = BOARD_PSRAM ? 512 * 1024 : 8 * 1024;
 static CacheStats::Counter shapedStats("shaped words", SHAPED_BUDGET);
 namespace {
 struct ShapedHeader {

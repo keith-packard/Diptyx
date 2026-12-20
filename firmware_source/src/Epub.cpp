@@ -786,8 +786,10 @@ bool EpubParser::load(Book *activeBook)
   ESP_LOGI(TAG, "loading EPUB: %s", m_path.c_str());
   FontHandler &fonts = Device::getInstance().renderer->fontHandler;
   fonts.useBook(m_path);
-  // This book's fonts are written out as they are needed, by this parser.
-  fonts.offerBookFonts(this, [this](const std::string &path, int &fontClass) { return cache_font(path, fontClass); });
+  // This book's fonts are written out as they are needed, by this parser, on a board that
+  // uses books' fonts (board.h); elsewhere the book's families resolve by their kinds.
+  if (BOARD_CARD_FONTS)
+    fonts.offerBookFonts(this, [this](const std::string &path, int &fontClass) { return cache_font(path, fontClass); });
   Hyphenator::forget(); // the patterns of the books before; this one's load as its text needs them
   ESP_LOGI(TAG, "memory: %u internal, %u PSRAM free, largest block %u",
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),

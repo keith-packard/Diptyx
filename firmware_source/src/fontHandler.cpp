@@ -1510,9 +1510,10 @@ void FontHandler::indexFonts() {
     std::vector<SDCard::DirectoryEntry> entries;
     uint32_t cluster = 0;
     SDCard *card = Device::getInstance().sd;
-    bool read = card && card->readDirectory(fontsDir, cluster, entries);
+    // A board without the card's fonts (board.h) lists none.
+    bool read = !BOARD_CARD_FONTS || (card && card->readDirectory(fontsDir, cluster, entries));
     DIR *dir = read ? nullptr : opendir(fontsDir);
-    if (!dir && errno == ENOENT && mkdir(fontsDir, 0755) == 0) {
+    if (BOARD_CARD_FONTS && !dir && errno == ENOENT && mkdir(fontsDir, 0755) == 0) {
         ESP_LOGI(TAG, "Created fonts directory: %s", fontsDir);
         dir = opendir(fontsDir);
     }

@@ -43,6 +43,9 @@
 // An ESP32-C3: about 250 KB of RAM in all, and no PSRAM, so caches of content keep little or
 // nothing.
 #define BOARD_PSRAM  0
+// Fonts from the card and from books are for later (decided 2026-12-19): the built-in Vera
+// faces alone, read in place from flash.
+#define BOARD_CARD_FONTS 0
 #define EPD_WIDTH    792
 #define EPD_HEIGHT   528
 
@@ -53,6 +56,8 @@
 #define BOARD_PAGES  2
 // An ESP32-S3 with 8 MB of PSRAM.
 #define BOARD_PSRAM  1
+// Fonts from the card's fonts folder, and books' own.
+#define BOARD_CARD_FONTS 1
 #define EPD_WIDTH    648
 #define EPD_HEIGHT   480
 #define BOARD_DPI    138.3
