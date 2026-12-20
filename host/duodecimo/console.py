@@ -18,7 +18,7 @@
 # OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 # DEALINGS IN THE SOFTWARE.
 
-"""The Diptyx firmware's console: finding the device, and the commands it takes.
+"""The firmware's console: finding the device, and the commands it takes.
 
 The firmware takes commands as line coding (baud rate) changes on the CDC port (RATES);
 the rate is set, then set back to 115200. It also reads lines sent on the port: "press
@@ -34,6 +34,8 @@ import time
 import zlib
 
 import serial
+
+from . import env
 
 VENDOR = 0x303a  # Espressif; the firmware is 303a:4003, the ROM bootloader 303a:1001
 
@@ -78,12 +80,12 @@ def _port_interface(info):
 def _port_for(interface):
     """The Diptyx's serial port on the given USB interface.
 
-    $DIPTYX_PORT names a port, perhaps a link in a directory of mirrored device nodes;
+    $DUODECIMO_PORT names a port, perhaps a link in a directory of mirrored device nodes;
     when the node it names is another of the Diptyx's interfaces, its sibling in the same
     directory on the interface wanted is used. Without it, the Espressif port on that
     interface; firmware before the 9P server has only the console, and the ROM bootloader
     one port, which serves as the console."""
-    named = os.environ.get("DIPTYX_PORT")
+    named = env.get("PORT")
     if named:
         real = os.path.realpath(named)
         found = _interface(real)
@@ -126,11 +128,11 @@ def require_port(port=None):
 def find_disk():
     """The block device of the card in USB drive mode, found by the vendor and model the
     firmware reports ("Diptyx", "E-reader"), or None. It is looked for in /dev, and beside
-    $DIPTYX_PORT when that names a port outside /dev."""
+    $DUODECIMO_PORT when that names a port outside /dev."""
     import glob
     roots = ["/dev"]
-    if os.environ.get("DIPTYX_PORT"):
-        roots.append(os.path.dirname(os.environ["DIPTYX_PORT"]))
+    if env.get("PORT"):
+        roots.append(os.path.dirname(env.get("PORT")))
     for block in sorted(glob.glob("/sys/block/sd*")):
         try:
             vendor = open(f"{block}/device/vendor").read().strip()
@@ -159,14 +161,14 @@ def mount_point(device):
 
 
 def card_mount():
-    """Where the kernel has the Diptyx's card mounted over 9P (as diptyx mount and mount.diptyx
-    mount it, from the source "diptyx"), or None. While it is, the kernel holds the file
-    server's port."""
+    """Where the kernel has the Diptyx's card mounted over 9P (as duodecimo mount and
+    mount.duodecimo mount it, from the source "duodecimo", or "diptyx" before the rename), or
+    None. While it is, the kernel holds the file server's port."""
     try:
         for line in open("/proc/self/mountinfo"):
             fields = line.split()
             rest = fields[fields.index("-") + 1:]
-            if rest[:2] == ["9p", "diptyx"]:
+            if rest[:1] == ["9p"] and rest[1:2] in ([env.NAME], [env.OLD_NAME]):
                 return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), fields[4])
     except (OSError, ValueError, IndexError):
         pass
@@ -274,7 +276,7 @@ def send_line(port, line):
 
 
 QUESTION = ("the Diptyx is asking whether to charge or connect: answer it on the device "
-            "(page left charges), or with: diptyx dev press pageleft")
+            "(page left charges), or with: duodecimo dev press pageleft")
 
 
 def status(port, timeout=2.0):

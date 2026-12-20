@@ -29,12 +29,12 @@ update are done; it prints "USB question: ..." when it asks charge or connect at
 book being read, and "set NAME=VALUE" changes a setting by its menu item's name.
 
     with Device() as d:
-        d.flash()                  # write the build ($DIPTYX_BUILD) and wait for the firmware
+        d.flash()                  # write the build ($DUODECIMO_BUILD) and wait for the firmware
         d.answer_usb("charge")     # if it asks
         d.press("pageright")       # and wait for its "ready"
         d.capture("out/spread")    # out/spread.png, both pages
 
-The console is found as the other commands find it (console.find_port; $DIPTYX_PORT
+The console is found as the other commands find it (console.find_port; $DUODECIMO_PORT
 overrides). Screens are dumped by the 38400 bps line coding change (console.RATES).
 """
 
@@ -207,7 +207,7 @@ class Device:
         """Write the build (or an image at 0x10000) and wait for the firmware's console."""
         before = usb_enumerations()
         self.close()
-        args = [sys.executable, "-m", "diptyx", "dev", "flash"]
+        args = [sys.executable, "-m", "duodecimo", "dev", "flash"]
         if image:
             args += ["--image", image]
         if full:
@@ -628,7 +628,7 @@ class Device:
         return self.wait_for(r"reader: book title: |Cannot open book: ", since=since, timeout=timeout)
 
     def screen(self, timeout=60):
-        """What the screen shows, as diptyx.console.screen describes it, or None."""
+        """What the screen shows, as duodecimo.console.screen describes it, or None."""
         import json
         # The first line sent after connecting is sometimes lost, so ask again every few seconds
         deadline = time.monotonic() + timeout

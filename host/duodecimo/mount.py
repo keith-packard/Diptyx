@@ -20,14 +20,15 @@
 
 """Mount the Diptyx's card on a folder, over USB, while the device is in use.
 
-  diptyx mount [DIR]      mount the card
-  diptyx mount -u [DIR]   unmount it
+  duodecimo mount [DIR]      mount the card
+  duodecimo mount -u [DIR]   unmount it
 
 The Diptyx serves its card as 9P2000.L on its second USB serial port, and Linux mounts that
 with its own 9P client (the 9p and 9pnet_fd modules), reading and writing the port as a file
-(trans=fd). With the diptyx package installed, the card is mounted whenever the Diptyx is
-plugged in, by diptyx-mount.service, for the user logged in at its seat, at /media/USER/Diptyx
-(or DIPTYX_MOUNT in /etc/default/diptyx); without DIR, or with that folder, these start and
+(trans=fd). With the duodecimo package installed, the card is mounted whenever the Diptyx is
+plugged in, by duodecimo-mount.service, for the user logged in at its seat, at
+/media/USER/Diptyx (or DUODECIMO_MOUNT in /etc/default/duodecimo); without DIR, or with that
+folder, these start and
 stop the service, which the user at the seat may do without a password. Mounting anywhere
 else needs root: mount runs through sudo unless already root.
 The files are the mounting user's, and other users cannot reach them. The firmware stays the card's only
@@ -45,15 +46,15 @@ import subprocess
 import sys
 import time
 
-from . import console
+from . import console, env
 
 
-SERVICE = "diptyx-mount.service"
+SERVICE = "duodecimo-mount.service"
 
 
 def service_folder():
-    """Where diptyx-mount.service mounts the card for this user, when the service is installed,
-    else None."""
+    """Where duodecimo-mount.service mounts the card for this user, when the service is
+    installed, else None."""
     try:
         state = subprocess.run(["systemctl", "show", "-P", "LoadState", SERVICE],
                                capture_output=True, text=True).stdout.strip()
@@ -62,15 +63,8 @@ def service_folder():
     if state != "loaded":
         return None
     import pwd
-    folder = os.path.join("/media", pwd.getpwuid(os.getuid()).pw_name, "Diptyx")
-    try:
-        for line in open("/etc/default/diptyx"):
-            name, _, value = line.strip().partition("=")
-            if name.strip() == "DIPTYX_MOUNT" and value.strip():
-                folder = value.strip().strip("\"'")
-    except OSError:
-        pass
-    return folder
+    return (env.defaults().get("DUODECIMO_MOUNT") or
+            os.path.join("/media", pwd.getpwuid(os.getuid()).pw_name, "Diptyx"))
 
 
 def octal(text):
@@ -84,7 +78,7 @@ def octal(text):
 
 
 def mount_main(argv=None):
-    ap = argparse.ArgumentParser(prog="diptyx mount", description=__doc__.split("\n\n", 1)[1],
+    ap = argparse.ArgumentParser(prog="duodecimo mount", description=__doc__.split("\n\n", 1)[1],
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("-u", "--unmount", action="store_true", help="unmount the card")
     ap.add_argument("--msize", type=int, default=16384, help="largest 9P message (default 16384)")
@@ -93,7 +87,7 @@ def mount_main(argv=None):
                         help=f"permission bits to clear on {what}, as vfat's {mask}= (shares the card "
                              "with the owner's group, the kernel checking each user's access)")
     ap.add_argument("dir", metavar="DIR", nargs="?",
-                    help="where to mount it (default: where diptyx-mount.service does)")
+                    help="where to mount it (default: where duodecimo-mount.service does)")
     args = ap.parse_args(argv)
     # The package's service mounts the card at its folder, and its polkit rule lets the
     # user at the seat start and stop it without a password.
@@ -101,10 +95,10 @@ def mount_main(argv=None):
     same = lambda a, b: os.path.realpath(a) == os.path.realpath(b)
     if folder and (args.dir is None or same(args.dir, folder)):
         if not args.unmount and any(getattr(args, m) is not None for m in ("umask", "dmask", "fmask")):
-            ap.error("the service mounts with DIPTYX_UMASK from /etc/default/diptyx: set it there")
+            ap.error("the service mounts with DUODECIMO_UMASK from /etc/default/duodecimo: set it there")
         return subprocess.call(["systemctl", "stop" if args.unmount else "start", SERVICE])
     if args.dir is None:
-        ap.error("give DIR: diptyx-mount.service is not installed")
+        ap.error("give DIR: duodecimo-mount.service is not installed")
     sudo = [] if os.geteuid() == 0 else ["sudo"]
     if args.unmount:
         return subprocess.call(sudo + ["umount", args.dir])
@@ -116,19 +110,21 @@ def mount_main(argv=None):
     # The package's mount(8) helper opens the port as the kernel needs it; without it (run
     # from the source), a shell does, as sudo gives it a terminal of its own. Either way the
     # card is this user's alone, with their group (root's own mount: each user as themselves).
-    helper = shutil.which("mount.diptyx", path=os.pathsep.join(["/usr/sbin", "/sbin", os.environ.get("PATH", "")]))
+    # The helper's type is its name's suffix; mount.diptyx is the package's before the rename.
+    search = os.pathsep.join(["/usr/sbin", "/sbin", os.environ.get("PATH", "")])
+    kind = next((k for k in (env.NAME, env.OLD_NAME) if shutil.which(f"mount.{k}", path=search)), None)
     masks = {m: getattr(args, m) for m in ("umask", "dmask", "fmask") if getattr(args, m) is not None}
-    if helper:
+    if kind:
         owner = [] if os.getuid() == 0 and not masks else ["-o", f"uid={os.getuid()},gid={os.getgid()}"]
         owner += [o for m, bits in masks.items() for o in ("-o", f"{m}={bits:o}")]
-        return subprocess.call(sudo + ["mount", "-t", "diptyx"] + owner +
+        return subprocess.call(sudo + ["mount", "-t", kind] + owner +
                                [os.path.realpath(port), os.path.abspath(args.dir)])
     p, d = shlex.quote(os.path.realpath(port)), shlex.quote(os.path.abspath(args.dir))
-    # As mount.diptyx's uid= does: uname names the user and group to the firmware.
+    # As mount.duodecimo's uid= does: uname names the user and group to the firmware.
     uid, gid = os.getuid(), os.getgid()
     access = "user" if uid == 0 and not masks else f"{uid},uname={uid}:{gid}"
     if masks:
-        # As mount.diptyx's masks do: every user attaches as themselves and the kernel checks
+        # As mount.duodecimo's masks do: every user attaches as themselves and the kernel checks
         # their access by the modes the firmware shows, which the aname names.
         umask = masks.get("umask", 0o022)
         dmode = 0o777 & ~masks.get("dmask", umask)
@@ -138,5 +134,5 @@ def mount_main(argv=None):
     # The port stays open in the kernel's 9P client after this shell exits. TIOCEXCL makes
     # any later open of it fail (EBUSY), so no other program can take the kernel's replies.
     excl = shlex.quote(sys.executable) + " -c 'import fcntl, termios; fcntl.ioctl(3, termios.TIOCEXCL)'"
-    script = f"exec 3<>{p} && stty -F {p} raw -echo -ixon && {excl} && mount -t 9p -o {shlex.quote(options)} diptyx {d}"
+    script = f"exec 3<>{p} && stty -F {p} raw -echo -ixon && {excl} && mount -t 9p -o {shlex.quote(options)} {env.NAME} {d}"
     return subprocess.call(sudo + ["sh", "-c", script])

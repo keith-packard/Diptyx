@@ -3,9 +3,9 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "diptyx"
+name = "duodecimo"
 dynamic = ["version"]
-description = "Work with a Diptyx e-reader: firmware, settings, files, fonts, and screens"
+description = "Work with a Duodecimo e-reader (a Diptyx or an Xteink X3): firmware, settings, files, fonts, and screens"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -17,19 +17,20 @@ dependencies = ["pyserial", "esptool>=4.5", "requests"]
 photo = ["Pillow"]
 
 [project.urls]
-Homepage = "https://github.com/keith-packard/Diptyx"
+Homepage = "https://duodecimo.org/"
+Source = "https://github.com/keith-packard/duodecimo"
 
 [project.scripts]
-diptyx = "diptyx.cli:main"
+duodecimo = "duodecimo.cli:main"
 
 [tool.setuptools]
-packages = ["diptyx"]
+packages = ["duodecimo"]
 
 [tool.setuptools.package-data]
-diptyx = ["collections.json"]
+duodecimo = ["collections.json"]
 
 [tool.setuptools.dynamic]
-version = {attr = "diptyx.__version__"}
+version = {attr = "duodecimo.__version__"}
 
 [tool.pytest.ini_options]
 markers = [

@@ -36,14 +36,16 @@ import urllib.parse
 import requests
 from requests.auth import HTTPDigestAuth
 
+from . import env
+
 HOST = "diptyx.local"
 
 
 def add_arguments(ap):
-    ap.add_argument("--host", default=os.environ.get("DIPTYX_HOST", HOST),
-                    help=f"the device's name or address (default $DIPTYX_HOST, else {HOST})")
-    ap.add_argument("--password", default=os.environ.get("DIPTYX_PASSWORD"),
-                    help="the web page's password, if the device has one (default $DIPTYX_PASSWORD; "
+    ap.add_argument("--host", default=env.get("HOST", HOST),
+                    help=f"the device's name or address (default $DUODECIMO_HOST, else {HOST})")
+    ap.add_argument("--password", default=env.get("PASSWORD"),
+                    help="the web page's password, if the device has one (default $DUODECIMO_PASSWORD; "
                          "asked for when needed)")
 
 
@@ -131,7 +133,7 @@ class Device:
             probe = self.session.get(listing, timeout=15)
             if probe.status_code == 401 and self.password is None:
                 if not sys.stdin.isatty():
-                    sys.exit("the Diptyx asks for its web page's password: give it with --password or $DIPTYX_PASSWORD")
+                    sys.exit("the Diptyx asks for its web page's password: give it with --password or $DUODECIMO_PASSWORD")
                 self.session.auth = HTTPDigestAuth("diptyx", getpass.getpass("The Diptyx's web page password: "))
                 probe = self.session.get(listing, timeout=15)
         except requests.ConnectionError:

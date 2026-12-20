@@ -3,5 +3,5 @@ __pycache__/
 *.egg-info/
 build/
 dist/
-/mount.diptyx
-/diptyx-automount
+/mount.duodecimo
+/duodecimo-automount

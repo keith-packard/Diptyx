@@ -22,26 +22,28 @@
 
 /*
  * Mount the Diptyx's card for the user at its seat, as desktops mount USB sticks:
- * diptyx-mount.service runs this when the firmware's 9P port appears.
+ * duodecimo-mount.service runs this when the firmware's 9P port appears.
  *
- *   diptyx-automount start PORT   mount the card for the active user of PORT's seat
- *   diptyx-automount stop         unmount it
+ *   duodecimo-automount start PORT   mount the card for the active user of PORT's seat
+ *   duodecimo-automount stop         unmount it
  *
  * The seat is the port's udev ID_SEAT (seat0 unless a rule assigns another), and its user
  * the one logind says is active there. The card is mounted on /media/USER/Diptyx, beside
- * udisks' mounts (named as a desktop shows it, as a USB stick's folder is its label), or on DIPTYX_MOUNT when that is set (diptyx-mount.service reads
- * /etc/default/diptyx), attached as that user alone (mount.diptyx's uid=): the files are
- * theirs, and other users are refused. With nobody logged in at the seat, nothing is
- * mounted. DIPTYX_OWNER=USER[:GROUP] (names or numbers) gives the card to that user instead,
+ * udisks' mounts (named as a desktop shows it, as a USB stick's folder is its label), or on
+ * DUODECIMO_MOUNT when that is set (duodecimo-mount.service reads /etc/default/duodecimo),
+ * attached as that user alone (mount.duodecimo's uid=): the files are theirs, and other
+ * users are refused. With nobody logged in at the seat, nothing is mounted.
+ * DUODECIMO_OWNER=USER[:GROUP] (names or numbers) gives the card to that user instead,
  * whoever is at the seat or none, for a machine whose card serves one account, such as a
- * container's user: the folder is then DIPTYX_MOUNT, or /media/USER/Diptyx for a USER the
- * system knows by name. DIPTYX_UMASK (octal, as vfat's umask=) gives the files modes, so
+ * container's user: the folder is then DUODECIMO_MOUNT, or /media/USER/Diptyx for a USER the
+ * system knows by name. DUODECIMO_UMASK (octal, as vfat's umask=) gives the files modes, so
  * others may be let in, such as 002 for the owner's group to write the card too.
- * DIPTYX_BIND names more folders, separated by colons, where the same mount is shown too
+ * DUODECIMO_BIND names more folders, separated by colons, where the same mount is shown too
  * (bound to it, and hidden from the desktop, which lists the card once): the desktop shows
  * mounts under /media, so the card is mounted there, and a container that sees only its own
- * folders is given one of them.
- * The folders used are kept in /run/diptyx/mount for "stop".
+ * folders is given one of them. Each setting's old name, DIPTYX_ in place of DUODECIMO_, is
+ * read when the new one is unset, as the service still reads /etc/default/diptyx.
+ * The folders used are kept in /run/duodecimo/mount for "stop".
  */
 
 #define _GNU_SOURCE
@@ -58,8 +60,10 @@
 #include <systemd/sd-login.h>
 #include <unistd.h>
 
-#define STATE_DIR "/run/diptyx"
+#define STATE_DIR "/run/duodecimo"
 #define STATE STATE_DIR "/mount"
+// Where the tool's releases before the rename kept it
+#define OLD_STATE "/run/diptyx/mount"
 
 static const char *program;
 
@@ -69,6 +73,18 @@ static _Noreturn void fail(const char *what, const char *why)
     exit(EXIT_FAILURE);
 }
 
+// A setting from the environment: DUODECIMO_NAME, else the old DIPTYX_NAME
+static const char *setting(const char *name)
+{
+    char variable[64];
+    snprintf(variable, sizeof variable, "DUODECIMO_%s", name);
+    const char *value = getenv(variable);
+    if (value)
+        return value;
+    snprintf(variable, sizeof variable, "DIPTYX_%s", name);
+    return getenv(variable);
+}
+
 // Make a folder unless it exists, as root's, readable by all: the mount on it is the user's.
 static void make_folder(const char *path)
 {
@@ -76,7 +92,8 @@ static void make_folder(const char *path)
         fail(path, strerror(errno));
 }
 
-// Whether the topmost mount on a folder is a Diptyx's card (9P from "diptyx")
+// Whether the topmost mount on a folder is a Diptyx's card (9P from "duodecimo", or
+// "diptyx" as the tool's releases before the rename mounted it)
 static bool card_on_top(const char *folder)
 {
     FILE *table = fopen("/proc/self/mountinfo", "r");
@@ -108,7 +125,7 @@ static bool card_on_top(const char *folder)
         if (strcmp(fields[4], folder))
             continue;
         char *dash = strstr(rest, " - ");
-        card = dash && !strncmp(dash, " - 9p diptyx ", 13);
+        card = dash && (!strncmp(dash, " - 9p duodecimo ", 16) || !strncmp(dash, " - 9p diptyx ", 13));
     }
     free(line);
     fclose(table);
@@ -156,14 +173,14 @@ static void prepare(const char *folder)
         fail(STATE, strerror(errno));
 }
 
-// mount.diptyx's options: the owner's, and DIPTYX_UMASK's modes when it is set (octal, as
+// mount.duodecimo's options: the owner's, and DUODECIMO_UMASK's modes when it is set (octal, as
 // vfat's umask=), such as 002 to let the owner's group write the card too; and for the
 // desktop (GLib's mount monitor, which reads them from libmount's utab), that the card is
 // shown as "Diptyx" wherever it is mounted, as it otherwise shows only mounts under /media
 // and /run/media
 static char *mount_options(const char *owner)
 {
-    const char *mask = getenv("DIPTYX_UMASK");
+    const char *mask = setting("UMASK");
     char *options;
     if ((mask && *mask ? asprintf(&options, "%s,umask=%s,x-gvfs-show,x-gvfs-name=Diptyx", owner, mask)
                        : asprintf(&options, "%s,x-gvfs-show,x-gvfs-name=Diptyx", owner)) < 0)
@@ -189,15 +206,15 @@ static bool run(char *const argv[])
     return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
-// Mount through mount(8), which runs mount.diptyx and records the options that are not the
-// kernel's (x-gvfs-*) in libmount's utab, where the desktop reads them; then show the mount
-// in DIPTYX_BIND's folders too, recording each for "stop".
+// Mount through mount(8), which runs mount.duodecimo and records the options that are not
+// the kernel's (x-gvfs-*) in libmount's utab, where the desktop reads them; then show the
+// mount in DUODECIMO_BIND's folders too, recording each for "stop".
 static int mount_card(const char *port, const char *folder, const char *options)
 {
-    char *mount_argv[] = {"mount", "-t", "diptyx", "-o", (char *)options, (char *)port, (char *)folder, NULL};
+    char *mount_argv[] = {"mount", "-t", "duodecimo", "-o", (char *)options, (char *)port, (char *)folder, NULL};
     if (!run(mount_argv))
         return EXIT_FAILURE;
-    const char *binds = getenv("DIPTYX_BIND");
+    const char *binds = setting("BIND");
     if (!binds || !*binds)
         return EXIT_SUCCESS;
     char *list = strdup(binds);
@@ -221,7 +238,7 @@ static int mount_card(const char *port, const char *folder, const char *options)
     return result;
 }
 
-// Mount the card for the user DIPTYX_OWNER names: "USER" or "USER:GROUP"
+// Mount the card for the user DUODECIMO_OWNER names: "USER" or "USER:GROUP"
 static int start_for_owner(const char *port, const char *owner)
 {
     char *user = strdup(owner);
@@ -231,10 +248,10 @@ static int start_for_owner(const char *port, const char *owner)
     if (group)
         *group++ = '\0';
     if (!*user || (group && !*group))
-        fail("DIPTYX_OWNER", "give a user, or a user and a group, as USER[:GROUP]");
+        fail("DUODECIMO_OWNER", "give a user, or a user and a group, as USER[:GROUP]");
 
     char *folder;
-    const char *chosen = getenv("DIPTYX_MOUNT");
+    const char *chosen = setting("MOUNT");
     if (chosen && *chosen) {
         folder = strdup(chosen);
         if (!folder)
@@ -242,7 +259,7 @@ static int start_for_owner(const char *port, const char *owner)
     } else {
         struct passwd *known = getpwnam(user);
         if (!known)
-            fail("DIPTYX_OWNER", "names no user the system knows; set DIPTYX_MOUNT as well");
+            fail("DUODECIMO_OWNER", "names no user the system knows; set DUODECIMO_MOUNT as well");
         char *media;
         if (asprintf(&media, "/media/%s", known->pw_name) < 0 ||
             asprintf(&folder, "%s/Diptyx", media) < 0)
@@ -263,7 +280,7 @@ static int start_for_owner(const char *port, const char *owner)
 
 static int start(const char *port)
 {
-    const char *owner = getenv("DIPTYX_OWNER");
+    const char *owner = setting("OWNER");
     if (owner && *owner)
         return start_for_owner(port, owner);
 
@@ -280,7 +297,7 @@ static int start(const char *port)
         fail(seat, "the active user has no name");
 
     char *folder;
-    const char *chosen = getenv("DIPTYX_MOUNT");
+    const char *chosen = setting("MOUNT");
     if (chosen && *chosen) {
         folder = strdup(chosen);
         if (!folder)
@@ -295,7 +312,7 @@ static int start(const char *port)
     }
     prepare(folder);
 
-    // mount.diptyx attaches them alone, with their primary group, unless DIPTYX_UMASK lets
+    // mount.duodecimo attaches them alone, with their primary group, unless DUODECIMO_UMASK lets
     // others in
     char *owner_options;
     if (asprintf(&owner_options, "uid=%u", (unsigned)uid) < 0)
@@ -307,7 +324,10 @@ static int start(const char *port)
 
 static int stop(void)
 {
-    FILE *state = fopen(STATE, "r");
+    const char *path = STATE;
+    FILE *state = fopen(path, "r");
+    if (!state)
+        state = fopen(path = OLD_STATE, "r");
     if (!state)
         return EXIT_SUCCESS;  // nothing was mounted
     // The card's folder, then each folder it is bound to; unmounted binds first.
@@ -320,12 +340,12 @@ static int stop(void)
         line[length - 1] = '\0';
         folders[count] = strdup(line);
         if (!folders[count])
-            fail(STATE, strerror(ENOMEM));
+            fail(path, strerror(ENOMEM));
         count++;
     }
     free(line);
     fclose(state);
-    unlink(STATE);
+    unlink(path);
     int result = EXIT_SUCCESS;
     // Lazily: the port is usually gone already, and a program may still have a file open.
     for (int i = count - 1; i >= 0; i--) {

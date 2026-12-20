@@ -20,24 +20,24 @@
 
 """Copy files to and from the Diptyx's card over Wi-Fi, list it, and delete from it.
 
-  diptyx cp [-r] SOURCE... TARGET   copy files; -r, folders too
-  diptyx ls [PATH]                  list a folder of the card
-  diptyx rm PATH...                 delete files, or empty folders, from the card
+  duodecimo cp [-r] SOURCE... TARGET   copy files; -r, folders too
+  duodecimo ls [PATH]                  list a folder of the card
+  duodecimo rm PATH...                 delete files, or empty folders, from the card
 
 Paths on the card are written as scp writes remote ones, [HOST]:PATH, with PATH from the
 card's root: ":books/a.epub", or "diptyx-2.local:books/a.epub" for another device. An empty
-HOST is the Diptyx at $DIPTYX_HOST, else diptyx.local. ls and rm take card paths with or
+HOST is the Diptyx at $DUODECIMO_HOST, else diptyx.local. ls and rm take card paths with or
 without the colon. As with scp, cp copies into TARGET when it is a folder (or ends in /),
 and otherwise gives a single SOURCE that name; without -r, a folder is reported and skipped.
 
 Fonts (.ttf, .otf, .otb, .pfb, .pfa) copied to the card always go to its fonts folder, and
 hyphenation patterns (.hyph) to its hyphenation folder, whatever TARGET says, as the Diptyx
 reads them only there; it adds new fonts a few seconds after they arrive, while it shows its
-menus, and uses new hyphenation from the next book it opens. (diptyx install installs whole
+menus, and uses new hyphenation from the next book it opens. (duodecimo install installs whole
 collections of either.)
 
 With the Diptyx connected by USB and no HOST named, these go over the cable, to its file
-server, while the device is in use; when the card is mounted (diptyx mount), the kernel holds
+server, while the device is in use; when the card is mounted (duodecimo mount), the kernel holds
 the file server's port, and they go through the mount instead. Otherwise, or with --wifi, they use its web transfer:
 choose "Transfer files over Wi-Fi" in its main menu first. Either way the firmware's own
 data (book_data) is out of reach, and the open book cannot be replaced or deleted.
@@ -66,7 +66,7 @@ def remote(spec):
 
 
 def parser(name, summary):
-    ap = argparse.ArgumentParser(prog=f"diptyx {name}", description=summary + "\n\n" + __doc__.split("\n\n", 1)[1],
+    ap = argparse.ArgumentParser(prog=f"duodecimo {name}", description=summary + "\n\n" + __doc__.split("\n\n", 1)[1],
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     web.add_arguments(ap)
     ap.add_argument("--wifi", action="store_true", help="use the web transfer even when the Diptyx is connected by USB")

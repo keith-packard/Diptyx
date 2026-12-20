@@ -20,9 +20,9 @@
 
 """Install the font and hyphenation collections on the Diptyx's card.
 
-  diptyx install --list                 list the collections
-  diptyx install ID...                  install them over Wi-Fi
-  diptyx install ID... --drive DIR      install them into the card mounted at DIR (diptyx transfer)
+  duodecimo install --list              list the collections
+  duodecimo install ID...               install them over Wi-Fi
+  duodecimo install ID... --drive DIR   install them into the card mounted at DIR (duodecimo transfer)
 
 The collections are those the fonts page and the Diptyx's own web page offer, from the
 repository's font-collections branch: book fonts, reading fonts, the world's writing systems,
@@ -60,13 +60,13 @@ import zipfile
 
 from . import web
 
-SOURCE = "https://raw.githubusercontent.com/keith-packard/Diptyx/font-collections/fonts/"
+SOURCE = "https://raw.githubusercontent.com/keith-packard/duodecimo/font-collections/fonts/"
 
 
 def fetch(base, name):
     if not base.startswith(("http://", "https://")):
         return open(os.path.join(base, name), "rb").read()
-    request = urllib.request.Request(base + name, headers={"User-Agent": "diptyx-tool"})
+    request = urllib.request.Request(base + name, headers={"User-Agent": "duodecimo-tool"})
     with urllib.request.urlopen(request, timeout=300) as response:
         return response.read()
 
@@ -127,9 +127,9 @@ def load_index(base):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="diptyx install", description=__doc__,
+    ap = argparse.ArgumentParser(prog="duodecimo install", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("ids", nargs="*", metavar="ID", help="the collections to install (diptyx install --list)")
+    ap.add_argument("ids", nargs="*", metavar="ID", help="the collections to install (duodecimo install --list)")
     ap.add_argument("--list", action="store_true", help="list the collections")
     ap.add_argument("--drive", metavar="DIR", help="write into the card mounted at DIR instead of over Wi-Fi")
     ap.add_argument("--accept-microsoft-eula", action="store_true",
@@ -153,7 +153,7 @@ def main(argv=None):
 
     unknown = [i for i in args.ids if i not in collections and i != "microsoft"]
     if unknown:
-        ap.error(f"no collection {', '.join(unknown)} (diptyx install --list)")
+        ap.error(f"no collection {', '.join(unknown)} (duodecimo install --list)")
     if "microsoft" in args.ids and not args.accept_microsoft_eula:
         sys.exit(f"Microsoft's fonts need their license agreement accepted: read {base}{index['microsoft']['eula']}, "
                  "then give --accept-microsoft-eula")
@@ -196,5 +196,5 @@ def main(argv=None):
         print("The Diptyx adds new fonts a few seconds after they arrive, while it shows its menus, "
               "and uses new hyphenation from the next book it opens.")
     else:
-        print("Eject the card (diptyx transfer --eject); the Diptyx restarts and finds them.")
+        print("Eject the card (duodecimo transfer --eject); the Diptyx restarts and finds them.")
     return 1 if failed else 0

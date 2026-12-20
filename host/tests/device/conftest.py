@@ -28,8 +28,8 @@ without one:
     pytest tests --simulator PROGRAM     # the device's checks on the simulator, but for those
                                          # marked hardware (--simulator-card DIR: its card)
 
-The device's console is found as the other commands find it ($DIPTYX_PORT overrides), and
-$DIPTYX_LOG names a file for everything it prints during the session.
+The device's console is found as the other commands find it ($DUODECIMO_PORT overrides), and
+$DUODECIMO_LOG names a file for everything it prints during the session.
 Markers say what a test costs: smoke (minutes), functional (tens of minutes), corpus
 (hours), and destructive (full installs, settings reset).
 """
@@ -40,7 +40,7 @@ import pytest
 def pytest_addoption(parser):
     parser.addoption("--device", action="store_true", help="run the tests that need a connected Diptyx")
     parser.addoption("--simulator", metavar="PROGRAM",
-                     help="run the device's tests against the simulator (diptyx-simulator, built with a console), "
+                     help="run the device's tests against the simulator (duodecimo-simulator, built with a console), "
                           "but for those needing the hardware")
     parser.addoption("--simulator-card", metavar="DIR",
                      help="the card the simulator starts each session from, copied (default: an empty card, "
@@ -91,11 +91,11 @@ def _simulator(program, card, folder):
 @pytest.fixture(scope="session")
 def device(request, tmp_path_factory):
     """The device's console, held open for the session, or the simulator's (--simulator), started
-    for it; with DIPTYX_LOG set, every line it prints goes to that file too, for a failure's
+    for it; with DUODECIMO_LOG set, every line it prints goes to that file too, for a failure's
     context."""
-    import os
-    from diptyx.harness import Device
-    path = os.environ.get("DIPTYX_LOG")
+    from duodecimo import env
+    from duodecimo.harness import Device
+    path = env.get("LOG")
     program = request.config.getoption("--simulator")
     process = None
     port = None

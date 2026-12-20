@@ -20,8 +20,8 @@
 
 """Open the Diptyx's card as a USB drive, or give it back.
 
-  diptyx transfer            switch the device to USB drive mode and say where the card is
-  diptyx transfer --eject    end drive mode; the device then restarts and reads the card
+  duodecimo transfer           switch the device to USB drive mode and say where the card is
+  duodecimo transfer --eject   end drive mode; the device then restarts and reads the card
 
 In drive mode the card is an ordinary USB disk, vendor "Diptyx", model "E-reader", with one
 FAT32 partition; mount it as any other. Eject it rather than unplugging, so writes reach the
@@ -65,7 +65,7 @@ def open_drive():
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="diptyx transfer", description=__doc__,
+    ap = argparse.ArgumentParser(prog="duodecimo transfer", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--eject", action="store_true", help="end drive mode and return the card to the device")
     args = ap.parse_args(argv)
@@ -85,5 +85,5 @@ def main(argv=None):
     disk = open_drive()
     where = console.mount_point(disk + "1")
     print(f"the card is open as {disk}1" + (f", mounted on {where}" if where else "") +
-          "; end with: diptyx transfer --eject")
+          "; end with: duodecimo transfer --eject")
     return 0

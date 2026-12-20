@@ -20,19 +20,21 @@
 
 """Install firmware on the Diptyx, keeping its settings.
 
-  diptyx flash FILE            install a release image
-  diptyx flash                 install the newest image in /usr/share/diptyx/firmware
-  diptyx flash --list          list the images there
+  duodecimo flash FILE         install a release image
+  duodecimo flash              install the newest image in /usr/share/duodecimo/firmware
+  duodecimo flash --list       list the images there
 
-Release images come in two kinds, as the web flasher offers them: diptyx_firmware_X.bin,
-the full image, and diptyx_firmware_X_patch.bin, the app alone. Which one FILE is comes from
-the image itself. A patch is written over the app and keeps everything else. A full image
-rewrites the whole flash, including the built-in manual, and would reset the settings, so
-they are read first and written back after, unless --reset-settings is given; a copy of
-them is kept in ~/.cache/diptyx in any case.
+Release images come in two kinds, as the web flasher offers them: duodecimo_firmware_X.bin,
+the full image, and duodecimo_firmware_X_patch.bin, the app alone (diptyx_firmware_X.bin and
+diptyx_firmware_X_patch.bin before the rename). Which one FILE is comes from the image itself.
+A patch is written over the app and keeps everything else. A full image rewrites the whole
+flash, including the built-in manual, and would reset the settings, so they are read first
+and written back after, unless --reset-settings is given; a copy of them is kept in
+~/.cache/duodecimo in any case.
 
-Without FILE, the patch image of the newest firmware in /usr/share/diptyx/firmware (or
-$DIPTYX_FIRMWARE) is installed, or with --full its full image.
+Without FILE, the patch image of the newest firmware in /usr/share/duodecimo/firmware, or
+the older /usr/share/diptyx/firmware (or $DUODECIMO_FIRMWARE in place of both), is
+installed, or with --full its full image.
 """
 
 import argparse
@@ -43,14 +45,15 @@ import struct
 import sys
 import time
 
-from . import console, rom
+from . import console, env, rom
 
 APP_OFFSET = 0x10000          # where the app starts in a full image
 APP_DESC_MAGIC = 0xABCD5432   # esp_app_desc_t, 32 bytes into an app image
 PROJECT = "ereader"           # the firmware's project name in its app description
 SETTINGS = (0x9000, 0x6000)   # the NVS partition
-CACHE = os.path.expanduser("~/.cache/diptyx")
-FIRMWARE = "/usr/share/diptyx/firmware"
+FIRMWARE = "/usr/share/duodecimo/firmware"
+OLD_FIRMWARE = "/usr/share/diptyx/firmware"
+IMAGE_PREFIXES = ("duodecimo_firmware_", "diptyx_firmware_")  # new names, then old
 
 
 def app_description(data, offset):
@@ -82,19 +85,22 @@ def version_key(version):
     return [(0, int(p)) if p.isdigit() else (1, p) for p in re.split(r"(\d+)", version) if p]
 
 
-def installed_firmware(folder):
-    """The release images in folder, newest first: (version, full image, patch image)."""
+def installed_firmware(*folders):
+    """The release images in the folders, newest first: (version, full image, patch image).
+    A version found under more than one name or folder is taken from the first."""
     releases = {}
-    for path in glob.glob(os.path.join(folder, "diptyx_firmware_*.bin")):
-        name = os.path.basename(path)[len("diptyx_firmware_"):-len(".bin")]
-        patch = name.endswith("_patch")
-        version = name[:-len("_patch")] if patch else name
-        releases.setdefault(version, [None, None])[1 if patch else 0] = path
+    for folder in reversed(folders):
+        for prefix in reversed(IMAGE_PREFIXES):
+            for path in glob.glob(os.path.join(folder, prefix + "*.bin")):
+                name = os.path.basename(path)[len(prefix):-len(".bin")]
+                patch = name.endswith("_patch")
+                version = name[:-len("_patch")] if patch else name
+                releases.setdefault(version, [None, None])[1 if patch else 0] = path
     return [(v, *releases[v]) for v in sorted(releases, key=version_key, reverse=True)]
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="diptyx flash", description=__doc__,
+    ap = argparse.ArgumentParser(prog="duodecimo flash", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("file", nargs="?", metavar="FILE", help="a release image, full or patch")
     ap.add_argument("--full", action="store_true",
@@ -104,9 +110,11 @@ def main(argv=None):
                     help="with a full image, leave the settings reset rather than restoring them")
     args = ap.parse_args(argv)
 
-    folder = os.environ.get("DIPTYX_FIRMWARE", FIRMWARE)
+    named = env.get("FIRMWARE")
+    folders = (named,) if named else (FIRMWARE, OLD_FIRMWARE)
+    folder = folders[0]
     if args.list:
-        releases = installed_firmware(folder)
+        releases = installed_firmware(*folders)
         if not releases:
             print(f"no firmware in {folder}")
         for version, full, patch in releases:
@@ -115,10 +123,10 @@ def main(argv=None):
     if args.file:
         path = args.file
     else:
-        releases = [r for r in installed_firmware(folder) if r[1 if args.full else 2]]
+        releases = [r for r in installed_firmware(*folders) if r[1 if args.full else 2]]
         if not releases:
             sys.exit(f"no firmware in {folder}; give a release image, from "
-                     "https://github.com/keith-packard/Diptyx/tree/keithp/firmware_release")
+                     "https://github.com/keith-packard/duodecimo/releases")
         path = releases[0][1 if args.full else 2]
 
     try:
@@ -139,17 +147,18 @@ def main(argv=None):
 
     rom.enter_bootloader("install")
     if full:
-        os.makedirs(CACHE, exist_ok=True)
-        saved = os.path.join(CACHE, time.strftime("settings-%Y%m%d-%H%M%S.bin"))
+        cache = env.cache_dir()
+        os.makedirs(cache, exist_ok=True)
+        saved = os.path.join(cache, time.strftime("settings-%Y%m%d-%H%M%S.bin"))
         if rom.run_esptool("read_flash", hex(SETTINGS[0]), hex(SETTINGS[1]), saved):
             sys.exit("could not read the settings; nothing was written")
         print(f"settings saved in {saved}")
     if rom.run_esptool("write_flash", hex(address), path):
         sys.exit("writing the image failed; the Diptyx is still in its ROM bootloader, "
-                 "so run diptyx flash again")
+                 "so run duodecimo flash again")
     if full and not args.reset_settings:
         if rom.run_esptool("write_flash", hex(SETTINGS[0]), saved):
-            sys.exit(f"restoring the settings failed; they are in {saved} (diptyx restore)")
+            sys.exit(f"restoring the settings failed; they are in {saved} (duodecimo restore)")
         print("settings restored")
     rom.restart()
     print(f"the Diptyx is running {app['version']}")

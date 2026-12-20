@@ -23,19 +23,19 @@
 CFLAGS ?= -O2 -g
 CFLAGS += -Wall -Wextra
 PKG_CONFIG ?= pkg-config
-# Where diptyx-automount finds mount.diptyx
-MOUNT_HELPER ?= /usr/sbin/mount.diptyx
+# Where duodecimo-automount finds mount.duodecimo
+MOUNT_HELPER ?= /usr/sbin/mount.duodecimo
 
-all: mount.diptyx diptyx-automount
+all: mount.duodecimo duodecimo-automount
 
-mount.diptyx: mount.diptyx.c
+mount.duodecimo: mount.duodecimo.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(LDLIBS)
 
-diptyx-automount: diptyx-automount.c
+duodecimo-automount: duodecimo-automount.c
 	$(CC) $(CPPFLAGS) -DMOUNT_HELPER='"$(MOUNT_HELPER)"' $(shell $(PKG_CONFIG) --cflags libsystemd) \
 		$(CFLAGS) $(LDFLAGS) -o $@ $< $(LDLIBS) $(shell $(PKG_CONFIG) --libs libsystemd)
 
 clean:
-	rm -f mount.diptyx diptyx-automount
+	rm -f mount.duodecimo duodecimo-automount
 
 .PHONY: all clean

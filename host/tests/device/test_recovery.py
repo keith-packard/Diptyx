@@ -20,7 +20,7 @@
 
 """Recovery from a firmware that crashes at every start, as found on 2026-12-09: after three
 crashes during startup on USB power, the crash guard waits with only the console's port up,
-whose 1200 bps touch "diptyx dev core" sends to read the dump from the ROM bootloader and
+whose 1200 bps touch "duodecimo dev core" sends to read the dump from the ROM bootloader and
 restart the firmware, with no one at the device.
 
 The console's "crash" stands in for the bug; its dump replaces the one saved at the last
@@ -36,7 +36,7 @@ import time
 import pytest
 import serial
 
-from diptyx import console, rom
+from duodecimo import console, rom
 
 pytestmark = [pytest.mark.device, pytest.mark.functional, pytest.mark.destructive, pytest.mark.hardware]
 
@@ -86,7 +86,7 @@ def test_crash_guard_waits_for_a_computer(device, tmp_path):
         assert crashes >= CRASHES - 1, f"the guard gave up after {crashes} crashes"
 
         core = tmp_path / "core.bin"
-        result = subprocess.run([sys.executable, "-m", "diptyx", "dev", "core", "--elf", "/nonexistent", str(core)],
+        result = subprocess.run([sys.executable, "-m", "duodecimo", "dev", "core", "--elf", "/nonexistent", str(core)],
                                 capture_output=True, text=True, timeout=180)
         assert core.exists() and core.stat().st_size > 1024, result.stdout + result.stderr
         assert "running its firmware" in result.stdout, result.stdout + result.stderr
@@ -96,8 +96,8 @@ def test_crash_guard_waits_for_a_computer(device, tmp_path):
         # after a 1200 bps touch and a restart (as "dev core" does) when the test did not get
         # that far, as the guard may hold the firmware.
         if not recovered:
-            subprocess.run([sys.executable, "-m", "diptyx", "dev", "bootloader"], capture_output=True, text=True, timeout=60)
-            subprocess.run([sys.executable, "-m", "diptyx", "dev", "flash", "--restart-only"],
+            subprocess.run([sys.executable, "-m", "duodecimo", "dev", "bootloader"], capture_output=True, text=True, timeout=60)
+            subprocess.run([sys.executable, "-m", "duodecimo", "dev", "flash", "--restart-only"],
                            capture_output=True, text=True, timeout=120)
         device.reconnect(before=set())
         device.wait_running()

@@ -21,15 +21,15 @@
  */
 
 /*
- * mount(8)'s helper for file systems of type "diptyx": the Diptyx e-reader's card, served
+ * mount(8)'s helper for file systems of type "duodecimo": the Diptyx e-reader's card, served
  * as 9P2000.L on the firmware's second USB serial port. Linux's 9P client reads and writes
  * the port through a descriptor it is handed (trans=fd), so this opens the port, puts it in
  * raw mode, marks it exclusive, and runs mount(8) with it; the kernel keeps the port open
- * until the card is unmounted. diptyx-automount runs it when the Diptyx is plugged in;
+ * until the card is unmounted. duodecimo-automount runs it when the Diptyx is plugged in;
  * an fstab line such as
- *   /dev/diptyx-files  /media/diptyx  diptyx  noauto,nofail,uid=keithp  0 0
+ *   /dev/duodecimo-files  /media/diptyx  duodecimo  noauto,nofail,uid=keithp  0 0
  * also makes "mount /media/diptyx" work. mount(8) calls it as
- *   mount.diptyx PORT DIR [-fnsvw] [-N NAMESPACE] [-o OPTIONS] [-t TYPE]
+ *   mount.duodecimo PORT DIR [-fnsvw] [-N NAMESPACE] [-o OPTIONS] [-t TYPE]
  */
 
 #define _GNU_SOURCE
@@ -304,7 +304,7 @@ int main(int argc, char **argv)
     nanosleep(&settle, NULL);
     tcflush(fd, TCIFLUSH);
     // Any later open of the port fails (EBUSY), so no other program can take the kernel's
-    // replies; diptyx cp, ls, and rm use the mount instead.
+    // replies; duodecimo cp, ls, and rm use the mount instead.
     if (ioctl(fd, TIOCEXCL) < 0)
         fail(port, strerror(errno));
 
@@ -323,7 +323,7 @@ int main(int argc, char **argv)
         options = longer;
     }
     if (verbose)
-        fprintf(stderr, "%s: mount -t 9p -o %s diptyx %s\n", program, options, dir);
+        fprintf(stderr, "%s: mount -t 9p -o %s duodecimo %s\n", program, options, dir);
     if (fake)
         return EXIT_SUCCESS;
 
@@ -339,7 +339,7 @@ int main(int argc, char **argv)
     args[n++] = "9p";
     args[n++] = "-o";
     args[n++] = options;
-    args[n++] = "diptyx";
+    args[n++] = "duodecimo";
     args[n++] = dir;
     args[n] = NULL;
     execvp(args[0], (char *const *)args);

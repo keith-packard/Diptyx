@@ -20,8 +20,8 @@
 
 """Check the Diptyx's card with this computer's own checker.
 
-  diptyx check            open the card as a drive, check it, report, and give it back
-  diptyx check --repair   repair what the check finds
+  duodecimo check            open the card as a drive, check it, report, and give it back
+  duodecimo check --repair   repair what the check finds
 
 The Diptyx checks its card itself after a crash, and from Device settings' "Check card and
 library", freeing space a crash left in use; anything else it finds wrong (files sharing
@@ -91,7 +91,7 @@ def unmount(partition):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="diptyx check", description=__doc__,
+    ap = argparse.ArgumentParser(prog="duodecimo check", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--repair", action="store_true", help="repair what the check finds")
     ap.add_argument("--keep", action="store_true", help="leave the card open as a drive afterward")
@@ -117,10 +117,10 @@ def main(argv=None):
     elif sound:
         print("The card has no problems.")
     else:
-        print("The card has problems: repair it with diptyx check --repair.")
+        print("The card has problems: repair it with duodecimo check --repair.")
 
     if args.keep:
-        print("The card is still open as a drive; end with: diptyx transfer --eject")
+        print("The card is still open as a drive; end with: duodecimo transfer --eject")
     else:
         transfer.eject(disk)
         print("The card is returned; the Diptyx restarts.")

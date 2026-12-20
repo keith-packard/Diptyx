@@ -20,8 +20,8 @@
 
 """A 9P2000.L client for the Diptyx's file server on its second USB serial port.
 
-Linux can mount the card with its own 9P client (diptyx mount); this one serves the
-commands that copy files without mounting (diptyx cp, ls, rm over USB) and the tests.
+Linux can mount the card with its own 9P client (duodecimo mount); this one serves the
+commands that copy files without mounting (duodecimo cp, ls, rm over USB) and the tests.
 """
 
 import errno

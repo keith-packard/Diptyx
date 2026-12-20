@@ -17,27 +17,25 @@
 .\" FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
 .\" OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 .\" DEALINGS IN THE SOFTWARE.
-.TH DIPTYX 1 2026-12-17 "diptyx 1.2.0+keithp6" "User Commands"
+.TH DUODECIMO 1 2026-12-17 "duodecimo 1.2.0+keithp6" "User Commands"
 .SH NAME
-diptyx \- work with a Diptyx e-reader
+duodecimo \- work with a Diptyx e-reader running Duodecimo
 .SH SYNOPSIS
-.B diptyx
+.B duodecimo
 .I command
 .RI [ arguments ]
 .br
-.B diptyx
+.B duodecimo
 .BR \-h " | " \-\-version
 .SH DESCRIPTION
-.B diptyx
+.B duodecimo
 installs firmware on a Diptyx dual-screen e-paper e-reader, saves and restores its
 settings, copies files to and from its SD card, installs font and hyphenation collections
 on the card, and captures what its screens show.
-It works with the firmware from
-.UR https://github.com/keith-packard/Diptyx
-.UE
-(the
-.B keithp
-branch), which takes commands on its USB serial port.
+It works with the Duodecimo firmware from
+.UR https://github.com/keith-packard/duodecimo
+.UE ,
+which takes commands on its USB serial port.
 .PP
 Some commands reach the Diptyx over USB, and some over Wi-Fi, through the web transfer
 the Diptyx runs when \(lqTransfer files over Wi-Fi\(rq is chosen in its main menu.
@@ -84,27 +82,32 @@ Install firmware, keeping the settings.
 Without
 .IR file ,
 the newest release image in
+.I /usr/share/duodecimo/firmware
+or the older
 .I /usr/share/diptyx/firmware
 (or
-.BR $DIPTYX_FIRMWARE )
+.B $DUODECIMO_FIRMWARE
+in place of both)
 is installed: its patch image, which replaces only the program, or with
 .B \-\-full
 its full image.
 Releases are published at
-.UR https://github.com/keith-packard/Diptyx/tree/keithp/firmware_release
+.UR https://github.com/keith-packard/duodecimo/releases
 .UE .
 Given a
 .IR file ,
 which must be a release image, either a full image
-.RI ( diptyx_firmware_ VERSION .bin )
+.RI ( duodecimo_firmware_ VERSION .bin )
 or a patch
-.RI ( diptyx_firmware_ VERSION _patch.bin ),
+.RI ( duodecimo_firmware_ VERSION _patch.bin ;
+.B diptyx_firmware_
+before the rename),
 which it is comes from the image itself.
 A full image rewrites the whole flash, including the built-in manual, which resets the
 settings, so they are saved first and written back after, unless
 .B \-\-reset\-settings
 is given; a copy is kept in
-.IR ~/.cache/diptyx .
+.IR ~/.cache/duodecimo .
 The Diptyx shows a notice while it is written, then restarts.
 .B \-\-list
 lists the release images found there.
@@ -112,7 +115,7 @@ lists the release images found there.
 Firmware that does not take this tool's commands, such as upstream's, cannot be sent to
 the ROM bootloader from here: turn the Diptyx off, hold the joystick pressed in while
 plugging in USB, and run
-.B diptyx flash
+.B duodecimo flash
 again.
 .TP
 .BI backup " file"
@@ -160,9 +163,9 @@ is a card path) or from it (when each
 .I source
 is), over USB when the Diptyx is connected and no host is named, else over Wi-Fi.
 While the card is mounted
-.RB ( "diptyx mount" ,
+.RB ( "duodecimo mount" ,
 or
-.BR diptyx\-mount.service ),
+.BR duodecimo\-mount.service ),
 the kernel holds its USB port, and
 .BR cp ,
 .BR ls ,
@@ -213,7 +216,7 @@ of 002 shares it with the user's group.
 Without
 .IR dir ,
 or with the folder
-.B diptyx\-mount.service
+.B duodecimo\-mount.service
 uses, it starts or stops that service, which the user at the seat may do without a
 password (see FILES); elsewhere it mounts on
 .I dir
@@ -228,7 +231,7 @@ unless already root).
 The Diptyx stays the card's only writer, its own records are not shown, and the book open
 on it cannot be replaced or deleted; books copied in join its library at once.
 With the package's
-.B diptyx\-mount.service
+.B duodecimo\-mount.service
 the card is mounted by itself while the Diptyx is plugged in (see FILES).
 .TP
 .BR install " [" \-\-list "] [" "\-\-drive \fIdir\fR" "] [" "\-\-source \fIplace\fR" "] \fIcollection\fR..."
@@ -237,7 +240,7 @@ Install font and hyphenation collections on the card, over Wi-Fi, or with
 into the card mounted at
 .I dir
 by
-.BR "diptyx transfer" .
+.BR "duodecimo transfer" .
 .B \-\-list
 lists the collections:
 .B standins
@@ -285,7 +288,7 @@ enlarges by a whole factor,
 also writes each page alone, and
 .B \-\-photo
 also sets the pages into a photograph of the Diptyx from diptyx.dev, fetched once into
-.I ~/.cache/diptyx
+.I ~/.cache/duodecimo
 (it needs Pillow).
 .B \-i
 .RI [ dir ]
@@ -433,7 +436,7 @@ Photographs and gradients are dithered without it, as it would draw bands across
 The margins around a picture that fills the page are one solid gray.
 Setting any of these four draws the page shown again, so pictures can be compared on it.
 .PP
-.B "diptyx panel \-\-calibrate"
+.B "duodecimo panel \-\-calibrate"
 does the tuning described next, asking only which cells match: answer with a cell's
 percentage, two it falls between (such as
 .BR 64\-68 ),
@@ -447,7 +450,7 @@ It changes one frame count for each gray, and leaves the return frames, the flas
 the clearing frames, which need the judgments below, alone.
 .PP
 To tune a Diptyx by hand, first draw the calibration page with
-.BR "diptyx panel \-\-test full" :
+.BR "duodecimo panel \-\-test full" :
 the left page shows light gray, the right dark gray, each as a large patch and as the right
 halves of ten cells whose left halves are dithers of black and white at the percentages
 labeled.
@@ -463,7 +466,7 @@ frames make dark gray lighter, more
 darker.
 Change one by a frame at a time, draw the page again, and aim for 67 and 33.
 Then do the same for turns with
-.BR "diptyx panel \-\-test turn" ,
+.BR "duodecimo panel \-\-test turn" ,
 where more
 .B turnLight
 or
@@ -487,7 +490,7 @@ is too short, and old strokes showing whiter than the paper mean they are too lo
 thin strokes faint in patches mean
 .B turnBlack
 is too short.
-.B "diptyx panel \-\-test stripes"
+.B "duodecimo panel \-\-test stripes"
 draws one-pixel stripes and checkerboards, black and white on the left page and the grays
 on the right, each between solid bands: they should be even across both panels.
 Patterns garbled, or a panel dimmer than the other, mean the panel's drivers cannot keep up
@@ -519,92 +522,105 @@ and
 .BR rm :
 use the web transfer even when the Diptyx is connected by USB.
 .SH ENVIRONMENT
+Each variable's name before the rename,
+.B DIPTYX_
+in place of
+.BR DUODECIMO_ ,
+is read when the new one is unset.
 .TP
-.B DIPTYX_PORT
+.B DUODECIMO_PORT
 The serial port, in place of finding it by its USB ID.
 .TP
-.B DIPTYX_HOST
+.B DUODECIMO_HOST
 The Diptyx's name or address for the Wi-Fi commands (default
 .BR diptyx.local ).
 .TP
-.B DIPTYX_PASSWORD
+.B DUODECIMO_PASSWORD
 The web page's password.
 .TP
-.B DIPTYX_FIRMWARE
+.B DUODECIMO_FIRMWARE
 The folder of firmware images
-.B diptyx flash
+.B duodecimo flash
 installs from (default
+.IR /usr/share/duodecimo/firmware ,
+then
 .IR /usr/share/diptyx/firmware ).
 .TP
-.B DIPTYX_BUILD
+.B DUODECIMO_BUILD
 The PlatformIO build folder for
-.BR "diptyx dev flash" .
+.BR "duodecimo dev flash" .
 .SH FILES
 .TP
-.I /usr/share/diptyx/firmware
+.I /usr/share/duodecimo/firmware
 Firmware release images for
-.BR "diptyx flash" ,
+.BR "duodecimo flash" ,
 when any are installed there.
 .TP
-.I /usr/lib/udev/rules.d/70\-diptyx.rules
+.I /usr/lib/udev/rules.d/70\-duodecimo.rules
 Gives the user logged in at the seat access to the Diptyx's serial ports, names its file
 server's port
+.I /dev/duodecimo\-files
+(and
 .IR /dev/diptyx\-files ,
-and starts
-.B diptyx\-mount.service
+its name before the rename), and starts
+.B duodecimo\-mount.service
 when that port appears.
 .TP
-.I /usr/lib/systemd/system/diptyx\-mount.service
+.I /usr/lib/systemd/system/duodecimo\-mount.service
 Mounts the card while the Diptyx is plugged in, for the user logged in at its seat alone
 (through
-.IR /usr/libexec/diptyx/diptyx\-automount ),
+.IR /usr/libexec/duodecimo/duodecimo\-automount ),
 at
 .I /media/USER/Diptyx
 or the folder named by
-.B DIPTYX_MOUNT
+.B DUODECIMO_MOUNT
 in
-.IR /etc/default/diptyx ,
+.I /etc/default/duodecimo
+(or the older
+.IR /etc/default/diptyx ),
 or for the user named there by
-.BI DIPTYX_OWNER= USER\fR[\fP: GROUP\fR]\fP
+.BI DUODECIMO_OWNER= USER\fR[\fP: GROUP\fR]\fP
 whoever is at the seat, with the modes
-.BI DIPTYX_UMASK= bits
+.BI DUODECIMO_UMASK= bits
 gives (such as
 .B 002
 for the owner's group to write the card too; see
-.BR mount.diptyx (8)).
-.BI DIPTYX_BIND= folder\fR[\fP: folder\fR]...\fP
+.BR mount.duodecimo (8)).
+.BI DUODECIMO_BIND= folder\fR[\fP: folder\fR]...\fP
 shows the same mount at more folders, bound to it and hidden from the desktop, which lists
 the card once (a desktop shows mounts under
 .I /media
 only, so a container's folder is better given here than as
-.BR DIPTYX_MOUNT ).
-.B systemctl mask diptyx\-mount.service
+.BR DUODECIMO_MOUNT ).
+.B systemctl mask duodecimo\-mount.service
 turns it off.
 .TP
-.I /usr/share/polkit\-1/rules.d/diptyx.rules
+.I /usr/share/polkit\-1/rules.d/duodecimo.rules
 Lets the user at the seat start, stop, and restart
-.B diptyx\-mount.service
+.B duodecimo\-mount.service
 without a password.
 .TP
-.I /usr/sbin/mount.diptyx
+.I /usr/sbin/mount.duodecimo
 .BR mount (8)'s
 helper for the file system type
-.BR diptyx ,
+.BR duodecimo ,
 so an
 .BR fstab (5)
 line such as
 .RS
 .EX
-/dev/diptyx\-files /media/diptyx diptyx noauto,nofail 0 0
+/dev/duodecimo\-files /media/diptyx duodecimo noauto,nofail 0 0
 .EE
 .RE
 makes
 .B mount /media/diptyx
 mount the card.
 .TP
-.I ~/.cache/diptyx
+.I ~/.cache/duodecimo
 Settings saved around full installs, and the photograph for
-.BR "capture \-\-photo" .
+.BR "capture \-\-photo" ;
+.I ~/.cache/diptyx
+while only that older folder exists.
 .SH EXIT STATUS
 0 when the command succeeded, 1 when it failed (with a message saying why), and 2 for
 a command or options not understood.
@@ -613,8 +629,8 @@ Install a firmware release, then check it:
 .PP
 .RS
 .nf
-diptyx flash diptyx_firmware_1.2.0+keithp1_patch.bin
-diptyx status
+duodecimo flash duodecimo_firmware_1.0_patch.bin
+duodecimo status
 .fi
 .RE
 .PP
@@ -622,8 +638,8 @@ Copy a folder of books to the card over Wi-Fi, and the book fonts:
 .PP
 .RS
 .nf
-diptyx cp \-r ~/books/Pratchett :
-diptyx install standins
+duodecimo cp \-r ~/books/Pratchett :
+duodecimo install standins
 .fi
 .RE
 .PP
@@ -631,8 +647,8 @@ Tune the grays of a Diptyx whose panels differ, then check a page turn's:
 .PP
 .RS
 .nf
-diptyx panel \-\-calibrate
-diptyx panel \-\-test turn
+duodecimo panel \-\-calibrate
+duodecimo panel \-\-test turn
 .fi
 .RE
 .PP
@@ -640,22 +656,22 @@ Make light gray a little lighter on full updates, then check it:
 .PP
 .RS
 .nf
-diptyx panel fullLight=8
-diptyx panel \-\-test full
+duodecimo panel fullLight=8
+duodecimo panel \-\-test full
 .fi
 .RE
 .SH REPORTING BUGS
 Report problems and ask questions as issues at
-.UR https://github.com/keith-packard/Diptyx/issues
+.UR https://github.com/keith-packard/duodecimo/issues
 .UE ,
-and send changes as pull requests there. The original Diptyx project does not support this
-firmware or its tools.
+and send changes as pull requests there. The original Diptyx project, by Martijn den Hoed,
+does not support this firmware or its tools.
 .SH SEE ALSO
 .BR esptool (1),
-.BR mount.diptyx (8),
+.BR mount.duodecimo (8),
 .BR scp (1)
 .PP
 The Diptyx's built-in manual, and
-.UR https://keith\-packard.github.io/Diptyx/
+.UR https://duodecimo.org/
 .UE ,
 which installs firmware and fonts from a browser.

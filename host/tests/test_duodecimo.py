@@ -18,7 +18,7 @@
 # OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 # DEALINGS IN THE SOFTWARE.
 
-"""Tests of the parts of diptyx that need no Diptyx."""
+"""Tests of the parts of duodecimo that need no Diptyx."""
 
 import importlib
 import os
@@ -31,28 +31,60 @@ import subprocess
 
 import pytest
 
-import diptyx
-from diptyx import check, cli, console, files, flash, panel, web
+import duodecimo
+from duodecimo import check, cli, console, env, files, flash, panel, web
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
 
 
 def test_every_command_runs_a_function():
     for name, (module, function, _) in cli.COMMANDS.items():
-        assert callable(getattr(importlib.import_module(f"diptyx.{module}"), function)), name
+        assert callable(getattr(importlib.import_module(f"duodecimo.{module}"), function)), name
 
 
 def test_help_and_version(capsys):
     assert cli.main(["-h"]) == 0
     assert "flash" in capsys.readouterr().out
     assert cli.main(["--version"]) == 0
-    assert capsys.readouterr().out.strip() == f"diptyx {diptyx.__version__}"
+    assert capsys.readouterr().out.strip() == f"duodecimo {duodecimo.__version__}"
     assert cli.main(["no-such-command"]) == 2
 
 
 def test_man_page_names_this_version():
-    header = next(l for l in (HERE / "diptyx.1").read_text().splitlines() if l.startswith(".TH"))
-    assert f'"diptyx {diptyx.__version__}"' in header
+    header = next(l for l in (HERE / "duodecimo.1").read_text().splitlines() if l.startswith(".TH"))
+    assert f'"duodecimo {duodecimo.__version__}"' in header
+
+
+def test_settings_read_under_the_old_names_too(monkeypatch):
+    monkeypatch.delenv("DUODECIMO_PORT", raising=False)
+    monkeypatch.delenv("DIPTYX_PORT", raising=False)
+    assert env.get("PORT", "default") == "default"
+    monkeypatch.setenv("DIPTYX_PORT", "/dev/old")
+    assert env.get("PORT") == "/dev/old"
+    monkeypatch.setenv("DUODECIMO_PORT", "/dev/new")
+    assert env.get("PORT") == "/dev/new"
+
+
+def test_old_cache_used_while_only_it_exists(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert env.cache_dir() == str(tmp_path / ".cache" / "duodecimo")
+    (tmp_path / ".cache" / "diptyx").mkdir(parents=True)
+    assert env.cache_dir() == str(tmp_path / ".cache" / "diptyx")
+    (tmp_path / ".cache" / "duodecimo").mkdir()
+    assert env.cache_dir() == str(tmp_path / ".cache" / "duodecimo")
+
+
+def test_new_defaults_file_wins(tmp_path, monkeypatch):
+    files_read = {"/etc/default/diptyx": "DIPTYX_MOUNT=/old\nDIPTYX_UMASK=002\n",
+                  "/etc/default/duodecimo": "# a comment\nDUODECIMO_MOUNT='/new'\n"}
+    real = open
+    def fake(path, *a, **k):
+        if path in files_read:
+            (tmp_path / "f").write_text(files_read[path])
+            return real(tmp_path / "f", *a, **k)
+        return real(path, *a, **k)
+    monkeypatch.setattr("builtins.open", fake)
+    assert env.defaults() == {"DUODECIMO_MOUNT": "/new", "DUODECIMO_UMASK": "002"}
 
 
 def test_panel_reads_the_firmware_line():
@@ -60,7 +92,7 @@ def test_panel_reads_the_firmware_line():
 
 
 def test_every_panel_setting_is_documented():
-    page = (HERE / "diptyx.1").read_text()
+    page = (HERE / "duodecimo.1").read_text()
     for name in panel.SETTINGS:
         assert f".B {name}" in page or f".BR {name}" in page, name
 
@@ -161,6 +193,20 @@ def test_installed_firmware_pairs_images(tmp_path):
     assert releases[0][1] is None and releases[1][1].endswith("keithp1.bin")
 
 
+def test_installed_firmware_prefers_new_names_and_folders(tmp_path):
+    new, old = tmp_path / "duodecimo", tmp_path / "diptyx"
+    new.mkdir()
+    old.mkdir()
+    for path in (old / "diptyx_firmware_1.0.bin", new / "duodecimo_firmware_1.0.bin",
+                 old / "diptyx_firmware_0.9_patch.bin", new / "diptyx_firmware_1.1_patch.bin",
+                 new / "duodecimo_firmware_1.1_patch.bin"):
+        path.write_bytes(b"")
+    releases = flash.installed_firmware(str(new), str(old))
+    assert releases == [("1.1", None, str(new / "duodecimo_firmware_1.1_patch.bin")),
+                        ("1.0", str(new / "duodecimo_firmware_1.0.bin"), None),
+                        ("0.9", None, str(old / "diptyx_firmware_0.9_patch.bin"))]
+
+
 @pytest.mark.parametrize("spec, expected", [
     (":books/a.epub", (None, "/books/a.epub")),
     (":", (None, "/")),
@@ -191,14 +237,16 @@ def test_describe_menu():
 
 
 def test_no_development_paths():
-    for path in (HERE / "diptyx").glob("*.py"):
+    for path in (HERE / "duodecimo").glob("*.py"):
         assert not re.search(r"/agentic|/home/claude|\.venvs", path.read_text()), path.name
 
 
-def test_card_mount_found_in_mountinfo(tmp_path, monkeypatch):
+@pytest.mark.parametrize("source", ["duodecimo", "diptyx"])
+def test_card_mount_found_in_mountinfo(tmp_path, monkeypatch, source):
     info = tmp_path / "mountinfo"
     info.write_text("22 1 0:21 / / rw - ext4 /dev/sda1 rw\n"
-                    "40 22 0:45 / /media/my\\040card rw,relatime - 9p diptyx rw,access=user,trans=fd\n")
+                    "30 22 0:44 / /mnt/other rw - 9p other rw,trans=fd\n"
+                    f"40 22 0:45 / /media/my\\040card rw,relatime - 9p {source} rw,access=user,trans=fd\n")
     real = open
     monkeypatch.setattr("builtins.open", lambda p, *a, **k: real(info if p == "/proc/self/mountinfo" else p, *a, **k))
     assert console.card_mount() == "/media/my card"
@@ -253,6 +301,7 @@ def test_ports_found_on_each_system(monkeypatch, ports, console_port, files_port
     from serial.tools import list_ports
     infos = [SimpleNamespace(device=d, location=loc, interface=name, vid=0x303a) for d, loc, name in ports]
     infos.append(SimpleNamespace(device="/dev/ttyUSB9", location="1-1:1.0", interface=None, vid=0x0403))
+    monkeypatch.delenv("DUODECIMO_PORT", raising=False)
     monkeypatch.delenv("DIPTYX_PORT", raising=False)
     monkeypatch.setattr(list_ports, "comports", lambda: infos)
     monkeypatch.setattr(console, "_interface", lambda tty: None)  # no sysfs
@@ -263,7 +312,7 @@ def test_ports_found_on_each_system(monkeypatch, ports, console_port, files_port
 def test_screen_dump_in_gray():
     """A screen dump's high planes (l, r) give each pixel its level of ink: the pixel at the
     page's top left corner (x 0, y 0) in each of the four levels, by its two planes' bits."""
-    from diptyx import console
+    from duodecimo import console
     width, height = console.WIDTH, console.HEIGHT
     at, bit = 0 // 8 + (width - 1 - 0) * (height // 8), 1 << 7   # x 0, y 0
     lines = []

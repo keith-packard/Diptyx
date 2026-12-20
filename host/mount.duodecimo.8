@@ -17,21 +17,21 @@
 .\" FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
 .\" OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 .\" DEALINGS IN THE SOFTWARE.
-.TH MOUNT.DIPTYX 8 "December 2026" "diptyx 1.2.0+keithp3" "System Administration"
+.TH MOUNT.DUODECIMO 8 "December 2026" "duodecimo 1.2.0+keithp3" "System Administration"
 .SH NAME
-mount.diptyx \- mount a Diptyx e-reader's card over USB
+mount.duodecimo \- mount a Diptyx e-reader's card over USB
 .SH SYNOPSIS
-.B mount.diptyx
+.B mount.duodecimo
 .I port dir
 .RB [ \-fnsvw ]
 .RB [ \-o
 .IR options ]
 .SH DESCRIPTION
-.B mount.diptyx
+.B mount.duodecimo
 is the
 .BR mount (8)
 helper for file systems of type
-.BR diptyx :
+.BR duodecimo :
 the Diptyx's card, served as 9P2000.L on the firmware's second USB serial port.
 It opens
 .IR port ,
@@ -47,11 +47,11 @@ It is run by
 for an
 .BR fstab (5)
 entry of type
-.BR diptyx ,
+.BR duodecimo ,
 and by
-.BR diptyx\-mount.service ,
+.BR duodecimo\-mount.service ,
 which the package's udev rules start when a Diptyx is plugged in: through
-.IR /usr/libexec/diptyx/diptyx\-automount ,
+.IR /usr/libexec/duodecimo/duodecimo\-automount ,
 it mounts the card for the user logged in at the Diptyx's seat (its udev
 .BR ID_SEAT ,
 else
@@ -182,32 +182,41 @@ Mount read-write, as by default.
 It refuses a port already marked exclusive, as that card is already mounted.
 .SH FILES
 .TP
+.I /dev/duodecimo\-files
+The Diptyx's 9P port, named by the udev rules, which also name it
 .I /dev/diptyx\-files
-The Diptyx's 9P port, named by the udev rules.
+as before the rename.
 .TP
-.I /etc/default/diptyx
-.B DIPTYX_MOUNT
+.I /etc/default/duodecimo
+.B DUODECIMO_MOUNT
 names the folder
-.B diptyx\-mount.service
+.B duodecimo\-mount.service
 mounts the card on in place of
 .IR /media/USER/Diptyx ,
 and
-.BI DIPTYX_OWNER= USER\fR[\fP: GROUP\fR]\fP
+.BI DUODECIMO_OWNER= USER\fR[\fP: GROUP\fR]\fP
 (names or numbers) gives the card to that user, whoever is logged in at the seat or none,
 in place of the user at the seat; the folder is then
-.B DIPTYX_MOUNT
+.B DUODECIMO_MOUNT
 or, for a user the system knows by name,
 .IR /media/USER/Diptyx .
-.BI DIPTYX_UMASK= bits
+.BI DUODECIMO_UMASK= bits
 (octal) passes
 .BI umask= bits\fR,\fP
 such as
 .B 002
 to let the owner's group write the card as well.
+The service reads the older
+.I /etc/default/diptyx
+too, and each setting's older name,
+.B DIPTYX_
+in place of
+.BR DUODECIMO_ ,
+when the new one is unset.
 .TP
-.I /run/diptyx/mount
+.I /run/duodecimo/mount
 The folder
-.B diptyx\-mount.service
+.B duodecimo\-mount.service
 mounted the card on, which it unmounts when stopped.
 .SH EXAMPLES
 An
@@ -217,9 +226,15 @@ line making
 mount the card:
 .PP
 .EX
-/dev/diptyx\-files /media/diptyx diptyx noauto,nofail,uid=keithp 0 0
+/dev/duodecimo\-files /media/diptyx duodecimo noauto,nofail,uid=keithp 0 0
 .EE
+.PP
+An entry of the type
+.B diptyx
+from before the rename needs its type changed, as
+.BR mount (8)
+finds a helper by its type's name.
 .SH SEE ALSO
-.BR diptyx (1),
+.BR duodecimo (1),
 .BR mount (8),
 .BR fstab (5)

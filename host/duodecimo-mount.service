@@ -19,19 +19,22 @@
 # DEALINGS IN THE SOFTWARE.
 
 # Mount the Diptyx e-reader's card while it is plugged in, for the user logged in at its seat:
-# 70-diptyx.rules starts this when the firmware's 9P port appears, and it stops when the port
-# goes. The folder is /media/USER/Diptyx unless DIPTYX_MOUNT in /etc/default/diptyx names
-# another, DIPTYX_OWNER=USER[:GROUP] there mounts it for that user in place of the one at
-# the seat, and DIPTYX_UMASK=BITS gives the files modes (002: the group writes too); to keep the card from mounting by itself, run "systemctl mask diptyx-mount.service".
+# 70-duodecimo.rules starts this when the firmware's 9P port appears, and it stops when the
+# port goes. The folder is /media/USER/Diptyx unless DUODECIMO_MOUNT in /etc/default/duodecimo
+# names another, DUODECIMO_OWNER=USER[:GROUP] there mounts it for that user in place of the
+# one at the seat, and DUODECIMO_UMASK=BITS gives the files modes (002: the group writes
+# too); to keep the card from mounting by itself, run "systemctl mask duodecimo-mount.service".
+# The old /etc/default/diptyx and its DIPTYX_* names are still read; the new file wins.
 [Unit]
 Description=Diptyx e-reader's card over USB
-Documentation=man:mount.diptyx(8) man:diptyx(1)
-BindsTo=dev-diptyx\x2dfiles.device
-After=dev-diptyx\x2dfiles.device systemd-logind.service
+Documentation=man:mount.duodecimo(8) man:duodecimo(1)
+BindsTo=dev-duodecimo\x2dfiles.device
+After=dev-duodecimo\x2dfiles.device systemd-logind.service
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
 EnvironmentFile=-/etc/default/diptyx
-ExecStart=/usr/libexec/diptyx/diptyx-automount start /dev/diptyx-files
-ExecStop=/usr/libexec/diptyx/diptyx-automount stop
+EnvironmentFile=-/etc/default/duodecimo
+ExecStart=/usr/libexec/duodecimo/duodecimo-automount start /dev/duodecimo-files
+ExecStop=/usr/libexec/duodecimo/duodecimo-automount stop

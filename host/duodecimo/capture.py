@@ -20,8 +20,8 @@
 
 """Capture the Diptyx's screens as one spread image, as a screenshot.
 
-  diptyx capture NAME          write NAME.png (".png" is added if missing)
-  diptyx capture -i [DIR]      interactive: each Enter captures the next numbered
+  duodecimo capture NAME       write NAME.png (".png" is added if missing)
+  duodecimo capture -i [DIR]   interactive: each Enter captures the next numbered
                                spread into DIR (default: shots); type a name first
                                to add it to the file name; "q" or EOF quits
 
@@ -30,7 +30,7 @@ the device. --scale enlarges by whole pixels, keeping the 1-bit edges sharp;
 --pages also writes each page alone (NAME-L.png, NAME-R.png); --photo also
 writes NAME-photo.png, the pages set into a photograph of the device
 (top_view_6.JPG from diptyx.dev, by Martijn den Hoed, fetched once into
-~/.cache/diptyx).
+~/.cache/duodecimo).
 """
 
 import argparse
@@ -40,6 +40,7 @@ import re
 import sys
 
 from . import console as cmd
+from . import env
 
 FRAME = 160   # the gray around and between the pages
 BORDER = 24   # frame width at scale 1
@@ -47,7 +48,7 @@ GUTTER = 40   # gap between the pages at scale 1
 
 
 PHOTO_URL = "https://www.diptyx.dev/images_high_res/top_view_6.JPG"
-PHOTO = os.path.expanduser("~/.cache/diptyx/top_view_6.JPG")
+PHOTO = "top_view_6.JPG"  # its name in the cache folder
 # each screen's corners in the photo (top left, top right, bottom right, bottom
 # left), from straight lines fit to its edges: the camera sat below the device,
 # so the screens widen toward the bottom
@@ -154,10 +155,11 @@ def photo_of(pages, path):
         from PIL import Image, ImageChops, ImageDraw, ImageFilter
     except ImportError:
         raise RuntimeError("--photo needs Pillow (python3-pil)")
-    if not os.path.exists(PHOTO):
-        os.makedirs(os.path.dirname(PHOTO), exist_ok=True)
-        urllib.request.urlretrieve(PHOTO_URL, PHOTO)
-    photo = Image.open(PHOTO).convert("RGB")
+    cached = os.path.join(env.cache_dir(), PHOTO)
+    if not os.path.exists(cached):
+        os.makedirs(os.path.dirname(cached), exist_ok=True)
+        urllib.request.urlretrieve(PHOTO_URL, cached)
+    photo = Image.open(cached).convert("RGB")
     over = 4  # warp from an enlarged page, so the edges antialias
     for name, quad in SCREENS.items():
         rows = pages[name]
@@ -215,7 +217,7 @@ def interactive(args):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="diptyx capture", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(prog="duodecimo capture", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("name", nargs="?", help="output file (one capture)")
     ap.add_argument("-i", "--interactive", nargs="?", const="shots", metavar="DIR", dest="dir",
                     help="capture numbered spreads into DIR (default: shots)")

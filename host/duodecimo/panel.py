@@ -20,15 +20,15 @@
 
 """Show or change the panel tuning: how the e-paper panels are driven to draw four levels of
 gray. The defaults suit the panels this firmware was tuned on; another device's panels may
-need other values, found with the test pages. diptyx(1) describes each setting, and how to
+need other values, found with the test pages. duodecimo(1) describes each setting, and how to
 tune them.
 
-  diptyx panel                    show the settings
-  diptyx panel NAME=VALUE...      change settings (VALUE "default" for the default)
-  diptyx panel --reset            put every setting back to its default
-  diptyx panel --test full|turn|stripes [--cells P...]
+  duodecimo panel                 show the settings
+  duodecimo panel NAME=VALUE...   change settings (VALUE "default" for the default)
+  duodecimo panel --reset         put every setting back to its default
+  duodecimo panel --test full|turn|stripes [--cells P...]
                                   draw a test page, until Enter is pressed
-  diptyx panel --calibrate [full|turn]
+  duodecimo panel --calibrate [full|turn]
                                   tune the grays, asking which test cells match
 
 Changes are saved with the device's settings and take effect at the next page drawn.
@@ -39,7 +39,7 @@ import sys
 
 from . import console
 
-# Each setting's meaning, as diptyx(1) gives it at greater length.
+# Each setting's meaning, as duodecimo(1) gives it at greater length.
 SETTINGS = {
     "fullHz": "full updates' frame rate, Hz (50 to 100 by 10)",
     "flash": "full updates' flash, frames each of black, white, and black",
@@ -89,7 +89,7 @@ def request(port, line):
     if answer is None:
         sys.exit("the Diptyx did not answer; its firmware may predate the panel command")
     if answer.startswith("error: "):
-        sys.exit(f"diptyx panel: {answer[7:]}")
+        sys.exit(f"duodecimo panel: {answer[7:]}")
     return parse(answer)
 
 
@@ -247,7 +247,7 @@ def calibrate(port, kinds, settings):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="diptyx panel", description=__doc__,
+    ap = argparse.ArgumentParser(prog="duodecimo panel", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("changes", nargs="*", metavar="NAME=VALUE", help="settings to change")
     ap.add_argument("--reset", action="store_true", help="put every setting back to its default")
@@ -270,9 +270,9 @@ def main(argv=None):
         for change in args.changes:
             name, equals, value = change.partition("=")
             if not equals:
-                sys.exit(f"diptyx panel: {change!r} is not NAME=VALUE")
+                sys.exit(f"duodecimo panel: {change!r} is not NAME=VALUE")
             if name not in defaults:
-                sys.exit(f"diptyx panel: no setting {name!r}; the settings are {', '.join(defaults)}")
+                sys.exit(f"duodecimo panel: no setting {name!r}; the settings are {', '.join(defaults)}")
             if value == "default":
                 value = str(defaults[name])
             pairs.append(f"{name}={value}")

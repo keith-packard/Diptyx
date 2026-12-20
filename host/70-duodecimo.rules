@@ -41,8 +41,9 @@ SUBSYSTEM=="usb", ACTION=="add", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="30
 	ATTR{idProduct}=="4003", \
 	RUN+="/bin/sh -c 'echo 303a 4003 06 > /sys/bus/usb/drivers/cdc_acm/new_id 2>/dev/null || true'"
 
-# The firmware's 9P file server (interface 02): name it /dev/diptyx-files and mount the card
-# (diptyx-mount.service, through mount.diptyx).
+# The firmware's 9P file server (interface 02): name it /dev/duodecimo-files, and
+# /dev/diptyx-files as the tool's earlier releases did, and mount the card
+# (duodecimo-mount.service, through mount.duodecimo).
 SUBSYSTEM=="tty", ACTION!="remove", ATTRS{idVendor}=="303a", ATTRS{idProduct}=="4003", \
-	ENV{ID_USB_INTERFACE_NUM}=="02", SYMLINK+="diptyx-files", \
-	TAG+="systemd", ENV{SYSTEMD_WANTS}+="diptyx-mount.service"
+	ENV{ID_USB_INTERFACE_NUM}=="02", SYMLINK+="duodecimo-files diptyx-files", \
+	TAG+="systemd", ENV{SYSTEMD_WANTS}+="duodecimo-mount.service"

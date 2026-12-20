@@ -18,7 +18,7 @@
 # OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 # DEALINGS IN THE SOFTWARE.
 
-"""Developer commands: diptyx dev COMMAND [ARGUMENTS]
+"""Developer commands: duodecimo dev COMMAND [ARGUMENTS]
 
   flash       write a firmware build or an image to flash, or read flash
   core        read the core dump the firmware saved at its last crash, and decode it
@@ -47,7 +47,7 @@ import sys
 import tempfile
 import time
 
-from . import console, rom
+from . import console, env, rom
 
 BUILD = ".pio/build/esp32-s3-devkitm-1"  # PlatformIO's build folder, within firmware_source
 
@@ -58,7 +58,7 @@ def port_argument(ap):
 
 def touch_main(name, summary):
     def main(argv=None):
-        ap = argparse.ArgumentParser(prog=f"diptyx dev {name}", description=summary)
+        ap = argparse.ArgumentParser(prog=f"duodecimo dev {name}", description=summary)
         port_argument(ap)
         if name == "press":
             ap.add_argument("buttons", nargs="+", metavar="NAME", choices=console.BUTTONS,
@@ -81,7 +81,7 @@ def touch_main(name, summary):
 
 
 def screen_main(argv=None):
-    ap = argparse.ArgumentParser(prog="diptyx dev screen", description="Print what the Diptyx's screen shows.")
+    ap = argparse.ArgumentParser(prog="duodecimo dev screen", description="Print what the Diptyx's screen shows.")
     port_argument(ap)
     ap.add_argument("--json", action="store_true", help="print the firmware's JSON as it came")
     ap.add_argument("--all", action="store_true", help="list a menu's items off the screen too")
@@ -98,12 +98,12 @@ def screen_main(argv=None):
 
 def flash_main(argv=None):
     ap = argparse.ArgumentParser(
-        prog="diptyx dev flash",
+        prog="duodecimo dev flash",
         description="Write a firmware build to the Diptyx: its app (firmware.bin at 0x10000), or with "
                     "--full the whole flash (merged.bin at 0x0, resetting the settings). The build is "
                     f"found in {BUILD}, under the current folder or its firmware_source, or in --build.")
-    ap.add_argument("--build", metavar="DIR", default=os.environ.get("DIPTYX_BUILD"),
-                    help="the PlatformIO build folder (default $DIPTYX_BUILD, else found as above)")
+    ap.add_argument("--build", metavar="DIR", default=env.get("BUILD"),
+                    help="the PlatformIO build folder (default $DUODECIMO_BUILD, else found as above)")
     ap.add_argument("--full", action="store_true", help="write merged.bin at 0x0 (resets settings)")
     ap.add_argument("--image", help="write this image instead of the build's")
     ap.add_argument("--address", default=None,
@@ -186,13 +186,13 @@ def read_piece(address, size, path, tries=3):
 
 def core_main(argv=None):
     ap = argparse.ArgumentParser(
-        prog="diptyx dev core",
+        prog="duodecimo dev core",
         description="Read the core dump the firmware saved at its last crash, from the ROM "
                     "bootloader, and decode it against the build's firmware.elf. A device "
                     "that crashes as it starts is caught as soon as it appears on USB.")
     ap.add_argument("output", nargs="?", default="core.bin", help="where to save the dump (default core.bin)")
-    ap.add_argument("--build", metavar="DIR", default=os.environ.get("DIPTYX_BUILD"),
-                    help="the PlatformIO build folder holding firmware.elf (default $DIPTYX_BUILD, "
+    ap.add_argument("--build", metavar="DIR", default=env.get("BUILD"),
+                    help="the PlatformIO build folder holding firmware.elf (default $DUODECIMO_BUILD, "
                          f"else {BUILD} here or under firmware_source)")
     ap.add_argument("--elf", help="decode against this ELF instead of the build's")
     ap.add_argument("--wait", type=float, default=600, help="seconds to wait for the Diptyx (default 600)")
@@ -264,6 +264,6 @@ def main(argv=None):
         print(__doc__.rstrip())
         return 0 if argv else 2
     if argv[0] not in COMMANDS:
-        print(f"diptyx dev: no command {argv[0]!r}\n\n{__doc__.rstrip()}", file=sys.stderr)
+        print(f"duodecimo dev: no command {argv[0]!r}\n\n{__doc__.rstrip()}", file=sys.stderr)
         return 2
     return COMMANDS[argv[0]](argv[1:])

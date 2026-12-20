@@ -18,7 +18,7 @@
 # OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 # DEALINGS IN THE SOFTWARE.
 
-"""diptyx COMMAND [ARGUMENTS]"""
+"""duodecimo COMMAND [ARGUMENTS]"""
 
 import importlib
 import sys
@@ -48,8 +48,8 @@ COMMANDS = {
 def usage():
     lines = [f"usage: {__doc__}", "", "Work with a Diptyx e-reader.", "", "commands:"]
     lines += [f"  {name:<9} {summary}" for name, (_, _, summary) in COMMANDS.items()]
-    lines += ["", "Each command takes -h for its own options; see also diptyx(1).",
-              "USB commands find the Diptyx by its USB ID ($DIPTYX_PORT overrides); Wi-Fi commands",
+    lines += ["", "Each command takes -h for its own options; see also duodecimo(1).",
+              "USB commands find the Diptyx by its USB ID ($DUODECIMO_PORT overrides); Wi-Fi commands",
               "need \"Transfer files over Wi-Fi\" running on it."]
     return "\n".join(lines)
 
@@ -67,10 +67,10 @@ def main(argv=None):
         print(usage())
         return 0 if argv else 2
     if argv[0] in ("-V", "--version"):
-        print(f"diptyx {__version__}")
+        print(f"duodecimo {__version__}")
         return 0
     if argv[0] not in COMMANDS:
-        print(f"diptyx: no command {argv[0]!r}\n\n{usage()}", file=sys.stderr)
+        print(f"duodecimo: no command {argv[0]!r}\n\n{usage()}", file=sys.stderr)
         return 2
     try:
         return run(argv[0], argv[1:])
