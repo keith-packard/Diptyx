@@ -192,6 +192,8 @@ private:
     size_t dataSize = 0;
     std::shared_ptr<void> stream;  // the FreeType stream of a face opened by openStream
     std::string streamPath;
+    std::string filePath;          // the file of a face opened by openFile
+    const OutlineFont *openOn(const uint8_t *source, const std::string &path) const;
     int pixels = 0;
     hb_font_t *hbFont = nullptr;   // HarfBuzz's font over this face at hbPixels, made when first shaped
     int hbPixels = 0;
