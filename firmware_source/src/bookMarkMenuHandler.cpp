@@ -19,8 +19,10 @@ BookMarkMenuHandler::BookMarkMenuHandler(Book *book, Renderer *renderer,FilePars
     this->fileParser = fileParser;
     this->leftPageFrameBuffer = leftPageFrameBuffer;
     this->rightPageFrameBuffer = rightPageFrameBuffer;
-    this->preservedFramebuffer = (unsigned char*)calloc(FRAME_BYTES,sizeof(unsigned char));
-    memcpy(preservedFramebuffer, leftPageFrameBuffer, FRAME_BYTES);
+    // The page under the menu, to draw the menu over again; without PSRAM there is no room
+    // for a second frame, and the menu is drawn over a white page.
+    this->preservedFramebuffer = BOARD_PSRAM ? (unsigned char*)calloc(FRAME_BYTES,sizeof(unsigned char)) : nullptr;
+    if (preservedFramebuffer) memcpy(preservedFramebuffer, leftPageFrameBuffer, FRAME_BYTES);
 }
 
 BookMarkMenuHandler::~BookMarkMenuHandler()
@@ -63,7 +65,8 @@ std::string BookMarkMenuHandler::label(int index, bool brief) const
 
 void BookMarkMenuHandler::drawMenu()
 {
-    memcpy(leftPageFrameBuffer, preservedFramebuffer, FRAME_BYTES);
+    if (preservedFramebuffer) memcpy(leftPageFrameBuffer, preservedFramebuffer, FRAME_BYTES);
+    else memset(leftPageFrameBuffer, 0, FRAME_BYTES);
 
     renderer->framebuffer = leftPageFrameBuffer;
     int ascender, descender, lineHeight;

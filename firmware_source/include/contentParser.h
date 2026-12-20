@@ -45,7 +45,7 @@ public:
     // End a block's last line, if it has anything on it.
     void finishBlock(bool draw, int align=LEFT_ALIGN);
     void finishPage(bool draw=false);
-    void flushToOVerflowBuffer(std::vector<int> textBlock,int textBlockIndex);
+    void flushToOVerflowBuffer(const std::vector<int> &textBlock,int textBlockIndex);
     void finishParagraph();
     // Whether the reader's paragraph spacing replaces paragraphs' CSS margins, rather than "As book".
     static bool readerSpacesParagraphs();
@@ -95,7 +95,9 @@ public:
     // drawn the same however it is reached: drawn from its start (Book::PageStart), the text
     // of its paragraph before it is decoded and gathered from paragraphNode, the text node
     // where the paragraph began.
-    static const int BIDI_PARAGRAPH_LIMIT = 65536;
+    // Without PSRAM, a paragraph's text is kept to 768 characters, in an array made as the
+    // parser is (its 4 KB, later, is often not to be had in one piece).
+    static const int BIDI_PARAGRAPH_LIMIT = BOARD_PSRAM ? 65536 : 768;
     std::vector<uint32_t> paragraphText;
     int paragraphLength = 0;  // characters gathered, past the limit too
     int paragraphDropped = 0; // of them, the first not kept, once past the limit

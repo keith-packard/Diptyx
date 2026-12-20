@@ -305,8 +305,11 @@ int utf8ToCodePoints(const char* utf8, int* out, int maxOutLen) {
 }
 
 void decodeHtmlEntities(const std::vector<int>& input, std::vector<int>& output, bool keepSpaces, bool keepNewlines) {
-    output.clear();
-    output.reserve(input.size()); // decoding never lengthens the text
+    // Decoding never lengthens the text, so input and output may be one vector, decoded in
+    // place: what is written never passes what is read.
+    if (&input != &output) output.assign(input.size(), 0);
+    size_t w = 0;
+    auto put = [&](int cp) { output[w++] = cp; };
 
     size_t i = 0;
     bool lastWasSpace = false;
@@ -315,22 +318,22 @@ void decodeHtmlEntities(const std::vector<int>& input, std::vector<int>& output,
     std::vector<size_t> segmentBreaks;
     // Handle white space as the white-space property asks: kept as is, or collapsed.
     auto space = [&](int cp) {
-        if (cp == '\n' && !keepNewlines && !keepSpaces && !output.empty() && lastWasSpace && output.back() == ' ')
-            segmentBreaks.push_back(output.size() - 1);
+        if (cp == '\n' && !keepNewlines && !keepSpaces && w > 0 && lastWasSpace && output[w - 1] == ' ')
+            segmentBreaks.push_back(w - 1);
         else if (cp == '\n' && !keepNewlines && !keepSpaces && !lastWasSpace)
-            segmentBreaks.push_back(output.size());
+            segmentBreaks.push_back(w);
         if (cp == 0x00A0) {
-            output.push_back(cp);
+            put(cp);
             lastWasSpace = false;
         } else if (cp == '\r') {
         } else if (cp == '\n' && keepNewlines) {
-            output.push_back('\n');
+            put('\n');
             lastWasSpace = true;
         } else if (keepSpaces) {
-            output.push_back(cp == '\n' ? ' ' : cp);
+            put(cp == '\n' ? ' ' : cp);
             lastWasSpace = false;
         } else if (!lastWasSpace) {
-            output.push_back(' ');
+            put(' ');
             lastWasSpace = true;
         }
     };
@@ -372,7 +375,7 @@ void decodeHtmlEntities(const std::vector<int>& input, std::vector<int>& output,
                     {
                         space(codepoint);
                     } else {
-                        output.push_back(codepoint);
+                        put(codepoint);
                         lastWasSpace = false;
                     }
 
@@ -397,10 +400,12 @@ void decodeHtmlEntities(const std::vector<int>& input, std::vector<int>& output,
         }
 
         // Regular character
-        output.push_back(cp);
+        put(cp);
         lastWasSpace = false;
         i++;
     }
+
+    output.resize(w);
 
     // Drop each collapsed line break that stands between two East Asian wide characters,
     // from the last so the earlier positions stay put.

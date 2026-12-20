@@ -2231,6 +2231,18 @@
 
       if ( size->bytecode_ready > 0 )
         return size->bytecode_ready;
+#if TT_SHARED_STACK
+      {
+        /* Diptyx: only the size hinted last keeps its bytecode state */
+        /* (ttobjs.h).                                                */
+        TT_Driver  ttdriver = (TT_Driver)FT_FACE_DRIVER( face );
+
+
+        if ( ttdriver->hinted && ttdriver->hinted != size )
+          tt_size_release_bytecode( ttdriver->hinted );
+        ttdriver->hinted = size;
+      }
+#endif
       if ( size->bytecode_ready < 0 )
       {
         FT_Bool  pedantic = FT_BOOL( load_flags & FT_LOAD_PEDANTIC );
