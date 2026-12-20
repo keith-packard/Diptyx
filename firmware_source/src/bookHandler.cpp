@@ -274,8 +274,9 @@ std::string Book::toJSON(bool summary) const {
         // start to find them: four numbers a page, the text node, the characters before the
         // page in it, the flags (PAGE_START_FLAGS), and how many text nodes before it its
         // bidirectional paragraph began (-1 for none). They belong to the page counts, and
-        // go with them when the render settings or the layout change.
-        if (!pageStarts.empty()) {
+        // go with them when the render settings or the layout change. Without PSRAM none are
+        // written: as a tree of numbers, a long book's were tens of kilobytes at each save.
+        if (BOARD_PSRAM && !pageStarts.empty()) {
             cJSON *chaptersStarts = cJSON_CreateArray();
             for (const auto &starts : pageStarts) {
                 cJSON *flat = cJSON_CreateArray();
@@ -422,8 +423,9 @@ Book *Book::fromJSON(const std::string &json) {
         cJSON_ArrayForEach(item, jlasts) book->chapterLastPages.push_back(cJSON_IsNumber(item) ? item->valueint : -1);
     }
 
-    // pageStarts, a chapter's starts in fours; kept only for a book whose chapters they fit
-    if (cJSON_IsArray(jstarts) && cJSON_GetArraySize(jstarts) <= (int)book->chapterPageCounts.size()) {
+    // pageStarts, a chapter's starts in fours; kept only for a book whose chapters they fit,
+    // and without PSRAM not at all (Book::toJSON writes none there).
+    if (BOARD_PSRAM && cJSON_IsArray(jstarts) && cJSON_GetArraySize(jstarts) <= (int)book->chapterPageCounts.size()) {
         cJSON *chapter;
         cJSON_ArrayForEach(chapter, jstarts) {
             std::vector<PageStart> starts;

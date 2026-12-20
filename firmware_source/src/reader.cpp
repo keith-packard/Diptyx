@@ -722,6 +722,9 @@ bool Reader::paginateStep()
         if(book->chapterEstimated[(from + k) % chapters]) chapter = (from + k) % chapters;
     if(chapter < 0) return false;
     bool counted = fileParser->countChapter(chapter, true);
+    // Still estimated, its count ran out of memory: counting the book stops, as it would
+    // only run out again (paginateInBackground).
+    if(counted && chapter < (int)book->chapterEstimated.size() && book->chapterEstimated[chapter]) throw std::bad_alloc();
     // The record is saved as chapters are counted, so a book closed half-counted carries on
     // where it stopped; at most every ten seconds, as each save writes the card.
     static int64_t savedAt = 0;

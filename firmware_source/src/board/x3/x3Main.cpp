@@ -54,6 +54,8 @@
 #include "nvs_flash.h"
 #include <dirent.h>
 #include <string.h>
+#include <errno.h>
+#include <unistd.h>
 #include <atomic>
 
 #include "imageHandler.h"
@@ -257,6 +259,17 @@ static void consoleTask(void *) noexcept
                 // its saved stack pointer up, for addr2line: where it waits.
                 else if (strcmp(line, "stall") == 0) reportStall();
                 else if (strcmp(line, "blocks") == 0) heapBlocks();
+                // TEMPORARY: the open book's record deleted, and a restart, so it is counted
+                // afresh (the X3's console has no "forget", which wants the book left).
+                else if (strcmp(line, "unrecord") == 0) {
+                    Device &device = Device::getInstance();
+                    std::string path = device.activeBookPath;
+                    std::string record = "/sdcard/book_data/" + path.substr(path.find_last_of('/') + 1) + ".json";
+                    printf("unrecord: %s: %s\n", record.c_str(), unlink(record.c_str()) == 0 ? "deleted" : strerror(errno));
+                    fflush(stdout);
+                    vTaskDelay(pdMS_TO_TICKS(200));
+                    esp_restart();
+                }
                 else if (strcmp(line, "where") == 0) {
                     TaskHandle_t main = xTaskGetHandle("main");
                     if (main) {
@@ -401,9 +414,10 @@ static void pass()
     if (esp_timer_get_time() - epd.DisplayPowerTimer > epd.holdUs() && epd.displaysPoweredOn && !device.inputPending() &&
         !device.pressWaiting())
         epd.SleepBoth();
-    // Not yet: counting a book's pages in idle time took the memory its pages are drawn with,
-    // so its pages keep their estimated numbers for now (to try again: it was last tried as
-    // the device's card was lost to a reset, 2026-12-20).
+    // Not yet: counting a book's pages in idle time breaks up the heap chapter by chapter
+    // (2026-12-20, Mona Lisa Overdrive: after 13 chapters, 31 KB free in blocks of at most
+    // 3.4 KB, and chapter 14's 6 KB text node did not fit; 18 KB the largest once counting
+    // stopped, against 69 KB at opening), so its pages keep their estimated numbers for now.
     // if (device.state == Device::State::Reading && device.reader->book && !device.inputPending() && !device.drawOwed)
     //     device.reader->paginateInBackground();
 }
