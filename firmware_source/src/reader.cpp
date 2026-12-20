@@ -167,8 +167,8 @@ bool Reader::renderPages(unsigned char* leftPageFrameBuffer,unsigned char* right
         if(givingWay()) return false;
         if(!counted) break;
         if(!offset && into >= 0)
-            book->currentPage = std::min(fileParser->getCurrentPageAbsolute(chapter, 0) + into,
-                                         std::max(0, book->totalPageCount - 1)) & ~1;
+            book->currentPage = spreadOf(std::min(fileParser->getCurrentPageAbsolute(chapter, 0) + into,
+                                                  std::max(0, book->totalPageCount - 1)));
     }
     for(int tries = 0; !drawn && book->pagesEstimated() && tries < (int)book->chapterPageCounts.size(); tries++)
     {
@@ -189,12 +189,8 @@ bool Reader::renderPages(unsigned char* leftPageFrameBuffer,unsigned char* right
         // Numbers that rest on estimates are set in italics.
         bool pageEstimated = !book->pagesKnownBefore(fileParser->getCurrentChapter(page));
         this->renderer->drawPageOverlay(leftPageFrameBuffer,page+1,book->totalPageCount,pageEstimated,book->pagesEstimated());
-        this->renderer->drawPageOverlay(rightPageFrameBuffer,page+2,book->totalPageCount,pageEstimated,book->pagesEstimated());
-        // if (Device::getInstance().deviceSettings.displayBattery) {
-        //     int batteryLevel = Device::getInstance().getBatteryPercentage();;
-        //     this->renderer->drawBattery(rightPageFrameBuffer,batteryLevel);
-        // }
-        if(checkBookMark()) renderer->drawBookMark(rightPageFrameBuffer,true);
+        if(BOARD_PAGES > 1) this->renderer->drawPageOverlay(rightPageFrameBuffer,page+2,book->totalPageCount,pageEstimated,book->pagesEstimated());
+        if(checkBookMark()) renderer->drawBookMark(statusPage(leftPageFrameBuffer, rightPageFrameBuffer),true);
         return true;
     }
     return false;
@@ -202,11 +198,11 @@ bool Reader::renderPages(unsigned char* leftPageFrameBuffer,unsigned char* right
 
 void Reader::showBookMarkChange()
 {
-    if(checkBookMark()) renderer->drawBookMark(rightPageFrameBuffer,true);
+    if(checkBookMark()) renderer->drawBookMark(shownStatusPage(),true);
     else
     {
         renderPages(leftPageFrameBuffer, rightPageFrameBuffer, 1);
-        if(!fileParser->blockPageOverlay()) renderer->drawBattery(rightPageFrameBuffer,Device::getInstance().getBatteryPercentage());
+        if(!fileParser->blockPageOverlay()) renderer->drawBattery(shownStatusPage(),Device::getInstance().getBatteryPercentage());
     }
 }
 
@@ -215,12 +211,13 @@ void Reader::refreshStatus()
     if(owed != Owed::None) return;   // drawn with what is owed
     if(!fileParser || fileParser->blockPageOverlay()) return;
     int level = Device::getInstance().getBatteryPercentage();
-    for(unsigned char *page : {rightPageFrameBuffer, rightPageFrameBufferNext, rightPageFrameBufferPrevious})
+    for(unsigned char *page : {shownStatusPage(), statusPage(leftPageFrameBufferNext, rightPageFrameBufferNext),
+                               statusPage(leftPageFrameBufferPrevious, rightPageFrameBufferPrevious)})
         if(page) renderer->drawBattery(page, level);
     // A few pixels change, so no full refresh is owed for it.
     bool owed = renderer->epd.idleRefreshPending;
     renderer->epd.deferFullRefresh = true;
-    renderer->epd.DisplayPicturePartial(false, rightPageFrameBuffer, 0, 0, EPD_HEIGHT, EPD_WIDTH);
+    renderer->epd.DisplayPicturePartial(BOARD_PAGES == 1, shownStatusPage(), 0, 0, EPD_HEIGHT, EPD_WIDTH);
     renderer->epd.deferFullRefresh = false;
     renderer->epd.idleRefreshPending = owed;
 }
@@ -245,7 +242,7 @@ bool Reader::needsPictureRefresh() const
 void Reader::openPage()
 {
     // Spreads begin on even pages, whichever page a chapter or an entry begins on.
-    if (book) book->currentPage &= ~1;
+    if (book) book->currentPage = spreadOf(book->currentPage);
     owe(Owed::Open);
 }
 
@@ -273,7 +270,7 @@ void Reader::prepareOwed()
     if (!book || state != State::Reading || owed != Owed::Turn || shownStale) return;
     if (turnsOwed != 1 && turnsOwed != -1) return;
     if (turnsOwed > 0 ? nextReady : previousReady) return;
-    int offset = 2 * turnsOwed;
+    int offset = BOARD_PAGES * turnsOwed;
     book->currentPage -= offset;
     prerender(offset);
     book->currentPage += offset;
@@ -304,7 +301,7 @@ void Reader::drawOwed()
         if (turns == 0) return;   // turned back to the spread shown
         if (turns == 1 || turns == -1) {
             // From the spread shown to the one laid out beside it.
-            book->currentPage -= 2 * turns;
+            book->currentPage -= BOARD_PAGES * turns;
             if (turns > 0) showNext();
             else showPrevious();
             return;
@@ -324,7 +321,7 @@ void Reader::showPage()
     profileReport("spread");
     if(needsPictureRefresh()) renderer->epd.forceRefresh();
     imagePreviouslyPresent=pictureRefresh();
-    if(!fileParser->blockPageOverlay()) renderer->drawBattery(rightPageFrameBuffer,Device::getInstance().getBatteryPercentage());
+    if(!fileParser->blockPageOverlay()) renderer->drawBattery(shownStatusPage(),Device::getInstance().getBatteryPercentage());
     // The spread replaces the opening notice, whose progress bar must not be drawn again
     // while the spreads beside it are laid out: in gray, its redraw sends the notice's whole
     // left page.
@@ -335,10 +332,10 @@ void Reader::showPage()
         [this]() {
             nextReady = previousReady = false;
             int64_t from = esp_timer_get_time();
-            prerender(2);
+            prerender(BOARD_PAGES);
             int64_t next = esp_timer_get_time();
             profileReport("next spread");
-            if (book->currentPage >= 2) prerender(-2);
+            if (book->currentPage >= BOARD_PAGES) prerender(-BOARD_PAGES);
             profileReport("previous spread");
             PROFILE_LOG(TAG, "timing: next spread laid out in %lld ms, previous in %lld ms",
                      (long long)((next - from) / 1000), (long long)((esp_timer_get_time() - next) / 1000));
@@ -362,14 +359,14 @@ std::vector<int> Reader::chapterStops()
 {
     std::vector<int> stops;
     for(size_t chapter = 0; chapter < book->chapterPageCounts.size(); chapter++)
-        stops.push_back(fileParser->getCurrentPageAbsolute(chapter, 0) & ~1);
+        stops.push_back(spreadOf(fileParser->getCurrentPageAbsolute(chapter, 0)));
     int here = fileParser->getCurrentChapter(book->currentPage);
     int before = book->currentPage > 0 ? fileParser->getCurrentChapter(book->currentPage - 1) : here;
     for(int i = 0; i < fileParser->getTOCLength(); i++)
     {
         int chapter = fileParser->getChapterIndexFromTOCindex(i);
         int page = fileParser->tocEntryPage(i, chapter == here || chapter == before);
-        if(page >= 0) stops.push_back(page & ~1);
+        if(page >= 0) stops.push_back(spreadOf(page));
     }
     std::sort(stops.begin(), stops.end());
     stops.erase(std::unique(stops.begin(), stops.end()), stops.end());
@@ -405,7 +402,7 @@ int Reader::tocIndexAt(int page)
     int found = 0, foundPage = -1;
     for(int i = 0; i < fileParser->getTOCLength(); i++)
     {
-        int at = fileParser->tocEntryPage(i, false) & ~1;
+        int at = spreadOf(fileParser->tocEntryPage(i, false));
         if(at <= page && at >= foundPage) { found = i; foundPage = at; }
     }
     return found;
@@ -420,12 +417,12 @@ void Reader::showNext()
     else
     {
         prerenderStats.miss();
-        renderPages(leftPageFrameBufferNext, rightPageFrameBufferNext, 2, 2);
+        renderPages(leftPageFrameBufferNext, rightPageFrameBufferNext, 2, BOARD_PAGES);
     }
-    book->currentPage += 2;
+    book->currentPage += BOARD_PAGES;
 
 
-    if(!fileParser->blockPageOverlay()) renderer->drawBattery(rightPageFrameBufferNext,Device::getInstance().getBatteryPercentage());
+    if(!fileParser->blockPageOverlay()) renderer->drawBattery(statusPage(leftPageFrameBufferNext, rightPageFrameBufferNext),Device::getInstance().getBatteryPercentage());
     ESP_LOGD(TAG, "image present array: %d %d %d",
          static_cast<int>(fileParser->pageImagePresent[0]),
          static_cast<int>(fileParser->pageImagePresent[1]),
@@ -466,7 +463,7 @@ void Reader::showNext()
             memcpy(leftPageFrameBuffer, leftPageFrameBufferNext, FRAME_BYTES);
             memcpy(rightPageFrameBuffer, rightPageFrameBufferNext, FRAME_BYTES);
             previousReady = true;   // the spread just left
-            prerender(2);
+            prerender(BOARD_PAGES);
         }
     );
     book->currentPageElementIndex = fileParser->pageElementIndex[1]; //store what chapter and html element the current page is at
@@ -488,10 +485,10 @@ void Reader::showPrevious()
         else
         {
             prerenderStats.miss();
-            renderPages(leftPageFrameBufferPrevious, rightPageFrameBufferPrevious, 0, -2);
+            renderPages(leftPageFrameBufferPrevious, rightPageFrameBufferPrevious, 0, -BOARD_PAGES);
         }
-        book->currentPage -= 2;
-        if(!fileParser->blockPageOverlay()) renderer->drawBattery(rightPageFrameBufferPrevious,Device::getInstance().getBatteryPercentage());
+        book->currentPage -= BOARD_PAGES;
+        if(!fileParser->blockPageOverlay()) renderer->drawBattery(statusPage(leftPageFrameBufferPrevious, rightPageFrameBufferPrevious),Device::getInstance().getBatteryPercentage());
         ESP_LOGD(TAG, "image present array: %d %d %d",
          static_cast<int>(fileParser->pageImagePresent[0]),
          static_cast<int>(fileParser->pageImagePresent[1]),
@@ -534,7 +531,7 @@ void Reader::showPrevious()
                 memcpy(rightPageFrameBuffer, rightPageFrameBufferPrevious, FRAME_BYTES);
                 nextReady = true;   // the spread just left
                 previousReady = false;
-                if(book->currentPage>=2) prerender(-2);
+                if(book->currentPage>=BOARD_PAGES) prerender(-BOARD_PAGES);
             }
         );
         book->currentPageElementIndex = fileParser->pageElementIndex[1]; //store what chapter and html element the current page is at
@@ -812,10 +809,10 @@ void Reader::turnPage(bool forward)
     }
     turnedFrom = book->currentPage;
     // Past the last spread, or before the first, the book's menu opens.
-    if(forward ? book->currentPage >= book->totalPageCount - 2 : book->currentPage < 2) middleButtonAction();
+    if(forward ? book->currentPage >= book->totalPageCount - BOARD_PAGES : book->currentPage < BOARD_PAGES) middleButtonAction();
     else
     {
-        book->currentPage += forward ? 2 : -2;
+        book->currentPage += forward ? BOARD_PAGES : -BOARD_PAGES;
         turnsOwed += forward ? 1 : -1;
         owe(Owed::Turn);
     }
@@ -943,7 +940,7 @@ void Reader::middleButtonAction()
             {
                 //Device::buzz();
                 int page = fileParser->tocEntryPage(bookMarkMenuHandler->currentVerticalElementIndex-1, true);
-                if(page >= 0) book->currentPage = page & ~1;
+                if(page >= 0) book->currentPage = spreadOf(page);
                 state = State::Reading;
                 delete bookMarkMenuHandler;
                 openPage();  

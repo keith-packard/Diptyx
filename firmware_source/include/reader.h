@@ -128,6 +128,10 @@ public:
     unsigned char* rightPageFrameBufferNext;
     unsigned char* leftPageFrameBufferPrevious;
     unsigned char* rightPageFrameBufferPrevious;
+    // The page of a spread that holds the battery and the bookmark: the right, or on a board
+    // of one page, the page.
+    static unsigned char *statusPage(unsigned char *left, unsigned char *right) { return BOARD_PAGES == 1 ? left : right; }
+    unsigned char *shownStatusPage() const { return statusPage(leftPageFrameBuffer, rightPageFrameBuffer); }
     //unsigned char* activeFrameBuffer;
 private:
 };

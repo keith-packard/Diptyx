@@ -170,8 +170,10 @@ void BookMarkMenuHandler::drawMenu()
             std::string itemString;
             if(menuElements[currentMenuElementIndex].ID==MenuElementID::GotoChapter) itemString = fileParser->getTOCItemTitle(item);
             // TRANSLATORS: a bookmark in the in-book menu's list: the pages of the spread it marks.
-            if(menuElements[currentMenuElementIndex].ID==MenuElementID::GotoMark) itemString = Translation::format(_("Page: %s-%s"), {std::to_string(book->bookMarks[item].pageIndex+1),
+            if(menuElements[currentMenuElementIndex].ID==MenuElementID::GotoMark && BOARD_PAGES > 1) itemString = Translation::format(_("Page: %s-%s"), {std::to_string(book->bookMarks[item].pageIndex+1),
                                                                      std::to_string(book->bookMarks[item].pageIndex+2)});
+            // TRANSLATORS: a bookmark in the in-book menu's list, on a reader of one page: its page.
+            else if(menuElements[currentMenuElementIndex].ID==MenuElementID::GotoMark) itemString = Translation::format(_("Page: %s"), {std::to_string(book->bookMarks[item].pageIndex+1)});
             itemString = renderer->fitBookText(itemString, false, listWidth - 2 * pad);
 
             // Items are left-aligned, with the selection across the list.

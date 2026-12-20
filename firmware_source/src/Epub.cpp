@@ -930,8 +930,25 @@ long EpubParser::ResumeReader::read(void *reader, char *buffer, size_t size)
   return n;
 }
 
+// A spread of the board's pages laid out from one chapter: on a board of one page, its page
+// alone.
+bool EpubParser::renderSpread(int pageNumber, unsigned char *leftScreenBuffer, unsigned char *rightScreenBuffer, int pageCacheIndex)
+{
+  if(BOARD_PAGES == 1)
+  {
+    Device::getInstance().renderer->clearScreenBuffer(leftScreenBuffer);
+    return renderChapterPages(pageNumber, leftScreenBuffer, nullptr, pageCacheIndex, true);
+  }
+  return renderChapterPages(pageNumber, leftScreenBuffer, rightScreenBuffer, pageCacheIndex, false);
+}
+
 bool EpubParser::renderPageToBuffers(int pageNumber, unsigned char *leftScreenBuffer, unsigned char *rightScreenBuffer, int pageCacheIndex)
 {
+  if(BOARD_PAGES == 1)
+  {
+    pageRightChapter[pageCacheIndex] = -1;
+    return renderSpread(pageNumber, leftScreenBuffer, rightScreenBuffer, pageCacheIndex);
+  }
   int leftChapter = getCurrentChapter(pageNumber);
   int rightChapter = pageNumber + 1 < activeBook->totalPageCount ? getCurrentChapter(pageNumber + 1) : leftChapter;
   pageRightChapter[pageCacheIndex] = -1;
@@ -1095,9 +1112,11 @@ bool EpubParser::renderChapterPages(int pageNumber, unsigned char *leftScreenBuf
         pageRightForced[pageCacheIndex] = parser->rightPageForced;
         pageRightBidi[pageCacheIndex] = parser->rightPageBidi;
         pageRightParagraph[pageCacheIndex] = parser->rightPageParagraph;
-        // The chapter ended before the right page, its count an estimate.
-        endedAtLeftPage = !single && parser->pageReached() <= currentPageInChapter &&
-                          currentChapter < (int)activeBook->chapterEstimated.size() && activeBook->chapterEstimated[currentChapter];
+        // The chapter ended before the spread's last page, its count an estimate: before the
+        // right page, or on a board of one page, before the page.
+        bool ended = single ? BOARD_PAGES == 1 && parser->pageReached() < currentPageInChapter
+                            : parser->pageReached() <= currentPageInChapter;
+        endedAtLeftPage = ended && currentChapter < (int)activeBook->chapterEstimated.size() && activeBook->chapterEstimated[currentChapter];
         delete parser; parser = nullptr;
         return true;
     }
@@ -1146,11 +1165,11 @@ const std::vector<size_t> &EpubParser::chapterSizes()
     return m_chapterSizes;
 }
 
-// Two pages, a spread, per so many bytes; a readable chapter has at least one spread.
+// Two pages per so many bytes; a readable chapter has at least one spread.
 static int estimatePages(size_t size, double bytesPerSpread)
 {
     if(!size) return 0;
-    return 2 * std::max(1, (int)(size / bytesPerSpread + 0.5));
+    return BOARD_PAGES * std::max(1, (int)(size * (2.0 / BOARD_PAGES) / bytesPerSpread + 0.5));
 }
 
 void EpubParser::setChapterPages(int chapter, int pages)
@@ -1166,7 +1185,7 @@ void EpubParser::setChapterPages(int chapter, int pages)
     if(locatedChapter > chapter) book->locatedPage += delta;
     for(Book::BookMark &mark : book->bookMarks)
         if(mark.chapterIndex > chapter) mark.pageIndex += delta;
-    if(delta % 2)
+    if(BOARD_PAGES > 1 && delta % 2)
     {
         // Spreads begin on even pages: the position and bookmarks stay on the spreads that
         // hold their pages.
@@ -1267,7 +1286,7 @@ bool EpubParser::countChapter(int chapter, bool abandonOnInput)
         book->bookMarks = parser->bookMarks;
         pages = parser->pageReturn + 1;
         // A chapter ends its spread when each begins one.
-        if(pages % 2 && Device::getInstance().renderSettings.chapterStart == CHAPTERS_NEW_SPREAD) pages++;
+        if(BOARD_PAGES > 1 && pages % 2 && Device::getInstance().renderSettings.chapterStart == CHAPTERS_NEW_SPREAD) pages++;
         words = parser->contentParser->wordCount;
         // The side it began on, where its layout depended on its pages' sides.
         bool usedSide = parser->usedSide;
@@ -1316,7 +1335,7 @@ bool EpubParser::countChapter(int chapter, bool abandonOnInput)
     // and kept within the chapter, in case its element is no longer there; in a chapter
     // counted already, it stays where it is.
     if(positionChapter == chapter && estimated)
-        book->currentPage = std::clamp(position & ~1, start & ~1, std::max(start & ~1, (start + pages - 1) & ~1));
+        book->currentPage = std::clamp(spreadOf(position), spreadOf(start), std::max(spreadOf(start), spreadOf(start + pages - 1)));
     if(estimated) book->chapterEstimated[chapter] = false;
     book->wordCount += words;
     ESP_LOGI(TAG, "chapter %d: %d pages (estimated %d), %d ms", chapter, pages, estimate,
@@ -1354,7 +1373,7 @@ void EpubParser::locatePosition(int chapter)
     Book *book = activeBook;
     if(chapter < 0 || chapter >= (int)book->chapterPageCounts.size()) return;
     int start = getCurrentPageAbsolute(chapter, 0);
-    book->currentPage = start & ~1;
+    book->currentPage = spreadOf(start);
     book->locatedPage = -1;
     if(chapter >= (int)book->chapterEstimated.size() || !book->chapterEstimated[chapter]) return;
     int page = 0;   // the position's page within the chapter
@@ -1393,8 +1412,8 @@ void EpubParser::locatePosition(int chapter)
                  (int)((esp_timer_get_time() - began) / 1000));
     }
     // The estimate is raised to cover the spread found, so its book-wide number falls in it.
-    if(book->chapterPageCounts[chapter] < page + 2) setChapterPages(chapter, page + 2);
-    book->currentPage = (start + page) & ~1;
+    if(book->chapterPageCounts[chapter] < page + BOARD_PAGES) setChapterPages(chapter, page + BOARD_PAGES);
+    book->currentPage = spreadOf(start + page);
     book->locatedPage = book->currentPage;
 }
 
@@ -1412,11 +1431,11 @@ int EpubParser::renderInEstimatedChapter(int pageNumber, unsigned char *leftScre
     if(chapter < 0 || chapter >= (int)book->chapterEstimated.size() || !book->chapterEstimated[chapter]) return 0;
     int start = getCurrentPageAbsolute(chapter, 0);
     if(pageNumber < start) return 0;
-    if(book->chapterPageCounts[chapter] < pageNumber - start + 2) setChapterPages(chapter, pageNumber - start + 2);
-    if(getCurrentChapter(pageNumber) != chapter || getCurrentChapter(pageNumber + 1) != chapter) return 0;
+    if(book->chapterPageCounts[chapter] < pageNumber - start + BOARD_PAGES) setChapterPages(chapter, pageNumber - start + BOARD_PAGES);
+    if(getCurrentChapter(pageNumber) != chapter || getCurrentChapter(pageNumber + BOARD_PAGES - 1) != chapter) return 0;
     pageRightChapter[pageCacheIndex] = -1;
     endedAtLeftPage = false;
-    bool drawn = renderChapterPages(pageNumber, leftScreenBuffer, rightScreenBuffer, pageCacheIndex, false);
+    bool drawn = renderSpread(pageNumber, leftScreenBuffer, rightScreenBuffer, pageCacheIndex);
     ESP_LOGI(TAG, "spread at page %d: chapter %d, page %d of it, estimated %d pages: %s%s", pageNumber, chapter, pageNumber - start,
              book->chapterPageCounts[chapter], drawn ? "drawn" : "not drawn", endedAtLeftPage ? ", the chapter ended first" : "");
     if(!drawn) return giveWayToInput && Device::getInstance().inputPending() ? -1 : 0;

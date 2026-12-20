@@ -58,6 +58,13 @@
 #define PAGE_PIXELS  (EPD_WIDTH * EPD_HEIGHT)
 
 #ifdef __cplusplus
+// A spread is the pages shown at once, BOARD_PAGES of them, beginning on a multiple of it: on
+// the Diptyx an even page, a left and a right; on a board of one page, every page.
+constexpr int spreadOf(int page)
+{
+    return page & ~(BOARD_PAGES - 1);
+}
+
 // The interface's lengths are drawn for the Diptyx's 138.3 dpi: this gives a length of its
 // pixels as this board's, the same size to the eye. On the Diptyx it is the length itself.
 constexpr int boardPixels(int diptyxPixels)

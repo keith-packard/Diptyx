@@ -91,6 +91,7 @@ public:
   // Draw pageNumber and the page after it of its chapter, or pageNumber alone into
   // leftScreenBuffer (single), for a spread whose pages are two chapters'.
   bool renderChapterPages(int pageNumber, unsigned char *leftScreenBuffer, unsigned char *rightScreenBuffer, int pageCacheIndex, bool single);
+  bool renderSpread(int pageNumber, unsigned char *leftScreenBuffer, unsigned char *rightScreenBuffer, int pageCacheIndex);
   // The spread just drawn ended its chapter at its left page while the chapter's count was
   // an estimate: its right page belongs to the next chapter.
   bool endedAtLeftPage = false;

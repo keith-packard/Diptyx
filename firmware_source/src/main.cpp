@@ -1331,7 +1331,7 @@ void main_task(void *param) {
             esp_sleep_enable_gpio_wakeup();
             if(device.state==Device::State::Reading)
             {
-                renderer->drawBattery(reader->rightPageFrameBuffer,Device::getInstance().getBatteryPercentage());
+                renderer->drawBattery(reader->shownStatusPage(),Device::getInstance().getBatteryPercentage());
                 renderer->epd.DisplayPictureBoth(reader->leftPageFrameBuffer,reader->rightPageFrameBuffer);
             }
             else if(device.state==Device::State::Notes)
