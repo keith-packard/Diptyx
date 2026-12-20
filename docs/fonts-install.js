@@ -35,7 +35,7 @@
 
 import { findCabinet, readCabinet } from "./cab.js";
 
-export const FONTS = "https://raw.githubusercontent.com/keith-packard/Diptyx/font-collections/fonts/";
+export const FONTS = "https://raw.githubusercontent.com/keith-packard/duodecimo/font-collections/fonts/";
 
 const megabytes = (n) => `${(n / 1048576).toFixed(1)} MB`;
 

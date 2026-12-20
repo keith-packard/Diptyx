@@ -1,17 +1,17 @@
-# Diptyx web pages
+# Duodecimo's web pages
 
-This folder is published with GitHub Pages at keith-packard.github.io/Diptyx/, from the
-`keithp` branch: the firmware flasher and the font installer, and the comparisons in
-`interface/` and `books/`, which Jekyll renders (`_config.yml`).
+This folder is published with GitHub Pages at www.duodecimo.org (`CNAME`; duodecimo.org
+redirects there), from the `main` branch: the firmware flasher and the font installer, and the comparisons in `interface/`
+and `books/`, which Jekyll renders (`_config.yml`).
 
 ## The flasher
 
-`index.html`, `flasher.js`, and `flasher.css` install this fork's firmware on a Diptyx over
+`index.html`, `flasher.js`, and `flasher.css` install Duodecimo on a Diptyx over
 USB, in Chrome or Edge. `esptool-js-0.7.1/` is Espressif's
 [esptool-js](https://github.com/espressif/esptool-js) 0.7.1 (`bundle.js` from its npm
 package, with its Apache License 2.0).
 
-The page lists the images in the `keithp` branch's `firmware_release` folder, through
+The page lists the images in the `main` branch's `firmware_release` folder, through
 GitHub's contents API, so each release pushed there appears without changing the page. It
 reads the app description in a chosen image to show its version, places a full image at 0x0
 and a patch at 0x10000, and refuses anything else. A Diptyx running this fork's firmware is

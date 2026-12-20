@@ -26,8 +26,8 @@ that will not fit a longer language. ar-XB: each text in English, reversed betwe
 PDF so it reads right to left, its placeholders kept as they are, and the interface's
 direction right to left; it shows the mirrored interface without a translation.
 
-Usage: pseudo-locale diptyx.pot en-XA.po
-       pseudo-locale diptyx.pot ar-XB.po"""
+Usage: pseudo-locale duodecimo.pot en-XA.po
+       pseudo-locale duodecimo.pot ar-XB.po"""
 
 import os
 

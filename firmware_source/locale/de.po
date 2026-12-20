@@ -7,8 +7,8 @@
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: Diptyx v1.2.0+keithp5-13-gc5974f77\n"
-"Report-Msgid-Bugs-To: https://github.com/keith-packard/Diptyx/issues\n"
+"Project-Id-Version: Duodecimo v1.2.0+keithp5-13-gc5974f77\n"
+"Report-Msgid-Bugs-To: https://github.com/keith-packard/duodecimo/issues\n"
 "POT-Creation-Date: 2026-12-18 09:13-0800\n"
 "PO-Revision-Date: 2026-12-15 19:44-0800\n"
 "Last-Translator: Draft by Claude (AI), not yet reviewed\n"

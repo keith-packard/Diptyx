@@ -227,10 +227,10 @@ const drop = $("drop");
 drop.ondragover = ev => { ev.preventDefault(); drop.classList.add("over"); };
 drop.ondragleave = () => drop.classList.remove("over");
 drop.ondrop = ev => { ev.preventDefault(); drop.classList.remove("over"); upload([...ev.dataTransfer.files]); };
-// The font collections: listed and unpacked by fonts-install.js from the Diptyx's site (or the
-// copy given as ?site=URL), which this page imports when the Fonts tab first opens, and sent
-// to the card as any upload is.
-const SITE = new URLSearchParams(location.search).get("site") || "https://keith-packard.github.io/Diptyx/";
+// The font collections: listed and unpacked by fonts-install.js from the project's site (or
+// the copy given as ?site=URL), which this page imports when the Fonts tab first opens, and
+// sent to the card as any upload is. The site's own host name, as duodecimo.org redirects.
+const SITE = new URLSearchParams(location.search).get("site") || "https://www.duodecimo.org/";
 let fontKit = null, collections = null;
 function fontsChosen() { $("installFonts").disabled = sending || !collections || !collections.chosen().length; }
 async function showFonts() {

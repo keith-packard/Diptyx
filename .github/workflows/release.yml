@@ -1,18 +1,19 @@
-# Publish a GitHub release for each of our release tags (v1.2.0+keithp6 and so on), once the
-# tag is on keithp: its section of firmware_release/README.md as the notes, and the two
-# firmware images as assets. The images are committed with the release (RELEASING.md), so
-# nothing is built for them. Then build the simulator's Windows installer from the tag and
-# the font-collections branch and attach it; the release stands without it if that fails.
+# Publish a GitHub release for each of Duodecimo's release tags (v2.0.0 and so on; upstream
+# Diptyx's v1.x tags are in the history too, and are not ours), once the tag is on main: its
+# section of firmware_release/README.md as the notes, and the two firmware images as assets.
+# The images are committed with the release (RELEASING.md), so nothing is built for them.
+# Then build the simulator's Windows installer from the tag and the font-collections branch
+# and attach it; the release stands without it if that fails.
 # Run by hand (gh workflow run release.yml -f tag=TAG) to publish a tag already pushed.
 name: Release
 
 on:
   push:
-    tags: ['v*\+keithp*']         # + is special in GitHub's patterns
+    tags: ['v[2-9].*', 'v[1-9][0-9].*']
   workflow_dispatch:
     inputs:
       tag:
-        description: 'The release tag to publish, such as v1.2.0+keithp6'
+        description: 'The release tag to publish, such as v2.0.0'
         required: true
 
 env:
@@ -29,12 +30,12 @@ jobs:
         with:
           ref: refs/tags/${{ env.TAG }}
           fetch-depth: 0
-      - name: Check that the tag is on keithp
+      - name: Check that the tag is on main
         run: |
-          case "$TAG" in v*+keithp*) ;; *) echo "$TAG is not a release tag"; exit 1;; esac
-          git fetch --no-tags origin keithp
+          case "$TAG" in v[2-9].*|v[1-9][0-9].*) ;; *) echo "$TAG is not a release tag"; exit 1;; esac
+          git fetch --no-tags origin main
           git merge-base --is-ancestor HEAD FETCH_HEAD || {
-              echo "$TAG is not on keithp: push keithp with the tag (git push --atomic)"
+              echo "$TAG is not on main: push main with the tag (git push --atomic)"
               exit 1
           }
       - name: Publish the release
@@ -48,8 +49,8 @@ jobs:
             echo "$tag is published already"
             exit 0
           fi
-          full="firmware_release/diptyx_firmware_${version}.bin"
-          patch="firmware_release/diptyx_firmware_${version}_patch.bin"
+          full="firmware_release/duodecimo_firmware_${version}.bin"
+          patch="firmware_release/duodecimo_firmware_${version}_patch.bin"
           for f in "$full" "$patch"; do
             [ -f "$f" ] || { echo "missing $f"; exit 1; }
           done
@@ -57,7 +58,7 @@ jobs:
           awk -v h="### $version" '$0 == h {on = 1; next} /^### / {on = 0} on' \
               firmware_release/README.md > notes.md
           [ -s notes.md ] || { echo "no notes for $version in firmware_release/README.md"; exit 1; }
-          gh release create "$tag" --title "Diptyx firmware $version" --notes-file notes.md "$full" "$patch"
+          gh release create "$tag" --title "Duodecimo $version" --notes-file notes.md "$full" "$patch"
 
   windows:
     needs: release
@@ -78,7 +79,7 @@ jobs:
         with:
           ref: refs/tags/${{ env.TAG }}
           fetch-depth: 0              # the installer's version comes from git describe
-          path: diptyx
+          path: duodecimo
       - uses: actions/checkout@v7
         with:
           ref: font-collections
@@ -91,20 +92,20 @@ jobs:
           tar -xzf sdl3.tar.gz
       - name: Build the installer
         run: |
-          git config --global --add safe.directory "$GITHUB_WORKSPACE/diptyx"
-          cmake -S diptyx/tools/simulator -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-              -DCMAKE_TOOLCHAIN_FILE="$PWD/diptyx/tools/simulator/mingw-w64.cmake" \
+          git config --global --add safe.directory "$GITHUB_WORKSPACE/duodecimo"
+          cmake -S duodecimo/tools/simulator -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_TOOLCHAIN_FILE="$PWD/duodecimo/tools/simulator/mingw-w64.cmake" \
               -DSDL3_MINGW="$PWD/SDL3-$SDL3_VERSION/x86_64-w64-mingw32" \
               -DCOLLECTIONS="$PWD/font-collections/fonts"
           ninja -C build installer
       - name: Check its name
         run: |
-          installer="build/diptyx-simulator-${TAG#v}-setup.exe"
+          installer="build/duodecimo-simulator-${TAG#v}-setup.exe"
           [ -f "$installer" ] || { echo "missing $installer"; ls build/*.exe; exit 1; }
       - uses: actions/upload-artifact@v7
         with:
           name: installer
-          path: build/diptyx-simulator-*-setup.exe
+          path: build/duodecimo-simulator-*-setup.exe
           if-no-files-found: error
 
   # Debian testing has no gh, so the installer is attached from the runner's own system.
@@ -118,4 +119,4 @@ jobs:
       - name: Attach it to the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" "diptyx-simulator-${TAG#v}-setup.exe" --repo "$GITHUB_REPOSITORY"
+        run: gh release upload "$TAG" "duodecimo-simulator-${TAG#v}-setup.exe" --repo "$GITHUB_REPOSITORY"

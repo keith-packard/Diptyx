@@ -1,14 +1,14 @@
-# Check each push to keithp, the release branch, and each pull request into it: the firmware
+# Check each push to main, the release branch, and each pull request into it: the firmware
 # builds, and the host tool's tests pass and its man page formats cleanly. Work branches are
-# checked locally before they reach keithp. The device tests need the device, so they stay
+# checked locally before they reach main. The device tests need the device, so they stay
 # local (tools/release-test, tools/ninep-test, in the notes).
 name: CI
 
 on:
   push:
-    branches: [keithp]
+    branches: [main]
   pull_request:
-    branches: [keithp]
+    branches: [main]
 
 jobs:
   firmware:
@@ -27,7 +27,7 @@ jobs:
       - name: Install PlatformIO
         run: pip install platformio
       - name: Install Nickle
-        # make_art.py draws the dog-ear with art/dogear.5c
+        # make_art.py draws the dog-ear and the logo's pictures (art/)
         run: sudo apt-get update && sudo apt-get install -y nickle cairo-5c
       - name: Build
         working-directory: firmware_source
@@ -58,5 +58,5 @@ jobs:
       - name: Man page
         run: |
           sudo apt-get install -y groff-base
-          groff -man -Tutf8 -ww -Wbreak -z host/diptyx.1 2>&1 | tee warnings  # all but lines it cannot justify
+          groff -man -Tutf8 -ww -Wbreak -z host/duodecimo.1 2>&1 | tee warnings  # all but lines it cannot justify
           test ! -s warnings

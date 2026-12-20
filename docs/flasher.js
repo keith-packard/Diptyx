@@ -20,19 +20,19 @@
  * DEALINGS IN THE SOFTWARE.
  */
 
-// Install a Diptyx firmware image over Web Serial with esptool-js.
+// Install Duodecimo on a Diptyx over Web Serial with esptool-js.
 //
-// A Diptyx running this fork's firmware restarts into the ESP32-S3's ROM bootloader when its
+// A Diptyx running this firmware restarts into the ESP32-S3's ROM bootloader when its
 // console's line coding is set to 1200 bps, then enumerates as Espressif's USB JTAG/serial
 // debug unit (303a:1001). The browser treats that as a new device, so the reader chooses it
 // a second time. The image is written with esptool's stub, and the chip is then restarted
 // into the app by clearing RTC_CNTL_FORCE_DOWNLOAD_BOOT and setting RTC_CNTL_SW_SYS_RST, as
-// diptyx flash (tools/diptyx in the notes repository) does.
+// duodecimo flash does.
 
 import { ESPLoader, Transport } from "./esptool-js-0.7.1/bundle.js";
 
-const REPO = "keith-packard/Diptyx";
-const BRANCH = "keithp";
+const REPO = "keith-packard/duodecimo";
+const BRANCH = "main";
 const LISTING = `https://api.github.com/repos/${REPO}/contents/firmware_release?ref=${BRANCH}`;
 const ESPRESSIF = 0x303a;
 const BOOTLOADER = 0x1001;           // the ROM bootloader's USB JTAG/serial debug unit
@@ -60,10 +60,12 @@ function progress(fraction) {
   if (fraction !== null) $("bar").style.width = `${Math.round(fraction * 100)}%`;
 }
 
-// The version a file name gives, "1.2.0+keithp1" for diptyx_firmware_1.2.0+keithp1_patch.bin.
+// The version a file name gives, "1.0.0" for duodecimo_firmware_1.0.0_patch.bin, and whether
+// it is one of Duodecimo's releases or the earlier ones named for the Diptyx
+// (diptyx_firmware_1.2.0+keithp6.bin), whose versions sort above Duodecimo's from 1.0.
 function parseName(name) {
-  const m = /^diptyx_firmware_(.+?)(_patch)?\.bin$/i.exec(name);
-  return m ? { version: m[1], patch: Boolean(m[2]) } : null;
+  const m = /^(duodecimo|diptyx)_firmware_(.+?)(_patch)?\.bin$/i.exec(name);
+  return m ? { version: m[2], patch: Boolean(m[3]), earlier: m[1].toLowerCase() === "diptyx" } : null;
 }
 
 // Versions compared piece by piece, numbers as numbers, newest first.
@@ -98,7 +100,7 @@ function placeImage(name, data) {
 
 function choose(name, data) {
   const { address, app, full } = placeImage(name, data);
-  if (app.project !== "ereader") throw new Error(`${name} is not Diptyx firmware (it calls itself "${app.project}")`);
+  if (app.project !== "ereader") throw new Error(`${name} is not firmware for the Diptyx (it calls itself "${app.project}")`);
   chosen = { name, data, address, version: app.version };
   $("chosen").hidden = false;
   $("chosen").textContent = `Chosen: ${name}, version ${app.version}, ` +
@@ -141,15 +143,18 @@ async function listReleases() {
     const response = await fetch(LISTING);
     if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
     const files = (await response.json()).filter((f) => f.type === "file" && parseName(f.name));
-    const versions = new Map();
+    const versions = new Map(), earlier = new Set();
     for (const file of files) {
-      const { version, patch } = parseName(file.name);
+      const { version, patch, earlier: old } = parseName(file.name);
       if (!versions.has(version)) versions.set(version, {});
       versions.get(version)[patch ? "patch" : "full"] = file;
+      if (old) earlier.add(version);
     }
     if (!versions.size) throw new Error("no releases are listed");
     box.replaceChildren();
-    [...versions.keys()].sort(newestFirst).forEach((version, index) => {
+    // Duodecimo's releases first, then the earlier ones, each newest first.
+    const order = (a, b) => (earlier.has(a) - earlier.has(b)) || newestFirst(a, b);
+    [...versions.keys()].sort(order).forEach((version, index) => {
       const group = document.createElement("div");
       group.className = "release";
       const title = document.createElement("h3");

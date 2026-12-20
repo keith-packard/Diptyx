@@ -6,8 +6,8 @@
 #, fuzzy
 msgid ""
 msgstr ""
-"Project-Id-Version: Diptyx v1.2.0+keithp6-7-g58c5d821\n"
-"Report-Msgid-Bugs-To: https://github.com/keith-packard/Diptyx/issues\n"
+"Project-Id-Version: Duodecimo v1.2.0+keithp6-7-g58c5d821\n"
+"Report-Msgid-Bugs-To: https://github.com/keith-packard/duodecimo/issues\n"
 "POT-Creation-Date: 2026-12-18 09:13-0800\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"

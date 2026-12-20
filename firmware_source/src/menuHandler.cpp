@@ -241,7 +241,7 @@ void MenuHandler::build()
 
     // The version is shown in the item itself, with where to find its source; chosen, it
     // shows them under the logo, until the next press.
-    static const char *SOURCE = "github.com/keith-packard/Diptyx";
+    static const char *SOURCE = "duodecimo.org";
     auto versionButton = std::make_shared<ActionElement>(
     renderer,
     N_("Firmware version"),

@@ -25,7 +25,7 @@
 #include <cstdint>
 
 // The console's commands that drive the interface, shared by the firmware and the simulator,
-// so a host's tests (diptyx.harness) drive either the same way: "press NAME", "open PATH",
+// so a host's tests (duodecimo.harness) drive either the same way: "press NAME", "open PATH",
 // "library", "chapter N", "screen", "set NAME[=VALUE]", "select NAME", "show NAME", "type
 // TEXT", "key NAME", "wifi examples on|off", "cache stats|reset|budget|forget", "profile", and
 // "ping". Each line is taken where it arrives (the device's USB task, the simulator's console

@@ -1,5 +1,7 @@
-Here, the compiled firmware of this fork of the Diptyx can be found. Upstream's own releases
-are in [MartijndenHoed/Diptyx](https://github.com/MartijndenHoed/Diptyx/tree/main/firmware_release).
+Here are Duodecimo's releases for the Diptyx: from 2.0.0 named `duodecimo_firmware_VERSION`,
+and before the rename, from 1.2.0+keithp1 to 1.2.0+keithp6, `diptyx_firmware_VERSION`.
+Upstream's own releases are in
+[MartijndenHoed/Diptyx](https://github.com/MartijndenHoed/Diptyx/tree/main/firmware_release).
 
 ## Releases
 

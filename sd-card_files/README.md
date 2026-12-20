@@ -6,12 +6,14 @@ EPUBS are stored in the root of the SD card
 Fonts (TrueType, OpenType, Type 1) are stored in the fonts folder
 Custom idle screens are stored in the root, and are called idle_screen_left.jpg and idle_screen_right.jpg
 
-For this firmware's releases, documentation, and source, refer to
-https://github.com/keith-packard/Diptyx
+This firmware is Duodecimo. For its releases and documentation, refer to
+https://duodecimo.org
+for its source, to
+https://github.com/keith-packard/duodecimo
 and report problems and ask questions there, as issues:
-https://github.com/keith-packard/Diptyx/issues
+https://github.com/keith-packard/duodecimo/issues
 
-This firmware began from the original Diptyx firmware:
+Duodecimo began from the original Diptyx firmware:
 https://github.com/MartijndenHoed/Diptyx
 That project does not support this firmware; please bring questions about it to the
 issues above.
