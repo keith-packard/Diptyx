@@ -1,7 +1,7 @@
 #include "styleHandler.h"
 #include <cstdlib>
 #include <cmath>
-#include <sstream>
+#include "split.h"
 #include <algorithm>
 #include <device.h>
 
@@ -142,15 +142,13 @@ static int aliasClass(const std::string &family)
     for (const auto &alias : aliases)
         if (family == alias.name) return alias.fontClass;
     // A family may be named for its kind: "... Mono", "... Sans", "... Serif", "... Roman".
-    std::istringstream words(family);
-    std::string word;
     bool sans = false, serif = false, mono = false, roman = false;
-    while (words >> word) {
+    forEachWord(family, [&](std::string_view word) {
         sans |= word == "sans" || word == "sans-serif";
         serif |= word == "serif";
         mono |= word == "mono" || word == "monospace" || word == "monospaced";
         roman |= word == "roman";
-    }
+    });
     if (mono) return OutlineFont::MONOSPACE;
     if (sans) return OutlineFont::SANS_SERIF;
     if (serif || roman) return OutlineFont::SERIF;
@@ -216,13 +214,11 @@ static void fontFamilies(const std::string &value, int &fontClass, int &named)
     fontClass = FontHandler::NO_CLASS;
     named = -1;
     std::vector<std::string> list;
-    std::istringstream in(value);
-    std::string family;
-    while (std::getline(in, family, ',')) {
-        family = trim(family);
+    forEachField(value, ',', [&](std::string_view field) {
+        std::string family = trim(std::string(field));
         if (family.size() >= 2 && (family[0] == '"' || family[0] == '\'')) family = family.substr(1, family.size() - 2);
         list.push_back(family);
-    }
+    });
     for (const auto &name : list) {
         int found = fonts.findFamily(name);
         if (found >= 0 && !fonts.familyUsable(found)) found = -1;
@@ -375,9 +371,13 @@ void Style::apply(const StyleMap &declarations, bool block)
         } else if (property == "initial-letter" || property == "-webkit-initial-letter") {
             // normal | <number> [<integer> | drop | raise]
             initialLetter = initialSink = 0;
-            std::istringstream words(value);
             std::string size, sink;
-            words >> size >> sink;
+            int n = 0;
+            forEachWord(value, [&](std::string_view word) {
+                if (n == 0) size = word;
+                else if (n == 1) sink = word;
+                n++;
+            });
             char *end = nullptr;
             double lines = size.empty() ? 0 : strtod(size.c_str(), &end);
             if (end && *end == 0 && lines >= 1) {
@@ -404,11 +404,10 @@ void Style::apply(const StyleMap &declarations, bool block)
                 {"upper-alpha", LIST_UPPER_ALPHA}, {"upper-latin", LIST_UPPER_ALPHA},
                 {"lower-roman", LIST_LOWER_ROMAN}, {"upper-roman", LIST_UPPER_ROMAN},
             };
-            std::istringstream words(value);
-            std::string word;
-            while (words >> word)
+            forEachWord(value, [&](std::string_view word) {
                 for (const auto &style : styles)
                     if (word == style.name) listStyle = style.style;
+            });
         } else if (property == "margin-top") {
             margin[0] = value;
         } else if (property == "margin-right") {

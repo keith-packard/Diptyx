@@ -11,7 +11,6 @@
 #include "imageHandler.h"
 #include <contentParser.h>
 #include "miniCSS.h"
-#include <sstream>
 #include <Epub.h>
 #include <string_view>
 #include "bookHandler.h"

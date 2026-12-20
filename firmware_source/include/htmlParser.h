@@ -9,7 +9,6 @@
 #include <contentParser.h>
 #include <unordered_map>
 #include "miniCSS.h"
-#include <sstream>
 #include <Epub.h>
 #include "styleHandler.h"
 #include <string_view>

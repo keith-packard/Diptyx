@@ -6,6 +6,7 @@
 #include "imageHandler.h"
 #include "device.h"
 #include "esp_heap_caps.h"  // for heap_caps_get_free_size
+#include <array>
 
 // The light and dark grays' reflectance, in thousandths of white's, as dithering takes them:
 // measured on the panels against black-and-white dither (the console's "graytest"), light
@@ -136,16 +137,22 @@ Taps lanczosTaps(int source, int target)
 
 // sRGB to linear light, and back through a table made by searching the same one, so a gray
 // that is not resized comes back unchanged.
+// The table is made as the firmware is compiled (GCC evaluates its pow in a constant
+// expression), so it is in flash, not built in RAM at the first picture.
+constexpr std::array<uint16_t, 256> LINEAR_TABLE = [] {
+    std::array<uint16_t, 256> table{};
+    for (int v = 0; v < 256; v++) {
+        double c = v / 255.0;
+        c = c <= 0.04045 ? c / 12.92 : __builtin_pow((c + 0.055) / 1.055, 2.4);
+        table[v] = (uint16_t)(c * LINEAR_MAX + 0.5);   // lround, for c not below 0
+    }
+    return table;
+}();
+static_assert(LINEAR_TABLE[255] == LINEAR_MAX && LINEAR_TABLE[0] == 0);
+
 const uint16_t *toLinear()
 {
-    static uint16_t table[256];
-    if (table[255] == 0)
-        for (int v = 0; v < 256; v++) {
-            double c = v / 255.0;
-            c = c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
-            table[v] = (uint16_t)lround(c * LINEAR_MAX);
-        }
-    return table;
+    return LINEAR_TABLE.data();
 }
 
 uint8_t searchSRGB(int linear)
@@ -1232,16 +1239,14 @@ void Image::floydSteinbergDither() {
     // (frame.h), as grayReflectance gives them.
     const int REFLECTANCE[4] = {WHITE, WHITE * grayReflectance[0] / 1000, WHITE * grayReflectance[1] / 1000, 0};
     const int BETWEEN[3] = {REFLECTANCE[0] + REFLECTANCE[1], REFLECTANCE[1] + REFLECTANCE[2], REFLECTANCE[2] + REFLECTANCE[3]};
-    static int16_t linear[256];
-    static int madeFor = -1;
-    if (madeFor != pictureExponent) {
-        madeFor = pictureExponent;
-        for (int v = 0; v < 256; v++) {
-            float c = v / 255.0f;
-            if (pictureExponent) c = powf(c, pictureExponent / 10.0f);
-            else c = c <= 0.04045f ? c / 12.92f : powf((c + 0.055f) / 1.055f, 2.4f);
-            linear[v] = (int16_t)lroundf(c * WHITE);
-        }
+    // Made for each picture, on the stack, as the panel tuning may change the exponent: 256
+    // powers, against 512 bytes of RAM kept between pictures.
+    int16_t linear[256];
+    for (int v = 0; v < 256; v++) {
+        float c = v / 255.0f;
+        if (pictureExponent) c = powf(c, pictureExponent / 10.0f);
+        else c = c <= 0.04045f ? c / 12.92f : powf((c + 0.055f) / 1.055f, 2.4f);
+        linear[v] = (int16_t)lroundf(c * WHITE);
     }
     // The dead zone is for pictures made of flat areas, screenshots and line art, whose most
     // common few grays (each with its neighbors, for a JPEG's noise) cover half the picture;

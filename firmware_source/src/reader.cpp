@@ -1,6 +1,7 @@
 #include "cacheStats.h"
 #include "allocation.h"
 #include "profile.h"
+#include <algorithm>
 #include "frame.h"
 #include "reader.h"
 #include "esp_log.h"
