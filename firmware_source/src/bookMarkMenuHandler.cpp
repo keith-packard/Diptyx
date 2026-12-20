@@ -19,10 +19,12 @@ BookMarkMenuHandler::BookMarkMenuHandler(Book *book, Renderer *renderer,FilePars
     this->fileParser = fileParser;
     this->leftPageFrameBuffer = leftPageFrameBuffer;
     this->rightPageFrameBuffer = rightPageFrameBuffer;
-    // The page under the menu, to draw the menu over again; without PSRAM there is no room
-    // for a second frame, and the menu is drawn over a white page.
+    // The page under the menu, to draw the menu over again. Without PSRAM there is no room
+    // for a second frame: on a board of one plane the display list holds the page, drawn
+    // again from it under each change (pageMark); else the menu is drawn over a white page.
     this->preservedFramebuffer = BOARD_PSRAM ? (unsigned char*)calloc(FRAME_BYTES,sizeof(unsigned char)) : nullptr;
     if (preservedFramebuffer) memcpy(preservedFramebuffer, leftPageFrameBuffer, FRAME_BYTES);
+    else if (DisplayList::recording(leftPageFrameBuffer)) pageMark = DisplayList::mark();
 }
 
 BookMarkMenuHandler::~BookMarkMenuHandler()
@@ -66,6 +68,7 @@ std::string BookMarkMenuHandler::label(int index, bool brief) const
 void BookMarkMenuHandler::drawMenu()
 {
     if (preservedFramebuffer) memcpy(leftPageFrameBuffer, preservedFramebuffer, FRAME_BYTES);
+    else if (pageMark >= 0 && DisplayList::rewind(pageMark)) DisplayList::replay(*renderer, leftPageFrameBuffer, 1);
     else {
         memset(leftPageFrameBuffer, 0, FRAME_BYTES);
         if (DisplayList::recording(leftPageFrameBuffer)) DisplayList::clear();

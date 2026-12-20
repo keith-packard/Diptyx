@@ -59,6 +59,8 @@ class BookMarkMenuHandler
         // always is, Up and Down moving in it; on a board whose front buttons alone work the
         // menu (the X3's), it opens with Confirm and closes with Back.
         bool listOpen = BOARD_PAGES > 1;
+        // The display list's mark where the page under the menu ends (DisplayList::mark), or -1.
+        int pageMark = -1;
         int maxVerticalElements = 0;
         bool bookMarkOnPage = false;
 
