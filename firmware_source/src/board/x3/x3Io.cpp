@@ -99,6 +99,19 @@ void readButtons()
     if (!adc) return;
     if (adc_oneshot_read(adc, ADC_CHANNEL_1, &below) != ESP_OK) below = 4095;
     if (adc_oneshot_read(adc, ADC_CHANNEL_2, &above) != ESP_OK) above = 4095;
+    // TEMPORARY: each ladder's rung as it changes, with its reading, to check the bands.
+    auto rung = [](const Rung *rungs, size_t count, int reading) {
+        for (size_t i = 0; i < count; i++)
+            if (reading >= rungs[i].low && reading < rungs[i].high) return (int)i;
+        return -1;
+    };
+    static int lastBelow = -1, lastAbove = -1;
+    int b = rung(BELOW, sizeof BELOW / sizeof BELOW[0], below), a = rung(ABOVE, sizeof ABOVE / sizeof ABOVE[0], above);
+    if (b != lastBelow || a != lastAbove) {
+        ESP_LOGI(TAG, "ladders: below %d (rung %d), above %d (rung %d)", below, b, above, a);
+        lastBelow = b;
+        lastAbove = a;
+    }
 }
 
 bool buttonDown(gpio_num_t button)
