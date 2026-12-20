@@ -1,0 +1,7 @@
+# The dog-ear drawn for each board (art/dogear.5c), by make_art.py into
+# generated/dogear-NAME.bin and by the simulator's build into its own: the
+# board's name, the fold's legs in its pixels, and its panel's inks.
+diptyx 48 4
+# The same fold at the X3's 180 DPI (boardPixels); its grays are drawn a plane at a time
+# from the display list (BOARD_ONE_PLANE).
+x3 63 4

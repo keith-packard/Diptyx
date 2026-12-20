@@ -59,6 +59,8 @@ void rect(int x, int y, int width, int height, bool ink);
 void raw(int x, int y, int width, int height);
 // Renderer::moveRowsDown.
 void moveRows(int from, int to, int rows);
+// Renderer::drawDogEar, a bookmarked page's dog-ear.
+void dogEar();
 
 // Whether anything drawn has grays: without, the panel's gray pass is skipped.
 bool hasGrays();

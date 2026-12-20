@@ -84,7 +84,6 @@ ICONS = [
     (0xE1A7, "drawn", "bluetooth_rune", 0),       # the Bluetooth rune: Bluetooth is running (draw_bluetooth_rune)
     (0x2715, "material", 0xE5CD, 0, 1.1, 0.36),   # ✕ close: the in-book bar's return to the book
     (0xE000, "drawn", "dog_ear", 0),              # the dog-ear of a bookmarked page (draw_dog_ear)
-    (0xE001, "drawn", "dog_ear_flap", 0),         # its flap alone, drawn on the page, whose edges are the bezel's
     (0x2212, "dejavu-sans", 0x2212, 0),           # − remove a bookmark (+ is ASCII)
     (0x2699, "material", 0xE8B8, 0, 1.1, 0.36),   # ⚙ settings: the in-book bar's, shortened
     (0xE8DE, "material", 0xE8DE, 0, 1.1, 0.36),   # the table of contents, shortened
@@ -147,8 +146,7 @@ def cmap(path):
 # into the fold; the corner beyond it is gone, left empty; and the flap lies on the page, a
 # triangle with a white center, its right angle pointing into the page. Drawn here, as no
 # source font has one, in a square as tall as the other icons, centered at their height.
-# On the page the firmware draws the flap alone (U+E001, the bezel standing in for the
-# edges), larger, matching DOG_EAR_* in renderer.cpp. Its lines are hinted: the outer
+# (A bookmarked page's own, larger, is drawn by art/dogear.5c.) Its lines are hinted: the outer
 # points rounded to the pixel grid, and each inner point a stroke (cvt 0) from its edge,
 # never under a pixel, so the lines stay one pixel wide at the smallest menu sizes. Glyphs
 # are drawn in gray, each pixel's coverage to the nearest of four levels of ink, and a
@@ -166,10 +164,7 @@ def dog_ear_cvt(units):
     w = DOG_EAR_STROKE * DOG_EAR_SIDE * units
     return [round(w), round(3 * w)]
 
-def draw_dog_ear_flap(pen, units):
-    return draw_dog_ear(pen, units, edges=False)
-
-def draw_dog_ear(pen, units, edges=True):
+def draw_dog_ear(pen, units):
     """Draw the glyph; returns its advance and its hinting instructions."""
     import math
     s = DOG_EAR_SIDE * units
@@ -191,13 +186,12 @@ def draw_dog_ear(pen, units, edges=True):
     rounded = {"x": [], "y": []}
     placed = {"x": [], "y": []}
     # TrueType fills clockwise contours; a counter runs the other way.
-    if edges:
-        t = polygon([(x0, y1), (x1 - f, y1), (x1 - f, y1 - w), (x0, y1 - w)])    # the top edge
-        r = polygon([(x1 - w, y1 - f), (x1, y1 - f), (x1, y0), (x1 - w, y0)])    # the right edge
-        rounded["x"] += [t[0], t[3], t[1], t[2], r[1], r[2]]
-        rounded["y"] += [t[0], t[1], r[0], r[1], r[2], r[3]]
-        placed["x"] += [(r[0], r[1], 0), (r[3], r[2], 0)]
-        placed["y"] += [(t[3], t[0], 0), (t[2], t[1], 0)]
+    t = polygon([(x0, y1), (x1 - f, y1), (x1 - f, y1 - w), (x0, y1 - w)])    # the top edge
+    r = polygon([(x1 - w, y1 - f), (x1, y1 - f), (x1, y0), (x1 - w, y0)])    # the right edge
+    rounded["x"] += [t[0], t[3], t[1], t[2], r[1], r[2]]
+    rounded["y"] += [t[0], t[1], r[0], r[1], r[2], r[3]]
+    placed["x"] += [(r[0], r[1], 0), (r[3], r[2], 0)]
+    placed["y"] += [(t[3], t[0], 0), (t[2], t[1], 0)]
     a, b, c = (x1 - f, y1), (x1, y1 - f), (x1 - f, y1 - f)               # the flap
     o = polygon([a, b, c])
     inner = f - 4 * w  # in by w at the right angle, and 3w (cvt 1) from the diagonal's ends
