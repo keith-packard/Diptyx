@@ -186,14 +186,28 @@ int OutlineFont::faceCount(const std::string &path)
     return count;
 }
 
+// Another font open on the same source (the same data in memory, or the same file and face),
+// whose FreeType face a font opening it shares (openShared) rather than parsing the font's
+// tables again: the book, the menus, the status line, and the icons each opened their own,
+// a face for every size of the icons.
+const OutlineFont *OutlineFont::openOn(const uint8_t *source, const std::string &path) const
+{
+    for (const OutlineFont *f = first; f; f = f->next)
+        if (f != this && f->face && ((source && f->data == source) || (!path.empty() && (f->streamPath == path || f->filePath == path))))
+            return f;
+    return nullptr;
+}
+
 bool OutlineFont::openFile(const std::string &path)
 {
     close();
     if (!library()) return false;
+    if (const OutlineFont *open = openOn(nullptr, path)) return openShared(*open);
     int index;
     std::string file = faceFile(path, index);
     if (FT_New_Face(library(), file.c_str(), index, &face) == 0) {
         size = face->size;
+        filePath = path;
         codes.reserve();
         return true;
     }
@@ -206,6 +220,7 @@ bool OutlineFont::openMemory(const uint8_t *data, size_t size)
 {
     close();
     if (!library()) return false;
+    if (const OutlineFont *open = openOn(data, std::string())) return openShared(*open);
     if (FT_New_Memory_Face(library(), data, size, 0, &face) == 0)
     {
         this->data = data;
@@ -377,6 +392,7 @@ bool OutlineFont::openStream(const std::string &path)
 {
     close();
     if (!library()) return false;
+    if (const OutlineFont *open = openOn(nullptr, path)) return openShared(*open);
     int index;
     std::string file = faceFile(path, index);
     struct stat st;
@@ -425,6 +441,7 @@ bool OutlineFont::openShared(const OutlineFont &source)
     ownSize = true;
     stream = source.stream;
     streamPath = source.streamPath;
+    filePath = source.filePath;
     data = source.data;
     dataSize = source.dataSize;
     codes.reserve();
@@ -470,6 +487,7 @@ void OutlineFont::close()
     codes.release();
     stream.reset();
     streamPath.clear();
+    filePath.clear();
     data = nullptr;
     dataSize = 0;
     pixels = 0;
