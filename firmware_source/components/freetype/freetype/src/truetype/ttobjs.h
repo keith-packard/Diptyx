@@ -268,10 +268,24 @@ FT_BEGIN_HEADER
 #if TT_SHARED_STACK
     FT_Long*  stack;           /* Diptyx: the stack every size borrows */
     FT_Long   stackSize;       /* Diptyx: its size, in elements        */
+    /* Diptyx: the one size whose bytecode state is kept; another's is */
+    /* released when this one is hinted (tt_size_release_bytecode).    */
+    struct TT_SizeRec_*  hinted;
 #endif
 
   } TT_DriverRec;
 
+
+#if TT_SHARED_STACK
+  /* Diptyx: let go of a size's bytecode state (its execution context, */
+  /* storage and CVT, function definitions, and twilight zone), which  */
+  /* is made again, the font program and the CVT program run again,   */
+  /* when the size is next hinted.  On a board without PSRAM only the  */
+  /* size hinted last keeps it: a book's text, headings, and status    */
+  /* line had a dozen sizes, each holding about 3 KB.                  */
+  FT_LOCAL( void )
+  tt_size_release_bytecode( TT_Size  size );
+#endif
 
   /* Note: All of the functions below (except tt_size_reset()) are used    */
   /* as function pointers in a FT_Driver_ClassRec.  Therefore their        */

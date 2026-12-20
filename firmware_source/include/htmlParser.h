@@ -161,7 +161,7 @@ public:
     bool visitText(std::string_view text);
     // Buffers for text nodes, kept between them so they are rarely allocated.
     std::string textValue;
-    std::vector<int> codePoints, decoded, expanded;
+    std::vector<int> decoded, expanded;
     bool VisitExit(const xml::XMLElement &element);
     void parse();
     Renderer* renderer = nullptr;

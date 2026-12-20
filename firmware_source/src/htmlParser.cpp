@@ -1209,9 +1209,10 @@ bool HtmlParser::visitText(std::string_view textValue)
   if(previewElement >= 0 && !previewStarted) skippedTextStats.miss();
   std::vector<int> &intArray = decoded;
   intArray.clear();
-  if(encoding==UTF8) utf8ToCodePoints(textValue, codePoints);
-  else if(encoding==ISO8859_1) ISO8859_1ToCodePoints(textValue, codePoints);
-  if(encoding==UTF8 || encoding==ISO8859_1) decodeHtmlEntities(codePoints, intArray, keepSpaces, keepNewlines);
+  // The code points, then their references decoded in place: one array of them, not two.
+  if(encoding==UTF8) utf8ToCodePoints(textValue, intArray);
+  else if(encoding==ISO8859_1) ISO8859_1ToCodePoints(textValue, intArray);
+  if(encoding==UTF8 || encoding==ISO8859_1) decodeHtmlEntities(intArray, intArray, keepSpaces, keepNewlines);
   if(keepNewlines)
   {
     // A line break just after <pre> is not part of its text.

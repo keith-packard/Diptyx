@@ -1093,6 +1093,17 @@
   }
 
 
+#if TT_SHARED_STACK
+  FT_LOCAL_DEF( void )
+  tt_size_release_bytecode( TT_Size  size )
+  {
+    tt_size_done_bytecode( size );
+    size->bytecode_ready = -1;
+    size->cvt_ready      = -1;
+  }
+#endif
+
+
   /* Initialize bytecode-related fields in the size object.       */
   /* We do this only if bytecode interpretation is really needed. */
   FT_LOCAL_DEF( FT_Error )
@@ -1260,6 +1271,16 @@
   tt_size_done( FT_Size  ttsize )           /* TT_Size */
   {
 #ifdef TT_USE_BYTECODE_INTERPRETER
+#if TT_SHARED_STACK
+    {
+      /* Diptyx: no longer the size hinted last. */
+      TT_Driver  driver = (TT_Driver)ttsize->face->driver;
+
+
+      if ( driver->hinted == (TT_Size)ttsize )
+        driver->hinted = NULL;
+    }
+#endif
     tt_size_done_bytecode( (TT_Size)ttsize );
 #else
     FT_UNUSED( ttsize );

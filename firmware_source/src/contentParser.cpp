@@ -20,6 +20,10 @@ ContentParser::ContentParser(Renderer* renderer)
     this->renderer = renderer;
     this->currentLine = 0;
     this->currentTextBlockIndex = 0;
+    if (!BOARD_PSRAM) {
+        paragraphText.reserve(BIDI_PARAGRAPH_LIMIT + 256);
+        textOverflowBuffer.reserve(1024);   // as paragraphText, before the heap breaks apart
+    }
 }
 
 ContentParser::~ContentParser()
@@ -408,6 +412,8 @@ void ContentParser::finishLine(bool draw, int align, bool wrapped)
         if (paragraphLength > 0 && paragraphFits() && (lineDirection != DIRECTION_LTR || paragraphBidi))
         {
             held.chars = std::move(line);
+            // Without PSRAM, held at its own length: a paragraph's lines wait together.
+            if (!BOARD_PSRAM) held.chars.shrink_to_fit();
             heldLines.push_back(std::move(held));
         }
         else drawLine(held, line, bidiLine(held, line));
@@ -2035,10 +2041,8 @@ int ContentParser::hyphenation(const Character &first, const std::vector<Charact
     return best;
 }
 
-void ContentParser::flushToOVerflowBuffer(std::vector<int> textBlock,int textBlockIndex)
+void ContentParser::flushToOVerflowBuffer(const std::vector<int> &textBlock,int textBlockIndex)
 {
-    for(int i=textBlockIndex;i<textBlock.size();i++)
-    {
-        this->textOverflowBuffer.push_back(textBlock[i]);
-    }
+    if (textBlockIndex < (int)textBlock.size())
+        textOverflowBuffer.insert(textOverflowBuffer.end(), textBlock.begin() + std::max(textBlockIndex, 0), textBlock.end());
 }
