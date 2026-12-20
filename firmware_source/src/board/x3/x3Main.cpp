@@ -53,6 +53,7 @@
 #include "nvs_flash.h"
 #include <dirent.h>
 #include <string.h>
+#include <atomic>
 
 #include "imageHandler.h"
 
@@ -62,6 +63,48 @@ static void memoryReport(const char *when)
 {
     ESP_LOGI(TAG, "memory %s: %u free, largest %u, least ever %u", when, (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT), (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT));
+}
+
+// TEMPORARY: every used block with its first 16 bytes, for telling owners apart by content.
+// The walk holds the heap's lock, so it gathers a hundred blocks at a time and prints after.
+static void heapBlocks()
+{
+    struct Entry {
+        void *at;
+        uint32_t size;
+        uint8_t head[16];
+    };
+    struct Chunk {
+        size_t skip, seen, count;
+        Entry entries[100];
+    };
+    static Chunk c;
+    for (size_t from = 0;; from += 100) {
+        c.skip = from;
+        c.seen = 0;
+        c.count = 0;
+        heap_caps_walk(MALLOC_CAP_8BIT, [](walker_heap_into_t, walker_block_info_t block, void *user) {
+            Chunk &c = *static_cast<Chunk *>(user);
+            if (!block.used) return true;
+            if (c.seen++ < c.skip) return true;
+            if (c.count >= 100) return false;
+            Entry &e = c.entries[c.count++];
+            e.at = block.ptr;
+            e.size = block.size;
+            memcpy(e.head, block.ptr, block.size < 16 ? block.size : 16);
+            return true;
+        }, &c);
+        for (size_t i = 0; i < c.count; i++) {
+            Entry &e = c.entries[i];
+            printf("block %p %5lu", e.at, (unsigned long)e.size);
+            for (int k = 0; k < 16; k++) printf(" %02x", e.head[k]);
+            printf(" |");
+            for (int k = 0; k < 16; k++) putchar(e.head[k] >= 32 && e.head[k] < 127 ? e.head[k] : '.');
+            printf("|\n");
+        }
+        if (c.count < 100) break;
+    }
+    printf("blocks end\n");
 }
 
 // The heap block by block (heap_caps_walk), for a map of where the memory goes: each block of
@@ -105,6 +148,92 @@ void heapCensus(const char *when)
            (unsigned)t.smallFreeCount);
 }
 
+// TEMPORARY: a main loop that makes no pass for 15 s has the code addresses on its saved stack
+// kept in RTC memory, and the chip restarted; the next start prints them, for addr2line.
+static std::atomic<uint32_t> passes{0};
+static const uint32_t STALL_MAGIC = 0x57a11ed;
+RTC_NOINIT_ATTR static uint32_t stallMagic, stallCount, stallWords[96];
+
+static void stallMonitor(void *task) noexcept
+{
+    uint32_t last = passes, still = 0;
+    while (true) {
+        vTaskDelay(pdMS_TO_TICKS(1000));
+        if (passes != last) {
+            last = passes;
+            still = 0;
+            continue;
+        }
+        if (++still < 15) continue;
+        uint32_t *sp = *(uint32_t **)task;   // the TCB's first word: its saved stack pointer
+        stallCount = 0;
+        for (int i = 0; i < 2000 && stallCount < 96; i++) {
+            uint32_t w = sp[i];
+            if ((w >= 0x42000000 && w < 0x42800000) || (w >= 0x40380000 && w < 0x403e0000)) stallWords[stallCount++] = w;
+        }
+        stallMagic = STALL_MAGIC;
+        esp_restart();
+    }
+}
+
+// TEMPORARY: the last few passes that threw, kept for the console's "stall" (a log line is
+// lost when no host is reading the console).
+RTC_NOINIT_ATTR static uint32_t failMagic, failCount;
+RTC_NOINIT_ATTR static char failWhat[4][96];
+
+// A pass of the main loop threw, most likely for want of memory, and its work was abandoned
+// as it unwound: as the Diptyx's recoverFromShortage (main.cpp), the caches give way, the book
+// is closed (its pages, part laid out, are not to be trusted), and a notice says so. Failures
+// one after another with nothing between them end in an abort and a restart, not a loop.
+static void recoverFromShortage(const char *what) noexcept
+{
+    static int inARow = 0;
+    static int64_t last = 0;
+    Memory::report("main loop", what);
+    if (failMagic != STALL_MAGIC) {
+        failMagic = STALL_MAGIC;
+        failCount = 0;
+    }
+    snprintf(failWhat[failCount % 4], sizeof failWhat[0], "%lld s: %s; %u free, largest %u", (long long)(esp_timer_get_time() / 1000000),
+             what, (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+    failCount++;
+    int64_t now = esp_timer_get_time();
+    inARow = now - last < 10000000 ? inARow + 1 : 1;
+    last = now;
+    if (inARow > 3) {
+        ESP_LOGE(TAG, "memory: failures one after another; restarting");
+        abort();
+    }
+    try {
+        Device &device = Device::getInstance();
+        Memory::release();
+        bool bookClosed = device.reader && device.reader->book != nullptr;
+        if (bookClosed) device.reader->close();   // saved, and its pages and caches freed
+        device.state = Device::State::Menu;
+        device.clearButtonLatches();
+        device.clearQueuedButtons();
+        device.notificationHandler->drawMemoryNotice(bookClosed);
+        device.memoryNoticeShown = true;
+        ESP_LOGI(TAG, "memory: recovered, in the menu");
+    } catch (...) {
+        ESP_LOGE(TAG, "memory: recovering failed too; restarting");
+        abort();
+    }
+}
+
+static void reportStall()
+{
+    if (failMagic == STALL_MAGIC)
+        for (uint32_t i = failCount > 4 ? failCount - 4 : 0; i < failCount; i++) printf("stall: pass threw at %s\n", failWhat[i % 4]);
+    if (stallMagic != STALL_MAGIC) {
+        printf("stall: none recorded\n");
+        return;
+    }
+    printf("stall: the main loop stopped; %u code addresses on its stack:\nstall:", (unsigned)stallCount);
+    for (uint32_t i = 0; i < stallCount && i < 96; i++) printf(" 0x%08lx", (unsigned long)stallWords[i]);
+    printf("\n");
+}
+
 // The console's lines, read from the USB-Serial/JTAG port as they come.
 static void consoleTask(void *) noexcept
 {
@@ -118,6 +247,22 @@ static void consoleTask(void *) noexcept
             if (length) {
                 // The shown frame, as FBDUMP lines (debugDump.h), for a host to draw.
                 if (strcmp(line, "fbdump") == 0) dumpDisplayedScreens();
+                // TEMPORARY: the main task's state and the code addresses on its stack, from
+                // its saved stack pointer up, for addr2line: where it waits.
+                else if (strcmp(line, "stall") == 0) reportStall();
+                else if (strcmp(line, "blocks") == 0) heapBlocks();
+                else if (strcmp(line, "where") == 0) {
+                    TaskHandle_t main = xTaskGetHandle("main");
+                    if (main) {
+                        uint32_t *sp = *(uint32_t **)main;
+                        printf("where: main state %d, sp %p\n", (int)eTaskGetState(main), sp);
+                        for (int i = 0; i < 400; i++) {
+                            uint32_t w = sp[i];
+                            if ((w >= 0x42000000 && w < 0x42800000) || (w >= 0x40380000 && w < 0x403e0000))
+                                printf("where: %d 0x%08lx\n", i, (unsigned long)w);
+                        }
+                    }
+                }
                 else if (!Console::line(line)) printf("console: unknown: %s\n", line);
                 Device::wake();
             }
@@ -234,9 +379,17 @@ static void pass()
     if (!device.drawOwed && esp_timer_get_time() >= epd.draftsFinishDue() && !device.pressWaiting()) epd.finishDrafts();
     if (readyOwed && !device.inputPending() && !device.pressWaiting() && !device.drawOwed && !epd.draftsPending()) {
         ESP_LOGI("EPD_MAIN", "ready %u", (unsigned)device.lastPress);
+        ESP_LOGI(TAG, "memory: %u free, largest %u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));   // TEMPORARY
         readiedPress = device.lastPress;
         readyOwed = false;
     }
+    // A page shown with no menu over it: the interface fonts' faces, opened for a menu or the
+    // status line, are closed until next drawn with (about 16 KB that a chapter's layout ran
+    // out of after the in-book menu had opened them).
+    if (device.state == Device::State::Reading && device.reader && device.reader->state != Reader::State::BookMarkMenu &&
+        !device.drawOwed && !device.pressWaiting())
+        device.renderer->fontHandler.releaseUiFonts();
     if (esp_timer_get_time() - epd.DisplayPowerTimer > epd.holdUs() && epd.displaysPoweredOn && !device.inputPending() &&
         !device.pressWaiting())
         epd.SleepBoth();
@@ -314,9 +467,17 @@ static void mainTask(void *) noexcept
         ESP_LOGI(TAG, "opening %s", path.c_str());
         openBook(path);
         Console::mainLoopRunning = true;
-        while (true) {
+        xTaskCreate(stallMonitor, "stall", 2048, xTaskGetCurrentTaskHandle(), 10, nullptr);   // TEMPORARY
+        // A pass that throws is abandoned, as on the Diptyx (main.cpp's loop), and the loop
+        // goes on; a throw that ended the task left the X3 drawn but deaf.
+        while (true) try {
+            passes++;
             pass();
             device.waitForInput(device.inputPending() || device.drawOwed ? 0 : 1000000);
+        } catch (const std::bad_alloc &) {
+            recoverFromShortage("out of memory");
+        } catch (const std::exception &e) {
+            recoverFromShortage(e.what());
         }
     });
     vTaskDelete(nullptr);
