@@ -61,6 +61,8 @@ void raw(int x, int y, int width, int height);
 void moveRows(int from, int to, int rows);
 // Renderer::drawDogEar, a bookmarked page's dog-ear.
 void dogEar();
+// Renderer::drawPicture, one of the logo's pictures (art.h).
+void picture(int picture, int x, int top);
 
 // Whether anything drawn has grays: without, the panel's gray pass is skipped.
 bool hasGrays();

@@ -1,5 +1,6 @@
 #include <string_view>
 #pragma once
+#include "art.h"
 #include "epd5in83b_V2.h"
 #include "imageHandler.h"
 #include "string"
@@ -173,6 +174,10 @@ public:
     void drawBookMark(unsigned char* framebuffer,bool value);
     // The dog-ear into the current frame, at its threshold (DisplayList replays it).
     void drawDogEar();
+    // One of the logo's pictures (art.h), its top left corner at x and top (a row's y, which
+    // counts up from the page's bottom); paintPicture draws it without recording it.
+    void drawPicture(Art::Picture picture, int x, int top);
+    void paintPicture(Art::Picture picture, int x, int top);
     void drawProgressBar(int y, int percent); // across the page, sized for the menu text
     // Returns the progress bar's left edge and width. Its partial updates are limited to
     // them, so they send nothing else in its rows.

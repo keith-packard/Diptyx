@@ -1021,9 +1021,10 @@ void Device::displayOffScreen(std::string message)
     //when entering deep sleep, there are 3 possible idle screens. 
 
     // Idle screen 1 is a picture across both pages: idle_screen_left.jpg and
-    // idle_screen_right.jpg from the card if both are there, or else the built-in printing
-    // shop engraving.
-    if (Device::getInstance().deviceSettings.standbyScreen==2) {
+    // idle_screen_right.jpg from the card if both are there, or else the logo's dormouse,
+    // asleep, and its name (art.h); it is also the current book's, when no book is open.
+    int screen = Device::getInstance().deviceSettings.standbyScreen;
+    if (screen==2 || (screen==1 && Device::getInstance().state!=Device::State::Reading)) {
         struct stat st;
         bool custom = stat("/sdcard/idle_screen_left.jpg", &st) == 0 && stat("/sdcard/idle_screen_right.jpg", &st) == 0;
         const char *paths[] = {"/sdcard/idle_screen_left.jpg", "/sdcard/idle_screen_right.jpg"};

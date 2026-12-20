@@ -1352,6 +1352,13 @@ void Renderer::drawPaddedBox(int startx, int starty, int lengthx, int lengthy, i
 
 void Renderer::drawBitmap(const Engraving *engraving)
 {
+    if (!engraving) return;
+    if (engraving->picture >= 0) {
+        // Centered across the page, and a little above its middle, clear of a band below.
+        Art::Picture picture = (Art::Picture)engraving->picture;
+        drawPicture(picture, (EPD_HEIGHT - Art::width(picture)) / 2, EPD_WIDTH * 3 / 5 + Art::height(picture) / 2);
+        return;
+    }
     drawBitmap(engraving, 0, EPD_WIDTH - 1);
 }
 
@@ -1386,6 +1393,11 @@ static void drawEngravingRowBody(PNGDRAW *row)
 
 void Renderer::drawBitmap(const Engraving *engraving, int x, int top)
 {
+    if (!engraving) return;
+    if (engraving->picture >= 0) {
+        drawPicture((Art::Picture)engraving->picture, x, top);
+        return;
+    }
     ProfileSpan span(PROFILE_ENGRAVING);
     // A board of one page has none yet: the engravings are drawn for the Diptyx's page, and
     // their decoder's 58 KB is a quarter of the X3's memory. Its notices are drawn without.
@@ -1547,6 +1559,29 @@ void Renderer::drawDogEar()
                 break;
             }
         }
+}
+
+void Renderer::drawPicture(Art::Picture picture, int x, int top)
+{
+    if (recordInto(framebuffer)) DisplayList::picture(picture, x, top);
+    paintPicture(picture, x, top);
+}
+
+void Renderer::paintPicture(Art::Picture picture, int x, int top)
+{
+    const uint8_t *end, *run = Art::data(picture, &end);
+    int width = Art::width(picture), height = Art::height(picture);
+    int column = 0, row = 0;
+    for (run += 4; run < end && row < height; run++) {
+        int level = *run >> 6, length = (*run & 63) + 1;
+        for (int i = 0; i < length; i++) {
+            if (level) drawLevel(x + column, top - row, level);
+            if (++column == width) {
+                column = 0;
+                row++;
+            }
+        }
+    }
 }
 
 void Renderer::drawPageOverlay(unsigned char* framebuffer,int currentPage,int totalPages,bool pageEstimated,bool totalEstimated)

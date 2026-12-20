@@ -239,14 +239,19 @@ void MenuHandler::build()
     }
 ));
 
-    // The version is shown in the item itself, which does nothing when chosen, with where
-    // to find its source.
+    // The version is shown in the item itself, with where to find its source; chosen, it
+    // shows them under the logo, until the next press.
+    static const char *SOURCE = "github.com/keith-packard/Diptyx";
     auto versionButton = std::make_shared<ActionElement>(
     renderer,
     N_("Firmware version"),
     esp_app_get_description()->version,
-    nullptr,
-    "github.com/keith-packard/Diptyx"
+    []() {
+        NotificationHandler *notices = Device::getInstance().notificationHandler;
+        notices->drawSplashNotice(&logo_name, nullptr, {{esp_app_get_description()->version, true}, {SOURCE, false}}, 0);
+        notices->showSplashNotice();
+    },
+    SOURCE
 );
 
     auto restoreBookSettingsButton = std::make_shared<ActionElement>(

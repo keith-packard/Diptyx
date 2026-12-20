@@ -512,7 +512,7 @@ static void powerButton()
         device.bookHandler->saveOwed();
     }
     device.saveAppState();
-    device.notificationHandler->drawNotification(_("Off; hold the power button to start it"));
+    device.notificationHandler->drawPowerOffNotification();
     sleptOnPurpose = SLEPT_MAGIC;
     Device::shutdown();
 }

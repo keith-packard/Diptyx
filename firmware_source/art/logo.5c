@@ -1,0 +1,803 @@
+#!/usr/bin/env nickle
+#
+# Copyright © 2026 Keith Packard
+#
+# Redistribution and use in source and binary forms, with or without
+# modification, are permitted provided that the following conditions
+# are met:
+#
+# 1. Redistributions of source code must retain the above copyright
+#    notice, this list of conditions and the following disclaimer.
+#
+# 2. Redistributions in binary form must reproduce the above
+#    copyright notice, this list of conditions and the following
+#    disclaimer in the documentation and/or other materials provided
+#    with the distribution.
+#
+# 3. Neither the name of the copyright holder nor the names of its
+#    contributors may be used to endorse or promote products derived
+#    from this software without specific prior written permission.
+#
+# THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+# "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+# LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
+# FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
+# COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT,
+# INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+# (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+# SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+# HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
+# STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+# ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED
+# OF THE POSSIBILITY OF SUCH DAMAGE.
+
+/*
+ * Draw the duodecimo logos and application icons with cairo.
+ *
+ *      nickle logo.5c [DIRECTORY]
+ *
+ * Writes DIRECTORY/logo and DIRECTORY/icons (here, by default): each logo as SVGs in color
+ * (NAME.svg), four grays (-gray), and black (-mono), and as PNGs at the sizes where the
+ * letters' strokes are whole pixels; and each icon as an SVG, PNGs, and a Windows .ico.
+ * DIRECTORY/standby gets the pair of pictures for the reader's standby screen, which
+ * ImageMagick makes JPEGs of.
+ *
+ * Each drawing is a function of a cairo context and a palette. The dormouse looks at how
+ * large a pixel is where it is drawn and leaves out what would not show.
+ */
+
+autoimport Cairo
+autoload Process
+
+/* ---- Palettes: 0xrrggbb, or NONE for a part left out */
+
+const int NONE = -1;
+
+typedef struct {
+    int ink;   /* the letters */
+    int shade; /* the shadow down the back */
+    int fur;
+    int face; /* and the highlights on the back and tail */
+    int edge; /* the line around the head */
+    int chin;
+    int ear; /* its inside */
+    int eye;
+    int nose;
+    int gap;   /* between the parts: the color of the ground */
+    int cover; /* the book's */
+    int pages;
+    int line; /* along the pages */
+} palette_t;
+
+const palette_t COLOR = {
+    ink = 0x000000, shade = 0x2b1006, fur = 0xd97621,
+    face = 0xffc376, edge = 0xd97621, chin = 0xfffdf6,
+    ear = 0xfffdf6, eye = 0x1c0d06, nose = 0x1c0d06, gap = 0xffffff,
+    cover = 0xc8322b, pages = 0xfffdf6, line = 0xffc376 };
+
+const palette_t GRAY = {
+    ink = 0x000000, shade = 0x000000, fur = 0x555555,
+    face = 0xaaaaaa, edge = 0x555555, chin = 0xffffff,
+    ear = 0xffffff, eye = 0x000000, nose = 0x000000, gap = 0xffffff,
+    cover = 0x555555, pages = 0xffffff, line = 0xaaaaaa };
+
+const palette_t MONO = {
+    ink = 0x000000, shade = 0x000000, fur = 0x000000,
+    face = 0x000000, edge = 0x000000, chin = 0x000000,
+    ear = 0xffffff, eye = 0xffffff, nose = NONE, gap = 0xffffff,
+    cover = 0x000000, pages = 0xffffff, line = 0x000000 };
+
+const int       NIGHT = 0x1f3a5f; /* the reader icon's ground */
+const int       CASE = 0x1c0d06;  /* the simulator icon's device */
+
+/* ---- Painting */
+
+void
+color(cairo_t cr, int c)
+{
+    set_source_rgb(
+        cr, ((c >> 16) & 0xff) / 255, ((c >> 8) & 0xff) / 255, (c & 0xff) / 255);
+}
+
+/* Fill the path, and forget it. */
+void
+ink(cairo_t cr, int c)
+{
+    if (c != NONE) {
+        color(cr, c);
+        fill_preserve(cr);
+    }
+    new_path(cr);
+}
+
+/* Draw along the path with a round pen, and forget it. */
+void
+pen(cairo_t cr, int c, real width)
+{
+    if (c != NONE) {
+        color(cr, c);
+        set_line_width(cr, width);
+        set_line_cap(cr, line_cap_t.ROUND);
+        set_line_join(cr, line_join_t.ROUND);
+        stroke_preserve(cr);
+    }
+    new_path(cr);
+}
+
+void
+disc(cairo_t cr, real x, real y, real r, int c)
+{
+    new_path(cr);
+    arc(cr, x, y, r, 0, 2 * pi);
+    close_path(cr);
+    ink(cr, c);
+}
+
+void
+box(cairo_t cr, real x, real y, real w, real h, real r)
+{
+    new_path(cr);
+    if (r == 0) {
+        rectangle(cr, x, y, w, h);
+        return;
+    }
+    arc(cr, x + w - r, y + r, r, -pi / 2, 0);
+    arc(cr, x + w - r, y + h - r, r, 0, pi / 2);
+    arc(cr, x + r, y + h - r, r, pi / 2, pi);
+    arc(cr, x + r, y + r, r, pi, 3 * pi / 2);
+    close_path(cr);
+}
+
+/* Set while drawing an SVG, which has no pixels. */
+bool vector = false;
+
+/* A pixel's size in the units now in use; 0 in an SVG. */
+real
+pixel(cairo_t cr)
+{
+    return vector ? 0
+                  : abs(device_to_user_distance(cr, (point_t) { x = 1, y = 0 }).x);
+}
+
+/* ---- The dormouse, asleep, on a field of 96: nose at 6, rump at 93, feet at 96 */
+
+void
+head_path(cairo_t cr)
+{
+    move_to(cr, 7, 70);
+    curve_to(cr, 12, 57, 23, 46, 38, 46);
+    curve_to(cr, 52, 46, 59, 55, 59, 65);
+    curve_to(cr, 59, 76, 49, 82, 36, 82);
+    curve_to(cr, 24, 82, 12, 78, 7, 70);
+    close_path(cr);
+}
+
+void
+body_path(cairo_t cr)
+{
+    move_to(cr, 20, 86);
+    curve_to(cr, 14, 40, 34, 14, 58, 14);
+    curve_to(cr, 80, 14, 93, 34, 93, 58);
+    curve_to(cr, 93, 78, 84, 90, 66, 90);
+    line_to(cr, 24, 90);
+    close_path(cr);
+}
+
+/* Around the feet, tufted along its lower edge. */
+void
+tail_path(cairo_t cr)
+{
+    move_to(cr, 79.5, 64);
+    curve_to(cr, 79.5, 77, 68, 80.5, 52, 80.5);
+    line_to(cr, 32, 80.5);
+    curve_to(cr, 26, 80, 21, 81, 15, 84);
+    line_to(cr, 21, 86);
+    line_to(cr, 13, 89.5);
+    line_to(cr, 21, 90.5);
+    line_to(cr, 16, 94.5);
+    curve_to(cr, 22, 95.5, 27, 95, 33, 93);
+    line_to(cr, 30, 96);
+    curve_to(cr, 37, 96, 45, 95, 52, 93);
+    line_to(cr, 50, 96);
+    curve_to(cr, 59, 95.5, 66, 93.5, 72, 90);
+    line_to(cr, 71.5, 93.5);
+    curve_to(cr, 79, 90, 84, 86, 87, 80);
+    line_to(cr, 88, 83);
+    curve_to(cr, 91, 77, 92.5, 71, 92.5, 64);
+    arc_negative(cr, 86, 64, 6.5, 0, -pi);
+    close_path(cr);
+}
+
+/* Draw inside a path. */
+void
+within(cairo_t cr, void(cairo_t cr) path, void() draw)
+{
+    save(cr);
+    new_path(cr);
+    path(cr);
+    clip(cr);
+    new_path(cr);
+    draw();
+    restore(cr);
+}
+
+/* For under 24 pixels: the back, the ear, the head, the eye, and the nose. */
+void
+small_dormouse(cairo_t cr, palette_t p, real px)
+{
+    void
+    head()
+    {
+        move_to(cr, 6, 74);
+        curve_to(cr, 12, 57, 23, 49, 38, 49);
+        curve_to(cr, 53, 49, 60, 58, 60, 68);
+        curve_to(cr, 60, 80, 50, 86, 36, 86);
+        curve_to(cr, 24, 86, 12, 84, 6, 74);
+        close_path(cr);
+    }
+
+    move_to(cr, 18, 94);
+    curve_to(cr, 12, 46, 34, 13, 58, 13);
+    curve_to(cr, 81, 13, 94, 34, 94, 58);
+    curve_to(cr, 94, 80, 84, 94, 66, 94);
+    close_path(cr);
+    ink(cr, p.fur);
+    disc(cr, 47, 37, max(6.5, px), p.ear);
+    head();
+    pen(cr, p.gap, 2.2 * px);
+    head();
+    ink(cr, p.face);
+    move_to(cr, 28, 66);
+    line_to(cr, 36, 66);
+    pen(cr, p.eye, .9 * px);
+    disc(cr, 9, 73, .8 * px, p.nose);
+}
+
+void
+dormouse(cairo_t cr, palette_t p)
+{
+    real px = pixel(cr);
+    bool fine = px <= 2.4; /* at least 40 pixels wide */
+    real gap = max(2.4, px);
+
+    new_path(cr);
+    if (px > 4) {
+        small_dormouse(cr, p, px);
+        return;
+    }
+
+    body_path(cr);
+    ink(cr, p.shade);
+    within(cr, body_path,
+           void func() {
+               save(cr);
+               translate(cr, 48, 54);
+               scale(cr, 39, 42);
+               arc(cr, 0, 0, 1, 0, 2 * pi);
+               restore(cr);
+               ink(cr, p.fur);
+               if (fine) {
+                   move_to(cr, 33, 30);
+                   curve_to(cr, 40, 21, 49, 18, 59, 19);
+                   pen(cr, p.face, 4);
+               }
+           });
+
+    tail_path(cr);
+    pen(cr, p.gap, 2 * gap);
+    tail_path(cr);
+    ink(cr, p.fur);
+    within(cr, tail_path,
+           void func() {
+               move_to(cr, 83.5, 64);
+               curve_to(cr, 83.5, 80, 69, 84, 52, 84);
+               line_to(cr, 20, 84);
+               pen(cr, p.face, 6);
+           });
+
+    disc(cr, 45, 41, 12.5 + gap, p.gap);
+    disc(cr, 45, 41, 12.5, p.fur);
+    disc(cr, 44, 42, 7, p.ear);
+
+    head_path(cr);
+    pen(cr, p.gap, 2 * gap);
+    head_path(cr);
+    ink(cr, p.face);
+    within(cr, head_path,
+           void func() {
+               move_to(cr, 0, 72);
+               curve_to(cr, 14, 71, 24, 70, 33, 75);
+               curve_to(cr, 42, 79, 52, 77, 64, 66);
+               line_to(cr, 64, 96);
+               line_to(cr, 0, 96);
+               close_path(cr);
+               ink(cr, p.chin);
+           });
+    head_path(cr);
+    pen(cr, p.edge, max(1.2, .6 * px));
+    move_to(cr, 24, 61);
+    curve_to(cr, 27.67, 65, 31.33, 65, 35, 61);
+    pen(cr, p.eye, max(2.6, px));
+    disc(cr, 9, 69.5, max(2.8, .8 * px), p.nose);
+}
+
+/* The dormouse s times its field's size, its nose at x and its feet on y, or mirrored. */
+void
+dormouse_at(cairo_t cr, palette_t p, real x, real y, real s, bool mirrored)
+{
+    save(cr);
+    translate(cr, x, y);
+    scale(cr, mirrored ? -s : s, s);
+    translate(cr, -6, -96);
+    dormouse(cr, p);
+    restore(cr);
+}
+
+/*
+ * ---- The name: Twin Sans (gcode-text) on a grid of 4 units, with a round pen of 8. Every
+ * stroke is whole pixels at 1/4, 1/2, 3/4, and full size. The letters' ink is from 0 to 52.
+ */
+
+const real PEN = 8, ASCENDER = 4, X_HEIGHT = 20, BAR = 32, BASE = 48;
+const real NAME = 348; /* how long it is */
+
+void
+name(cairo_t cr, palette_t p)
+{
+    const real MIDDLE = (X_HEIGHT + BASE) / 2;
+
+    void
+    stem(real x, real top)
+    {
+        move_to(cr, x, top);
+        line_to(cr, x, BASE);
+    }
+
+    void
+    bowl(real left, real right)
+    {
+        real reach = (BASE - MIDDLE) / .75; /* for the curve to touch both lines */
+
+        move_to(cr, right, MIDDLE);
+        curve_to(cr, right, MIDDLE - reach, left, MIDDLE - reach, left, MIDDLE);
+        curve_to(cr, left, MIDDLE + reach, right, MIDDLE + reach, right, MIDDLE);
+        close_path(cr);
+    }
+
+    /* From a stem over to the next: an n's shoulder. */
+    void
+    arch(real left, real right)
+    {
+        move_to(cr, left, 32);
+        curve_to(cr, left + (right - left) / 6, 17.8, right, 14.8, right, 32);
+        line_to(cr, right, BASE);
+    }
+
+    void
+    d(real x)
+    {
+        bowl(x, x + 24);
+        stem(x + 24, ASCENDER);
+    }
+
+    void
+    u(real x)
+    {
+        stem(x + 24, X_HEIGHT);
+        move_to(cr, x + 24, 36);
+        curve_to(cr, x + 20, 50.2, x, 53.2, x, 36);
+        line_to(cr, x, X_HEIGHT);
+    }
+
+    void
+    e(real x)
+    {
+        move_to(cr, x, BAR);
+        line_to(cr, x + 24, BAR);
+        curve_to(cr, x + 24, 16, x, 16, x, BAR);
+        curve_to(cr, x, 49, x + 14, 50, x + 24, 46);
+    }
+
+    void
+    c(real x)
+    {
+        move_to(cr, x + 19, 21.5);
+        curve_to(cr, x + 13, 19, x, 18, x, MIDDLE);
+        curve_to(cr, x, 50, x + 13, 49, x + 19, 46.5);
+    }
+
+    new_path(cr);
+    d(4);
+    u(48);
+    bowl(88, 112);
+    d(128);
+    e(168);
+    c(208);
+    stem(244, X_HEIGHT);
+    stem(264, X_HEIGHT);
+    arch(264, 284);
+    arch(284, 304);
+    bowl(320, 344);
+    pen(cr, p.ink, PEN);
+    disc(cr, 244, ASCENDER, PEN / 2, p.ink); /* the i's dot */
+}
+
+/* ---- The logos */
+
+/* Asleep on the "uo", between the d's. */
+void
+nest(cairo_t cr, palette_t p)
+{
+    name(cr, p);
+    dormouse_at(cr, p, 34, 12, 112 / 87, false);
+}
+
+/* On one line, 60 high: before the name, facing it, or after it. */
+const real BESIDE = 60 / 82;
+
+void
+line_before(cairo_t cr, palette_t p)
+{
+    name(cr, p);
+    dormouse_at(cr, p, -12, 52, BESIDE, true);
+}
+
+void
+line_after(cairo_t cr, palette_t p)
+{
+    name(cr, p);
+    dormouse_at(cr, p, NAME + 12, 52, BESIDE, false);
+}
+
+/* Asleep on a book, whose spine is at the left. */
+void
+book(cairo_t cr, palette_t p)
+{
+    box(cr, 2, 84, 100, 22, 5);
+    ink(cr, p.cover);
+    move_to(cr, 102, 101);
+    arc(cr, 15, 95, 6, pi / 2, 3 * pi / 2);
+    line_to(cr, 102, 89);
+    close_path(cr);
+    ink(cr, p.pages);
+    move_to(cr, 22, 95);
+    line_to(cr, 102, 95);
+    set_line_cap(cr, line_cap_t.BUTT);
+    color(cr, p.line);
+    set_line_width(cr, 1.6);
+    stroke(cr);
+    dormouse_at(cr, p, 8.5, 83.5, 1, false);
+}
+
+/* ---- The standby screen's two pages, 480 by 648 */
+
+void
+standby_left(cairo_t cr, palette_t p)
+{
+    dormouse_at(cr, p, 34, 520, 450 / 96, false);
+}
+
+void
+standby_right(cairo_t cr, palette_t p)
+{
+    translate(cr, 66, 298);
+    name(cr, p);
+}
+
+/* ---- The icons, on a field of 128 */
+
+/* The reader: asleep on its book at night. */
+void
+reader_icon(cairo_t cr, palette_t p)
+{
+    real px = pixel(cr);
+    bool small = px > 4; /* under 32 pixels */
+    real margin = px > 6 ? 0 : px == 0 ? 4 : floor(4 / px + .5) * px;
+    real top = small ? (px > 6 ? 13 : 18) * px : 92;
+
+    p.gap = NIGHT;
+    box(cr, margin, margin, 128 - 2 * margin, 128 - 2 * margin, 27);
+    ink(cr, NIGHT);
+    if (px > 6) {
+
+        /* 16 pixels: two rows of cover and one of pages */
+        box(cr, 12, top, 104, 2 * px, 0);
+        ink(cr, p.cover);
+        box(cr, 20, top + 2 * px, 96, px, 0);
+        ink(cr, p.pages);
+    } else {
+        box(cr, 14, top, 100, 20, 5);
+        ink(cr, p.cover);
+        move_to(cr, 114, top + 15);
+        arc(cr, 26, top + 10, 5, pi / 2, 3 * pi / 2);
+        line_to(cr, 114, top + 5);
+        close_path(cr);
+        ink(cr, p.pages);
+        if (px <= 8 / 3) {
+            move_to(cr, 34, top + 10);
+            line_to(cr, 114, top + 10);
+            set_line_cap(cr, line_cap_t.BUTT);
+            color(cr, 0xd8c7a4);
+            set_line_width(cr, 1.6);
+            stroke(cr);
+        }
+    }
+    real s = small ? 1.04 : .98;
+    dormouse_at(cr, p, 64 - 43.5 * s, top + s, s, false);
+}
+
+/* The simulator: on a reader's screen, in its grays. */
+void
+simulator_icon(cairo_t cr, palette_t p)
+{
+    real px = pixel(cr);
+
+    if (px > 4) {
+
+        /* whole pixels, the screen nearly all dormouse */
+        real w = (px > 6 ? 14 : 20) * px, x = (128 - w) / 2, s = (w - 2 * px) / 92;
+
+        box(cr, x, 0, w, 128, 2 * px);
+        ink(cr, CASE);
+        box(cr, x + px, px, w - 2 * px, 128 - 4 * px, 0);
+        ink(cr, 0xffffff);
+        dormouse_at(cr, GRAY, 64 - 43.5 * s, 128 - 3 * px + 2 * s, s, false);
+        box(cr, 64 - px, 128 - 2 * px, 2 * px, px, 0);
+        ink(cr, p.face);
+        return;
+    }
+    box(cr, 20, 6, 88, 116, 12);
+    ink(cr, CASE);
+    box(cr, 28, 15, 72, 86, 2);
+    ink(cr, 0xffffff);
+    if (px <= 8 / 3) {
+        real[*] length = { 56, 56, 38 };
+        for (int i = 0; i < dim(length); i++) {
+            box(cr, 36, 22 + 7 * i, length[i], 2.6, 1.3);
+            ink(cr, 0xaaaaaa);
+        }
+    }
+    dormouse_at(cr, GRAY, 64 - 43.5 * .62, 97, .62, false);
+    disc(cr, 64, 111.5, 4.6, p.face);
+}
+
+/* ---- Output */
+
+typedef void(cairo_t cr, palette_t p) drawing_t;
+
+typedef struct {
+    string    name;
+    real      x, y, width, height; /* what of the drawing's units to show */
+    drawing_t draw;
+} design_t;
+
+/* Cairo keeps its errors until it is asked. */
+exception cairo_error(string path, status_t status);
+
+void
+make_directory(string path)
+{
+    try
+        File::mkdir(path, 0777);
+    catch File::name_error(string msg, File::error_type err, string name) {
+        if (err != File::error_type.EXIST)
+            raise File::name_error(msg, err, name);
+    }
+}
+
+void
+write_svg(string path, design_t d, palette_t p)
+{
+    cairo_t cr = new_svg(path, d.width, d.height);
+
+    vector = true;
+    translate(cr, -d.x, -d.y);
+    d.draw(cr, p);
+    vector = false;
+    Surface::finish(get_target(cr));
+    if (status(cr) != status_t.SUCCESS)
+        raise cairo_error(path, status(cr));
+}
+
+cairo_t
+image(design_t d, palette_t p, int width, bool opaque)
+{
+    real    s = width / d.width;
+    cairo_t cr = new_image(width, floor(d.height * s + .5));
+
+    if (opaque) {
+        color(cr, 0xffffff);
+        paint(cr);
+    }
+    scale(cr, s, s);
+    translate(cr, -d.x, -d.y);
+    d.draw(cr, p);
+    return cr;
+}
+
+void
+write_png(cairo_t cr, string path)
+{
+    /* Nickle says if the file can't be written, which cairo doesn't. */
+    File::close(File::open(path, "w"));
+    write_to_png(cr, path);
+}
+
+/* The levels, evenly spaced, that a picture is reduced to, as the tones to write them in. */
+const int[*] BLACK_WHITE = { 0, 255 };
+const int[*] FOUR_GRAYS = { 0, 85, 170, 255 };
+
+/* The grays the firmware draws in a picture without dithering (imageHandler.cpp). */
+const int[*] PICTURE_GRAYS = { 0, 138, 204, 255 };
+
+/* Take each pixel of an opaque gray image to the nearest level, without dithering. */
+void
+reduce(cairo_t cr, int[*] tones)
+{
+    surface_t s = get_target(cr);
+    int       w = floor(width(cr)), h = floor(height(cr));
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            int v = Image::get_pixel(s, x, y) & 0xff;
+            int n = tones[floor(v * (dim(tones) - 1) / 255 + .5)];
+            Image::put_pixel(s, x, y, 0xff000000 | (n << 16) | (n << 8) | n);
+        }
+}
+
+/* At full quality, so that the flat tones stay exact. */
+void
+write_jpeg(cairo_t cr, string path)
+{
+    string png = path + ".png";
+
+    write_png(cr, png);
+
+    /* Reading to the end of its output waits for it to finish. */
+    twixt (file f = Process::popen(
+            Process::popen_direction.read, true, "convert", "convert",
+            png, "-quality", "100", "-sampling-factor", "1x1", path);
+           File::close(f))
+        while (File::getb(f) >= 0)
+            ;
+    File::unlink(png);
+    File::close(File::open(path, "r"));
+}
+
+/* A Windows icon: a directory, then each size's PNG. */
+void
+write_ico(string path, string[*] pngs, int[*] sizes)
+{
+    int[...]
+    read_bytes(string png)
+    {
+        int[...] data = {};
+
+        twixt (file in = File::open(png, "r"); File::close(in))
+            for (int c = File::getb(in); c >= 0; c = File::getb(in))
+                data[dim(data)] = c;
+        return data;
+    }
+
+    twixt (file f = File::open(path, "w"); File::close(f)) {
+
+        void
+        little(int value, int bytes)
+        {
+            for (int i = 0; i < bytes; i++)
+                File::putb((value >> (8 * i)) & 0xff, f);
+        }
+
+        int             count = dim(pngs), offset = 6 + 16 * count;
+        int[count][...] data;
+        little(0, 2);
+        little(1, 2);
+        little(count, 2);
+        for (int i = 0; i < count; i++) {
+            data[i] = read_bytes(pngs[i]);
+            little(sizes[i] % 256, 1); /* 0 stands for 256 */
+            little(sizes[i] % 256, 1);
+            little(0, 2);
+            little(1, 2);
+            little(32, 2);
+            little(dim(data[i]), 4);
+            little(offset, 4);
+            offset += dim(data[i]);
+        }
+        for (int i = 0; i < count; i++)
+            for (int j = 0; j < dim(data[i]); j++)
+                File::putb(data[i][j], f);
+    }
+}
+
+void
+main(string directory)
+{
+    string logos = directory + "/logo/", icons = directory + "/icons/";
+    string standby = directory + "/standby/";
+
+    make_directory(directory);
+    make_directory(logos);
+    make_directory(icons);
+    make_directory(standby);
+
+    typedef struct {
+        string    suffix;
+        palette_t colors;
+        int[*]    tones;
+    } version_t;
+    version_t[*] versions = {
+        { suffix = "",      colors = COLOR, tones = (int[0]) {} },
+        { suffix = "-gray", colors = GRAY,  tones = FOUR_GRAYS },
+        { suffix = "-mono", colors = MONO,  tones = BLACK_WHITE },
+    };
+    design_t[*]  designs = {
+        { name = "duodecimo", x = 0, y = -96,
+          width = NAME, height = 148, draw = nest },
+        { name = "line-before", x = -76, y = -8,
+          width = 424, height = 60, draw = line_before },
+        { name = "line-after", x = 0, y = -8,
+          width = 424, height = 60, draw = line_after },
+        { name = "book", x = 0, y = 0, width = 104, height = 108, draw = book },
+        { name = "dormouse", x = 0, y = 8, width = 96, height = 92,
+          draw = void func(cairo_t cr, palette_t p) {
+                     dormouse(cr, p);
+                 } },
+    };
+
+    for (int i = 0; i < dim(designs); i++)
+        for (int v = 0; v < dim(versions); v++) {
+            string path = logos + designs[i].name + versions[v].suffix;
+
+            write_svg(path + ".svg", designs[i], versions[v].colors);
+            for (int quarters = 1; quarters <= 4; quarters++) {
+                int     px = floor(designs[i].width * quarters / 4);
+                cairo_t cr = image(designs[i], versions[v].colors, px, true);
+
+                if (dim(versions[v].tones) > 0)
+                    reduce(cr, versions[v].tones);
+                write_png(cr, sprintf("%s-%d.png", path, px));
+            }
+        }
+    write_svg(logos + "duodecimo-word.svg",
+              (design_t) { name = "word", x = 0, y = 0,
+                           width = NAME, height = 52, draw = name },
+              COLOR);
+
+    cairo_t left = image((design_t) { name = "left", x = 0, y = 0, width = 480,
+                                      height = 648, draw = standby_left },
+                         GRAY, 480, true);
+    cairo_t right = image((design_t) { name = "right", x = 0, y = 0, width = 480,
+                                       height = 648, draw = standby_right },
+                          GRAY, 480, true);
+    reduce(left, PICTURE_GRAYS);
+    reduce(right, BLACK_WHITE);
+    write_jpeg(left, standby + "idle_screen_left.jpg");
+    write_jpeg(right, standby + "idle_screen_right.jpg");
+
+    int[*]      sizes = { 16, 24, 32, 48, 64, 128, 256, 512 };
+    design_t[*] apps = {
+        { name = "duodecimo",           x = 0,        y = 0,
+          width = 128,                  height = 128, draw = reader_icon },
+        { name = "duodecimo-simulator", x = 0,        y = 0,
+          width = 128,                  height = 128, draw = simulator_icon },
+    };
+    for (int i = 0; i < dim(apps); i++) {
+        string             path = icons + apps[i].name;
+        string[dim(sizes)] pngs;
+
+        write_svg(path + ".svg", apps[i], COLOR);
+        for (int j = 0; j < dim(sizes); j++) {
+            pngs[j] = sprintf("%s-%d.png", path, sizes[j]);
+            write_png(image(apps[i], COLOR, sizes[j], false), pngs[j]);
+        }
+
+        /* Windows takes sizes up to 256. */
+        int n = dim(sizes) - 1;
+        write_ico(
+            path + ".ico", (string[n]) { [i] = pngs[i] }, (int[n]) { [i] = sizes[i] });
+    }
+}
+
+/* Run only as the program, not when another program loads these drawings. */
+if (String::index(argv[0], "logo.5c") >= 0)
+    main(dim(argv) > 1 ? argv[1] : ".");

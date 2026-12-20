@@ -22,12 +22,16 @@
 
 #pragma once
 #include <stdint.h>
+#include "art.h"
 
 // The engravings shown across both pages, or on one, embedded from src/images and named for their
 // prints (see make_splash.py): each a grayscale PNG in four levels, a page of 480 by 648 pixels
 // for Renderer::drawBitmap, or an inset for Renderer::drawInset.
+// Or, with picture set, one of the logo's pictures (art.h), which marks the screens where
+// using the device begins and ends: starting, standby, and powering off.
 struct Engraving {
     const uint8_t *start, *end;
+    int picture = -1;
 };
 // (ESP-IDF names each embedded file NAME_png as well, so the engravings are engraving_NAME.)
 #define EMBEDDED_ENGRAVING(name) \
@@ -36,32 +40,32 @@ struct Engraving {
     inline const Engraving engraving_##name = {name##_png_start, name##_png_end};
 EMBEDDED_ENGRAVING(casse_left)
 EMBEDDED_ENGRAVING(casse_right)
-EMBEDDED_ENGRAVING(impressio_left)
-EMBEDDED_ENGRAVING(impressio_right)
 EMBEDDED_ENGRAVING(sculptura_left)
 EMBEDDED_ENGRAVING(sculptura_right)
-EMBEDDED_ENGRAVING(luyken_binder_left)
-EMBEDDED_ENGRAVING(luyken_binder_right)
 EMBEDDED_ENGRAVING(luyken_paper_left)
 EMBEDDED_ENGRAVING(luyken_paper_right)
 EMBEDDED_ENGRAVING(readers)
 EMBEDDED_ENGRAVING(compositor)
 EMBEDDED_ENGRAVING(pressman)
 EMBEDDED_ENGRAVING(apprentice)
+inline const Engraving logo_name = {nullptr, nullptr, Art::LOGO_NAME};
+inline const Engraving logo_book = {nullptr, nullptr, Art::LOGO_BOOK};
+inline const Engraving logo_dormouse = {nullptr, nullptr, Art::LOGO_DORMOUSE};
+inline const Engraving logo_word = {nullptr, nullptr, Art::LOGO_WORD};
 // The insets on otherwise empty right pages, a third of the page each way.
 static const int INSET_WIDTH = 160, INSET_HEIGHT = 216;
 
 // Where each engraving is shown.
-#define ENGRAVING_LIBRARY_LEFT &engraving_impressio_left          // the boot splash, loading the library
-#define ENGRAVING_LIBRARY_RIGHT &engraving_impressio_right
+#define ENGRAVING_LIBRARY_LEFT &logo_name                         // the boot splash, loading the library
+#define ENGRAVING_LIBRARY_RIGHT nullptr
 #define ENGRAVING_TRANSFER_LEFT &engraving_casse_left             // file transfer and debug storage access
 #define ENGRAVING_TRANSFER_RIGHT &engraving_casse_right
-#define ENGRAVING_STANDBY_LEFT &engraving_impressio_left          // standby, without a picture on the card
-#define ENGRAVING_STANDBY_RIGHT &engraving_impressio_right
+#define ENGRAVING_STANDBY_LEFT &logo_dormouse                     // standby, without a picture on the card
+#define ENGRAVING_STANDBY_RIGHT &logo_word
 #define ENGRAVING_BOOK_LEFT &engraving_sculptura_left             // opening and indexing a book
 #define ENGRAVING_BOOK_RIGHT &engraving_sculptura_right
-#define ENGRAVING_POWER_OFF_LEFT &engraving_luyken_binder_left    // turning off
-#define ENGRAVING_POWER_OFF_RIGHT &engraving_luyken_binder_right
+#define ENGRAVING_POWER_OFF_LEFT &logo_book                       // turning off
+#define ENGRAVING_POWER_OFF_RIGHT nullptr
 #define ENGRAVING_ERROR_LEFT &engraving_luyken_paper_left         // errors: a book that fails, no SD card
 #define ENGRAVING_ERROR_RIGHT &engraving_luyken_paper_right
 #define ENGRAVING_MENU_INSET &engraving_readers                   // the readers, on a menu's empty right page
