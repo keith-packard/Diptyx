@@ -1923,6 +1923,17 @@ void HtmlParser::recordResume(int page)
   std::string reopen = reopeningText(*at->element, at->resumeState);
   if (reopen.empty()) return;
   resumes->push_back({page, offset, body->StartOffset(), std::move(reopen)});
+  // Within the book's budget as they are found, as Book::keepResumes keeps them after: past
+  // it, every other is let go, and those found from here are twice as far apart. A long
+  // chapter's held 20 KB while it was counted, in the X3's simulator.
+  size_t bytes = 0;
+  for (const Book::Resume &r : *resumes) bytes += sizeof r + r.reopen.capacity();
+  if (bytes > Book::RESUME_BUDGET && resumes->size() > 1) {
+    std::vector<Book::Resume> half;
+    for (size_t i = 0; i < resumes->size(); i += 2) half.push_back(std::move((*resumes)[i]));
+    resumes->swap(half);
+    resumeGap *= 2;
+  }
   // Kept evenly through the chapter, a few: past four times as many as are kept, every other
   // one goes.
   if (resumes->size() > 4 * Book::RESUMES_PER_CHAPTER) {
