@@ -158,7 +158,7 @@ void heapCensus(const char *when)
            (unsigned)t.smallFreeCount);
 }
 
-// TEMPORARY: a main loop that makes no pass for 15 s has the code addresses on its saved stack
+// TEMPORARY: a main loop that makes no pass for 120 s has the code addresses on its saved stack
 // kept in RTC memory, and the chip restarted; the next start prints them, for addr2line.
 static std::atomic<uint32_t> passes{0};
 static const uint32_t STALL_MAGIC = 0x57a11ed;
@@ -174,7 +174,9 @@ static void stallMonitor(void *task) noexcept
             still = 0;
             continue;
         }
-        if (++still < 15) continue;
+        // Two minutes: a book's first opening inflates its chapters onto the card, which took
+        // Programming Rust past 15 s.
+        if (++still < 120) continue;
         uint32_t *sp = *(uint32_t **)task;   // the TCB's first word: its saved stack pointer
         stallCount = 0;
         for (int i = 0; i < 2000 && stallCount < 96; i++) {
@@ -312,7 +314,8 @@ static void countBooks()
 // The console's lines, read from the USB-Serial/JTAG port as they come.
 static void consoleTask(void *) noexcept
 {
-    char line[256];
+    // Static, as a card path to remove can be long, and the task's stack is 4 KB.
+    static char line[512];
     size_t length = 0;
     while (true) {
         uint8_t c;
@@ -348,6 +351,32 @@ static void consoleTask(void *) noexcept
                 }
                 // TEMPORARY: the main task's state and the code addresses on its stack, from
                 // its saved stack pointer up, for addr2line: where it waits.
+                // TEMPORARY: a file read through, 4 KB at a time, reporting each megabyte, to
+                // tell a card that fails at a place from a reader that does.
+                else if (strncmp(line, "readfile ", 9) == 0) {
+                    FILE *file = fopen(line + 9, "rb");
+                    if (!file) printf("readfile: %s: %s\n", line + 9, strerror(errno));
+                    else {
+                        static uint8_t buffer[4096];
+                        size_t total = 0, n;
+                        int64_t from = esp_timer_get_time();
+                        while ((n = fread(buffer, 1, sizeof buffer, file)) > 0) {
+                            if ((total + n) / (1 << 20) != total / (1 << 20)) printf("readfile: %u MB\n", (unsigned)((total + n) >> 20));
+                            total += n;
+                        }
+                        printf("readfile: %u bytes, %s, in %lld ms\n", (unsigned)total, ferror(file) ? strerror(errno) : "to the end",
+                               (long long)((esp_timer_get_time() - from) / 1000));
+                        fclose(file);
+                    }
+                }
+                // TEMPORARY: a file, or an empty folder, removed from the card, which the X3
+                // offers no host otherwise.
+                else if (strncmp(line, "rm ", 3) == 0) {
+                    const char *path = line + 3;
+                    struct stat st;
+                    int failed = stat(path, &st) != 0 ? -1 : S_ISDIR(st.st_mode) ? rmdir(path) : unlink(path);
+                    printf("rm: %s: %s\n", path, failed ? strerror(errno) : "removed");
+                }
                 else if (strcmp(line, "stall") == 0) reportStall();
                 else if (strcmp(line, "blocks") == 0) heapBlocks();
                 // TEMPORARY: the open book's record deleted, and a restart, so it is counted
@@ -528,6 +557,7 @@ static void pass()
         ESP_LOGI(TAG, "memory: %u free, largest %u; display list %d of %d%s", (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT),
                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT), DisplayList::used(), DisplayList::capacity(),
                  DisplayList::spoiled() ? ", spoiled" : "");   // TEMPORARY
+        Memory::Region::report();   // TEMPORARY
         readiedPress = device.lastPress;
         readyOwed = false;
     }

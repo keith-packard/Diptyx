@@ -31,12 +31,14 @@
 #include <new>
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "multi_heap.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
 static const char *TAG = "memory";
 
-static Memory::Releaser releasers[4];
+// Every cache's (fonts, faces, shaped words, style sheets, the cache pool, the reader's).
+static Memory::Releaser releasers[8];
 static int releaserCount = 0;
 static int busy = 0;                          // Busy guards held, on the main task
 static TaskHandle_t mainTask = nullptr;
@@ -56,6 +58,7 @@ static const int REQUEST_WAIT_MS = 2000;
 void Memory::onShortage(Releaser releaser)
 {
     if (releaserCount < (int)(sizeof releasers / sizeof releasers[0])) releasers[releaserCount++] = releaser;
+    else ESP_LOGE(TAG, "no room for another releaser: its cache will not give way");
 }
 
 static bool releaseHere()
@@ -355,15 +358,122 @@ bool Memory::Arena::resize(void *block, size_t bytes, void *&moved)
     return true;
 }
 
+Memory::Region Memory::kept("kept", BOARD_KEPT_REGION);
+static Memory::Region *const regions[] = {&Memory::kept};
+static Memory::Region *currentRegion = nullptr;
+
+Memory::Region::Use::Use(Region &region) : was(currentRegion) { currentRegion = &region; }
+Memory::Region::Use::~Use() { currentRegion = was; }
+
+bool Memory::Region::start()
+{
+    if (tried) return heap != nullptr;
+    tried = true;
+    if (!bytes) return false;
+    // From the heap itself, as it is when first used, and kept.
+    memory = static_cast<uint8_t *>(heap_caps_malloc(bytes, MALLOC_CAP_8BIT));
+    if (memory) heap = multi_heap_register(memory, bytes);
+    if (!heap) {
+        ESP_LOGE(TAG, "no room for the %s region's %u bytes", name, (unsigned)bytes);
+        free(memory);
+        memory = nullptr;
+        return false;
+    }
+    return true;
+}
+
+bool Memory::Region::owns(const void *block) const
+{
+    return memory && block >= memory && block < memory + bytes;
+}
+
+void *Memory::Region::allocate(size_t size)
+{
+    if (xTaskGetCurrentTaskHandle() != mainTask || !start()) return nullptr;
+    multi_heap_handle_t h = static_cast<multi_heap_handle_t>(heap);
+    void *block = multi_heap_malloc(h, size);
+    // The caches give way (the ones it holds among them), and once more.
+    if (!block && release()) block = multi_heap_malloc(h, size);
+    if (!block) {
+        spilled++;
+        largestSpilled = std::max(largestSpilled, size);
+    }
+    lowest = std::min(lowest, multi_heap_free_size(h));
+    return block;
+}
+
+void *Memory::Region::take(size_t size)
+{
+    return currentRegion ? currentRegion->allocate(size) : nullptr;
+}
+
+bool Memory::Region::give(void *block)
+{
+    if (!block) return false;
+    for (Region *region : regions)
+        if (region->owns(block)) {
+            multi_heap_free(static_cast<multi_heap_handle_t>(region->heap), block);
+            return true;
+        }
+    return false;
+}
+
+bool Memory::Region::resize(void *block, size_t size, void *&moved)
+{
+    if (!block) return false;
+    for (Region *region : regions)
+        if (region->owns(block)) {
+            multi_heap_handle_t h = static_cast<multi_heap_handle_t>(region->heap);
+            moved = multi_heap_realloc(h, block, size);
+            if (!moved) {
+                // Elsewhere, keeping the block should there be no room anywhere.
+                size_t had = multi_heap_get_allocated_size(h, block);
+                moved = Memory::allocate(size);
+                if (moved) {
+                    memcpy(moved, block, std::min(had, size));
+                    multi_heap_free(h, block);
+                }
+                region->spilled++;
+            }
+            region->lowest = std::min(region->lowest, multi_heap_free_size(h));
+            return true;
+        }
+    return false;
+}
+
+size_t Memory::Region::usable(const void *block)
+{
+    if (block)
+        for (Region *region : regions)
+            if (region->owns(block))
+                return multi_heap_get_allocated_size(static_cast<multi_heap_handle_t>(region->heap), const_cast<void *>(block));
+    return 0;
+}
+
+void Memory::Region::report()
+{
+    for (Region *region : regions)
+        if (region->heap) {
+            multi_heap_info_t info;
+            multi_heap_get_info(static_cast<multi_heap_handle_t>(region->heap), &info);
+            ESP_LOGI(TAG, "region %s: %u of %u free, largest %u, least %u; %u blocks; %u spilled, the largest %u",
+                     region->name, (unsigned)info.total_free_bytes, (unsigned)region->bytes,
+                     (unsigned)info.largest_free_block, (unsigned)region->lowest, (unsigned)info.allocated_blocks,
+                     (unsigned)region->spilled, (unsigned)region->largestSpilled);
+        }
+}
+
 // For stb_image, which is C (lib/stb_image/src/stb_image.c).
 extern "C" void *memoryAllocate(size_t bytes)
 {
+    if (void *block = Memory::Region::take(bytes)) return block;
     if (void *block = Memory::Arena::take(bytes, __builtin_return_address(0))) return block;
     return Memory::allocate(bytes);
 }
 extern "C" void *memoryReallocate(void *p, size_t bytes)
 {
     void *moved;
+    if (Memory::Region::resize(p, bytes, moved)) return moved;
     if (Memory::Arena::resize(p, bytes, moved)) return moved;
     return Memory::reallocate(p, bytes);
 }
@@ -377,7 +487,7 @@ extern "C" void *memoryCallocate(size_t count, size_t bytes)
 }
 extern "C" void memoryFree(void *p)
 {
-    if (!Memory::Arena::give(p)) free(p);
+    if (!Memory::Region::give(p) && !Memory::Arena::give(p)) free(p);
 }
 
 Memory::Busy::Busy() { if (xTaskGetCurrentTaskHandle() == mainTask) busy++; }
@@ -416,6 +526,8 @@ static void *allocate(std::size_t size, void *caller)
     allocated.fetch_add(1, std::memory_order_relaxed);
     if (xTaskGetCurrentTaskHandle() == mainTask) serveAsked();
     bool test = injected();
+    if (!test)
+        if (void *block = Memory::Region::take(size)) return block;
     if (!test)
         if (void *block = Memory::Arena::take(size, caller)) return block;
     // Once more after the caches give way, but not again: another task's release does not

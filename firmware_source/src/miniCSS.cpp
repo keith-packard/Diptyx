@@ -1087,6 +1087,9 @@ const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
 {
     ProfileSpan span(PROFILE_STYLE);
     Memory::Busy busy;   // the card's rules read here are not let go while they are matched
+    // The memo's entries, the rules read from the card, and the work buffers they are made
+    // with are kept apart from the layout's blocks (Memory::kept).
+    Memory::Region::Use region(Memory::kept);
     const char *id = element.Attribute("id");
     const char *classes = element.Attribute("class");
     const char *attribute = element.Attribute("style");
@@ -1201,6 +1204,7 @@ const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
 const StyleMap &StyleSheet::firstLetter(const xml::XMLElement &element) const
 {
     Memory::Busy busy;   // as computed's
+    Memory::Region::Use region(Memory::kept);
     StyleMap &styles = work.firstLetter;
     styles.clear();
     std::vector<Found> &matching = work.matching;

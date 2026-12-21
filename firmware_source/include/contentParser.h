@@ -77,6 +77,9 @@ public:
     int imageHeightLimit = 0;
     int images = 0, imageHeight = 0;
     std::vector<Character> line;
+    // Without PSRAM, the characters a line has room for as the parser is made: a line of
+    // monospace code at the X3's smallest size, with room to spare.
+    static const size_t LINE_RESERVED = 128;
     int lineBufferWidth=0;
     int maxLines = 0;
     int fontHeight = 0;

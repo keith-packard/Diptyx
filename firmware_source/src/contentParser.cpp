@@ -23,6 +23,11 @@ ContentParser::ContentParser(Renderer* renderer)
     if (!BOARD_PSRAM) {
         paragraphText.reserve(BIDI_PARAGRAPH_LIMIT + 256);
         textOverflowBuffer.reserve(1024);   // as paragraphText, before the heap breaks apart
+        // And a line's and a word's characters, which grew by doubling as longer ones came,
+        // until a line of Programming Rust's code needed 5.6 KB in one piece late in a
+        // chapter, where none was left.
+        line.reserve(LINE_RESERVED);
+        word.reserve(LINE_RESERVED / 2);
     }
 }
 

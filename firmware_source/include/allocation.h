@@ -119,6 +119,63 @@ namespace Memory {
         friend struct ArenaKept;
     };
 
+    // A heap of its own for allocations of one lifetime, so their blocks are never set among
+    // others': without PSRAM, a cache's entries, made one by one as a chapter is laid out and
+    // kept after, were left between the layout's own blocks, so that once those were freed
+    // the X3's heap was a thousand holes beside them, 40 KB free and nothing larger than 3 KB.
+    //
+    // Its memory is taken from the heap whole, the first time it is used (at startup, while
+    // the heap is whole), and kept. Within it, blocks are kept by ESP-IDF's own allocator
+    // (multi_heap, TLSF), so freed ones join again. While a Use of it is held, the main
+    // task's operator new and the C allocators that free through memoryFree take from it,
+    // ahead of any arena; what does not fit, even after the caches give way, comes from the
+    // heap, and is counted (spilled). A block is given back to whichever region holds it,
+    // whatever is current when it is freed. Only the main task uses one. With no size (a
+    // board with PSRAM, whose heap is large enough to stay whole) it is not made, and every
+    // allocation goes to the heap.
+    class Region {
+    public:
+        constexpr Region(const char *name, size_t bytes) : name(name), bytes(bytes) {}
+        Region(const Region &) = delete;
+        Region &operator=(const Region &) = delete;
+        struct Use {
+            explicit Use(Region &region);
+            ~Use();
+            Use(const Use &) = delete;
+            Use &operator=(const Use &) = delete;
+            Region *was;
+        };
+        // A block from it, or null; free with memoryFree (or operator delete).
+        void *allocate(size_t size);
+        // A block from the current region, or null.
+        static void *take(size_t size);
+        // Whether a region holds block, given back if so; resized in place or moved (null in
+        // moved, the block kept, if there is no room anywhere).
+        static bool give(void *block);
+        static bool resize(void *block, size_t size, void *&moved);
+        // The bytes a block a region holds has, or 0 for another's.
+        static size_t usable(const void *block);
+        // Each region's use, to the log.
+        static void report();
+        const char *const name;
+        const size_t bytes;
+    private:
+        bool start();
+        bool owns(const void *block) const;
+        void *heap = nullptr;          // its multi_heap
+        uint8_t *memory = nullptr;
+        bool tried = false;
+        uint32_t spilled = 0;          // allocations it had no room for
+        size_t largestSpilled = 0;     // the largest of them
+        size_t lowest = SIZE_MAX;      // its least free
+    };
+    // The region for what is kept from one layout pass to the next: the caches that fill as
+    // books are laid out and drawn (glyphs, the style memo, rules read from the card's style
+    // sheets), and FreeType's faces and their work. One region, so each takes the others'
+    // room, and the caches give way to the faces when it is full: as two, each had to have
+    // room for its worst, and either overflowed into the heap while the other had room.
+    extern Region kept;
+
     // Held while a cache's containers are being changed, so a failed allocation in the middle
     // of it does not free them underneath.
     struct Busy {

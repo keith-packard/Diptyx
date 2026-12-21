@@ -77,7 +77,7 @@ add_custom_target(firmware-headers DEPENDS ${COPIED_HEADERS})
 # closer match.
 add_library(host-settings INTERFACE)
 target_include_directories(host-settings INTERFACE
-    "${INCLUDE_COPY}" "${CMAKE_CURRENT_SOURCE_DIR}/stubs"
+    "${INCLUDE_COPY}" "${CMAKE_CURRENT_SOURCE_DIR}/stubs" "${CMAKE_CURRENT_SOURCE_DIR}/../heap/include"
     "${FW}/lib/tinyxml2_local" "${FW}/components/expat/lib" "${FW}/lib/miniz"
     "${FW}/lib/JPEGDEC-master/src" "${FW}/lib/png/PNGdec/src" "${FW}/lib/tjpgd3/src"
     "${FW}/lib/stb_image/src" "${FREETYPE}/include")
@@ -174,7 +174,7 @@ add_executable(layout-check main.cpp host.cpp "${CMAKE_CURRENT_BINARY_DIR}/embed
     ${FIRMWARE_SOURCES} ${EXTRACTED} ${XML_SOURCES}
     "${FW}/lib/miniz/miniz_custom.c" "${FW}/lib/JPEGDEC-master/src/JPEGDEC.cpp"
     "${FW}/src/inflater.c" "${FW}/lib/png/PNGdec/src/PNGdec.cpp" "${FW}/lib/tjpgd3/src/tjpgd.c"
-    "${FW}/lib/stb_image/src/stb_image.c" ${TLSF_SOURCES})
+    "${FW}/lib/stb_image/src/stb_image.c" "${CMAKE_CURRENT_SOURCE_DIR}/../heap/multiHeap.cpp" ${TLSF_SOURCES})
 if(TLSF_SOURCES)
     target_compile_definitions(layout-check PRIVATE HAVE_TLSF)
     target_include_directories(layout-check PRIVATE "${IDF_HEAP}/tlsf" "${IDF_HEAP}/tlsf/include"

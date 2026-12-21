@@ -91,7 +91,9 @@ ZipFile::ZipFile(const char *filename)
    // vTaskDelay(5);
 //ESP_LOGE(TAG, "OPENING A NEW ZIP FILE");
     m_file = fopen(m_filename.c_str(), "rb");
-    bool status = m_file && mz_zip_reader_init_cfile(&m_zip_archive, m_file, 0, 0);
+    // Without PSRAM, the central directory is read from the card an entry at a time, as
+    // files are looked up, rather than kept whole while the book is open.
+    bool status = m_file && mz_zip_reader_init_cfile(&m_zip_archive, m_file, 0, BOARD_PSRAM ? 0 : MZ_ZIP_FLAG_DIRECTORY_ON_DEMAND);
     if (!status)
     {
       ESP_LOGE(TAG, "cannot read %s as a zip: %s", m_filename.c_str(),

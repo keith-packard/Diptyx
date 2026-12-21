@@ -40,6 +40,10 @@
 #include FT_SIZES_H
 #include FT_TRUETYPE_TABLES_H
 #include FT_OUTLINE_H
+#include <freetype/internal/ftobjs.h>    // a slot's glyph loader, and a face's name table (trimFace)
+#include <freetype/internal/ftgloadr.h>
+#include <freetype/internal/sfnt.h>
+#include <freetype/internal/tttypes.h>
 #include <algorithm>
 #include <list>
 #include <string>
@@ -57,19 +61,32 @@ static const char *TAG = "outlineFont";
 // tables (Noto Sans CJK JP's regular and bold take about 1 MB) otherwise failed to load
 // while the caches held the room.
 // TEMPORARY: on the X3, the heap FreeType holds, for the console's "faces".
+#ifdef HAVE_TLSF
+#include "tlsfHeap.h"   // TEMPORARY: the simulator's heap, for "faces"
+#endif
 static long freetypeBytes = 0;
 static void counted(void *block, int sign)
 {
+    if (size_t size = Memory::Region::usable(block)) {
+        freetypeBytes += sign * (long)size;
+        return;
+    }
 #if defined(DIPTYX_X3_HARDWARE)
     if (block) freetypeBytes += sign * (long)heap_caps_get_allocated_size(block);
+#elif defined(HAVE_TLSF)
+    if (block && tlsfHeapOwns(block)) freetypeBytes += sign * (long)tlsfHeapUsable(block);
 #else
     (void)block, (void)sign;
 #endif
 }
 
+// FreeType's blocks, from the kept region (Memory::kept) where there is one: a face's tables are
+// kept while it is open, and among them its glyph loader's and streams' work comes and
+// goes with every glyph, so set among the layout's blocks they broke the heap up.
 static void *psramAlloc(FT_Memory, long size)
 {
-    void *block = Memory::allocate(size, MALLOC_CAP_CONTENT);
+    void *block = Memory::kept.allocate(size);
+    if (!block) block = Memory::allocate(size, MALLOC_CAP_CONTENT);
     if (!block) block = Memory::allocate(size);
     counted(block, 1);
     return block;
@@ -77,15 +94,25 @@ static void *psramAlloc(FT_Memory, long size)
 static void psramFree(FT_Memory, void *block)
 {
     counted(block, -1);
-    free(block);
+    if (!Memory::Region::give(block)) free(block);
 }
 static void *psramRealloc(FT_Memory, long, long newSize, void *block)
 {
     counted(block, -1);
-    void *moved = heap_caps_realloc(block, newSize, MALLOC_CAP_CONTENT);
-    if (!moved) moved = Memory::reallocate(block, newSize);
+    void *moved;
+    if (!Memory::Region::resize(block, newSize, moved)) {
+        moved = heap_caps_realloc(block, newSize, MALLOC_CAP_CONTENT);
+        if (!moved) moved = Memory::reallocate(block, newSize);
+    }
     counted(moved ? moved : block, 1);
     return moved;
+}
+
+// A glyph's bitmap, from the kept region where there is one, freed with memoryFree.
+static uint8_t *glyphBits(size_t bytes)
+{
+    if (void *bits = Memory::kept.allocate(bytes)) return static_cast<uint8_t *>(bits);
+    return static_cast<uint8_t *>(heap_caps_malloc(bytes, MALLOC_CAP_CONTENT));
 }
 
 static FT_Library library()
@@ -198,6 +225,30 @@ const OutlineFont *OutlineFont::openOn(const uint8_t *source, const std::string 
     return nullptr;
 }
 
+// Without PSRAM, what a face keeps only to save work, given up to be done again: its name
+// table, read for its family and style names as it opens and not again (FreeType's
+// PostScript name and FT_Get_Sfnt_Name would read it, which nothing here asks for); about
+// 370 bytes a face.
+static void trimFace(FT_Face face)
+{
+    if (BOARD_PSRAM || !FT_IS_SFNT(face)) return;
+    TT_Face tt = reinterpret_cast<TT_Face>(face);
+    if (auto *sfnt = static_cast<SFNT_Service>(tt->sfnt); sfnt && sfnt->free_name) {
+        sfnt->free_name(tt);
+        tt->num_names = 0;
+    }
+}
+
+// And a glyph slot's loader, whose arrays grow to the face's largest glyph and stayed so,
+// 1 KB a face, though one glyph is loaded at a time: freed after each glyph, made again by
+// the next, in the kept region (Memory::kept).
+static void releaseLoader(FT_Face face)
+{
+    if (BOARD_PSRAM || !face->glyph || !face->glyph->internal || !face->glyph->internal->loader) return;
+    FT_GlyphLoader_Reset(face->glyph->internal->loader);
+    face->glyph->outline = FT_Outline();
+}
+
 bool OutlineFont::openFile(const std::string &path)
 {
     close();
@@ -209,6 +260,7 @@ bool OutlineFont::openFile(const std::string &path)
         size = face->size;
         filePath = path;
         reserveCodes();
+        trimFace(face);
         return true;
     }
     ESP_LOGE(TAG, "Could not open %s", path.c_str());
@@ -227,6 +279,7 @@ bool OutlineFont::openMemory(const uint8_t *data, size_t size)
         dataSize = size;
         this->size = face->size;
         reserveCodes();
+        trimFace(face);
         return true;
     }
     ESP_LOGE(TAG, "Could not open an embedded font");
@@ -420,6 +473,7 @@ bool OutlineFont::openStream(const std::string &path)
     stream = std::shared_ptr<void>(source, [](void *p) { delete static_cast<StreamSource *>(p); });
     streamPath = path;
     reserveCodes();
+    trimFace(face);
     return true;
 }
 
@@ -584,7 +638,7 @@ void OutlineFont::clearCache()
     if (!cache.empty()) glyphStats.dropped();
     for (auto &entry : cache) {
         if (entry.second.bits) glyphBytes -= (size_t)entry.second.pitch * entry.second.rows;
-        free(entry.second.bits);
+        memoryFree(entry.second.bits);
         glyphsUsed.erase(entry.second.used);
     }
     glyphCount -= cache.size();
@@ -697,7 +751,7 @@ int OutlineFont::advance(int codepoint)
     advanceStats.miss();
     int pixels = outlineAdvance(codepoint);
     // outlineAdvance looked the glyph index up, so the slot is this code point's now.
-    if (CodeInfo *slot = codes.claim((uint32_t)codepoint)) {
+    if (CodeInfo *slot = claimCode(codepoint)) {
         slot->advance = (int16_t)pixels;
         slot->known |= ADVANCE_KNOWN;
     }
@@ -711,7 +765,7 @@ void OutlineFont::forget(int key)
     if (found == cache.end()) return;
     Glyph &glyph = found->second;
     if (glyph.bits) glyphBytes -= (size_t)glyph.pitch * glyph.rows;
-    free(glyph.bits);
+    memoryFree(glyph.bits);
     glyphsUsed.erase(glyph.used);
     cache.erase(found);
     glyphStats.holds(glyphBytes, --glyphCount);
@@ -772,6 +826,9 @@ const OutlineFont::Glyph &OutlineFont::glyphById(uint32_t index, bool gray)
 const OutlineFont::Glyph &OutlineFont::render(int key, uint32_t index, bool gray, int scaled, int codepoint)
 {
     trim(this, key);
+    // The entry, its place in the order of use, and its bitmap are kept apart from the
+    // layout's blocks (Memory::kept).
+    Memory::Region::Use region(Memory::kept);
     Glyph &glyph = cache[key];
     glyphsUsed.push_front({this, key, CachePool::tick()});
     glyph.used = glyphsUsed.begin();
@@ -782,6 +839,10 @@ const OutlineFont::Glyph &OutlineFont::render(int key, uint32_t index, bool gray
     // TrueType font without hinting instructions. Gray glyphs keep the same hints: the
     // outline hinted for black and white, rendered as coverage.
     activate();
+    struct ReleasedLoader {
+        FT_Face face;
+        ~ReleasedLoader() { releaseLoader(face); }
+    } released{face};
     // A glyph that cannot be loaded (its font's file unreadable for the moment, say) is not
     // kept, so it is tried again when next drawn: kept, it was blank, and of no width, until
     // the face was closed, and the font picker saved names drawn without it.
@@ -814,7 +875,8 @@ const OutlineFont::Glyph &OutlineFont::render(int key, uint32_t index, bool gray
         glyph.depth = 2;
         glyph.pitch = (glyph.width + 3) / 4;
         size_t bytes = (size_t)glyph.pitch * glyph.rows;
-        if (bytes) glyph.bits = (uint8_t *)heap_caps_calloc(1, bytes, MALLOC_CAP_CONTENT);
+        if (bytes) glyph.bits = glyphBits(bytes);
+        if (glyph.bits) memset(glyph.bits, 0, bytes);
         if (!glyph.bits) { glyph.width = glyph.rows = 0; return glyph; }
         glyphBytes += bytes;
         glyphStats.holds(glyphBytes, glyphCount);
@@ -836,7 +898,7 @@ const OutlineFont::Glyph &OutlineFont::render(int key, uint32_t index, bool gray
     size_t bytes = (size_t)glyph.pitch * glyph.rows;
     if (bytes && slot->bitmap.pixel_mode == FT_PIXEL_MODE_MONO)
     {
-        glyph.bits = (uint8_t *)heap_caps_malloc(bytes, MALLOC_CAP_CONTENT);
+        glyph.bits = glyphBits(bytes);
         if (glyph.bits) {
             memcpy(glyph.bits, slot->bitmap.buffer, bytes);
             glyphBytes += bytes;

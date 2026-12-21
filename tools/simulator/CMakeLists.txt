@@ -76,7 +76,7 @@ endif()
 
 add_library(sim-settings INTERFACE)
 target_include_directories(sim-settings INTERFACE
-    "${CMAKE_CURRENT_SOURCE_DIR}/stubs" "${FW}/include" "${FW}/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/stubs" "${CMAKE_CURRENT_SOURCE_DIR}/../heap/include" "${FW}/include" "${FW}/src"
     "${FW}/lib/tinyxml2_local" "${FW}/components/expat/lib" "${FW}/lib/miniz"
     "${FW}/lib/JPEGDEC-master/src" "${FW}/lib/png/PNGdec/src" "${FW}/lib/tjpgd3/src"
     "${FW}/lib/stb_image/src" "${FREETYPE}/include")
@@ -217,7 +217,7 @@ add_executable(duodecimo-simulator ${HOST_SOURCES} "${CMAKE_CURRENT_BINARY_DIR}/
     "${FW}/components/expat/lib/xmlrole.c" "${FW}/components/expat/lib/xmltok.c"
     "${FW}/lib/miniz/miniz_custom.c" "${FW}/lib/JPEGDEC-master/src/JPEGDEC.cpp"
     "${FW}/src/inflater.c" "${FW}/lib/png/PNGdec/src/PNGdec.cpp" "${FW}/lib/tjpgd3/src/tjpgd.c"
-    "${FW}/lib/stb_image/src/stb_image.c")
+    "${FW}/lib/stb_image/src/stb_image.c" "${CMAKE_CURRENT_SOURCE_DIR}/../heap/multiHeap.cpp")
 target_link_libraries(duodecimo-simulator PRIVATE sim-freetype sim-harfbuzz sim-settings)
 # Its icon, drawn by art/logo.5c (run where it is, as the logo's pictures are) into
 # logo/icons with the logo's other pictures: an SVG, PNGs at 16 to 512 px, and an .ico for

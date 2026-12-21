@@ -333,6 +333,10 @@ static void run(const std::string &command)
         }
         printf("\n");
         fflush(stdout);
+        Memory::Region::report();
+    } else if (command == "faces") {   // TEMPORARY
+        OutlineFont::report();
+        fflush(stdout);
     } else if (command.rfind("heap dump ", 0) == 0) {
         tlsfHeapDump(command.c_str() + 10);
         printf("heap dumped %s\n", command.c_str() + 10);

@@ -1189,7 +1189,11 @@ extern "C"
         /*After adding a compressed file, seek back
         to local file header and set the correct sizes*/
         MZ_ZIP_FLAG_WRITE_HEADER_SET_SIZE = 0x20000,
-        MZ_ZIP_FLAG_READ_ALLOW_WRITING = 0x40000
+        MZ_ZIP_FLAG_READ_ALLOW_WRITING = 0x40000,
+        /* Diptyx: a reader keeps only each entry's place in the central directory and a hash
+           of its name, reading an entry from the archive when asked for it, rather than the
+           whole directory (10 KB for a book of 140 files, of a heap of 300 KB). */
+        MZ_ZIP_FLAG_DIRECTORY_ON_DEMAND = 0x80000
     } mz_zip_flags;
 
     typedef enum

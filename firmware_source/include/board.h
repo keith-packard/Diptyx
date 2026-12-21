@@ -55,6 +55,12 @@
 // The caches of content share this (cachePool.h), each up to its own cap, the glyphs keeping
 // a page's.
 #define BOARD_CACHE_POOL (10 * 1024)
+// The region that keeps what lasts from one layout pass to the next apart from the rest of
+// the heap (Memory::kept): the caches' entries, and FreeType's. (The simulator may set it 0,
+// to see every block in its heap's dumps.)
+#ifndef BOARD_KEPT_REGION
+#define BOARD_KEPT_REGION (80 * 1024)
+#endif
 // The frame is one plane, any ink, and what drew its grays is kept in a display list,
 // drawn again for each plane the panel takes (displayList.h): two planes were 104 KB of the
 // heap. (The simulator may set it 0, to compare.)
@@ -87,6 +93,8 @@
 // The caches of content share this (cachePool.h): their caps together (chapters 1 MB, items
 // 256 KB, dithered pictures 3 MB, glyphs 1 MB), so none takes from another.
 #define BOARD_CACHE_POOL ((1024 + 256 + 3 * 1024 + 1024) * 1024)
+// PSRAM's heap stays whole enough without regions (Memory::Region).
+#define BOARD_KEPT_REGION 0
 #define BOARD_ONE_PLANE 0
 // Notes, written with a Bluetooth keyboard (noteEditor.h).
 #define BOARD_NOTES 1
