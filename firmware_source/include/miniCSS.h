@@ -51,6 +51,15 @@ public:
     size_t size() const { return entries.size(); }
     void clear() { entries.clear(); }
     void shrink() { entries.shrink_to_fit(); }
+    // About what it holds of the heap: its array, and the values too long to keep inside
+    // their strings.
+    size_t bytes() const
+    {
+        size_t n = entries.capacity() * sizeof(Entry);
+        for (const Entry &entry : entries)
+            if (entry.second.capacity() > sizeof(std::string) - 1) n += entry.second.capacity() + 1;
+        return n;
+    }
 
 private:
     std::vector<Entry> entries;
@@ -183,6 +192,7 @@ private:
             StyleMap styles;
         };
         mutable std::unordered_map<std::string, Computed> memo;
+        mutable size_t memoBytes = 0;   // about what the memo's entries hold (MEMO_BUDGET)
     };
     std::shared_ptr<const Data> data;
     Data &writable();

@@ -196,6 +196,7 @@ StyleSheet::Data &StyleSheet::writable()
     } else if (data.use_count() > 1) data = std::make_shared<Data>(*data);
     Data &sheet = const_cast<Data &>(*data);
     sheet.memo.clear();
+    sheet.memoBytes = 0;
     return sheet;
 }
 
@@ -580,6 +581,12 @@ bool StyleSheet::matches(const Data &layer, const Rule &rule, int last, const xm
 // Hits are elements whose style was remembered; misses, those matched against the rules,
 // with "cascade unremembered" counting the misses whose result depends on where the element is.
 static CacheStats::Counter memoStats("cascade"), contextStats("cascade unremembered");
+// The most the memo holds, emptied to begin again when an entry would pass it, and at most
+// 512 entries. Without PSRAM it is a cost the opening of a book bears at its lowest: in the
+// X3's simulator, Programming Rust's memo held 53 KB, its keys an element's id among them.
+static const size_t MEMO_BUDGET = BOARD_PSRAM ? SIZE_MAX : 16 * 1024;
+// An entry's own share: its node, key, and computed styles' vector.
+static const size_t MEMO_ENTRY = 64;
 
 const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
 {
@@ -656,12 +663,13 @@ const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
     }
     if (!contextFree) contextStats.miss();
     if (memoized == data->memo.end()) {
-        if (data->memo.size() >= 512) {
+        if (data->memo.size() >= 512 || data->memoBytes >= MEMO_BUDGET) {
             memoStats.evicted(data->memo.size());
             data->memo.clear();
+            data->memoBytes = 0;
         }
         data->memo[memoKey].contextFree = contextFree;
-        memoStats.holds(0, data->memo.size());
+        data->memoBytes += MEMO_ENTRY + memoKey.size();
     }
     StyleMap &styles = contextFree ? data->memo[memoKey].styles : work.styles;
     styles.clear();
@@ -679,6 +687,8 @@ const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
             if (rule->priority >= 3 * 1000000)
                 for (const auto &[property, value] : *rule->declarations) styles[property] = value;
     }
+    if (contextFree) data->memoBytes += styles.bytes();
+    memoStats.holds(data->memoBytes, data->memo.size());
     return styles;
 }
 
