@@ -113,7 +113,8 @@ static void catalogBench()
     }
     printf("catalog bench: %u books written in %lld ms, opened in %lld ms\n", (unsigned)n,
            (long long)(esp_timer_get_time() - t0) / 1000 - (esp_timer_get_time() - t1) / 1000, (long long)(esp_timer_get_time() - t1) / 1000);
-    static const char *names[] = {"author", "title", "folder"};
+    static const char *names[] = {"author", "title", "folder", "path"};
+    static_assert(sizeof names / sizeof *names == Catalog::ORDERS, "a name for each order");
     for (int o = 0; o < Catalog::ORDERS; o++) {
         int64_t from = esp_timer_get_time(), slowest = 0;
         int screens = 0;

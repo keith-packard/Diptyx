@@ -20,7 +20,7 @@
  * DEALINGS IN THE SOFTWARE.
  */
 
-// The library's books in the catalog on the card, a run a batch (libraryCatalog.h).
+// The library's books in the catalog on the card, in runs (libraryCatalog.h).
 #include "libraryCatalog.h"
 #include "allocation.h"
 #include "bookHandler.h"
@@ -31,9 +31,9 @@
 #include <algorithm>
 #include <dirent.h>
 #include <memory>
-#include <set>
+#include <stdio.h>
+#include <stdlib.h>
 #include <sys/stat.h>
-#include <unistd.h>
 
 bool checkValidFileExtension(const char *filename);   // bookHandler.cpp
 
@@ -42,95 +42,182 @@ static const char *CATALOG_DIR = "/sdcard/book_data/catalog";
 // Books a run: the entries gathered before a run is written, each its strings and keys
 // (about 800 bytes a book).
 static const size_t BATCH = 16;
-// Runs read at once hold a file each, of the card's eight; more than this, and the library
-// is not read (merging runs into larger ones is to come).
-static const size_t MAX_RUNS = 5;
+// The runs kept once the catalog is brought up to date: each holds one of the card's eight
+// files open while the library is read. Past it, runs are merged, MERGED at a time, the
+// smallest first: each open, the run written, and the merge's own three files.
+static const size_t KEEP = 4, MERGED = 3;
+// Folders nested deeper than this are not looked in: the walk holds each level's listing.
+static const int DEEPEST = 16;
 
 namespace LibraryCatalog {
 namespace {
 
 std::vector<std::unique_ptr<Catalog::Run>> runs;
 
-std::string runPath(int n) { return std::string(CATALOG_DIR) + "/run-" + std::to_string(n); }
-
-// A book file found on the card.
-struct Found {
-    std::string path;
-    uint64_t size;
-    time_t modified;
-};
-
-// The card's books, each folder read once in one pass (SDCard::readDirectory), skipping what
-// the library's listing skips (BookHandler::listBooks): the fonts, the books' records, and
-// the hyphenation patterns, and a folder seen already (a damaged card's loops).
-void findBooks(std::vector<Found> &found)
+std::string runPath(const std::string &name) { return std::string(CATALOG_DIR) + "/" + name; }
+std::string runName(uint32_t number)
 {
-    Device &dev = Device::getInstance();
-    if (!dev.sd) return;
-    std::set<uint32_t> seen;
-    std::vector<std::string> pending{"/sdcard"};
-    while (!pending.empty()) {
-        std::string dir = std::move(pending.back());
-        pending.pop_back();
-        uint32_t cluster = 0;
-        std::vector<SDCard::DirectoryEntry> entries;
-        if (!dev.sd->readDirectory(dir, cluster, entries)) continue;
-        if (cluster && !seen.insert(cluster).second) continue;
-        for (const SDCard::DirectoryEntry &entry : entries) {
-            // Hidden ones too: other firmware's caches (CrossInk's .crosspoint holds text
-            // files, which would be listed as books).
-            if (entry.name.empty() || entry.name[0] == '.') continue;
-            std::string path = dir + "/" + entry.name;
-            if (entry.directory) {
-                // And the X3's own firmware's cache, whose reading times are text files.
-                if (entry.name != "fonts" && entry.name != "book_data" && entry.name != "hyphenation" && entry.name != "XTCache")
-                    pending.push_back(path);
-            } else if (checkValidFileExtension(entry.name.c_str()))
-                found.push_back({path, entry.size, entry.modified});
-        }
-    }
-    std::sort(found.begin(), found.end(), [](const Found &a, const Found &b) { return a.path < b.path; });
+    char name[16];
+    snprintf(name, sizeof name, "run-%06u", (unsigned)number);
+    return name;
 }
 
-// The runs on the card, opened, in order; false if one cannot be.
+// A run as found on the card: its name, books, and batches.
+struct Found {
+    std::string name;
+    uint32_t books, first, last;
+};
+
+// The runs on the card, in order of their names, and the number the next is named by. A
+// write cut short leaves its run as NAME.new: finished here when it is whole and NAME is
+// gone (a crash between deleting an old NAME and the rename), dropped otherwise, as are a
+// merge's own files. A run whose batches lie within another's is what a merge, cut short
+// before deleting them, merged: dropped.
+std::vector<Found> findRuns(uint32_t &next)
+{
+    std::vector<std::string> names, others;
+    next = 1;
+    if (DIR *dir = opendir(CATALOG_DIR)) {
+        while (struct dirent *e = readdir(dir)) {
+            std::string name = e->d_name;
+            if (name.rfind("run-", 0) == 0) (name.find('.') == std::string::npos ? names : others).push_back(name);
+        }
+        closedir(dir);
+    }
+    for (const std::string &name : others) {
+        std::string base = name.substr(0, name.find('.'));
+        Catalog::Run run;
+        if (name == base + ".new" && std::find(names.begin(), names.end(), base) == names.end() &&
+            run.open(runPath(name))) {
+            run.close();
+            if (rename(runPath(name).c_str(), runPath(base).c_str()) == 0) {
+                names.push_back(base);
+                continue;
+            }
+        }
+        remove(runPath(name).c_str());
+    }
+    std::sort(names.begin(), names.end());
+    std::vector<Found> found;
+    for (const std::string &name : names) {
+        next = std::max(next, (uint32_t)strtoul(name.c_str() + 4, nullptr, 10) + 1);
+        Catalog::Run run;
+        if (!run.open(runPath(name))) {
+            ESP_LOGW(TAG, "%s cannot be read: dropped", name.c_str());
+            remove(runPath(name).c_str());
+            continue;
+        }
+        found.push_back({name, run.count(), run.firstBatch(), run.lastBatch()});
+    }
+    for (size_t i = 0; i < found.size();) {
+        bool within = false;
+        for (size_t j = 0; j < found.size() && !within; j++)
+            within = j != i && found[j].first <= found[i].first && found[i].last <= found[j].last &&
+                     (found[j].first != found[i].first || found[j].last != found[i].last || j < i);
+        if (within) {
+            ESP_LOGW(TAG, "%s was merged into another: dropped", found[i].name.c_str());
+            remove(runPath(found[i].name).c_str());
+            found.erase(found.begin() + i);
+        } else
+            i++;
+    }
+    return found;
+}
+
+// The runs merged, MERGED at a time, until KEEP are left: those adjacent in their batches
+// holding the fewest books together, so a book's run is rewritten a few times as the library
+// grows, and the merged run's batches are exactly its runs' (findRuns drops a run whose
+// batches lie within another's). A merge leaves the books flagged removed out.
+bool compact(uint32_t &next)
+{
+    for (;;) {
+        std::vector<Found> found = findRuns(next);
+        if (found.size() <= KEEP) return true;
+        std::sort(found.begin(), found.end(), [](const Found &a, const Found &b) { return a.first < b.first; });
+        size_t cheapest = 0;
+        uint64_t fewest = UINT64_MAX;
+        for (size_t i = 0; i + MERGED <= found.size(); i++) {
+            uint64_t books = 0;
+            for (size_t j = i; j < i + MERGED; j++) books += found[j].books;
+            if (books < fewest) {
+                fewest = books;
+                cheapest = i;
+            }
+        }
+        found = std::vector<Found>(found.begin() + cheapest, found.begin() + cheapest + MERGED);
+        std::vector<std::unique_ptr<Catalog::Run>> merging;
+        std::vector<Catalog::Run *> from;
+        uint32_t first = UINT32_MAX, last = 0;
+        for (const Found &f : found) {
+            merging.push_back(std::make_unique<Catalog::Run>());
+            if (!merging.back()->open(runPath(f.name))) return false;
+            from.push_back(merging.back().get());
+            first = std::min(first, f.first);
+            last = std::max(last, f.last);
+        }
+        int64_t start = esp_timer_get_time();
+        std::string name = runName(next++);
+        if (!Catalog::mergeRuns(runPath(name), from, first, last, 0)) {
+            ESP_LOGE(TAG, "the runs could not be merged into %s", name.c_str());
+            return false;
+        }
+        merging.clear();
+        for (const Found &f : found) remove(runPath(f.name).c_str());
+        ESP_LOGI(TAG, "%s, %u to %u books, merged into %s in %lld ms", found[0].name.c_str(), (unsigned)found[0].books,
+                 (unsigned)found.back().books, name.c_str(), (long long)((esp_timer_get_time() - start) / 1000));
+    }
+}
+
+// The runs on the card, opened; false if one cannot be.
 bool openRuns()
 {
     runs.clear();
-    for (int n = 1;; n++) {
-        struct stat st;
-        if (stat(runPath(n).c_str(), &st) != 0) return true;
-        if (runs.size() >= MAX_RUNS) return false;
+    uint32_t next;
+    for (const Found &f : findRuns(next)) {
         auto run = std::make_unique<Catalog::Run>();
-        if (!run->open(runPath(n))) return false;
+        if (!run->open(runPath(f.name))) return false;
         runs.push_back(std::move(run));
     }
-}
-
-// Whether the runs together list exactly these books, each at its size and time.
-bool listsExactly(const std::vector<Found> &found)
-{
-    std::vector<std::pair<std::string, std::pair<uint32_t, uint32_t>>> listed;
-    Catalog::Book book;
-    for (auto &run : runs)
-        for (uint32_t n = 0; n < run->count(); n++) {
-            if (!run->book(n, book)) return false;
-            listed.push_back({book.path, {book.fileSize, book.fileTime}});
-        }
-    if (listed.size() != found.size()) return false;
-    std::sort(listed.begin(), listed.end());
-    for (size_t i = 0; i < found.size(); i++)
-        if (listed[i].first != found[i].path || listed[i].second.first != (uint32_t)found[i].size ||
-            listed[i].second.second != (uint32_t)found[i].modified)
-            return false;
     return true;
 }
 
-// Every run file removed, the catalog's folder left.
+// Every run removed, the catalog's folder left.
 void removeRuns()
 {
     runs.clear();
-    for (int n = 1;; n++)
-        if (unlink(runPath(n).c_str()) != 0) break;
+    uint32_t next;
+    for (const Found &f : findRuns(next)) remove(runPath(f.name).c_str());
+}
+
+// The card's books in the path order (Catalog::pathKey): each folder read once, in one pass
+// (SDCard::readDirectory), its names in byte order, a folder's books met as its name comes,
+// skipping what the library's listing skips (BookHandler::listBooks): the fonts, the books'
+// records, the hyphenation patterns, and hidden names, and a folder already being read
+// further up (a damaged card's loops). Nothing is kept but each level's listing.
+void walk(const std::string &dir, std::vector<uint32_t> &above,
+          const std::function<void(const std::string &path, uint64_t size, time_t modified)> &each)
+{
+    Device &dev = Device::getInstance();
+    uint32_t cluster = 0;
+    std::vector<SDCard::DirectoryEntry> entries;
+    if ((int)above.size() >= DEEPEST || !dev.sd->readDirectory(dir, cluster, entries)) return;
+    if (cluster && std::find(above.begin(), above.end(), cluster) != above.end()) return;
+    above.push_back(cluster);
+    std::sort(entries.begin(), entries.end(),
+              [](const SDCard::DirectoryEntry &a, const SDCard::DirectoryEntry &b) { return a.name < b.name; });
+    for (const SDCard::DirectoryEntry &entry : entries) {
+        // Hidden ones too: other firmware's caches (CrossInk's .crosspoint holds text files,
+        // which would be listed as books).
+        if (entry.name.empty() || entry.name[0] == '.') continue;
+        std::string path = dir + "/" + entry.name;
+        if (entry.directory) {
+            // And the X3's own firmware's cache, whose reading times are text files.
+            if (entry.name != "fonts" && entry.name != "book_data" && entry.name != "hyphenation" && entry.name != "XTCache")
+                walk(path, above, each);
+        } else if (checkValidFileExtension(entry.name.c_str()))
+            each(path, entry.size, entry.modified);
+    }
+    above.pop_back();
 }
 
 } // namespace
@@ -138,58 +225,116 @@ void removeRuns()
 int update(void (*progress)(int done, int of))
 {
     int64_t from = esp_timer_get_time();
-    std::vector<Found> found;
-    findBooks(found);
-    if (openRuns() && listsExactly(found)) {
-        ESP_LOGI(TAG, "%u books, as catalogued in %u runs, checked in %lld ms", (unsigned)found.size(), (unsigned)runs.size(),
-                 (long long)((esp_timer_get_time() - from) / 1000));
-        return (int)found.size();
-    }
-    removeRuns();
+    Device &dev = Device::getInstance();
+    if (!dev.sd) return -1;
+    mkdir("/sdcard/book_data", 0777);   // a new card's first
     mkdir(CATALOG_DIR, 0777);
-    BookHandler &handler = *Device::getInstance().bookHandler;
+    uint32_t next = 1;
+    if (!compact(next) || !openRuns()) {
+        ESP_LOGW(TAG, "the catalog cannot be read: made again");
+        removeRuns();
+        next = 1;
+    }
+    uint32_t catalogued = 0;
+    for (auto &run : runs) catalogued += run->count();
+
+    // The card and the catalog side by side, both in the path order: a book only on the card
+    // is added, one only in the catalog is flagged removed in place, and one in both whose
+    // file's size or time differ is both.
+    struct Cursor {
+        Catalog::Run *run;
+        uint32_t position;
+        std::string key;
+    };
+    std::vector<Cursor> cursors;
+    for (auto &run : runs)
+        if (run->count()) cursors.push_back({run.get(), 0, run->keyAt(Catalog::PATH, 0)});
+    BookHandler &handler = *dev.bookHandler;
     std::vector<Catalog::Book> batch;
-    int written = 0, run = 0;
+    int listed = 0, added = 0, gone = 0;
+    bool failed = false;
+    size_t peakChunks = 0, peakUse = 0;
+    auto writeBatch = [&] {
+        if (batch.empty() || failed) return;
+        std::string name = runName(next);
+        if (!Catalog::writeRun(runPath(name), next, next, 0, batch)) {
+            ESP_LOGE(TAG, "the catalog's %s could not be written", name.c_str());
+            failed = true;
+        }
+        next++;
+        std::vector<Catalog::Book>().swap(batch);
+    };
     // Each book is read in an arena, given back whole before the next, so reading one book
     // after another leaves no holes in the heap: without it, the X3's heap broke up into
-    // pieces too small for a later book's package. What is kept, the book's entry, and the
-    // batch, are made outside it.
-    size_t peakChunks = 0, peakUse = 0;
-    {
-    Memory::Arena arena;
-    for (size_t i = 0; i < found.size(); i++) {
-        if (progress) progress((int)i, (int)found.size());
+    // pieces too small for a later book's package. What is kept, the book's entry, is copied
+    // out of it.
+    auto add = [&](const std::string &path, uint64_t size, time_t modified) {
+        Catalog::Book book;
+        bool got;
         {
-            Catalog::Book book;
-            bool got = handler.catalogEntry(found[i].path, found[i].size, found[i].modified, book);
-            Memory::Arena::Pause pause;
-            if (got) batch.push_back(book);
-        }
-        peakChunks = std::max(peakChunks, arena.peakChunks());
-        peakUse = std::max(peakUse, arena.peakUse());
-        if (!arena.reset()) {
-            ESP_LOGW(TAG, "%s: blocks are held in the arena after it was read", found[i].path.c_str());
-            static int reported = 0;
-            if (reported++ < 2) arena.reportHeld("catalog");   // TEMPORARY
-        }
-        if (batch.size() == BATCH || (i + 1 == found.size() && !batch.empty())) {
-            Memory::Arena::Pause pause;
-            run++;
-            size_t count = batch.size();
-            if (!Catalog::writeRun(runPath(run), run, run, 0, batch)) {
-                ESP_LOGE(TAG, "the catalog's run %d could not be written", run);
-                return -1;
+            Memory::Arena arena;
+            {
+                Catalog::Book read;
+                got = handler.catalogEntry(path, size, modified, read);
+                Memory::Arena::Pause pause;
+                if (got) book = read;
             }
-            written += (int)count;
-            std::vector<Catalog::Book>().swap(batch);
+            peakChunks = std::max(peakChunks, arena.peakChunks());
+            peakUse = std::max(peakUse, arena.peakUse());
+            if (!arena.reset()) {
+                ESP_LOGW(TAG, "%s: blocks are held in the arena after it was read", path.c_str());
+                static int reported = 0;
+                if (reported++ < 2) arena.reportHeld("catalog");   // TEMPORARY
+            }
         }
+        if (!got) return;
+        batch.push_back(std::move(book));
+        added++;
+        if (batch.size() == BATCH) writeBatch();
+    };
+    // The catalog's books up to key: each gone from the card, but for one at key whose file
+    // is as catalogued, the first such. Whether one was.
+    auto passTo = [&](const std::string *key, uint64_t size, time_t modified) {
+        bool kept = false;
+        for (;;) {
+            auto least = std::min_element(cursors.begin(), cursors.end(),
+                                          [](const Cursor &a, const Cursor &b) { return a.key < b.key; });
+            if (least == cursors.end() || (key && least->key > *key)) return kept;
+            uint32_t number = least->run->bookAt(Catalog::PATH, least->position);
+            Catalog::Book state;
+            if (least->run->state(number, state) && !(state.flags & Catalog::REMOVED)) {
+                if (key && least->key == *key && !kept && state.fileSize == (uint32_t)size &&
+                    state.fileTime == (uint32_t)modified)
+                    kept = true;
+                else if (least->run->setState(number, state.progress, state.flags | Catalog::REMOVED))
+                    gone++;
+                else
+                    failed = true;
+            }
+            if (++least->position < least->run->count()) least->key = least->run->keyAt(Catalog::PATH, least->position);
+            else cursors.erase(least);
+        }
+    };
+    std::vector<uint32_t> above;
+    walk("/sdcard", above, [&](const std::string &path, uint64_t size, time_t modified) {
+        if (failed) return;
+        listed++;
+        if (progress) progress(listed, (int)catalogued);
+        std::string key = Catalog::pathKey(path);
+        if (!passTo(&key, size, modified)) add(path, size, modified);
+    });
+    passTo(nullptr, 0, 0);
+    writeBatch();
+    if (failed) return -1;
+    if (added || gone) {
+        runs.clear();
+        if (!compact(next) || !openRuns()) return -1;
+        ESP_LOGI(TAG, "a book's reading took at most %u bytes of the arena's chunks, %u of them in use at once",
+                 (unsigned)peakChunks, (unsigned)peakUse);
     }
-    }   // the arena given back, before the runs are opened from the heap
-    ESP_LOGI(TAG, "a book's reading took at most %u bytes of the arena's chunks, %u of them in use at once",
-             (unsigned)peakChunks, (unsigned)peakUse);
-    if (!openRuns()) return -1;
-    ESP_LOGI(TAG, "%d books catalogued in %d runs, in %lld ms", written, run, (long long)((esp_timer_get_time() - from) / 1000));
-    return written;
+    ESP_LOGI(TAG, "%d books on the card, %d added and %d gone, in %u runs, in %lld ms", listed, added, gone,
+             (unsigned)runs.size(), (long long)((esp_timer_get_time() - from) / 1000));
+    return listed;
 }
 
 bool forEach(Catalog::Order order, const std::function<bool(const Catalog::Book &book, const std::string &key)> &each)

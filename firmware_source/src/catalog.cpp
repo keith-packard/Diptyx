@@ -23,13 +23,14 @@
 // The library's catalog on the card (catalog.h).
 #include "catalog.h"
 #include <algorithm>
+#include <functional>
 #include <numeric>
 #include <string.h>
 #include <unordered_map>
 
 namespace Catalog {
 
-static const char MAGIC[16] = {'D', 'I', 'P', 'T', 'Y', 'X', '-', 'C', 'A', 'T', 'A', 'L', 'O', 'G', ' ', '1'};
+static const char MAGIC[16] = {'D', 'I', 'P', 'T', 'Y', 'X', '-', 'C', 'A', 'T', 'A', 'L', 'O', 'G', ' ', '2'};
 static const uint32_t HEADER = 128, ENTRY = 40, GROUP = 12;
 // Where the header holds each field.
 enum : uint32_t {
@@ -56,10 +57,19 @@ static std::string groupPart(const std::string &key)
     return nul == std::string::npos ? std::string() : key.substr(0, nul);
 }
 
+std::string pathKey(const std::string &path)
+{
+    std::string key = path;
+    for (char &c : key)
+        if (c == '/') c = 1;
+    return key;
+}
+
 bool writeRun(const std::string &path, uint32_t firstBatch, uint32_t lastBatch, uint64_t fingerprint,
               std::vector<Book> &books)
 {
     const uint32_t n = (uint32_t)books.size();
+    for (Book &b : books) b.key[PATH] = pathKey(b.path);
     // Numbered in the author order, so a screen of it reads entries and strings that lie
     // together; the other orders are the same books in their own orders.
     auto byKey = [&](Order order) {
@@ -124,8 +134,8 @@ bool writeRun(const std::string &path, uint32_t firstBatch, uint32_t lastBatch, 
         std::vector<uint8_t> &out = orders[o];
         out.resize(n * 8);
         for (uint32_t p = 0; p < n; p++) {
-            put32(out, p * 4, positions[o][p]);
-            put32(out, n * 4 + p * 4, keyAt[positions[o][p]]);
+            put32(out, p * 8, positions[o][p]);
+            put32(out, p * 8 + 4, keyAt[positions[o][p]]);
         }
         for (uint32_t p = 0; p < n;) {
             std::string g = groupPart(books[positions[o][p]].key[o]);
@@ -160,9 +170,8 @@ bool writeRun(const std::string &path, uint32_t firstBatch, uint32_t lastBatch, 
     for (int o = 0; o < ORDERS; o++) {
         uint32_t h = H_ORDERS + 16 * o;
         put32(header, h, at);
-        put32(header, h + 4, at + n * 4);
-        put32(header, h + 8, at + n * 8);
-        put32(header, h + 12, groupCounts[o]);
+        put32(header, h + 4, at + n * 8);
+        put32(header, h + 8, groupCounts[o]);
         at += (uint32_t)orders[o].size();
     }
 
@@ -217,9 +226,17 @@ bool Run::open(const std::string &name)
     for (int o = 0; o < ORDERS; o++) {
         const uint8_t *p = h + H_ORDERS + 16 * o;
         positionsAt[o] = get32(p);
-        keysAt[o] = get32(p + 4);
-        groupsAt[o] = get32(p + 8);
-        groupCount[o] = get32(p + 12);
+        groupsAt[o] = get32(p + 4);
+        groupCount[o] = get32(p + 8);
+    }
+    // Whole: every section within the file, as a run cut short in its writing is not.
+    uint64_t end = std::max<uint64_t>((uint64_t)booksAt + (uint64_t)books * ENTRY, (uint64_t)stringsAt + stringsSize);
+    for (int o = 0; o < ORDERS; o++)
+        end = std::max({end, (uint64_t)positionsAt[o] + (uint64_t)books * 8, (uint64_t)groupsAt[o] + (uint64_t)groupCount[o] * GROUP});
+    long size = fseek(file, 0, SEEK_END) == 0 ? ftell(file) : -1;
+    if (size < 0 || (uint64_t)size < end) {
+        close();
+        return false;
     }
     return true;
 }
@@ -250,13 +267,13 @@ std::string Run::string(uint32_t offset)
 
 uint32_t Run::bookAt(Order order, uint32_t position)
 {
-    return position < books ? word(positionsAt[order] + position * 4) : UINT32_MAX;
+    return position < books ? word(positionsAt[order] + position * 8) : UINT32_MAX;
 }
 
 std::string Run::keyAt(Order order, uint32_t position)
 {
     if (position >= books) return std::string();
-    uint32_t at = word(keysAt[order] + position * 4);
+    uint32_t at = word(positionsAt[order] + position * 8 + 4);
     uint32_t length = word(stringsAt + at);
     std::string k(length, '\0');
     if (length && !read(stringsAt + at + 4, &k[0], length)) return std::string();
@@ -282,15 +299,29 @@ bool Run::book(uint32_t number, Book &b)
     return true;
 }
 
+bool Run::state(uint32_t number, Book &b)
+{
+    uint8_t e[ENTRY];
+    if (number >= books || !read(booksAt + number * ENTRY, e, ENTRY)) return false;
+    uint32_t state = get32(e + E_STATE);
+    b.progress = (uint16_t)state;
+    b.flags = (uint16_t)(state >> 16);
+    b.fileSize = get32(e + E_FILE);
+    b.fileTime = get32(e + E_FILE + 4);
+    b.recordSize = get32(e + E_FILE + 8);
+    b.recordTime = get32(e + E_FILE + 12);
+    return true;
+}
+
 bool Run::screen(Order order, uint32_t from, uint32_t count, std::vector<Book> &out)
 {
     out.clear();
     if (from >= books) return true;
     count = std::min(count, books - from);
-    std::vector<uint8_t> raw(count * 4);
-    if (!read(positionsAt[order] + from * 4, raw.data(), raw.size())) return false;
+    std::vector<uint8_t> raw(count * 8);
+    if (!read(positionsAt[order] + from * 8, raw.data(), raw.size())) return false;
     std::vector<uint32_t> numbers(count);
-    for (uint32_t i = 0; i < count; i++) numbers[i] = get32(&raw[i * 4]);
+    for (uint32_t i = 0; i < count; i++) numbers[i] = get32(&raw[i * 8]);
     // The entries: one read if their numbers run on, else one each.
     std::vector<uint8_t> entries(count * ENTRY);
     bool runOn = true;
@@ -374,6 +405,324 @@ bool Run::setState(uint32_t number, uint16_t progress, uint16_t flags)
     bool ok = fseek(w, booksAt + number * ENTRY + E_STATE, SEEK_SET) == 0 && fwrite(b, 1, 4, w) == 4;
     ok = fclose(w) == 0 && ok;
     return ok;
+}
+
+namespace {
+
+// A merge's new book numbers, by each run's first slot (its base) and the book's number in
+// it, UINT32_MAX for a book left out: in memory up to MAP_BUDGET, else in a file, a sector's
+// worth in memory at a time. The file is the device's own, never read elsewhere, so its
+// words are as the processor keeps them.
+class NumberMap {
+public:
+    ~NumberMap()
+    {
+        if (file) {
+            fclose(file);
+            remove(path.c_str());
+        }
+    }
+    bool open(const std::string &where, uint32_t slots)
+    {
+        total = slots;
+        if ((size_t)total * 4 <= MAP_BUDGET) {
+            memory.assign(total, UINT32_MAX);
+            return true;
+        }
+        path = where;
+        file = fopen(path.c_str(), "wb+");
+        if (!file) return false;
+        std::fill(std::begin(piece), std::end(piece), UINT32_MAX);
+        for (uint32_t done = 0; done < total; done += PIECE) {
+            size_t n = std::min(PIECE, total - done);
+            if (fwrite(piece, 4, n, file) != n) return false;
+        }
+        return true;
+    }
+    bool set(uint32_t slot, uint32_t value)
+    {
+        if (!file) return memory[slot] = value, true;
+        if (!load(slot / PIECE)) return false;
+        piece[slot % PIECE] = value;
+        dirty = true;
+        return true;
+    }
+    bool get(uint32_t slot, uint32_t &value)
+    {
+        if (!file) return value = memory[slot], true;
+        if (!load(slot / PIECE)) return false;
+        value = piece[slot % PIECE];
+        return true;
+    }
+
+private:
+    static constexpr size_t MAP_BUDGET = 4096;
+    static constexpr uint32_t PIECE = 128;   // a sector of words
+    bool flush()
+    {
+        if (!dirty) return true;
+        uint32_t first = loaded * PIECE, n = std::min(PIECE, total - first);
+        dirty = false;
+        return fseek(file, first * 4, SEEK_SET) == 0 && fwrite(piece, 4, n, file) == n;
+    }
+    bool load(uint32_t index)
+    {
+        if (index == loaded) return true;
+        if (!flush()) return false;
+        uint32_t first = index * PIECE, n = std::min(PIECE, total - first);
+        if (fseek(file, first * 4, SEEK_SET) != 0 || fread(piece, 4, n, file) != n) return false;
+        loaded = index;
+        return true;
+    }
+    std::vector<uint32_t> memory;
+    FILE *file = nullptr;
+    std::string path;
+    uint32_t total = 0, loaded = UINT32_MAX;
+    uint32_t piece[PIECE];
+    bool dirty = false;
+};
+
+} // namespace
+
+bool mergeRuns(const std::string &path, const std::vector<Run *> &runs, uint32_t firstBatch, uint32_t lastBatch,
+               uint64_t fingerprint)
+{
+    const size_t k = runs.size();
+    // Each run's first slot in the map, and the books kept.
+    std::vector<uint32_t> base(k);
+    uint32_t slots = 0, n = 0;
+    Book b;
+    for (size_t r = 0; r < k; r++) {
+        base[r] = slots;
+        slots += runs[r]->count();
+        for (uint32_t i = 0; i < runs[r]->count(); i++) {
+            if (!runs[r]->state(i, b)) return false;
+            if (!(b.flags & REMOVED)) n++;
+        }
+    }
+    const std::string fresh = path + ".new";
+    auto orderFile = [&](char kind, int o) { return path + "." + kind + (char)('0' + o); };
+    struct Cleanup {
+        std::function<void()> run;
+        ~Cleanup() { run(); }
+    } cleanup{[&] {
+        for (int o = 0; o < ORDERS; o++) {
+            remove(orderFile('p', o).c_str());
+            remove(orderFile('g', o).c_str());
+        }
+    }};
+    NumberMap map;
+    if (!map.open(path + ".map", slots)) return false;
+
+    // The run written: the header and the entries left for last, the strings written as they
+    // come after the entries' place, and each order's positions and groups written to files
+    // of their own, copied in after the strings.
+    FILE *out = fopen(fresh.c_str(), "wb");
+    if (!out) return false;
+    bool ok = true;
+    const uint32_t stringsAt = HEADER + n * ENTRY;
+    uint32_t stringsSize = 0;
+    bool atStringsEnd = false;
+    {
+        uint8_t zero[512] = {};
+        for (uint32_t left = stringsAt; left && ok;) {
+            uint32_t piece = std::min<uint32_t>(left, sizeof zero);
+            ok = fwrite(zero, 1, piece, out) == piece;
+            left -= piece;
+        }
+        atStringsEnd = true;
+    }
+    auto putBytes = [&](const void *data, size_t length) {
+        if (!atStringsEnd) ok = ok && fseek(out, stringsAt + stringsSize, SEEK_SET) == 0;
+        atStringsEnd = true;
+        ok = ok && fwrite(data, 1, length, out) == length;
+        stringsSize += (uint32_t)length;
+    };
+    auto putString = [&](const std::string &s) {
+        uint32_t at = stringsSize;
+        putBytes(s.c_str(), s.size() + 1);
+        return at;
+    };
+    auto putKey = [&](const std::string &key) {
+        uint32_t at = stringsSize;
+        uint8_t length[4];
+        for (int i = 0; i < 4; i++) length[i] = (uint8_t)(key.size() >> (8 * i));
+        putBytes(length, 4);
+        putBytes(key.data(), key.size());
+        return at;
+    };
+    // Entries, a few at a time, at their place before the strings.
+    static const uint32_t PENDING = 16;
+    std::vector<uint8_t> pending(PENDING * ENTRY);
+    uint32_t pendingFirst = 0, pendingCount = 0;
+    auto flushEntries = [&] {
+        if (!pendingCount) return;
+        ok = ok && fseek(out, HEADER + pendingFirst * ENTRY, SEEK_SET) == 0 &&
+             fwrite(pending.data(), 1, pendingCount * ENTRY, out) == pendingCount * ENTRY;
+        atStringsEnd = false;
+        pendingFirst += pendingCount;
+        pendingCount = 0;
+    };
+
+    uint32_t groupCounts[ORDERS] = {};
+    // Each order, the runs merged by its keys: a cursor in each, and the group of the
+    // run's it is within, whose name names the merged group it begins.
+    struct Cursor {
+        Run *run;
+        size_t r;
+        uint32_t position = 0;
+        std::string key;
+        uint32_t groupIndex = 0;
+        Group group;
+        bool hasGroup = false;
+        bool inGroup() const { return hasGroup && position >= group.first && position < group.first + group.count; }
+    };
+    for (int o = 0; o < ORDERS && ok; o++) {
+        Order order = (Order)o;
+        auto groupAt = [&](Cursor &c) {
+            while (!(c.hasGroup && c.position < c.group.first + c.group.count)) {
+                if (c.hasGroup) c.groupIndex++;
+                c.hasGroup = c.groupIndex < c.run->groups(order) && c.run->group(order, c.groupIndex, c.group);
+                if (!c.hasGroup) return;
+            }
+        };
+        std::vector<Cursor> cursors;
+        for (size_t r = 0; r < k; r++)
+            if (runs[r]->count()) {
+                Cursor c;
+                c.run = runs[r];
+                c.r = r;
+                c.key = runs[r]->keyAt(order, 0);
+                groupAt(c);
+                cursors.push_back(std::move(c));
+            }
+        FILE *positions = fopen(orderFile('p', o).c_str(), "wb");
+        FILE *groups = fopen(orderFile('g', o).c_str(), "wb");
+        ok = ok && positions && groups;
+        uint32_t position = 0, groupFirst = 0, groupName = 0, authorAt = UINT32_MAX;
+        std::string groupKey, author;
+        bool grouping = false;
+        auto closeGroup = [&] {
+            if (!grouping) return;
+            uint8_t g[GROUP];
+            for (int i = 0; i < 4; i++) {
+                g[i] = (uint8_t)(groupFirst >> (8 * i));
+                g[4 + i] = (uint8_t)((position - groupFirst) >> (8 * i));
+                g[8 + i] = (uint8_t)(groupName >> (8 * i));
+            }
+            ok = ok && fwrite(g, 1, GROUP, groups) == GROUP;
+            groupCounts[o]++;
+            grouping = false;
+        };
+        while (!cursors.empty() && ok) {
+            // The least key, the earliest run's among equal ones.
+            auto least = std::min_element(cursors.begin(), cursors.end(),
+                                          [](const Cursor &a, const Cursor &c) { return a.key < c.key; });
+            Cursor &c = *least;
+            uint32_t number = c.run->bookAt(order, c.position), mapped = UINT32_MAX;
+            if (order == AUTHOR) {
+                // Numbered in this order, as writeRun numbers them.
+                ok = c.run->book(number, b);
+                if (ok && !(b.flags & REMOVED)) mapped = pendingFirst + pendingCount;
+                ok = ok && map.set(base[c.r] + number, mapped);
+                if (ok && mapped != UINT32_MAX) {
+                    uint8_t *e = &pending[pendingCount * ENTRY];
+                    auto set = [&](uint32_t field, uint32_t v) {
+                        for (int i = 0; i < 4; i++) e[field + i] = (uint8_t)(v >> (8 * i));
+                    };
+                    set(E_TITLE, putString(b.title));
+                    if (authorAt == UINT32_MAX || b.author != author) {
+                        author = b.author;
+                        authorAt = putString(author);
+                    }
+                    set(E_AUTHOR, authorAt);
+                    set(E_PATH, putString(b.path));
+                    set(E_RECORD, putString(b.record));
+                    set(E_STATE, b.progress | (uint32_t)b.flags << 16);
+                    set(E_FILE, b.fileSize);
+                    set(E_FILE + 4, b.fileTime);
+                    set(E_FILE + 8, b.recordSize);
+                    set(E_FILE + 12, b.recordTime);
+                    if (++pendingCount == PENDING) flushEntries();
+                }
+            } else
+                ok = ok && map.get(base[c.r] + number, mapped);
+            if (ok && mapped != UINT32_MAX) {
+                std::string part = groupPart(c.key);
+                if (!grouping || part != groupKey) {
+                    closeGroup();
+                    if (!part.empty()) {
+                        groupKey = part;
+                        groupFirst = position;
+                        groupName = putString(c.inGroup() ? c.group.name : std::string());
+                        grouping = true;
+                    }
+                }
+                uint8_t p[8];
+                uint32_t keyOffset = putKey(c.key);
+                for (int i = 0; i < 4; i++) {
+                    p[i] = (uint8_t)(mapped >> (8 * i));
+                    p[4 + i] = (uint8_t)(keyOffset >> (8 * i));
+                }
+                ok = ok && fwrite(p, 1, 8, positions) == 8;
+                position++;
+            }
+            if (++c.position < c.run->count()) {
+                c.key = c.run->keyAt(order, c.position);
+                groupAt(c);
+            } else
+                cursors.erase(least);
+        }
+        closeGroup();
+        if (order == AUTHOR) flushEntries();
+        ok = ok && position == n;
+        if (positions) ok = fclose(positions) == 0 && ok;
+        if (groups) ok = fclose(groups) == 0 && ok;
+    }
+
+    // The orders copied in after the strings, then the header.
+    std::vector<uint8_t> header(HEADER, 0);
+    memcpy(header.data(), MAGIC, sizeof MAGIC);
+    put32(header, H_FIRST, firstBatch);
+    put32(header, H_LAST, lastBatch);
+    put32(header, H_BOOKS, n);
+    put32(header, H_FINGERPRINT, (uint32_t)fingerprint);
+    put32(header, H_FINGERPRINT + 4, (uint32_t)(fingerprint >> 32));
+    put32(header, H_BOOKS_AT, HEADER);
+    put32(header, H_STRINGS_AT, stringsAt);
+    put32(header, H_STRINGS_SIZE, stringsSize);
+    uint32_t at = stringsAt + stringsSize;
+    ok = ok && fseek(out, at, SEEK_SET) == 0;
+    auto append = [&](const std::string &from, uint32_t length) {
+        FILE *in = ok ? fopen(from.c_str(), "rb") : nullptr;
+        ok = ok && in;
+        uint8_t piece[512];
+        for (uint32_t left = length; left && ok;) {
+            size_t step = std::min<size_t>(left, sizeof piece);
+            ok = fread(piece, 1, step, in) == step && fwrite(piece, 1, step, out) == step;
+            left -= (uint32_t)step;
+        }
+        if (in) fclose(in);
+        remove(from.c_str());
+    };
+    for (int o = 0; o < ORDERS; o++) {
+        uint32_t h = H_ORDERS + 16 * o;
+        put32(header, h, at);
+        append(orderFile('p', o), n * 8);
+        at += n * 8;
+        put32(header, h + 4, at);
+        put32(header, h + 8, groupCounts[o]);
+        append(orderFile('g', o), groupCounts[o] * GROUP);
+        at += groupCounts[o] * GROUP;
+    }
+    ok = ok && fseek(out, 0, SEEK_SET) == 0 && fwrite(header.data(), 1, HEADER, out) == HEADER;
+    ok = fclose(out) == 0 && ok;
+    if (!ok) {
+        remove(fresh.c_str());
+        return false;
+    }
+    remove(path.c_str());
+    return rename(fresh.c_str(), path.c_str()) == 0;
 }
 
 }

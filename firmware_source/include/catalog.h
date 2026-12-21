@@ -33,8 +33,13 @@
 //            progress and flags (one 32-bit word, written in place), and its book file's and
 //            record file's sizes and times
 //   strings  NUL-terminated UTF-8, of any length
-//   per order: the books' numbers in order, each position's key's offset, and the groups
+//   per order: each position's book number and key's offset (8 bytes), and the groups
 //            (first position, count, name's offset)
+// The strings' offsets, keys' and groups' names' too, count from the strings' start, and
+// every string lies within the strings section. The path order's keys are the paths with
+// '/' made the lowest byte (pathKey), so a walk of the card visiting each folder's names in
+// byte order finds its books in that order, and the catalog can be compared with the card
+// a book at a time (LibraryCatalog::update).
 #pragma once
 
 #include <stdint.h>
@@ -44,13 +49,14 @@
 
 namespace Catalog {
 
-enum Order { AUTHOR, TITLE, FOLDER, ORDERS };
+enum Order { AUTHOR, TITLE, FOLDER, PATH, ORDERS };
 enum Flags : uint16_t { FAVORITE = 1, REMOVED = 2, PARSE_ERROR = 4, DRM = 8 };
 
 // A book as a run is given it to write, and as it is read back.
 struct Book {
     std::string title, author, path, record;
-    std::string key[ORDERS];        // bytes ordered as the order sorts, a group's up to a NUL
+    std::string key[ORDERS];        // bytes ordered as the order sorts, a group's up to a NUL;
+                                    // the path order's is made from the path (pathKey)
     std::string groupName[ORDERS];  // the name of the group it begins, if it is the first
     uint16_t progress = 0;          // per mille
     uint16_t flags = 0;
@@ -62,10 +68,22 @@ struct Group {
     std::string name;
 };
 
+// A path's key in the path order: its bytes, with '/' made the lowest (1).
+std::string pathKey(const std::string &path);
+
 // Write a run of the books, sorted by each order's keys, to path (as path + ".new", then
 // renamed). The books are reordered. Returns whether it was written whole.
 bool writeRun(const std::string &path, uint32_t firstBatch, uint32_t lastBatch, uint64_t fingerprint,
               std::vector<Book> &books);
+
+class Run;
+// Write the books of runs that are not removed as one run to path, as writeRun would have
+// written them (.new, then renamed), holding none of them in memory: each order is a merge of
+// the runs' own, and what cannot be written in place goes through files beside path, deleted
+// after (each run open, the run written, and three more files open at once). The runs are
+// left as they were. Returns whether it was written whole.
+bool mergeRuns(const std::string &path, const std::vector<Run *> &runs, uint32_t firstBatch, uint32_t lastBatch,
+               uint64_t fingerprint);
 
 // A run, read from the card as needed: nothing of it is kept but its header and the file.
 class Run {
@@ -83,6 +101,9 @@ public:
     uint32_t bookAt(Order order, uint32_t position);
     std::string keyAt(Order order, uint32_t position);
     bool book(uint32_t number, Book &book);
+    // A book's progress, flags, and files' sizes and times, without its strings.
+    bool state(uint32_t number, Book &book);
+    const std::string &name() const { return path; }
     // The books at count positions from first, as a screen shows them, in few reads: the
     // positions at once, the entries at once where their numbers run on (in the author order
     // they do), and the strings from one window, where they lie together.
@@ -95,6 +116,7 @@ public:
     bool setState(uint32_t number, uint16_t progress, uint16_t flags);
 
 private:
+    friend bool mergeRuns(const std::string &, const std::vector<Run *> &, uint32_t, uint32_t, uint64_t);
     bool read(uint32_t at, void *buffer, size_t length);
     uint32_t word(uint32_t at);
     std::string string(uint32_t offset);
@@ -103,7 +125,7 @@ private:
     uint32_t books = 0, first = 0, last = 0;
     uint64_t firmware = 0;
     uint32_t booksAt = 0, stringsAt = 0, stringsSize = 0;
-    uint32_t positionsAt[ORDERS] = {}, keysAt[ORDERS] = {}, groupsAt[ORDERS] = {}, groupCount[ORDERS] = {};
+    uint32_t positionsAt[ORDERS] = {}, groupsAt[ORDERS] = {}, groupCount[ORDERS] = {};
 };
 
 }

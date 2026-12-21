@@ -26,20 +26,21 @@
 
 // The library's books, kept on the card in the catalog (catalog.h) rather than in memory:
 // for a board without PSRAM, which cannot hold every book's record (the Diptyx's 671 books
-// took 0.9 MB). Its books are written in batches, a run each, so gathering them holds at
-// most a batch's entries; the runs are read merged. For now every run is written again when
-// the card's books change; updating them in place, and merging small runs into larger ones,
-// come with more books.
+// took 0.9 MB). New books are written in batches, a run each, so gathering them holds at most
+// a batch's entries; a book gone is flagged removed in its run; runs past a few are merged
+// into larger ones, leaving the removed out; and the runs are read merged.
 #include <functional>
 
 namespace LibraryCatalog {
 
-// The catalog brought up to date with the card's books: each folder read once, as the
-// library's listing reads them, and the books found compared with the runs' by path, size,
-// and time. When any differ, the runs are written again, a batch of books at a time, each
-// book's entry gathered by BookHandler::catalogEntry (its record, or the book read once, as
-// the library would read it). progress, when given, is told how far it has got, in books, of
-// how many. Returns the books listed, or -1 when the catalog could not be had.
+// The catalog brought up to date with the card's books: the card walked folder by folder,
+// each read once, in the path order, beside the runs read in that order, a book at a time,
+// so neither is held. A book only on the card is added, its entry gathered by
+// BookHandler::catalogEntry (its record, or the book read once, as the library would read
+// it); one only in the catalog, or whose file's size or time changed, is flagged removed (and
+// the changed one added). With nothing changed, nothing is written. progress, when given, is
+// told the books found so far, and how many the catalog held. Returns the books on the card,
+// or -1 when the catalog could not be had.
 int update(void (*progress)(int done, int of) = nullptr);
 
 // Every book in an order, across the runs, merged by their keys: each with its key in that
