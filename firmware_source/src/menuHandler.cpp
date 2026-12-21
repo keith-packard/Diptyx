@@ -123,8 +123,15 @@ void MenuHandler::build()
     deviceSettingsMenu = std::make_shared<MenuElement>(renderer, N_("Device settings"),N_("Edit device behaviour"));
     readSettingsMenu = std::make_shared<MenuElement>(renderer, N_("Book settings"),N_("Edit the reading experience"));
     einkSettingsMenu = std::make_shared<MenuElement>(renderer, N_("E-ink settings"),N_("Edit E-ink display behaviour"));
-    // A menu short enough for the left page shows an inset on the right: the readers beside
-    // the main menu, the compositor beside the library, and the pressman beside the settings.
+    // Their headings, lowercase as the logo's name is set; an item's label in the menu above
+    // keeps its capital.
+    libraryMenu->title = N_("library");
+    settingsMenu->title = N_("settings");
+    deviceSettingsMenu->title = N_("device settings");
+    readSettingsMenu->title = N_("book settings");
+    einkSettingsMenu->title = N_("e-ink settings");
+    // A menu short enough for the left page shows an inset on the right: beside the main
+    // menu, the library, and the settings.
     libraryMenu->inset = ENGRAVING_LIBRARY_INSET;
     for (auto menu : {settingsMenu, deviceSettingsMenu, einkSettingsMenu}) menu->inset = ENGRAVING_SETTINGS_INSET;
 
@@ -317,6 +324,7 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
     if (BOARD_NOTES) {
         notesMenu = std::make_shared<MenuElement>(renderer, N_("Notes"),
                                                   N_("Write notes with a Bluetooth keyboard"));
+        notesMenu->title = N_("notes");
         mainMenu->addChild(notesMenu);
     }
     mainMenu->addChild(settingsMenu);
@@ -330,6 +338,7 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
     updateCalibreItem();
     librariesMenu = std::make_shared<MenuElement>(renderer, N_("Network libraries"),
                                                   N_("Book catalogs online and nearby"));
+    librariesMenu->title = N_("network libraries");
     if (BOARD_RADIOS) mainMenu->addChild(librariesMenu);
     // A catalog is entered from the libraries, and returns to them, without being one of them.
     catalogMenu = std::make_shared<MenuElement>(renderer, N_("Catalog"), std::string());
@@ -341,9 +350,11 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
     settingsMenu->addChild(deviceSettingsMenu);
     settingsMenu->addChild(einkSettingsMenu);
     wifiMenu = std::make_shared<MenuElement>(renderer, N_("Wi-Fi"), N_("Join a network"));
+    wifiMenu->title = N_("wi-fi");
     if (BOARD_RADIOS) settingsMenu->addChild(wifiMenu);
     bluetoothMenu = std::make_shared<MenuElement>(renderer, N_("Bluetooth"),
                                                   N_("Keyboards and page-turn remotes"));
+    bluetoothMenu->title = N_("bluetooth");
     if (BOARD_RADIOS) settingsMenu->addChild(bluetoothMenu);
     updateWifiShortcut();
     layoutFontSelect();
@@ -1284,6 +1295,7 @@ void MenuHandler::layoutWifiMenu()
                                                        Translation::format(Translation::ngettext("%s network; choose one to forget it",
                                                                                                  "%s networks; choose one to forget it", known.size()),
                                                                            {std::to_string(known.size())}));
+        savedMenu->title = N_("saved networks");
         for (size_t i = 0; i < known.size(); i++)
         {
             std::string ssid = known[i].ssid;

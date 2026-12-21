@@ -138,19 +138,21 @@ void MenuElement::renderElement(unsigned char *rightPage)
     bool back = elementName != "Diptyx E-reader";
     if (back) renderer->drawUiCharacter(MENU_SIDE + m.pad, m.pad + m.titleDescent, renderer->mirroring() ? 0x21AA : 0x21A9, m.titlePixels, false);
     // The title spans the page at the title size if it fits, else at the text size,
-    // shortened if it still does not fit. The main menu's is the logo on one line, centered in
-    // the title's band: the larger only when it is at most a quarter taller than the title's
-    // text, so the logo grows with the menu text size rather than with the panel's density.
+    // shortened if it still does not fit, in the titles' face, as the logo's name is set. The
+    // main menu's is the logo on one line, centered in the title's band: the larger
+    // only when it is at most a quarter taller than the title's text, so the logo grows with
+    // the menu text size rather than with the panel's density.
     int titleWidth = EPD_HEIGHT - 2 * MENU_SIDE;
     if (!back) {
         Art::Picture logo = Art::height(Art::LOGO_LINE) * 4 <= m.titlePixels * 5 ? Art::LOGO_LINE : Art::LOGO_LINE_SMALL;
         int band = EPD_WIDTH - m.statusTop;   // the band's top
         renderer->drawPicture(logo, (EPD_HEIGHT - Art::width(logo)) / 2, band - (m.titleHeight - Art::height(logo)) / 2);
     } else {
-        std::string name = shownName();
-        int titlePixels = renderer->uiTextWidth(name, true, m.titlePixels) <= titleWidth ? m.titlePixels : m.pixels;
-        std::string title = fitText(renderer, name, true, titlePixels, titleWidth);
-        renderer->drawUiText((EPD_HEIGHT - renderer->uiTextWidth(title, true, titlePixels)) / 2, titleBaseline, title, titlePixels, true);
+        std::string name = shownTitle();
+        FontHandler::TextStyle style = renderer->titleStyle(m.titlePixels);
+        if (renderer->textWidthIn(name, style) > titleWidth) style = renderer->titleStyle(m.pixels);
+        std::string title = renderer->fitText(name, style, titleWidth);
+        renderer->drawTextIn((EPD_HEIGHT - renderer->textWidthIn(title, style)) / 2, titleBaseline, title, style);
     }
     if (!subtitle.empty()) {
         std::string line = fitText(renderer, subtitle, false, m.pixels, titleWidth);

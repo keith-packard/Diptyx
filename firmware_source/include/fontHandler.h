@@ -275,6 +275,8 @@ public:
     // The family built in, Vera Sans, which the settings start with.
     static constexpr const char *BUILTIN_FAMILY = "Bitstream Vera Sans";
     static constexpr const char *BUILTIN_SERIF = "Bitstream Vera Serif";
+    // The menus' titles' face, built in (make_twin_sans.py), at the logo's weight.
+    static constexpr const char *TITLE_FAMILY = "Twin Sans SemiBold";
 
     font currentFont;
 
@@ -300,6 +302,7 @@ private:
                            const std::map<std::string, std::pair<long, long long>> &listed = {});
     void addBuiltinFamily();
     void addBuiltinSerif();  // Vera Serif, unless the card has it
+    void addBuiltinTitle();  // Twin Sans SemiBold, unless the card has it
     struct UiFont {
         const char *fileName;
         const uint8_t *start;

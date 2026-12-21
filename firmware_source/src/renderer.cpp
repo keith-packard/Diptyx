@@ -862,6 +862,14 @@ FontHandler::TextStyle Renderer::uiStyle(int pixels, bool bold)
     return style;
 }
 
+FontHandler::TextStyle Renderer::titleStyle(int pixels)
+{
+    FontHandler::TextStyle style;
+    style.family = fontHandler.familyIndex(FontHandler::TITLE_FAMILY);
+    style.pixels = pixels;
+    return style;
+}
+
 FontHandler::TextStyle Renderer::bookTextStyle(bool bold)
 {
     // In safe boot, without the book font, it is the menus' text at the book's size.

@@ -128,6 +128,11 @@ class MenuElement : public UIElement {
     // entries ("Allan – Christie"), too long for the title's size. It makes the title band a
     // line taller on both pages.
     std::string subtitle;
+    // Its heading, interface text marked to translate (N_), lowercase in English as the logo
+    // is; drawn as its translation gives it. Without one, its name is its heading, as for a
+    // menu named for what it holds (an author, a folder, a catalog).
+    const char *title = nullptr;
+    std::string shownTitle() const { return title ? Translation::text(title) : shownName(); }
     int titleBand(const MenuMetrics &m) const;
     UIElementType getType() const override { return UIElementType::Menu; }
     bool leads() const override { return true; }
