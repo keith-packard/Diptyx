@@ -43,8 +43,16 @@ namespace LibraryCatalog {
 // or -1 when the catalog could not be had.
 int update(void (*progress)(int done, int of) = nullptr);
 
-// Every book in an order, across the runs, merged by their keys: each with its key in that
-// order, until each returns false. Returns whether the runs could all be read.
-bool forEach(Catalog::Order order, const std::function<bool(const Catalog::Book &book, const std::string &key)> &each);
+// Every book in an order from the first whose key is not below from, across the runs, merged
+// by their keys: each with its key in that order, until each returns false. Returns whether
+// the runs could all be read.
+bool forEach(Catalog::Order order, const std::function<bool(const Catalog::Book &book, const std::string &key)> &each,
+             const std::string &from = std::string());
+// The same, giving only each book's key, its strings not read.
+bool forEachKey(Catalog::Order order, const std::function<bool(const std::string &key)> &each,
+                const std::string &from = std::string());
+// The name of the group whose keys begin with part and a NUL (an author's name, a folder's),
+// as the run holding its first book names it; empty if there is none.
+std::string groupName(Catalog::Order order, const std::string &part);
 
 }

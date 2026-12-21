@@ -138,6 +138,10 @@ class MenuElement : public UIElement {
     bool leads() const override { return true; }
 
     std::vector<std::shared_ptr<UIElement>> children;
+    // As the menu is entered from its parent, and as it is left back to it: a menu made on
+    // demand (the X3's library, from the catalog) makes its items, and gives them up.
+    virtual void entering() {}
+    virtual void left() {}
     int selectedChildIndex = 0;
     bool firstElementOnPage = false;
     bool lastElementOnPage = false;
@@ -281,6 +285,32 @@ class LetterGroupElement : public MenuElement {
 public:
     using MenuElement::MenuElement;
     bool translated() const override { return false; }
+};
+
+// A menu of the X3's library, read from the catalog: its items made by fill as it is
+// entered, and given up as it is left, so only the levels open hold any. Named as the
+// library names it (an author, a letter range), untranslated.
+class CatalogMenuElement : public MenuElement {
+public:
+    CatalogMenuElement(Renderer *renderer, const std::string &name, const std::string &description,
+                       std::function<void(MenuElement &)> fill)
+        : MenuElement(renderer, name, description), fill(std::move(fill)) {}
+    bool translated() const override { return false; }
+    void entering() override
+    {
+        left();
+        fill(*this);
+    }
+    void left() override
+    {
+        std::vector<std::shared_ptr<UIElement>>().swap(children);
+        selectedChildIndex = 0;
+        pageStart = pageEnd = -1;
+        pageStarts.clear();
+    }
+
+private:
+    std::function<void(MenuElement &)> fill;
 };
 
 class FolderElement : public MenuElement {

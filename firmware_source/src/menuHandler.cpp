@@ -668,6 +668,7 @@ void MenuHandler::middleButtonAction()
                 if(notesMenu && menu->children[menu->selectedChildIndex]==notesMenu) openNotes();
                 if(!BOARD_PSRAM && menu->children[menu->selectedChildIndex]==libraryMenu) openCatalogLibrary();
                 if(menu->children[menu->selectedChildIndex]==bluetoothMenu) openBluetooth();
+                std::static_pointer_cast<MenuElement>(menu->children[menu->selectedChildIndex])->entering();
                 this->currentElement = menu->children[menu->selectedChildIndex];
                 renderer->epd.forceRefresh();
                 drawMenu();
@@ -1856,27 +1857,84 @@ void MenuHandler::openCatalogLibrary()
                                                               N_("Books go anywhere on the card"), nullptr));
         return;
     }
-    // Each author, the books whose author keys agree up to their first NUL (catalog.h), with
-    // that author's books in title order; an author's count in its description.
-    std::shared_ptr<MenuElement> author;
-    std::string authorKey;
-    auto describe = [](const std::shared_ptr<MenuElement> &menu) {
-        if (menu) menu->elementDescription = Translation::format(Translation::ngettext("%s book", "%s books", menu->children.size()),
-                                                                  {std::to_string(menu->children.size())});
+    // The authors' parts of the author keys (catalog.h), each once, to cut into letter ranges
+    // when they do not fit one spread.
+    std::vector<std::string> authors;
+    LibraryCatalog::forEachKey(Catalog::AUTHOR, [&](const std::string &key) {
+        std::string part = key.substr(0, key.find('\0'));
+        if (authors.empty() || authors.back() != part) authors.push_back(part);
+        return true;
+    });
+    // As many entries as one spread holds, measured with stand-ins of two lines, as an author
+    // (its name and count) or a range (its label and guide words) takes.
+    int most = 0;
+    while (libraryMenu->spreadsNeeded() <= 1 && most <= (int)authors.size()) {
+        libraryMenu->addChild(std::make_shared<LetterGroupElement>(renderer, "M", "M"));
+        most++;
+    }
+    libraryMenu->children.clear();
+    if ((int)authors.size() < most) {
+        addCatalogAuthors(*libraryMenu, std::string(), std::string());
+        return;
+    }
+    // Else letter ranges ("A–C", "Sa–Sm") of about equal size, each with its first and last
+    // authors beneath it as guide words, as the Diptyx's long library is shown.
+    most = std::max(2, most - 1);
+    std::vector<LetterRange> ranges = letterRanges(authors, std::min(most, std::max(2, (int)authors.size() / 2)));
+    for (const LetterRange &range : ranges) {
+        std::string guide = LibraryCatalog::groupName(Catalog::AUTHOR, authors[range.first]) + " – " +
+                            LibraryCatalog::groupName(Catalog::AUTHOR, authors[range.end - 1]);
+        std::string from = authors[range.first], to = range.end < (int)authors.size() ? authors[range.end] : std::string();
+        auto group = std::make_shared<CatalogMenuElement>(renderer, range.label, guide, [this, from, to](MenuElement &menu) {
+            addCatalogAuthors(menu, from, to);
+        });
+        group->subtitle = guide;
+        group->inset = ENGRAVING_LIBRARY_INSET;
+        libraryMenu->addChild(group);
+    }
+}
+
+// The authors from the one whose author part is from up to the one at to (empty: to the
+// end), each a menu whose books are read from the catalog as it is entered; its description,
+// its count of books.
+void MenuHandler::addCatalogAuthors(MenuElement &menu, const std::string &from, const std::string &to)
+{
+    std::string part;
+    int books = 0;
+    std::shared_ptr<CatalogMenuElement> author;
+    auto describe = [&] {
+        if (author) author->elementDescription = Translation::format(Translation::ngettext("%s book", "%s books", books),
+                                                                      {std::to_string(books)});
     };
     LibraryCatalog::forEach(Catalog::AUTHOR, [&](const Catalog::Book &book, const std::string &key) {
         std::string group = key.substr(0, key.find('\0'));
-        if (!author || group != authorKey) {
-            describe(author);
-            author = std::make_shared<MenuElement>(renderer, book.author.empty() ? std::string("?") : book.author, std::string());
-            libraryMenu->addChild(author);
-            authorKey = group;
+        if (!to.empty() && group >= to) return false;
+        if (!author || group != part) {
+            describe();
+            part = group;
+            books = 0;
+            author = std::make_shared<CatalogMenuElement>(renderer, book.author.empty() ? std::string("?") : book.author,
+                                                          std::string(),
+                                                          [this, group](MenuElement &menu) { addCatalogBooks(menu, group); });
+            author->inset = ENGRAVING_LIBRARY_INSET;
+            menu.addChild(author);
         }
-        std::string path = book.path;
-        author->addChild(std::make_shared<ActionElement>(renderer, book.title, book.author, [this, path]() { openBookAt(path); }));
+        books++;
         return true;
-    });
-    describe(author);
+    }, from);
+    describe();
+}
+
+// An author's books, from the catalog, in title order.
+void MenuHandler::addCatalogBooks(MenuElement &menu, const std::string &part)
+{
+    std::string from = part + '\0';
+    LibraryCatalog::forEach(Catalog::AUTHOR, [&](const Catalog::Book &book, const std::string &key) {
+        if (key.compare(0, from.size(), from) != 0) return false;
+        std::string path = book.path;
+        menu.addChild(std::make_shared<ActionElement>(renderer, book.title, book.author, [this, path]() { openBookAt(path); }));
+        return true;
+    }, from);
 }
 
 void MenuHandler::openBookAt(const std::string &path)
@@ -2654,6 +2712,7 @@ void MenuHandler::leftButtonAction()
 
             //if(!this->buzzDisabled) Device::buzz();
             this->currentElement = parent;
+            menu->left();
             //Device::getInstance().bookHandler->refreshFavorites();
             renderer->epd.forceRefresh();
             drawMenu();

@@ -176,8 +176,12 @@ class MenuHandler
         std::vector<std::string> notePaths; // each note listed, in the notes menu's order after New note
         void openNotes();
         // Without PSRAM, the library from the catalog on the card (libraryCatalog.h): brought
-        // up to date, then its authors listed, each with its books. Made as it is entered.
+        // up to date, then its authors listed, or letter ranges of them when they do not fit
+        // one spread. Made as it is entered; a range's authors and an author's books are
+        // made as each is entered (CatalogMenuElement), and given up as it is left.
         void openCatalogLibrary();
+        void addCatalogAuthors(MenuElement &menu, const std::string &from, const std::string &to);
+        void addCatalogBooks(MenuElement &menu, const std::string &part);
         // Open the book at path: from its record, else read as the library reads it.
         void openBookAt(const std::string &path);
         // Show the notes, as a note closes.

@@ -337,7 +337,59 @@ int update(void (*progress)(int done, int of))
     return listed;
 }
 
-bool forEach(Catalog::Order order, const std::function<bool(const Catalog::Book &book, const std::string &key)> &each)
+bool forEachKey(Catalog::Order order, const std::function<bool(const std::string &key)> &each, const std::string &from)
+{
+    struct Cursor {
+        Catalog::Run *run;
+        uint32_t position;
+        std::string key;
+    };
+    std::vector<Cursor> cursors;
+    for (auto &run : runs) {
+        uint32_t first = from.empty() ? 0 : run->lowerBound(order, from);
+        if (first < run->count()) cursors.push_back({run.get(), first, run->keyAt(order, first)});
+    }
+    Catalog::Book state;
+    while (!cursors.empty()) {
+        auto least = std::min_element(cursors.begin(), cursors.end(), [](const Cursor &a, const Cursor &b) { return a.key < b.key; });
+        if (!least->run->state(least->run->bookAt(order, least->position), state)) return false;
+        if (!(state.flags & Catalog::REMOVED) && !each(least->key)) return true;
+        if (++least->position < least->run->count()) least->key = least->run->keyAt(order, least->position);
+        else cursors.erase(least);
+    }
+    return true;
+}
+
+std::string groupName(Catalog::Order order, const std::string &part)
+{
+    std::string from = part + '\0';
+    // Each run's groups lie in order of their first positions: the one holding the part's
+    // first position, found by halving.
+    std::string best, bestKey;
+    for (auto &run : runs) {
+        uint32_t position = run->lowerBound(order, from);
+        if (position >= run->count()) continue;
+        std::string key = run->keyAt(order, position);
+        if (key.compare(0, from.size(), from) != 0 || (!bestKey.empty() && key >= bestKey)) continue;
+        uint32_t low = 0, high = run->groups(order);
+        Catalog::Group g;
+        while (low < high) {
+            uint32_t mid = low + (high - low) / 2;
+            if (!run->group(order, mid, g)) break;
+            if (g.first + g.count <= position) low = mid + 1;
+            else if (g.first > position) high = mid;
+            else {
+                best = g.name;
+                bestKey = key;
+                break;
+            }
+        }
+    }
+    return best;
+}
+
+bool forEach(Catalog::Order order, const std::function<bool(const Catalog::Book &book, const std::string &key)> &each,
+             const std::string &from)
 {
     // A cursor in each run, the least key first, as a merge takes them.
     struct Cursor {
@@ -346,8 +398,10 @@ bool forEach(Catalog::Order order, const std::function<bool(const Catalog::Book 
         std::string key;
     };
     std::vector<Cursor> cursors;
-    for (auto &run : runs)
-        if (run->count()) cursors.push_back({run.get(), 0, run->keyAt(order, 0)});
+    for (auto &run : runs) {
+        uint32_t first = from.empty() ? 0 : run->lowerBound(order, from);
+        if (first < run->count()) cursors.push_back({run.get(), first, run->keyAt(order, first)});
+    }
     Catalog::Book book;
     while (!cursors.empty()) {
         auto least = std::min_element(cursors.begin(), cursors.end(), [](const Cursor &a, const Cursor &b) { return a.key < b.key; });
