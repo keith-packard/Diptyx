@@ -55,6 +55,7 @@
 #include <dirent.h>
 #include <string.h>
 #include <errno.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <atomic>
 
@@ -615,8 +616,20 @@ static void mainTask(void *) noexcept
             heapCensus("at the failure");
         });
         std::string path = device.state == Device::State::Reading && !device.activeBookPath.empty() ? device.activeBookPath : firstBook();
+        // A book read last that is gone from the card (a card changed, a book deleted) is not
+        // opened: its record would be made from nothing, and the reader left without a book.
+        struct stat st;
+        if (!path.empty() && stat(path.c_str(), &st) != 0) {
+            ESP_LOGW(TAG, "%s is gone from the card", path.c_str());
+            path = firstBook();
+        }
         ESP_LOGI(TAG, "opening %s", path.c_str());
         openBook(path);
+        // Without a book open, the menus, as the Diptyx starts there.
+        if (!device.reader || !device.reader->book) {
+            device.state = Device::State::Menu;
+            device.menuHandler->drawMenu();
+        }
         Console::mainLoopRunning = true;
         xTaskCreate(stallMonitor, "stall", 2048, xTaskGetCurrentTaskHandle(), 10, nullptr);   // TEMPORARY
         // A pass that throws is abandoned, as on the Diptyx (main.cpp's loop), and the loop
