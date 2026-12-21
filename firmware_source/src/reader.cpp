@@ -3,6 +3,7 @@
 #include "profile.h"
 #include <algorithm>
 #include "frame.h"
+#include "imageHandler.h"
 #include "reader.h"
 #include "esp_log.h"
 #include <stdio.h>
@@ -203,6 +204,19 @@ bool Reader::prerender(int offset)
 static CacheStats::Counter prerenderStats("prerendered spreads");
 
 bool Reader::renderPages(unsigned char* leftPageFrameBuffer,unsigned char* rightPageFrameBuffer,int pageCacheIndex,int offset)
+{
+    if (BOARD_PSRAM) return renderPagesOnce(leftPageFrameBuffer, rightPageFrameBuffer, pageCacheIndex, offset);
+    // A picture decoded in the layout decoded beside the chapter's parse and style sheets,
+    // which left the X3 4 KB at Programming Rust's cover; converted after, it has the room
+    // they held.
+    Image::Deferring deferring;
+    bool ready = renderPagesOnce(leftPageFrameBuffer, rightPageFrameBuffer, pageCacheIndex, offset);
+    if (!Image::owing()) return ready;
+    Image::convertOwed();
+    return renderPagesOnce(leftPageFrameBuffer, rightPageFrameBuffer, pageCacheIndex, offset);
+}
+
+bool Reader::renderPagesOnce(unsigned char* leftPageFrameBuffer,unsigned char* rightPageFrameBuffer,int pageCacheIndex,int offset)
 {
     // Each spread's layout is timed, for measuring opening and turning (tools/cache-test).
     int64_t from = esp_timer_get_time();

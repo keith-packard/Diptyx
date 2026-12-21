@@ -98,8 +98,31 @@ public:
     static bool forgetDithered();
     const std::string &path() const { return imagePath; }
     const std::string &base() const { return basePath; }
+
+    // Without PSRAM, each picture is decoded once into a file on the card at the size it is
+    // drawn, its rows resized but not dithered (the picture cache), and drawn from there.
+    // While a Deferring is held (the reader laying out a spread), a picture not yet in the
+    // cache is not decoded in the layout, which holds the chapter's parse and style sheets:
+    // its place is left blank and the picture owed, and the reader converts the owed
+    // pictures once the layout is done (convertOwed), then lays the spread out again.
+    struct Deferring {
+        Deferring();
+        ~Deferring();
+        bool was;
+    };
+    static bool owing();
+    // Convert each owed picture into the cache, forgetting them; a picture that cannot be
+    // converted is left out of later layouts of this book.
+    static void convertOwed();
 private:
     void drawInBands(Renderer &renderer, int x, int y, int width, int height, bool page);
+    // The picture cache's file for this picture at w by h, or empty if the picture cannot be
+    // named (it is not in the book, or not on the card).
+    std::string cachePath(int w, int h);
+    // Decode, resize, and write it there: written whole, nothing decoded (a damaged
+    // picture), or decoded but not written (the card full or failing).
+    enum class Converted { WRITTEN, UNDECODED, UNWRITTEN };
+    Converted convert(const std::string &file, int w, int h);
     // Where the decoders resize into: imageData at the target's size, or null while rows go
     // to rowOutput.
     uint8_t *rowTarget(int width, int height);

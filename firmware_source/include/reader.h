@@ -38,8 +38,11 @@ public:
     // position first, giving way to a press; returns whether any remain.
     bool paginateInBackground();
     bool paginateStep();
-    // Draw the spread offset pages from the reading position.
+    // Draw the spread offset pages from the reading position. Without PSRAM, its pictures not
+    // yet in the picture cache are left out of its layout, converted once it is done, and the
+    // spread laid out again (Image::Deferring).
     bool renderPages(unsigned char* leftPageFrameBuffer,unsigned char* rightPageFrameBuffer,int pageCacheIndex,int offset = 0);
+    bool renderPagesOnce(unsigned char* leftPageFrameBuffer,unsigned char* rightPageFrameBuffer,int pageCacheIndex,int offset);
     std::string currentBookPath;
     std::string currentChapterPath;
     State state = State::Reading;

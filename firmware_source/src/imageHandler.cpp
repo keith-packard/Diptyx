@@ -8,7 +8,11 @@
 #include "renderer.h"
 #include "device.h"
 #include "esp_heap_caps.h"  // for heap_caps_get_free_size
+#include "esp_timer.h"
+#include "ZipFile.h"
 #include <array>
+#include <dirent.h>
+#include <sys/stat.h>
 
 // The light and dark grays' reflectance, in thousandths of white's, as dithering takes them:
 // measured on the panels against black-and-white dither (the console's "graytest"), light
@@ -1512,13 +1516,246 @@ struct BandDrawer : RowOutput {
 
 } // namespace
 
-// Without PSRAM, the picture is decoded twice and never held: once surveyed, at the least
-// size its decoder offers (a JPEG at an eighth on a side), for whether it is flat and its
-// edges' gray; then resized as its rows arrive, each row dithered and set in the frame as it
-// is made. What it holds is the decoder's, the resampler's few rows of sums, and two rows of
-// dithering errors, a few tens of KB in blocks of at most 4 KB, where a cover at the X3's page
-// was 418 KB. It draws as dithering the whole picture draws, but that the survey's histograms
-// are of the decoded picture rather than the resized one.
+namespace {
+
+// The picture cache (Image::Deferring): a file for each picture at each size it is drawn,
+// named by the picture (its entry's CRC-32 and size in the book, or a picture file's path,
+// size, and time) and that size, at most PICTURE_BUDGET together, the oldest written going
+// first. A file holds the magic, the width and height (16 bits each), whether the picture is
+// flat (flatPicture), the margins' gray beside it, above and below it, and both
+// (Survey::margin), then its rows, sRGB gray, resized but not dithered: dithering them as
+// they are read draws what dithering them as they were made drew.
+const char *PICTURE_DIR = "/sdcard/book_data/pictures";
+const uint64_t PICTURE_BUDGET = 32ull << 20;
+const char PICTURE_MAGIC[8] = {'D', 'X', 'P', 'I', 'C', ' ', '1', '\n'};
+const size_t PICTURE_HEADER = sizeof PICTURE_MAGIC + 8;
+
+// The pictures a layout left out to be converted (Image::Deferring); those a conversion
+// failed for, which are left out of this book's later layouts rather than tried at each; and
+// those the cache could not keep, which are decoded where they are drawn, as before it.
+struct Owed {
+    std::string imagePath, basePath, file;
+    ZipFile *zip;   // the book's, while it is laid out; null for the picture's own
+    int w, h;
+};
+std::vector<Owed> owedPictures;
+std::vector<std::string> unconvertible, uncached;
+bool deferringPictures = false;
+
+// Writes each resized row to the cache's file.
+struct PictureWriter : RowOutput {
+    FILE *file = nullptr;
+    int rows = 0;
+    bool ok = true;
+    void row(int, const uint8_t *pixels, int width) override
+    {
+        ok = ok && fwrite(pixels, 1, width, file) == (size_t)width;
+        rows++;
+    }
+};
+
+// The oldest pictures removed until those left come within the budget: a pass over the
+// folder for each, holding nothing but the oldest found, as it runs only past the budget.
+void trimPictures()
+{
+    for (;;) {
+        DIR *dir = opendir(PICTURE_DIR);
+        if (!dir) return;
+        uint64_t total = 0;
+        std::string oldest;
+        time_t oldestTime = 0;
+        while (struct dirent *e = readdir(dir)) {
+            if (e->d_name[0] == '.') continue;
+            std::string path = std::string(PICTURE_DIR) + "/" + e->d_name;
+            struct stat st;
+            if (stat(path.c_str(), &st) != 0) continue;
+            total += st.st_size;
+            if (oldest.empty() || st.st_mtime < oldestTime) {
+                oldest = path;
+                oldestTime = st.st_mtime;
+            }
+        }
+        closedir(dir);
+        if (total <= PICTURE_BUDGET || oldest.empty()) return;
+        remove(oldest.c_str());
+    }
+}
+
+// Draw the cached picture as BandDrawer draws one as it is made; false if the file is not
+// this picture at this size.
+bool drawCached(Renderer &renderer, const std::string &file, int startX, int startY, int width, int height, int w, int h,
+                int left, int top, int areaW, int areaH, bool margins)
+{
+    FILE *f = fopen(file.c_str(), "rb");
+    if (!f) return false;
+    auto closeFile = Memory::onUnwind([&] { fclose(f); });
+    uint8_t b[PICTURE_HEADER];
+    const uint8_t *q = b + sizeof PICTURE_MAGIC;
+    if (fread(b, 1, sizeof b, f) != sizeof b || memcmp(b, PICTURE_MAGIC, sizeof PICTURE_MAGIC) != 0 ||
+        (q[0] | q[1] << 8) != w || (q[2] | q[3] << 8) != h) {
+        fclose(f);
+        return false;
+    }
+    Ditherer ditherer(w, q[4] != 0);
+    renderer.beginPicture(startX, startY, areaW, areaH);
+    if (margins) {
+        uint8_t level = ditherer.solid(q[4 + ((w < width) | (h < height) << 1)]);
+        renderer.fillPicture(startX, startY, width, top, level);
+        renderer.fillPicture(startX, startY + top + h, width, height - top - h, level);
+        renderer.fillPicture(startX, startY + top, left, h, level);
+        renderer.fillPicture(startX + left + w, startY + top, width - left - w, h, level);
+    }
+    std::vector<uint8_t> line(w);
+    for (int i = 0; i < h; i++) {
+        // A file cut short (a card pulled as it was written) leaves the rest black, as a
+        // damaged picture's decoder does.
+        if (fread(line.data(), 1, w, f) != (size_t)w) std::fill(line.begin(), line.end(), 0);
+        ditherer.row(line.data(), (top + i) & 1);   // serpentine by the page's rows, as whole
+        renderer.drawPictureRow(startX + left, startY + top, i, line.data(), w);
+    }
+    fclose(f);
+    return true;
+}
+
+} // namespace
+
+Image::Deferring::Deferring() : was(deferringPictures) { deferringPictures = true; }
+
+Image::Deferring::~Deferring()
+{
+    deferringPictures = was;
+    if (!was) std::vector<Owed>().swap(owedPictures);
+}
+
+bool Image::owing() { return !owedPictures.empty(); }
+
+void Image::convertOwed()
+{
+    std::vector<Owed> owed;
+    owed.swap(owedPictures);
+    for (const Owed &o : owed) {
+        Image image(o.imagePath, o.basePath);
+        image.zip = o.zip;
+        Converted result = Converted::UNDECODED;
+        try {
+            image.prepare();
+            if (image.imageWidth > 0) result = image.convert(o.file, o.w, o.h);
+        } catch (const std::bad_alloc &) {
+            Memory::report(o.imagePath.c_str(), "out of memory converting it; the picture is left out");
+        }
+        std::vector<std::string> &failed = result == Converted::UNWRITTEN ? uncached : unconvertible;
+        if (result != Converted::WRITTEN && failed.size() < 64) failed.push_back(o.file);
+    }
+}
+
+std::string Image::cachePath(int w, int h)
+{
+    char name[96];
+    if (!basePath.empty()) {
+        if (zip == nullptr) {
+            zipOwned = true;
+            zip = new ZipFile(basePath.c_str());
+        }
+        uint32_t crc;
+        size_t size;
+        if (!zip->file_info(imagePath.c_str(), crc, size)) return std::string();
+        snprintf(name, sizeof name, "/%08lx-%lu-%dx%d", (unsigned long)crc, (unsigned long)size, w, h);
+    } else {
+        struct stat st;
+        if (stat(imagePath.c_str(), &st) != 0) return std::string();
+        uint32_t hash = 2166136261u;   // FNV-1a of the path
+        for (unsigned char c : imagePath) hash = (hash ^ c) * 16777619u;
+        snprintf(name, sizeof name, "/f%08lx-%lu-%lld-%dx%d", (unsigned long)hash, (unsigned long)st.st_size,
+                 (long long)st.st_mtime, w, h);
+    }
+    return std::string(PICTURE_DIR) + name;
+}
+
+// Surveyed, then resized into the file as drawInBands draws it, with what the survey found
+// in its header.
+Image::Converted Image::convert(const std::string &file, int w, int h)
+{
+    ProfileSpan span(PROFILE_IMAGE);
+    const int sourceW = imageWidth, sourceH = imageHeight;
+    struct Clear {
+        Image &image;
+        int w, h;
+        ~Clear()
+        {
+            image.rowOutput = nullptr;
+            image.imageWidth = w;
+            image.imageHeight = h;
+        }
+    } clear{*this, sourceW, sourceH};
+    int64_t from = esp_timer_get_time();
+    uint8_t header[PICTURE_HEADER];
+    {
+        auto survey = std::make_unique<Survey>();
+        rowOutput = survey.get();
+        decodeAndScaleUnguarded(1, 1);   // the least size the decoder gives
+        imageWidth = sourceW;
+        imageHeight = sourceH;
+        if (!survey->pixels) {
+            ESP_LOGE(TAG, "Nothing decoded of %s; the picture is left out", imagePath.c_str());
+            return Converted::UNDECODED;
+        }
+        memcpy(header, PICTURE_MAGIC, sizeof PICTURE_MAGIC);
+        uint8_t *q = header + sizeof PICTURE_MAGIC;
+        q[0] = (uint8_t)w;
+        q[1] = (uint8_t)(w >> 8);
+        q[2] = (uint8_t)h;
+        q[3] = (uint8_t)(h >> 8);
+        q[4] = flatPicture(survey->histogram, survey->pixels);
+        q[5] = survey->margin(true, false);
+        q[6] = survey->margin(false, true);
+        q[7] = survey->margin(true, true);
+    }
+    mkdir("/sdcard/book_data", 0777);
+    mkdir(PICTURE_DIR, 0777);
+    std::string part = file + ".part";
+    FILE *f = fopen(part.c_str(), "wb");
+    if (!f) {
+        ESP_LOGW(TAG, "%s could not be kept in the picture cache", imagePath.c_str());
+        return Converted::UNWRITTEN;
+    }
+    auto discard = Memory::onUnwind([&] {
+        fclose(f);
+        remove(part.c_str());
+    });
+    auto writer = std::make_unique<PictureWriter>();
+    writer->file = f;
+    writer->ok = fwrite(header, 1, sizeof header, f) == sizeof header;
+    rowOutput = writer.get();
+    decodeAndScaleUnguarded(w, h);
+    // Fewer rows than the picture's: a decoder that stopped (out of memory, which throws, or
+    // a damaged file, finished in black by the resampler), so all of them come.
+    bool ok = writer->ok && writer->rows == h;
+    ok = fclose(f) == 0 && ok;
+    if (ok) {
+        remove(file.c_str());
+        ok = rename(part.c_str(), file.c_str()) == 0;
+    }
+    if (!ok) {
+        remove(part.c_str());
+        ESP_LOGW(TAG, "%s could not be kept in the picture cache", imagePath.c_str());
+        return Converted::UNWRITTEN;
+    }
+    ESP_LOGI(TAG, "%s converted, %dx%d into %dx%d, in %lld ms", imagePath.c_str(), sourceW, sourceH, w, h,
+             (long long)((esp_timer_get_time() - from) / 1000));
+    trimPictures();
+    return Converted::WRITTEN;
+}
+
+// Without PSRAM, the picture is drawn from the picture cache, converted into it first if it
+// is not there, or owed while the reader lays out a spread (Image::Deferring). A picture
+// that cannot be named for the cache, or written to it, is drawn as it is decoded: decoded
+// twice and never held, once surveyed, at the least size its decoder offers (a JPEG at an
+// eighth on a side), for whether it is flat and its edges' gray; then resized as its rows
+// arrive, each row dithered and set in the frame as it is made. What decoding holds is the
+// decoder's, the resampler's few rows of sums, and two rows of dithering errors, a few tens
+// of KB in blocks of at most 4 KB, where a cover at the X3's page was 418 KB. It draws as
+// dithering the whole picture draws, but that the survey's histograms are of the decoded
+// picture rather than the resized one.
 void Image::drawInBands(Renderer &renderer, int startX, int startY, int width, int height, bool page)
 {
     ProfileSpan span(PROFILE_IMAGE);
@@ -1535,6 +1772,34 @@ void Image::drawInBands(Renderer &renderer, int startX, int startY, int width, i
     const bool margins = page && (w < width || h < height);
     const int left = margins ? (width - w) / 2 : 0, top = margins ? (height - h) / 2 : 0;
     const int areaW = margins ? width : w, areaH = margins ? height : h;
+    std::string file = cachePath(w, h);
+    auto listed = [&](const std::vector<std::string> &list) { return std::find(list.begin(), list.end(), file) != list.end(); };
+    if (!file.empty() && !listed(uncached)) {
+        struct stat st;
+        bool have = stat(file.c_str(), &st) == 0;
+        if (!have && listed(unconvertible)) return;
+        if (!have && deferringPictures) {
+            // Left blank, to be converted once the layout is done, and the spread laid out again.
+            if (std::none_of(owedPictures.begin(), owedPictures.end(), [&](const Owed &o) { return o.file == file; }))
+                owedPictures.push_back({imagePath, basePath, file, zipOwned ? nullptr : zip, w, h});
+            return;
+        }
+        try {
+            if (!have) {
+                Converted result = convert(file, w, h);
+                if (result == Converted::UNDECODED) return;
+                have = result == Converted::WRITTEN;
+            }
+            if (have && drawCached(renderer, file, startX, startY, width, height, w, h, left, top, areaW, areaH, margins)) {
+                ESP_LOGI(TAG, "%s drawn from the picture cache, %dx%d", imagePath.c_str(), w, h);
+                return;
+            }
+        } catch (const std::bad_alloc &) {
+            Memory::report(imagePath.c_str(), "out of memory; the picture is left out");
+            renderer.fillPicture(startX, startY, areaW, areaH, 255);
+            return;
+        }
+    }
     struct Clear {
         Image &image;
         ~Clear() { image.rowOutput = nullptr; }
@@ -1656,6 +1921,8 @@ void Image::keepDithered(int width, int height, bool page)
 
 bool Image::forgetDithered()
 {
+    std::vector<std::string>().swap(unconvertible);   // another book's
+    std::vector<std::string>().swap(uncached);
     bool held = !ditheredPictures.empty();
     std::vector<DitheredPicture>().swap(ditheredPictures);
     CachePool::removed(ditheredMember, ditheredMember.held);
