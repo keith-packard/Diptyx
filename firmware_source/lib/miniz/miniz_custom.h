@@ -1282,7 +1282,10 @@ extern "C"
 
         size_t out_blk_remain;
 
-        tinfl_decompressor inflator;
+        /* Diptyx: the firmware's inflater (inflater.h), its window in pieces, in place of
+           tinfl's decompressor and its 32 KB write buffer, which a board without PSRAM often
+           cannot give in one block. */
+        struct Inflater *pInflater;
 
 #ifdef MINIZ_DISABLE_ZIP_READER_CRC32_CHECKS
         mz_uint padding;

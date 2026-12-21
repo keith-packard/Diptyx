@@ -49,7 +49,6 @@ static std::vector<xml::XMLElement *> dublinCore(xml::XMLElement *package, const
       if (!parent) continue;
       for (auto element = parent->FirstChildElement(); element; element = element->NextSiblingElement())
       {
-        // (not "local", which zlib's zutil.h defines as a macro)
         const char *localName = strchr(element->Name(), ':');
         localName = localName ? localName + 1 : element->Name();
         if (strcasecmp(localName, name) == 0) found.push_back(element);

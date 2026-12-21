@@ -1,0 +1,68 @@
+/*
+ * SPDX-License-Identifier: MIT
+ *
+ * Copyright © 2026 Keith Packard
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of this
+ * software and associated documentation files (the "Software"), to deal in the Software
+ * without restriction, including without limitation the rights to use, copy, modify, merge,
+ * publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+ * to whom the Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all copies or
+ * substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+ * PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+ * FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+ * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+ * DEALINGS IN THE SOFTWARE.
+ */
+
+#pragma once
+
+// Inflating deflate streams (RFC 1951), raw or in zlib's wrapping (RFC 1950), for every reader
+// of compressed data in the firmware: the book's zip (miniz) and PNG pictures (PNGdec). The
+// window that back-references copy from is kept in pieces (INFLATER_PIECE bytes each), made
+// as output first reaches them, so no allocation is larger than a piece: a single 32 KB
+// window, as zlib and miniz keep one, is often not to be had on a board without PSRAM, and a
+// short stream makes only the pieces its output fills. Input and output are given in pieces
+// of any size, as zlib's are, and inflating stops and resumes anywhere.
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+enum { INFLATER_PIECE = 4096, INFLATER_PIECES = 8 };   // a 32 KB window
+
+typedef enum {
+    INFLATER_MORE = 0,        // all input taken or all output given; call again with more
+    INFLATER_END = 1,         // the stream is complete
+    INFLATER_ERROR = -1,      // the stream is malformed
+    INFLATER_NO_MEMORY = -2,  // a piece of the window could not be made
+} InflaterStatus;
+
+typedef struct Inflater Inflater;
+
+// Allocation, for the inflater and its window's pieces: null for malloc and free.
+typedef void *(*InflaterAllocate)(void *opaque, size_t size);
+typedef void (*InflaterRelease)(void *opaque, void *pointer);
+
+// A new inflater, for a zlib stream when zlib is set, else raw deflate; null without memory.
+Inflater *inflaterNew(int zlib, InflaterAllocate allocate, InflaterRelease release, void *opaque);
+void inflaterFree(Inflater *inflater);
+// Start a new stream, keeping the window's pieces.
+void inflaterReset(Inflater *inflater, int zlib);
+// Inflate from *in (*inLength bytes) into *out (*outLength bytes), advancing both and
+// reducing both lengths by what was taken and given.
+InflaterStatus inflaterRun(Inflater *inflater, const uint8_t **in, size_t *inLength, uint8_t **out, size_t *outLength);
+// The bytes given since the stream began.
+uint64_t inflaterTotalOut(const Inflater *inflater);
+
+#ifdef __cplusplus
+}
+#endif

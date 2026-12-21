@@ -288,9 +288,10 @@ bool ZipFile::extract_to(const char *filename, const std::function<bool(size_t, 
   return mz_zip_reader_extract_to_callback(&m_zip_archive, index, callback, (void *)&write, 0);
 }
 
-// A file of the zip, inflated as it is read by miniz's extraction iterator: about 40 KB of
-// inflate state and window, and miniz's read buffer, whatever the file's size. Seeking back
-// starts the inflation again from the file's beginning.
+// A file of the zip, inflated as it is read by miniz's extraction iterator (through the
+// firmware's inflater, inflater.h): about 4 KB of inflate state, the window in 4 KB pieces up
+// to 32 KB as the output reaches them, and miniz's read buffer. Seeking back starts the
+// inflation again from the file's beginning.
 class ZipSource : public ByteSource {
 public:
   ZipSource(mz_zip_archive *archive, mz_uint32 index, size_t size) : archive(archive), index(index)
@@ -361,8 +362,8 @@ private:
   uint8_t *data;
 };
 
-// Without PSRAM, a file this small is inflated whole: the stream's window and tables (42 KB,
-// besides its read buffer) cost more than the file. Inflating it whole needs no window, as
+// Without PSRAM, a file this small is inflated whole: the stream's window and tables (up to
+// 36 KB, besides its read buffer) cost more than the file. Inflating it whole needs no window, as
 // the file is its own, and only its compressed bytes to read from; into the frame while it is
 // lent (FrameLoan), else into the heap, but there only a file of INFLATE_HEAP or less: a
 // chapter's 20 KB in one block, in a heap that small, is often not to be had, and the card's

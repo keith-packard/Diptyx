@@ -163,11 +163,6 @@ if(EXISTS "${FW}/src/xmlTree.cpp")
 else()
     set(XML_SOURCES "${FW}/lib/tinyxml2_local/tinyxml2.cpp")
 endif()
-# PNGdec carries its own copy of zlib's inflate.
-set(PNG_ZLIB adler32 crc32 zutil inftrees inffast inflate infback)
-list(TRANSFORM PNG_ZLIB PREPEND "${FW}/lib/png/PNGdec/src/")
-list(TRANSFORM PNG_ZLIB APPEND ".c")
-
 # ESP-IDF's own heap allocator (TLSF, BSD-3-Clause), for --tlsf: from the ESP-IDF PlatformIO
 # installs, or IDF_PATH; left out under the sanitizers, which replace malloc themselves.
 set(IDF_HEAP "$ENV{HOME}/.platformio/packages/framework-espidf/components/heap" CACHE PATH "ESP-IDF's heap component")
@@ -178,7 +173,7 @@ endif()
 add_executable(layout-check main.cpp host.cpp "${CMAKE_CURRENT_BINARY_DIR}/embedded.S"
     ${FIRMWARE_SOURCES} ${EXTRACTED} ${XML_SOURCES}
     "${FW}/lib/miniz/miniz_custom.c" "${FW}/lib/JPEGDEC-master/src/JPEGDEC.cpp"
-    "${FW}/lib/png/PNGdec/src/PNGdec.cpp" ${PNG_ZLIB} "${FW}/lib/tjpgd3/src/tjpgd.c"
+    "${FW}/src/inflater.c" "${FW}/lib/png/PNGdec/src/PNGdec.cpp" "${FW}/lib/tjpgd3/src/tjpgd.c"
     "${FW}/lib/stb_image/src/stb_image.c" ${TLSF_SOURCES})
 if(TLSF_SOURCES)
     target_compile_definitions(layout-check PRIVATE HAVE_TLSF)

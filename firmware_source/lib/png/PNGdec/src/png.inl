@@ -19,7 +19,16 @@
 // limitations under the License.
 //===========================================================================
 //
-#include "zlib.h"
+// Diptyx: the header's CRC-32 from miniz, as the copy of zlib is gone (PNGdec.h).
+#define MINIZ_NO_ZLIB_COMPATIBLE_NAMES
+#include "miniz_custom.h"
+// Diptyx: zlib's statuses, which DecodePNG's loop reads the inflater's as.
+enum { Z_OK = 0, Z_STREAM_END = 1, Z_STREAM_ERROR = -2, Z_DATA_ERROR = -3, Z_MEM_ERROR = -4, Z_BUF_ERROR = -5 };
+// Diptyx: the rows and the inflater from the firmware's allocator, which has its caches give
+// way when the heap has no room.
+#include "allocation.h"
+static void *pngAllocate(void *, size_t size) { return memoryAllocate(size); }
+static void pngRelease(void *, void *pointer) { memoryFree(pointer); }
 //
 // Convert 8-bit grayscale into RGB565
 //
@@ -643,7 +652,7 @@ PNG_STATIC int PNGParseInfo(PNGIMAGE *pPage)
             pPage->iError = PNG_INVALID_FILE;
             return pPage->iError;
         }
-        int crc = (int)crc32(0, &s[12], len+4);
+        int crc = (int)mz_crc32(0, &s[12], len+4); // Diptyx: miniz's
         int hdrcrc = MOTOLONG(&s[16+len]);
         if (len != 13 || crc != hdrcrc) {
             pPage->iError = PNG_INVALID_FILE;
@@ -813,50 +822,48 @@ PNG_STATIC int DecodePNG(PNGIMAGE *pPage, void *pUser, int iOptions)
     int bDone, iOffset, iFileOffset, iBytesRead, iAvailable;
     int iMarker=0;
     uint8_t *tmp, *pCurr, *pPrev;
-    z_stream d_stream; /* decompression stream */
+    // Diptyx: the firmware's inflater, given input and output as zlib's z_stream was.
+    const uint8_t *next_in = NULL;
+    size_t avail_in = 0, avail_out;
+    uint8_t *next_out;
+    Inflater *inflater;
     uint8_t *s = pPage->ucFileBuf;
-    struct inflate_state *state;
-    
+
     // Either the image buffer must be allocated or a draw callback must be set before entering
     if (pPage->pImage == NULL && pPage->pfnDraw == NULL) {
         pPage->iError = PNG_NO_BUFFER;
         return 0;
     }
+    // Diptyx: the rows, 16-byte aligned past their filter bytes, and the fast palette after
+    // them, allocated at this picture's pitch.
+    pPage->iPixelsSize = 2 * (pPage->iPitch + 1) + 48 + 512;
+    pPage->pPixels = (uint8_t *)memoryAllocate(pPage->iPixelsSize);
+    inflater = pPage->pPixels ? inflaterNew(1, pngAllocate, pngRelease, NULL) : NULL;
+    if (!inflater) {
+        memoryFree(pPage->pPixels);
+        pPage->pPixels = NULL;
+        pPage->iError = PNG_MEM_ERROR;
+        return pPage->iError;
+    }
     // Use internal buffer to maintain the current and previous lines
-    y = (int)(intptr_t)&pPage->ucPixels[0];
+    y = (int)(intptr_t)&pPage->pPixels[0];
     y &= 15; // make sure we're 16-byte aligned, -1 for filter byte
-    y += (15 - y);
-    pCurr = &pPage->ucPixels[y]; // so that the pixels are 16-byte aligned
+    y = 15 - y;
+    pCurr = &pPage->pPixels[y]; // so that the pixels are 16-byte aligned
     y += pPage->iPitch + 1; // both lines are 16-byte (minus 1)
-    y += (15 - (y & 15));
-    pPrev = &pPage->ucPixels[y];
+    y += (15 - (((intptr_t)&pPage->pPixels[y]) & 15));
+    pPrev = &pPage->pPixels[y];
     pPage->iError = PNG_SUCCESS;
     // Start decoding the image
     bDone = FALSE;
-    // Inflate the compressed image data
-    // The allocation functions are disabled and zlib has been modified
-    // to not use malloc/free and instead the buffer is part of the PNG class
-    d_stream.zalloc = (alloc_func)0;
-    d_stream.zfree = (free_func)0;
-    d_stream.opaque = (voidpf)0;
-    // Insert the memory pointer here to avoid having to use malloc() inside zlib
-    state = (struct inflate_state FAR *)pPage->ucZLIB;
-    d_stream.state = (struct internal_state FAR *)state;
-    state->window = &pPage->ucZLIB[sizeof(struct inflate_state)]; // point to 32k dictionary buffer
-    err = inflateInit(&d_stream);
-#ifdef FUTURE
-//    if (inpage->cCompression == PIL_COMP_IPHONE_FLATE)
-//        err = mz_inflateInit2(&d_stream, -15); // undocumented option which ignores header and crcs
-//    else
-//        err = mz_inflateInit2(&d_stream, 15);
-#endif // FUTURE
-    
+    err = Z_OK;
+
     iFileOffset = 8; // skip PNG file signature
     iOffset = 0; // internal buffer offset starts at 0
     iBytesRead = 0; // We haven't read yet anything
     y = 0;
-    d_stream.avail_out = 0;
-    d_stream.next_out = pPage->pImage;
+    avail_out = 0;
+    next_out = pPage->pImage;
 
     // continue until fully decoded
     // parse the markers until the next data block
@@ -868,7 +875,7 @@ PNG_STATIC int DecodePNG(PNGIMAGE *pPage, void *pUser, int iOptions)
             iBytesRead = (*pPage->pfnRead)(&pPage->PNGFile, s, PNG_FILE_BUF_SIZE);
             if (iBytesRead < 8) {
                 pPage->iError = PNG_DECODE_ERROR;
-                return 1;
+                break; // Diptyx: to free the inflater and rows
             }
             iFileOffset += iBytesRead;
             iOffset = 0;
@@ -878,7 +885,7 @@ PNG_STATIC int DecodePNG(PNGIMAGE *pPage, void *pUser, int iOptions)
         if (iLen < 0 || iLen + (iFileOffset - iBytesRead) > pPage->PNGFile.iSize) // invalid data
         {
             pPage->iError = PNG_DECODE_ERROR;
-            return 1;
+            break; // Diptyx: to free the inflater and rows
         }
         iMarker = MOTOLONG(&s[iOffset+4]);
         iOffset += 8; // point to the marker data
@@ -905,7 +912,7 @@ PNG_STATIC int DecodePNG(PNGIMAGE *pPage, void *pUser, int iOptions)
                     int i, iColors = 1 << pPage->ucBpp;
                     uint16_t usPixel, *d;
                     uint8_t *s = pPage->ucPalette;
-                    d = (uint16_t *)&pPage->ucPixels[sizeof(pPage->ucPixels)-512];
+                    d = (uint16_t *)&pPage->pPixels[pPage->iPixelsSize-512]; // Diptyx
                     for (i=0; i<iColors; i++) {
                     usPixel = (s[2] >> 3); // blue
                     usPixel |= ((s[1] >> 2) << 5); // green
@@ -946,14 +953,14 @@ PNG_STATIC int DecodePNG(PNGIMAGE *pPage, void *pUser, int iOptions)
                         iBytesRead -= iOffset;
                     }
                     if (iBytesRead > iLen) { // we read too much
-                        d_stream.next_in  = &pPage->ucFileBuf[iOffset];
-                        d_stream.avail_in = iLen;
+                        next_in  = &pPage->ucFileBuf[iOffset];
+                        avail_in = iLen;
                         iOffset += iLen; // point to start of next marker
                         iBytesRead -= iLen; // keep remaining byte count
                         iLen = 0; // every byte will be decoded
                     } else {
-                        d_stream.next_in  = &pPage->ucFileBuf[iOffset];
-                        d_stream.avail_in = iBytesRead;
+                        next_in  = &pPage->ucFileBuf[iOffset];
+                        avail_in = iBytesRead;
                         iLen -= iBytesRead;
                         iOffset += iBytesRead;
                         iBytesRead = 0;
@@ -965,12 +972,19 @@ PNG_STATIC int DecodePNG(PNGIMAGE *pPage, void *pUser, int iOptions)
             //        }
                     err = 0;
                     while (err == Z_OK) {
-                        if (d_stream.avail_out == 0) { // reset for next line
-                            d_stream.avail_out = pPage->iPitch+1;
-                            d_stream.next_out = pCurr;
+                        if (avail_out == 0) { // reset for next line
+                            avail_out = pPage->iPitch+1;
+                            next_out = pCurr;
                         } // otherwise it could be a continuation of an unfinished line
-                        err = inflate(&d_stream, Z_NO_FLUSH, iOptions & PNG_CHECK_CRC);
-                        if ((err == Z_OK || err == Z_STREAM_END) && d_stream.avail_out == 0) {// successfully decoded line
+                        // Diptyx: the inflater's status as zlib's inflate gave it: a line
+                        // filled, the stream's end, input wanted, or a malformed stream.
+                        switch (inflaterRun(inflater, &next_in, &avail_in, &next_out, &avail_out)) {
+                            case INFLATER_END: err = Z_STREAM_END; break;
+                            case INFLATER_MORE: err = avail_out == 0 ? Z_OK : Z_BUF_ERROR; break;
+                            case INFLATER_NO_MEMORY: err = Z_MEM_ERROR; break;
+                            default: err = Z_DATA_ERROR; break;
+                        }
+                        if ((err == Z_OK || err == Z_STREAM_END) && avail_out == 0) {// successfully decoded line
                             DeFilter(pCurr, pPrev, pPage->iWidth, pPage->iPitch);
                             if (pPage->pImage == NULL) { // no image buffer, send it line by line
                                 PNGDRAW pngd;
@@ -978,7 +992,7 @@ PNG_STATIC int DecodePNG(PNGIMAGE *pPage, void *pUser, int iOptions)
                                 pngd.iPitch = pPage->iPitch;
                                 pngd.iWidth = pPage->iWidth;
                                 pngd.pPalette = pPage->ucPalette;
-                                pngd.pFastPalette = (iOptions & PNG_FAST_PALETTE) ? (uint16_t *)&pPage->ucPixels[sizeof(pPage->ucPixels)-512] : NULL;
+                                pngd.pFastPalette = (iOptions & PNG_FAST_PALETTE) ? (uint16_t *)&pPage->pPixels[pPage->iPixelsSize-512] : NULL; // Diptyx
                                 pngd.pPixels = pCurr+1;
                                 pngd.iPixelType = pPage->ucPixelType;
                                 pngd.iHasAlpha = pPage->iHasAlpha;
@@ -999,9 +1013,20 @@ PNG_STATIC int DecodePNG(PNGIMAGE *pPage, void *pUser, int iOptions)
                             tmp = NULL;
                         }
                     }
-                    if (err == Z_STREAM_END && d_stream.avail_out == 0) {
+                    if (err == Z_STREAM_END && avail_out == 0) {
                         // successful decode, stop here
                         y = pPage->iHeight;
+                        bDone = TRUE;
+                    } else if (y >= pPage->iHeight) {
+                        // Diptyx: every row was given; a fault past them (the Adler-32
+                        // check, which zlib here checked only when asked) spoils nothing.
+                        bDone = TRUE;
+                    } else if (err == Z_MEM_ERROR) {
+                        // Diptyx: a piece of the inflater's window not to be had: the picture
+                        // is left out (PNG_MEM_ERROR), not ended early.
+                        iLen = 0;
+                        y = pPage->iHeight;
+                        pPage->iError = PNG_MEM_ERROR;
                         bDone = TRUE;
                     } else  if (err == Z_DATA_ERROR || err == Z_STREAM_ERROR) {
                         iLen = 0; // quit now
@@ -1052,6 +1077,8 @@ PNG_STATIC int DecodePNG(PNGIMAGE *pPage, void *pUser, int iOptions)
         } // switch
         iOffset += (iLen + 4); // skip data + CRC
     } // while y < height
-    err = inflateEnd(&d_stream);
+    inflaterFree(inflater); // Diptyx
+    memoryFree(pPage->pPixels);
+    pPage->pPixels = NULL;
     return pPage->iError;
 } /* DecodePNG() */

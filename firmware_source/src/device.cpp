@@ -57,7 +57,7 @@ std::string Device::clockText()
     time_t now = time(nullptr);
     if (!clockSet()) return "";
     // Without a time zone, chosen or from the network, the time is not shown at all.
-    struct tm when; // (not "local", which zlib's zutil.h defines as a macro)
+    struct tm when;
     if (!localTime(now, when)) return "";
     char text[24];
     strftime(text, sizeof text, "%I:%M %p", &when);

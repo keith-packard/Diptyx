@@ -200,16 +200,13 @@ set(FIRMWARE_SOURCES pageShowcase fileParser byteSource choiceBar orthography Tx
     debugShow epd5in83b_V2 epdUc8279 edpif response displayList libraryCatalog art)
 list(TRANSFORM FIRMWARE_SOURCES PREPEND "${FW}/src/")
 list(TRANSFORM FIRMWARE_SOURCES APPEND ".cpp")
-set(PNG_ZLIB adler32 crc32 zutil inftrees inffast inflate infback)
-list(TRANSFORM PNG_ZLIB PREPEND "${FW}/lib/png/PNGdec/src/")
-list(TRANSFORM PNG_ZLIB APPEND ".c")
 
 file(GLOB HOST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/host/*.cpp")
 add_executable(duodecimo-simulator ${HOST_SOURCES} "${CMAKE_CURRENT_BINARY_DIR}/embedded.S" ${FIRMWARE_SOURCES}
     "${FW}/components/expat/lib/xcs.c" "${FW}/components/expat/lib/xmlparse.c"
     "${FW}/components/expat/lib/xmlrole.c" "${FW}/components/expat/lib/xmltok.c"
     "${FW}/lib/miniz/miniz_custom.c" "${FW}/lib/JPEGDEC-master/src/JPEGDEC.cpp"
-    "${FW}/lib/png/PNGdec/src/PNGdec.cpp" ${PNG_ZLIB} "${FW}/lib/tjpgd3/src/tjpgd.c"
+    "${FW}/src/inflater.c" "${FW}/lib/png/PNGdec/src/PNGdec.cpp" "${FW}/lib/tjpgd3/src/tjpgd.c"
     "${FW}/lib/stb_image/src/stb_image.c")
 target_link_libraries(duodecimo-simulator PRIVATE sim-freetype sim-harfbuzz sim-settings)
 # Its icon, drawn by art/logo.5c (run where it is, as the logo's pictures are) into
@@ -280,8 +277,6 @@ target_compile_definitions(duodecimo-simulator PRIVATE "SIM_VERSION=\"${SIM_VERS
 set(SIM_ASSETS "${FW}/data" CACHE PATH "The folder /assets is, by default")
 get_filename_component(SIM_ASSETS "${SIM_ASSETS}" ABSOLUTE)
 target_compile_definitions(duodecimo-simulator PRIVATE "SIM_ASSETS=\"${SIM_ASSETS}\"")
-# zlib's copy in PNGdec is old-style C, which is its own; its warnings are not ours to fix.
-set_source_files_properties(${PNG_ZLIB} PROPERTIES COMPILE_OPTIONS "-Wno-old-style-definition")
 if(WIN32)
     # Expat takes Windows' rand_s as its entropy source there, whatever XML_POOR_ENTROPY says.
     target_sources(duodecimo-simulator PRIVATE "${FW}/components/expat/lib/random_rand_s.c")

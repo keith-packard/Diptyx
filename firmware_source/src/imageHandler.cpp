@@ -1,3 +1,4 @@
+#include <climits>
 #include "cacheStats.h"
 #include "cachePool.h"
 #include "allocation.h"
