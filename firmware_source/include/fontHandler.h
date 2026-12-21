@@ -236,6 +236,11 @@ public:
     // Record the book being read. Another book's faces are released; those this one loads
     // are kept.
     void useBook(const std::string &book);
+    // The book closed: every face it opened is released, as another book's opening would
+    // release them, and the book font's other styles, the monospace faces, and the fallback
+    // too, leaving the book font's regular face and the interface's. Each opens again as
+    // text next asks for it.
+    void closeBook();
     // Add a face of the book's, named family in its CSS, from the font at path in the book.
     // A different book replaces the last one's fonts. The font is written out to the card
     // (BookFontCache) only when it is first needed: when a style first names its family,

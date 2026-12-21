@@ -1334,6 +1334,19 @@ void FontHandler::useBook(const std::string &book)
     currentBook = book;
 }
 
+// Kept until the next book opened, a book's faces held memory the library and its catalog
+// then had to work without: on the X3, about 10 KB a face.
+void FontHandler::closeBook()
+{
+    useBook(std::string());
+    for (auto &style : outlineStyles) style.reset();
+    for (auto &style : mono.styles) style.reset();
+    fallbacks.clear();
+    embeddedFallbacks = 0;
+    cardFallbacksOpen = false;
+    previews.clear();
+}
+
 // How well a face of a weight suits a style, as CSS matches weights; lower is better. A face
 // of 600 or more serves the bold styles: the heaviest from 700 up first, then lighter. A
 // lighter face serves the regular ones: 400, then up to 500, then lighter, then heavier.

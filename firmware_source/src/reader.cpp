@@ -168,6 +168,8 @@ void Reader::close()
     if (book) Device::getInstance().bookHandler->release(book);
     book = nullptr;
     Image::forgetDithered();
+    // A reader made only to count a book's pages has no renderer.
+    if (renderer) renderer->fontHandler.closeBook();
 }
 
 void Reader::doWhileListening(std::function<void()> func)
