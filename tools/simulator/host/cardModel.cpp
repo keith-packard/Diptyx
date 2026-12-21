@@ -34,6 +34,7 @@
 // with --model, cost the device's time for them. $DUODECIMO_CARD_TRACE names a file for a line
 // for each (O id path, R/W id offset bytes, C id, M scenario), for studying the pattern.
 #include "cardModel.h"
+#include "allocation.h"
 #include "cacheStats.h"
 #include "clock.h"
 #include "paths.h"
@@ -342,6 +343,10 @@ int cookieClose(void *cookie)
 
 FILE *open(const std::string &host, const char *cardPath, const char *mode)
 {
+    // The model's own bookkeeping outlasts the caller, as the card layer's does on the device
+    // (SharedFiles::open): never in its arena, where the table's growth kept the library's
+    // catalog from giving its first book's arena back.
+    Memory::Arena::Pause pause;
     int flags;
     bool plus = strchr(mode, '+');
     switch (mode[0]) {

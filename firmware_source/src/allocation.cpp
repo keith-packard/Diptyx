@@ -145,7 +145,15 @@ static const size_t ARENA_HEADER = 8;
 static size_t arenaRounded(size_t bytes) { return (std::max<size_t>(bytes, sizeof(void *)) + 7) & ~(size_t)7; }
 static uint32_t &blockSize(void *block) { return *reinterpret_cast<uint32_t *>(static_cast<uint8_t *>(block) - ARENA_HEADER); }
 static uint32_t &blockCaller(void *block) { return reinterpret_cast<uint32_t *>(static_cast<uint8_t *>(block) - ARENA_HEADER)[1]; }
+#if UINTPTR_MAX > UINT32_MAX && defined(__linux__)
+// On a 64-bit computer (the simulator), an address in the program counted from its start,
+// as addr2line takes it, so it fits the word and can be looked up whatever the program was
+// loaded at.
+extern "C" char __executable_start;
+static uint32_t callerWord(void *caller) { return caller ? (uint32_t)((uintptr_t)caller - (uintptr_t)&__executable_start) : 1; }
+#else
 static uint32_t callerWord(void *caller) { return caller ? (uint32_t)(uintptr_t)caller : 1; }
+#endif
 
 // The chunks of arenas that ended with blocks held, kept until the last is freed.
 namespace Memory {
