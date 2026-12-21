@@ -1034,9 +1034,7 @@ void Device::displayOffScreen(std::string message)
             renderer->framebuffer = pages[side];
             if (custom) {
                 Image image = Image(paths[side], "");
-                image.decodeToPage(EPD_HEIGHT, EPD_WIDTH);
-                image.floydSteinbergDither();
-                renderer->drawImage(image, 0, 0);
+                image.draw(*renderer, 0, 0, EPD_HEIGHT, EPD_WIDTH, true);
             } else {
                 renderer->clearScreenBuffer();
                 renderer->drawBitmap(engraving[side]);
@@ -1059,9 +1057,7 @@ void Device::displayOffScreen(std::string message)
         //ESP_LOGI(TAG, "data: %s",reader->epub->get_path().c_str());
         renderer->framebuffer = reader->leftPageFrameBuffer; //set the renderer framebuffer to the current left page, just in case the cover can't be loaded
         Image cover_image = Image(reader->fileParser->getCoverImagePath(),reader->fileParser->getPath());
-        cover_image.decodeToPage(EPD_HEIGHT,EPD_WIDTH);
-        cover_image.floydSteinbergDither();
-        renderer->drawImage(cover_image,0,0);
+        cover_image.draw(*renderer, 0, 0, EPD_HEIGHT, EPD_WIDTH, true);
         standbyCover(renderer, message);
     }
     else { // Idle screen 3: a standby band at the bottom of the right page

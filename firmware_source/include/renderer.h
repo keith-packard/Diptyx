@@ -172,6 +172,12 @@ public:
     void drawBattery(unsigned char* framebuffer,int level,bool overBook = true);
     void drawImage(Image& image, int x, int y);
     void drawImageUnguarded(Image& image, int x, int y);
+    // A picture drawn in rows as it is decoded (Image::drawInBands), in drawImage's
+    // coordinates: beginPicture marks its width by height area as a picture's, then each row
+    // y of dithered levels (255, 170, 85, 0) is set, or an area filled with one level.
+    void beginPicture(int x, int y, int width, int height);
+    void drawPictureRow(int x, int y, int row, const uint8_t *levels, int width);
+    void fillPicture(int x, int y, int width, int height, uint8_t level);
     // Draw a bookmarked page's dog-ear (value true; false does nothing, as a removed mark
     // is cleared by drawing the page again).
     void drawBookMark(unsigned char* framebuffer,bool value);

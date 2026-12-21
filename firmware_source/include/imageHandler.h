@@ -32,6 +32,21 @@ enum class ImageFormat {
 // heap's bottom rather than wherever the heap had room when the first picture was resized.
 const uint8_t *srgbTable();
 
+class Renderer;
+
+// Where a decoded picture's rows go when the picture is not to be held whole (Image's
+// rowOutput): each row of the resized picture, in order, or, for a survey, each row of the
+// decoded picture before it is resized.
+struct RowOutput {
+    virtual ~RowOutput() = default;
+    // Only the decoded rows are wanted, as the decoder gives them, not resized.
+    virtual bool survey() const { return false; }
+    // A survey's row y of height rows, width bytes of sRGB gray.
+    virtual void source(int /*y*/, int /*height*/, const uint8_t * /*row*/, int /*width*/) {}
+    // The resized picture's row y, width bytes of sRGB gray.
+    virtual void row(int /*y*/, const uint8_t * /*pixels*/, int /*width*/) {}
+};
+
 class Image {
 
 public:
@@ -39,6 +54,13 @@ public:
     ~Image();
     ImageFormat format = ImageFormat::UNKNOWN;
     void prepare();
+    // Draw the picture into the renderer's frame at x, y (drawImage's coordinates), resized to
+    // width by height, or, for page, fitting a page that size, centered in its edges' gray.
+    // Kept dithered for drawing again where there is PSRAM; without, decoded in bands of rows,
+    // each dithered and set as it is made (drawInBands), so the picture is never held whole.
+    void draw(Renderer &renderer, int x, int y, int width, int height, bool page);
+    // While set, the decoders give their rows here rather than filling imageData.
+    RowOutput *rowOutput = nullptr;
     // A picture that runs out of memory is left with no data, which draws nothing.
     void decodeAndScale(int newWidth, int newHeight);
     void decodeAndScaleUnguarded(int newWidth, int newHeight);
@@ -77,6 +99,10 @@ public:
     const std::string &path() const { return imagePath; }
     const std::string &base() const { return basePath; }
 private:
+    void drawInBands(Renderer &renderer, int x, int y, int width, int height, bool page);
+    // Where the decoders resize into: imageData at the target's size, or null while rows go
+    // to rowOutput.
+    uint8_t *rowTarget(int width, int height);
     static unsigned int in_func(JDEC* jd, uint8_t* buf, unsigned int len);
     static int out_func(JDEC* jd, void* bitmap, JRECT* rect);
     std::string imagePath;

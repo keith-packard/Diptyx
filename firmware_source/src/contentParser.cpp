@@ -284,14 +284,8 @@ void ContentParser::drawInlinePicture(const InlinePicture &picture, int x, int b
     if (picture.path.empty()) return;
     Image image(picture.path, picture.base);
     image.zip = picture.zip;
-    if (!image.takeDithered(picture.width, picture.height, false)) {
-        image.prepare();
-        image.decodeAndScale(picture.width, picture.height);
-        image.floydSteinbergDither();
-        image.keepDithered(picture.width, picture.height, false);
-    }
     // The page row of the framebuffer's baseline is EPD_WIDTH - baseline (drawImage).
-    renderer->drawImage(image, x, EPD_WIDTH - baseline - picture.height);
+    image.draw(*renderer, x, EPD_WIDTH - baseline - picture.height, picture.width, picture.height, false);
 }
 
 int ContentParser::characterWidth(const Character &c) const
@@ -866,16 +860,7 @@ void ContentParser::parseImage(Image& image, Style& style,bool draw)
         return;
     }
     if(draw)
-    {
-        // The decoders scale from the image's own size, which prepare() left in it.
-        if (!image.takeDithered(style.width, style.height, image.cover)) {
-            if (image.cover) image.decodeToPage(style.width, style.height);
-            else image.decodeAndScale(style.width,style.height);
-            image.floydSteinbergDither();
-            image.keepDithered(style.width, style.height, image.cover);
-        }
-        renderer->drawImage(image,x,y);
-    }
+        image.draw(*renderer, x, y, style.width, style.height, image.cover);
     else
     {
         image.imageWidth = w;
@@ -900,15 +885,7 @@ void ContentParser::parseOverflowedImage(Style style,bool draw)
             floats.push_back({style.floatSide == FLOAT_RIGHT, x, y, outerW, y + outerH});
         }
         shapeFloat(style, floats.back());
-        if (draw) {
-            if (!image.takeDithered(w, h, false)) {
-                image.prepare();
-                image.decodeAndScale(w, h);
-                image.floydSteinbergDither();
-                image.keepDithered(w, h, false);
-            }
-            renderer->drawImage(image, x + style.ownLeft, y + style.marginTop);
-        }
+        if (draw) image.draw(*renderer, x + style.ownLeft, y + style.marginTop, w, h, false);
         this->imageOverflowBuffer = nullptr;
         return;
     }
@@ -924,16 +901,7 @@ void ContentParser::parseOverflowedImage(Style style,bool draw)
     int y= image.cover && w >= EPD_HEIGHT ? 0 : (currentLine*fontHeight)+pageSpacing;
     currentLine += h/fontHeight+1;
     if(draw)
-    {
-        if (!image.takeDithered(style.width, style.height, image.cover)) {
-            image.prepare();
-            if (image.cover) image.decodeToPage(style.width, style.height);
-            else image.decodeAndScale(style.width,style.height);
-            image.floydSteinbergDither();
-            image.keepDithered(style.width, style.height, image.cover);
-        }
-        renderer->drawImage(image,x,y);
-    }
+        image.draw(*renderer, x, y, style.width, style.height, image.cover);
     this->imageOverflowBuffer= nullptr;
 }
 
@@ -1592,23 +1560,46 @@ bool ContentParser::pictureShape(const std::string &path, int x0, int y0, int w,
         image.prepare();
         if (image.imageWidth <= 0 || image.imageHeight <= 0) return false;
         PictureShape shape{path, w, h, threshold, right, {}};
-        // A picture with no alpha (a JPEG, an opaque PNG) is opaque throughout: its box.
+        // Each row's opaque pixel farthest from the box's outer side, or -1 for none, taken
+        // as the resized rows are made rather than from the picture held whole. A picture with
+        // no alpha (a JPEG, an opaque PNG) is opaque throughout: its box.
+        struct RowEdges : RowOutput {
+            int threshold;
+            bool right;
+            std::vector<int> edges;
+            int made = 0;
+            void row(int y, const uint8_t *pixels, int width) override
+            {
+                int edge = -1;
+                if (right) {
+                    for (int x = 0; x < width && edge < 0; x++)
+                        if (pixels[x] > threshold) edge = x;
+                } else {
+                    for (int x = width - 1; x >= 0 && edge < 0; x--)
+                        if (pixels[x] > threshold) edge = x + 1;
+                }
+                if (y >= 0 && y < (int)edges.size()) edges[y] = edge;
+                made++;
+            }
+        } rows;
+        rows.threshold = threshold;
+        rows.right = right;
+        rows.edges.assign(h, right ? 0 : w);
         if (image.format == ImageFormat::PNG) {
+            image.rowOutput = &rows;
             image.decodeAndScale(w, h);
-            if ((int)image.imageData.size() < w * h) return false;
+            image.rowOutput = nullptr;
+            if (rows.made < h) return false;
         }
         const int band = 4;
         for (int top = 0; top < h; top += band) {
             int edge = right ? w : 0;
             bool any = false;
-            for (int y = top; y < std::min(h, top + band); y++)
-                for (int x = 0; x < w; x++) {
-                    bool opaque = image.format != ImageFormat::PNG || image.imageData[(size_t)y * w + x] > threshold;
-                    if (!opaque) continue;
-                    any = true;
-                    if (right) edge = std::min(edge, x);
-                    else edge = std::max(edge, x + 1);
-                }
+            for (int y = top; y < std::min(h, top + band); y++) {
+                if (rows.edges[y] < 0) continue;
+                any = true;
+                edge = right ? std::min(edge, rows.edges[y]) : std::max(edge, rows.edges[y]);
+            }
             // A band with nothing opaque reaches no farther than the box's outer side.
             if (!any) edge = right ? w : 0;
             shape.profile.push_back({top, edge});

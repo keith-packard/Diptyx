@@ -1765,6 +1765,42 @@ void Renderer::drawImageUnguarded(Image& image,int startX, int startY)
 }
 
 
+void Renderer::beginPicture(int startX, int startY, int w, int h)
+{
+    if (!framebuffer) return;
+    if (w >= EPD_HEIGHT && h >= EPD_WIDTH) fullBleed.insert(this->framebuffer);
+    imagePixels += (long)w * h;
+    if (recordInto(framebuffer)) DisplayList::raw(startX, EPD_WIDTH - startY - h + 1, w, h);   // drawPixel's y
+}
+
+// As drawImageUnguarded sets a picture's pixel (x, row): the frame's row for column
+// x + startX, at bit row + startY - 1.
+void Renderer::drawPictureRow(int startX, int startY, int row, const uint8_t *levels, int w)
+{
+    if (!framebuffer) return;
+    int bitY = row + startY - 1;
+    if (bitY < 0 || bitY >= EPD_WIDTH) return;
+    unsigned char bit = 1 << (7 - (bitY & 7));
+    int firstX = std::max(0, -startX), endX = std::min(w, EPD_HEIGHT - startX);
+    for (int x = firstX; x < endX; x++) {
+        unsigned char *low = framebuffer + ((EPD_HEIGHT - 1) - (x + startX)) * (EPD_WIDTH / 8) + (bitY >> 3);
+        if (BOARD_ONE_PLANE) {
+            if (255 - levels[x] >= 128) *low |= bit; else *low &= ~bit;
+            continue;
+        }
+        int level = (255 - levels[x] + 42) / 85;
+        if (level >= 2) *low |= bit; else *low &= ~bit;
+        if (level & 1) low[PLANE_BYTES] |= bit; else low[PLANE_BYTES] &= ~bit;
+    }
+}
+
+void Renderer::fillPicture(int startX, int startY, int w, int h, uint8_t level)
+{
+    if (w <= 0 || h <= 0) return;
+    std::vector<uint8_t> row(w, level);
+    for (int y = 0; y < h; y++) drawPictureRow(startX, startY, y, row.data(), w);
+}
+
 void Renderer::deepSleep(void)
 {
     epd.DeepSleep(true);

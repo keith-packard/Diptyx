@@ -5,6 +5,7 @@
 #include "byteSource.h"
 #include "profile.h"
 #include "imageHandler.h"
+#include "renderer.h"
 #include "device.h"
 #include "esp_heap_caps.h"  // for heap_caps_get_free_size
 #include <array>
@@ -83,11 +84,18 @@ template <typename T> struct FastAllocator {
 };
 template <typename T> using FastVector = std::vector<T, FastAllocator<T>>;
 
+// The weights are kept in pieces of at most 4 KB, a run of output pixels each: a cover's
+// were a single block of 20 to 30 KB for each axis, which a board without PSRAM may not have.
+constexpr size_t WEIGHT_PIECE = 4096;
+
 struct Taps {
     int span = 0;              // taps per output pixel, the most any needs
     FastVector<int> first;     // the first source pixel of each output pixel's taps
     FastVector<int> count;     // and how many it has, fewer at the edges
-    FastVector<int16_t> weight; // span weights per output pixel, summing to 1 << WEIGHT_BITS
+    int perPiece = 1;          // output pixels a piece of weights holds
+    std::vector<FastVector<int16_t>> pieces;   // span weights per output pixel, summing to 1 << WEIGHT_BITS
+    int16_t *weights(int i) { return &pieces[i / perPiece][(size_t)(i % perPiece) * span]; }
+    const int16_t *weights(int i) const { return &pieces[i / perPiece][(size_t)(i % perPiece) * span]; }
 };
 
 // In single precision, which the ESP32-S3 has in hardware: its double-precision sin, in
@@ -101,38 +109,56 @@ float lanczos3(float x)
     return 3 * sinf(px) * sinf(px / 3) / (px * px);
 }
 
-Taps lanczosTaps(int source, int target)
+// Output pixel i's taps, of a resize from source pixels to target: the first source pixel and
+// how many, and, given out (span of them, with w a scratch of as many), their weights.
+void lanczosTap(int source, int target, int span, int i, int &first, int &count, int16_t *out, float *w)
+{
+    float scale = (float)source / target, widen = std::max(scale, 1.0f), support = 3 * widen;
+    float center = (i + 0.5f) * scale;
+    int lo = std::max(0, (int)floorf(center - support));
+    int hi = std::min(source, (int)ceilf(center + support));
+    if (hi - lo > span) {
+        // Keep the span centered on the pixel when rounding gives one tap too many.
+        lo = std::max(0, std::min(lo + (hi - lo - span + 1) / 2, source - span));
+        hi = lo + span;
+    }
+    first = lo;
+    count = hi - lo;
+    if (!out) return;
+    float total = 0;
+    for (int j = lo; j < hi; j++) total += w[j - lo] = lanczos3((j + 0.5f - center) / widen);
+    int sum = 0, largest = 0;
+    for (int j = lo; j < hi; j++) {
+        out[j - lo] = (int16_t)lroundf(w[j - lo] / total * (1 << WEIGHT_BITS));
+        sum += out[j - lo];
+        if (out[j - lo] > out[largest]) largest = j - lo;
+    }
+    // Rounding must not change the sum, or a flat area would shift gray.
+    out[largest] += (1 << WEIGHT_BITS) - sum;
+}
+
+int lanczosSpan(int source, int target)
+{
+    float scale = (float)source / target, support = 3 * std::max(scale, 1.0f);
+    return std::min(source, (int)ceilf(support) * 2 + 1);
+}
+
+// Every output pixel's taps, with their weights, or (weighted false) only where they lie, the
+// weights to be worked out as each is wanted (lanczosTap).
+Taps lanczosTaps(int source, int target, bool weighted = true)
 {
     Taps taps;
-    float scale = (float)source / target, widen = std::max(scale, 1.0f), support = 3 * widen;
-    taps.span = std::min(source, (int)ceilf(support) * 2 + 1);
+    taps.span = lanczosSpan(source, target);
     taps.first.resize(target);
     taps.count.resize(target);
-    taps.weight.assign((size_t)target * taps.span, 0);
-    std::vector<float> w(taps.span);
-    for (int i = 0; i < target; i++) {
-        float center = (i + 0.5f) * scale;
-        int lo = std::max(0, (int)floorf(center - support));
-        int hi = std::min(source, (int)ceilf(center + support));
-        if (hi - lo > taps.span) {
-            // Keep the span centered on the pixel when rounding gives one tap too many.
-            lo = std::max(0, std::min(lo + (hi - lo - taps.span + 1) / 2, source - taps.span));
-            hi = lo + taps.span;
-        }
-        float total = 0;
-        for (int j = lo; j < hi; j++) total += w[j - lo] = lanczos3((j + 0.5f - center) / widen);
-        int16_t *out = &taps.weight[(size_t)i * taps.span];
-        int sum = 0, largest = 0;
-        for (int j = lo; j < hi; j++) {
-            out[j - lo] = (int16_t)lroundf(w[j - lo] / total * (1 << WEIGHT_BITS));
-            sum += out[j - lo];
-            if (out[j - lo] > out[largest]) largest = j - lo;
-        }
-        // Rounding must not change the sum, or a flat area would shift gray.
-        out[largest] += (1 << WEIGHT_BITS) - sum;
-        taps.first[i] = lo;
-        taps.count[i] = hi - lo;
+    if (weighted) {
+        taps.perPiece = std::max(1, (int)(WEIGHT_PIECE / (sizeof(int16_t) * taps.span)));
+        for (int i = 0; i < target; i += taps.perPiece)
+            taps.pieces.emplace_back((size_t)std::min(taps.perPiece, target - i) * taps.span, 0);
     }
+    std::vector<float> w(taps.span);
+    for (int i = 0; i < target; i++)
+        lanczosTap(source, target, taps.span, i, taps.first[i], taps.count[i], weighted ? taps.weights(i) : nullptr, w.data());
     return taps;
 }
 
@@ -212,7 +238,7 @@ void filterRow(const uint16_t *source, uint16_t *target, const Taps &taps)
 {
     int count = taps.first.size();
     for (int i = 0; i < count; i++) {
-        const int16_t *w = &taps.weight[(size_t)i * taps.span];
+        const int16_t *w = taps.weights(i);
         const uint16_t *s = source + taps.first[i];
         int32_t sum = 0;
         for (int k = 0; k < taps.count[i]; k++) sum += s[k] * w[k];
@@ -223,7 +249,9 @@ void filterRow(const uint16_t *source, uint16_t *target, const Taps &taps)
 
 class RowResampler {
 public:
-    RowResampler(int sourceW, int sourceH, int targetW, int targetH, uint8_t *target);
+    // Into target, targetW by targetH bytes, or, with target null, each row to output as it is
+    // finished; for a survey output, each source row as it is added, not resized.
+    RowResampler(int sourceW, int sourceH, int targetW, int targetH, uint8_t *target, RowOutput *output = nullptr);
     ~RowResampler();
     // The next source row: sourceW bytes of sRGB gray.
     void add(const uint8_t *row);
@@ -231,11 +259,27 @@ public:
     void finish();
     int rows() const { return in; }
 private:
+    // Output row i's pixels, made: written to the target, or given to the output.
+    void made(int i, uint8_t *pixels);
+    uint8_t *rowFor(int i) { return target ? target + (size_t)i * targetW : outRow.get(); }
     int sourceW, sourceH, targetW, targetH;
     uint8_t *target;
-    std::unique_ptr<Taps> across, down;   // none where the size does not change
+    RowOutput *output;
+    std::unique_ptr<Taps> across;   // none where the width does not change
+    // Down, where the height changes: each output row's taps worked out as they are wanted,
+    // not kept for every row (5.9 KB for a cover at the X3's page).
+    int downSpan = 0;
+    void downTap(int i, int &first, int &count) const
+    {
+        lanczosTap(sourceH, targetH, downSpan, i, first, count, nullptr, nullptr);
+    }
     std::unique_ptr<uint16_t[]> line, filtered;
-    std::unique_ptr<int32_t[]> sums;      // slots rows of targetW
+    std::unique_ptr<uint8_t[]> outRow;    // a row for the output, with no target
+    std::vector<FastVector<int32_t>> sums;   // slots rows of targetW, one block each
+    // The vertical weights of the rows the slots hold, worked out as each row begins rather
+    // than kept for every row (a table of 27 KB for a cover at the X3's page).
+    std::vector<FastVector<int16_t>> slotWeights;
+    std::vector<float> scratch;
     int slots = 0;
     int in = 0;     // source rows added
     int next = 0;   // the first output row not finished
@@ -255,52 +299,80 @@ const uint8_t *srgbTable()
 // as each output row's taps overlap its neighbors') at the target's width, rather than the
 // whole source at that width, which a tall PNG (4000 rows into a 648-pixel column, 5 MB)
 // could not have. The sums are the same products the whole-image filter added, so the
-// result is the same to the bit.
-RowResampler::RowResampler(int sourceW, int sourceH, int targetW, int targetH, uint8_t *target)
-    : sourceW(sourceW), sourceH(sourceH), targetW(targetW), targetH(targetH), target(target)
+// result is the same to the bit. Given an output in place of the target, each row goes there
+// once it is finished, so not even the target is held; the rows finish in order, as each
+// output row's taps end no earlier than the row's before.
+RowResampler::RowResampler(int sourceW, int sourceH, int targetW, int targetH, uint8_t *target, RowOutput *output)
+    : sourceW(sourceW), sourceH(sourceH), targetW(targetW), targetH(targetH), target(target), output(output)
 {
+    if (output && output->survey()) return;   // the source's rows alone
+    if (!target) outRow.reset(new uint8_t[targetW]);
     if (targetW != sourceW) {
         across = std::make_unique<Taps>(lanczosTaps(sourceW, targetW));
         line.reset(new uint16_t[sourceW]);
     }
     filtered.reset(new uint16_t[targetW]);
     if (targetH != sourceH) {
-        down = std::make_unique<Taps>(lanczosTaps(sourceH, targetH));
+        downSpan = lanczosSpan(sourceH, targetH);
         // The output rows taking a source row are consecutive, so a ring of as many slots as
         // the most that take any one holds their sums.
         for (int i = 0, j = 0; i < targetH; i++) {
-            int end = down->first[i] + down->count[i];
+            int first, count, next, nextCount;
+            downTap(i, first, count);
+            int end = first + count;
             if (j < i) j = i;
-            while (j + 1 < targetH && down->first[j + 1] < end) j++;
+            while (j + 1 < targetH && (downTap(j + 1, next, nextCount), next < end)) j++;
             slots = std::max(slots, j - i + 1);
         }
-        sums.reset(new int32_t[(size_t)slots * targetW]);
+        sums.resize(slots);
+        for (auto &slot : sums) slot.resize(targetW);
+        slotWeights.resize(slots);
+        for (auto &slot : slotWeights) slot.resize(downSpan);
+        scratch.resize(downSpan);
     }
 }
 
 RowResampler::~RowResampler() = default;
 
+void RowResampler::made(int i, uint8_t *pixels)
+{
+    if (!target && output) output->row(i, pixels, targetW);
+}
+
 void RowResampler::add(const uint8_t *row)
 {
     if (in >= sourceH) return;
     int y = in++;
-    linearizeRow(row, sourceW, across ? line.get() : filtered.get());
-    if (across) filterRow(line.get(), filtered.get(), *across);
-    if (!down) {
-        uint8_t *out = target + (size_t)y * targetW;
-        for (int x = 0; x < targetW; x++) out[x] = toSRGB(filtered[x]);
+    if (output && output->survey()) {
+        output->source(y, sourceH, row, sourceW);
         return;
     }
-    for (int i = next; i < targetH && down->first[i] <= y; i++) {
-        int k = y - down->first[i];
-        if (k >= down->count[i]) continue;
-        int32_t *sum = &sums[(size_t)(i % slots) * targetW];
-        if (k == 0) memset(sum, 0, targetW * sizeof(int32_t));
-        int32_t weight = down->weight[(size_t)i * down->span + k];
+    linearizeRow(row, sourceW, across ? line.get() : filtered.get());
+    if (across) filterRow(line.get(), filtered.get(), *across);
+    if (!downSpan) {
+        uint8_t *out = rowFor(y);
+        for (int x = 0; x < targetW; x++) out[x] = toSRGB(filtered[x]);
+        made(y, out);
+        return;
+    }
+    for (int i = next; i < targetH; i++) {
+        int first, count;
+        downTap(i, first, count);
+        if (first > y) break;
+        int k = y - first;
+        if (k >= count) continue;
+        int32_t *sum = sums[i % slots].data();
+        int16_t *weights = slotWeights[i % slots].data();
+        if (k == 0) {
+            memset(sum, 0, targetW * sizeof(int32_t));
+            lanczosTap(sourceH, targetH, downSpan, i, first, count, weights, scratch.data());
+        }
+        int32_t weight = weights[k];
         for (int x = 0; x < targetW; x++) sum[x] += filtered[x] * weight;
-        if (k == down->count[i] - 1) {
-            uint8_t *out = target + (size_t)i * targetW;
+        if (k == count - 1) {
+            uint8_t *out = rowFor(i);
             for (int x = 0; x < targetW; x++) out[x] = toSRGB((sum[x] + (1 << (WEIGHT_BITS - 1))) >> WEIGHT_BITS);
+            made(i, out);
             if (i == next) next++;
         }
     }
@@ -332,7 +404,12 @@ uint8_t *resample(const uint8_t *source, int sourceW, int sourceH, int targetW, 
 } // namespace
 
 struct PNGContext {
-    RowResampler* resampler;   // takes each row as it is decoded
+    // Takes each row as it is decoded, made as the first row comes: after PNGdec's own rows,
+    // its one large block (10 KB for a cover 1,200 pixels wide), are allocated while the heap
+    // has a block that large, as the resampler's many small ones would otherwise break it up
+    // first. Made by make; null until then, and if it could not be made.
+    std::function<std::unique_ptr<RowResampler>()> make;
+    std::unique_ptr<RowResampler> resampler;
     int srcW;
     int srcH;
 
@@ -430,17 +507,20 @@ static uint8_t pngPixel(const PNGDRAW* d, const PNGContext* ctx, int x, bool wan
 // Each row goes to the resampler as it is decoded, so the picture is never held whole.
 void pngLineCallbackBody(PNGDRAW* pDraw);
 // Called from C, so nothing may be thrown back into it. Nonzero tells PNGdec to go on: every
-// row is taken.
+// row is taken, unless something failed (the resampler could not be made), when it stops.
 int pngLineCallback(PNGDRAW* pDraw) noexcept
 {
-    Memory::guarded("pngLineCallback", [&] { pngLineCallbackBody(pDraw); });
-    return 1;
+    return Memory::guarded("pngLineCallback", 0, [&] {
+        pngLineCallbackBody(pDraw);
+        return 1;
+    });
 }
 
 void pngLineCallbackBody(PNGDRAW* pDraw)
 {
     PNGContext* ctx = s_pngCtx;
-    if (!ctx || !ctx->resampler || pDraw->y >= ctx->srcH) return;
+    if (!ctx || pDraw->y >= ctx->srcH) return;
+    if (!ctx->resampler) ctx->resampler = ctx->make();
     // The common kinds without the general case's work for each pixel: a palette's entries
     // looked up (a pixel of each made once, through pngPixel), and 8-bit gray or color
     // without transparency.
@@ -493,10 +573,11 @@ struct JpegContext {
 
 // JPEGDEC draws a strip of blocks at a time, left to right; each strip is gathered at the
 // decoded width and its rows given to the resampler once its last block arrives, so the
-// decoded picture is never held whole.
+// decoded picture is never held whole. Each of the strip's rows is a block of its own, as a
+// whole strip of a cover (16 rows of 1500) was 24 KB in one.
 struct JpegDecodeContext {
     RowResampler* resampler;
-    std::vector<uint8_t> strip;   // rows of width, as many as a strip has
+    std::vector<std::vector<uint8_t>> strip;   // rows of width, as many as a strip has
     int width;
     int height;
 };
@@ -517,12 +598,14 @@ static int jpegDrawCallbackBody(JPEGDRAW* pDraw)
     auto* src = reinterpret_cast<const uint8_t*>(pDraw->pPixels);
     const int x = pDraw->x, rows = pDraw->iHeight;
     if (x < 0 || x >= ctx->width || rows <= 0) return 1;
-    if (ctx->strip.size() < (size_t)ctx->width * rows) ctx->strip.resize((size_t)ctx->width * rows);
+    if (ctx->strip.size() < (size_t)rows) ctx->strip.resize(rows);
+    for (auto &line : ctx->strip)
+        if (line.size() < (size_t)ctx->width) line.resize(ctx->width);
     // iWidth is the source row stride; iWidthUsed the block's valid width, smaller at the
     // right edge.
     const int used = std::min(pDraw->iWidthUsed, ctx->width - x);
     for (int y = 0; y < rows; ++y)
-        memcpy(&ctx->strip[(size_t)y * ctx->width + x], src + (size_t)y * pDraw->iWidth, used);
+        memcpy(&ctx->strip[y][x], src + (size_t)y * pDraw->iWidth, used);
     if (x + used < ctx->width) return 1;   // more of the strip to come
     // Rows JPEGDEC skipped (a damaged picture) are black, as the buffer it drew into was.
     std::vector<uint8_t> black;
@@ -531,7 +614,7 @@ static int jpegDrawCallbackBody(JPEGDRAW* pDraw)
         ctx->resampler->add(black.data());
     }
     for (int y = 0; y < rows && pDraw->y + y < ctx->height; ++y)
-        if (pDraw->y + y >= ctx->resampler->rows()) ctx->resampler->add(&ctx->strip[(size_t)y * ctx->width]);
+        if (pDraw->y + y >= ctx->resampler->rows()) ctx->resampler->add(ctx->strip[y].data());
     return 1; // Continue decoding
 }
 
@@ -696,24 +779,16 @@ void Image::prepare()
 }
 
 
-// Without PSRAM, a picture is drawn only if decoding it holds this many bytes or fewer: a
-// PNG is decoded whole before it is scaled, a JPEG at as little as an eighth on a side, then
-// scaled, then dithered, each a copy of its pixels (a cover took 400 KB). The rest keep their
-// place on the page, drawn blank, until pictures are decoded in bands (TEMPORARY).
-static const long PICTURE_BUDGET = 48000;
+uint8_t *Image::rowTarget(int width, int height)
+{
+    if (rowOutput) return nullptr;
+    imageData.resize((size_t)width * height);
+    return imageData.data();
+}
 
 void Image::decodeAndScale(int targetW, int targetH)
 {
     ProfileSpan span(PROFILE_IMAGE);
-    if (!BOARD_PSRAM) {
-        prepare();   // the picture's own size, from its header
-        long source = (long)imageWidth * imageHeight, target = (long)targetW * targetH;
-        long need = format == ImageFormat::PNG ? source : std::max(target * 4, source / 64);
-        if (source <= 0 || need > PICTURE_BUDGET) {
-            std::vector<uint8_t>().swap(imageData);
-            return;
-        }
-    }
     try {
         decodeAndScaleUnguarded(targetW, targetH);
     } catch (const std::bad_alloc &) {
@@ -769,8 +844,8 @@ static int stbRewind(void *user)
 
 // stb_image decodes within this many bytes. Every picture of both corpora fits in one pass at
 // the reduction its page needs; a larger one is decoded in stripes, the file read again for
-// each.
-static const size_t STB_BUDGET = 2 << 20;
+// each. Without PSRAM, a budget its heap can give, in more passes.
+static const size_t STB_BUDGET = BOARD_PSRAM ? 2 << 20 : 32 * 1024;
 
 static const stbi_diptyx_rows stbIo = {
     stbRead, stbSkip, stbEof, stbRewind,
@@ -778,9 +853,14 @@ static const stbi_diptyx_rows stbIo = {
         // Called from C, so nothing may be thrown through it.
         auto *rows = static_cast<StbRows *>(user);
         try {
-            rows->image->imageData.assign((size_t)rows->targetW * rows->targetH, 0);
-            rows->resampler = std::make_unique<RowResampler>(width, height, rows->targetW, rows->targetH,
-                                                             rows->image->imageData.data());
+            Image *image = rows->image;
+            uint8_t *target = nullptr;
+            if (!image->rowOutput) {
+                image->imageData.assign((size_t)rows->targetW * rows->targetH, 0);
+                target = image->imageData.data();
+            }
+            rows->resampler = std::make_unique<RowResampler>(width, height, rows->targetW, rows->targetH, target,
+                                                             image->rowOutput);
         } catch (const std::bad_alloc &) {
             return 0;
         }
@@ -846,7 +926,10 @@ void Image::decodeJPEGAndScale(int targetW, int targetH)
         decodeWithStb(*source, shift, targetW, targetH);
         return;
     }
-    JPEGDEC jpeg;
+    // The decoder's state (17 KB) in the heap: a picture in a page is decoded deep in its
+    // chapter's layout, where the X3's main task has far less stack than that to spare.
+    auto decoder = std::make_unique<JPEGDEC>();
+    JPEGDEC &jpeg = *decoder;
     if (!source->seek(0) ||
         !jpeg.open(reinterpret_cast<const char *>(source.get()), ByteSource::decoderOpen, ByteSource::decoderClose,
                    ByteSource::decoderRead<JPEGFILE>, ByteSource::decoderSeek<JPEGFILE>, jpegDrawCallback)) {
@@ -884,8 +967,7 @@ void Image::decodeJPEGAndScale(int targetW, int targetH)
     }
 
     // ---------- Decode, resized as the rows arrive ----------
-    imageData.resize((size_t)targetW * targetH);
-    RowResampler resampler(outW, outH, targetW, targetH, imageData.data());
+    RowResampler resampler(outW, outH, targetW, targetH, rowTarget(targetW, targetH), rowOutput);
     JpegDecodeContext ctx { &resampler, {}, outW, outH };
     jpeg.setUserPointer(&ctx);
     const int result = jpeg.decode(0, 0, decodeOptions);
@@ -1054,8 +1136,7 @@ void Image::decodePNGAndScale(int targetW, int targetH)
             return;
         }
         // Composited a row at a time into the resampler.
-        imageData.resize((size_t)targetW * targetH);
-        RowResampler resampler(width, height, targetW, targetH, imageData.data());
+        RowResampler resampler(width, height, targetW, targetH, rowTarget(targetW, targetH), rowOutput);
         std::unique_ptr<uint8_t[]> gray(new uint8_t[width]);
         for (int y = 0; y < height; y++) {
             const stbi_uc *p = pixels + (size_t)y * width * 2;
@@ -1072,16 +1153,17 @@ void Image::decodePNGAndScale(int targetW, int targetH)
         return;
     }
 
-    // The decoder holds its inflate window and buffers, about 50 KB, so it is allocated
-    // rather than put on the main task's 70 KB stack, which it nearly filled.
+    // The decoder (a few KB, its rows and inflate window allocated as it decodes) is
+    // allocated rather than put on the main task's stack.
     std::unique_ptr<PNG> decoder(new PNG);
     PNG &png = *decoder;
 
     // Rows go to the resampler as they are decoded, into the picture at its target size.
-    imageData.resize((size_t)targetW * targetH);
-    RowResampler resampler(imageWidth, imageHeight, targetW, targetH, imageData.data());
+    uint8_t *target = rowTarget(targetW, targetH);
+    int sourceW = imageWidth, sourceH = imageHeight;
     PNGContext ctx {
-        .resampler = &resampler,
+        .make = [=, this] { return std::make_unique<RowResampler>(sourceW, sourceH, targetW, targetH, target, rowOutput); },
+        .resampler = nullptr,
         .srcW     = imageWidth,
         .srcH     = imageHeight,
         .hasAlpha = 0,
@@ -1112,7 +1194,10 @@ void Image::decodePNGAndScale(int targetW, int targetH)
     png.decode(nullptr, 0);
     png.close();
     s_pngCtx = nullptr;
-    resampler.finish();
+    // Out of memory part way, or for the resampler: left out (by the callers' guards), not
+    // finished in black as a damaged file is.
+    if (png.getLastError() == PNG_MEM_ERROR || !ctx.resampler) throw std::bad_alloc();
+    ctx.resampler->finish();
 
     ESP_LOGI(TAG, "PNG decoded %dx%d (final target %dx%d)", imageWidth, imageHeight, targetW, targetH);
     imageWidth  = targetW;
@@ -1166,11 +1251,6 @@ void Image::scaleImage(int targetW, int targetH) {
 // on the page in the average gray of its edges.
 void Image::decodeToPage(int width, int height)
 {
-    // Without PSRAM, a page of a picture (fillPage's copy at the page's size) is too much.
-    if (!BOARD_PSRAM && (long)width * height > PICTURE_BUDGET) {
-        std::vector<uint8_t>().swap(imageData);
-        return;
-    }
     try {
         decodeToPageUnguarded(width, height);
     } catch (const std::bad_alloc &) {
@@ -1228,103 +1308,269 @@ void Image::fillPage(int width, int height)
 // they are converted to linear light first, where an area's share of white pixels is the
 // light it reflects. Rows alternate direction (serpentine), which breaks up the diagonal
 // patterns a single direction leaves in flat areas.
-void Image::floydSteinbergDither() {
-    ESP_LOGI(TAG, "timestamp 010 %d %lld",1,(long long)esp_timer_get_time());
-    if (imageData.empty() || imageWidth == 0 || imageHeight == 0) {
-        ESP_LOGE(TAG, "No image data available for dithering");
-        return;
-    }
+namespace {
 
-    constexpr int WHITE = 4095;
+// Dithering by Floyd-Steinberg error diffusion, a row at a time, rows in order. Gray values
+// are sRGB, so they are converted to linear light first, where an area's share of white
+// pixels is the light it reflects. Rows alternate direction (serpentine), which breaks up the
+// diagonal patterns a single direction leaves in flat areas.
+class Ditherer {
+public:
+    // For rows width wide; flat (flatPicture) sets the dead zone.
+    Ditherer(int width, bool flat);
+    // Dither a row in place, its values becoming the levels' (white 255, light gray 170, dark
+    // gray 85, black 0), the next of the picture's rows, reversed or not.
+    void row(uint8_t *pixels, bool reverse);
+    // The level nearest gray, as a margin of one solid gray takes it.
+    uint8_t solid(uint8_t gray) const { return 255 - level(2 * linear[gray]) * 85; }
+private:
+    static constexpr int WHITE = 4095;
+    // Its ink, 0 white to 3 black: the nearest level, by the midpoints between them (twice the
+    // value against their sums), a tie going to the lighter level, but between dark gray and
+    // black to black. A frame of one plane keeps pictures as drawn, in black and white
+    // (displayList.h).
+    int level(int twice) const
+    {
+        if (BOARD_ONE_PLANE) return twice >= REFLECTANCE[0] + REFLECTANCE[3] ? 0 : 3;
+        return twice >= BETWEEN[0] ? 0 : twice >= BETWEEN[1] ? 1 : twice > BETWEEN[2] ? 2 : 3;
+    }
+    int width;
+    int REFLECTANCE[4], BETWEEN[3];
+    // Made for each picture, as the panel tuning may change the exponent: 256 powers, against
+    // 512 bytes of RAM kept between pictures.
+    int16_t linear[256];
+    int deadZone;
+    // Errors carried to this row and the next, with a column of slack at each end.
+    std::vector<int32_t> currLine, nextLine;
+};
+
+Ditherer::Ditherer(int width, bool flat) : width(width), currLine(width + 2, 0), nextLine(width + 2, 0)
+{
     // Four levels: the panels' grays, as reflectances in linear light, by level of ink
     // (frame.h), as grayReflectance gives them.
-    const int REFLECTANCE[4] = {WHITE, WHITE * grayReflectance[0] / 1000, WHITE * grayReflectance[1] / 1000, 0};
-    const int BETWEEN[3] = {REFLECTANCE[0] + REFLECTANCE[1], REFLECTANCE[1] + REFLECTANCE[2], REFLECTANCE[2] + REFLECTANCE[3]};
-    // Made for each picture, on the stack, as the panel tuning may change the exponent: 256
-    // powers, against 512 bytes of RAM kept between pictures.
-    int16_t linear[256];
+    REFLECTANCE[0] = WHITE;
+    REFLECTANCE[1] = WHITE * grayReflectance[0] / 1000;
+    REFLECTANCE[2] = WHITE * grayReflectance[1] / 1000;
+    REFLECTANCE[3] = 0;
+    for (int i = 0; i < 3; i++) BETWEEN[i] = REFLECTANCE[i] + REFLECTANCE[i + 1];
     for (int v = 0; v < 256; v++) {
         float c = v / 255.0f;
         if (pictureExponent) c = powf(c, pictureExponent / 10.0f);
         else c = c <= 0.04045f ? c / 12.92f : powf((c + 0.055f) / 1.055f, 2.4f);
         linear[v] = (int16_t)lroundf(c * WHITE);
     }
-    // The dead zone is for pictures made of flat areas, screenshots and line art, whose most
-    // common few grays (each with its neighbors, for a JPEG's noise) cover half the picture;
-    // in a photograph or a gradient it would set runs of near grays alike, drawing bands.
-    bool flat = false;
+    deadZone = flat ? WHITE * pictureDeadZone / 1000 : 0;
+}
+
+void Ditherer::row(uint8_t *pixels, bool reverse)
+{
+    int step = reverse ? -1 : 1;
+    for (int i = 0; i < width; i++) {
+        int x = reverse ? width - 1 - i : i;
+        uint8_t &pixel = pixels[x];
+        int own = linear[pixel], value = own + currLine[x + 1];
+        int ink = level(2 * value);
+        int quantized = REFLECTANCE[ink];
+        pixel = 255 - ink * 85;
+
+        // Spread the error, in sixteenths, ahead on this row and to the row below.
+        int error = value - quantized;
+        if (abs(error) < deadZone && abs(own - quantized) < deadZone) error = 0;
+        currLine[x + 1 + step] += (error * 7 + 8) >> 4;
+        nextLine[x + 1 - step] += (error * 3 + 8) >> 4;
+        nextLine[x + 1]        += (error * 5 + 8) >> 4;
+        nextLine[x + 1 + step] += (error * 1 + 8) >> 4;
+    }
+    currLine.swap(nextLine);
+    std::fill(nextLine.begin(), nextLine.end(), 0);
+}
+
+// The dead zone is for pictures made of flat areas, screenshots and line art, whose most
+// common few grays (each with its neighbors, for a JPEG's noise) cover half the picture; in a
+// photograph or a gradient it would set runs of near grays alike, drawing bands. From the
+// histogram of a picture's pixels, and their number.
+bool flatPicture(long histogram[256], long pixels)
+{
+    long covered = 0;
+    for (int peak = 0; peak < 3; peak++) {
+        int best = 0;
+        long most = -1;
+        for (int v = 0; v < 256; v++) {
+            long around = histogram[v] + (v > 0 ? histogram[v - 1] : 0) + (v < 255 ? histogram[v + 1] : 0);
+            if (around > most) { most = around; best = v; }
+        }
+        covered += most;
+        for (int v = std::max(0, best - 1); v <= std::min(255, best + 1); v++) histogram[v] = 0;
+    }
+    bool flat = covered * 2 >= pixels;
+    ESP_LOGI(TAG, "dither: %ld%% of %ld pixels in three grays, %s", covered * 100 / std::max(1L, pixels), pixels,
+             flat ? "flat, with the dead zone" : "without the dead zone");
+    return flat;
+}
+
+// The median gray of a histogram of count pixels: a picture's edges, for the margins around
+// it. The median, not the mean: a drawing's edges are mostly white paper with a few lines
+// crossing them, whose mean is a light gray that dithers into scattered dots.
+uint8_t medianGray(const long histogram[256], long count)
+{
+    uint8_t fill = 0;
+    for (long seen = 0; fill < 255 && (seen += histogram[fill]) <= count / 2; fill++);
+    return fill;
+}
+
+} // namespace
+
+void Image::floydSteinbergDither() {
+    if (imageData.empty() || imageWidth == 0 || imageHeight == 0) {
+        ESP_LOGE(TAG, "No image data available for dithering");
+        return;
+    }
+    // The picture within the margins fillPage made, which are one solid gray, the nearest
+    // their fill's light, carrying no error into or out of them.
+    int x0 = contentWidth ? contentX : 0, y0 = contentWidth ? contentY : 0;
+    int w = contentWidth ? contentWidth : imageWidth, h = contentWidth ? contentHeight : imageHeight;
+    long histogram[256] = {};
+    for (int y = y0; y < y0 + h; y++)
+        for (int x = x0; x < x0 + w; x++) histogram[imageData[y * imageWidth + x]]++;
+    Ditherer ditherer(w, flatPicture(histogram, (long)w * h));
+    if (w < imageWidth || h < imageHeight) {
+        uint8_t margin = ditherer.solid(imageData[0]);
+        for (int y = 0; y < imageHeight; y++)
+            for (int x = 0; x < imageWidth; x++)
+                if (x < x0 || x >= x0 + w || y < y0 || y >= y0 + h) imageData[y * imageWidth + x] = margin;
+    }
+    // Serpentine by the page's rows, margins and all.
+    for (int y = y0; y < y0 + h; y++) ditherer.row(&imageData[y * imageWidth + x0], y & 1);
+}
+
+void Image::draw(Renderer &renderer, int x, int y, int width, int height, bool page)
+{
+    if (!BOARD_PSRAM) {
+        drawInBands(renderer, x, y, width, height, page);
+        return;
+    }
+    if (!takeDithered(width, height, page)) {
+        if (page) {
+            decodeToPage(width, height);
+        } else {
+            prepare();   // the decoders scale from the picture's own size
+            decodeAndScale(width, height);
+        }
+        floydSteinbergDither();
+        keepDithered(width, height, page);
+    }
+    renderer.drawImage(*this, x, y);
+}
+
+namespace {
+
+// A first decoding of a picture to be drawn in bands, of its decoded rows before they are
+// resized, for what dithering it whole knows before it begins: the histogram of its pixels
+// (flatPicture), and those of its edges, the gray of the margins around it (medianGray).
+struct Survey : RowOutput {
+    long histogram[256] = {}, columns[256] = {}, rows[256] = {};
+    long pixels = 0, columnPixels = 0, rowPixels = 0;
+    bool survey() const override { return true; }
+    void source(int y, int height, const uint8_t *row, int width) override
     {
-        int x0 = contentWidth ? contentX : 0, y0 = contentWidth ? contentY : 0;
-        int w = contentWidth ? contentWidth : imageWidth, h = contentWidth ? contentHeight : imageHeight;
-        long histogram[256] = {};
-        for (int y = y0; y < y0 + h; y++)
-            for (int x = x0; x < x0 + w; x++) histogram[imageData[y * imageWidth + x]]++;
-        long covered = 0;
-        for (int peak = 0; peak < 3; peak++) {
-            int best = 0;
-            long most = -1;
-            for (int v = 0; v < 256; v++) {
-                long around = histogram[v] + (v > 0 ? histogram[v - 1] : 0) + (v < 255 ? histogram[v + 1] : 0);
-                if (around > most) { most = around; best = v; }
-            }
-            covered += most;
-            for (int v = std::max(0, best - 1); v <= std::min(255, best + 1); v++) histogram[v] = 0;
+        for (int x = 0; x < width; x++) histogram[row[x]]++;
+        pixels += width;
+        columns[row[0]]++;
+        columns[row[width - 1]]++;
+        columnPixels += 2;
+        if (y == 0 || y == height - 1) {
+            for (int x = 0; x < width; x++) rows[row[x]]++;
+            rowPixels += width;
         }
-        flat = covered * 2 >= (long)w * h;
-        ESP_LOGI(TAG, "dither %dx%d: %ld%% in three grays, %s", w, h, covered * 100 / std::max(1L, (long)w * h),
-                 flat ? "flat, with the dead zone" : "without the dead zone");
     }
-    const int deadZone = flat ? WHITE * pictureDeadZone / 1000 : 0;
-    // The margins fillPage made: one solid gray, the nearest their fill's light.
-    bool margins = contentWidth > 0 && (contentWidth < imageWidth || contentHeight < imageHeight);
-    int marginLevel = 0;
-    if (margins) {
-        int twice = 2 * linear[imageData[0]];
-        marginLevel = twice >= BETWEEN[0] ? 0 : twice >= BETWEEN[1] ? 1 : twice > BETWEEN[2] ? 2 : 3;
-        if (BOARD_ONE_PLANE) marginLevel = twice >= REFLECTANCE[0] + REFLECTANCE[3] ? 0 : 3;
+    // The margins' gray, from the edges that meet them: the columns for margins beside, the
+    // rows for margins above and below.
+    uint8_t margin(bool beside, bool above) const
+    {
+        long edges[256] = {}, count = 0;
+        for (int v = 0; v < 256; v++) edges[v] = (beside ? columns[v] : 0) + (above ? rows[v] : 0);
+        count = (beside ? columnPixels : 0) + (above ? rowPixels : 0);
+        return medianGray(edges, count);
     }
+};
 
-    const int width = imageWidth;
-    const int height = imageHeight;
+// Each row of the resized picture, as the resampler finishes it, dithered and set in the frame.
+struct BandDrawer : RowOutput {
+    Renderer &renderer;
+    int x, y, top;   // where the picture's first row goes, and its row on the page
+    Ditherer ditherer;
+    std::vector<uint8_t> line;
+    BandDrawer(Renderer &renderer, int x, int y, int top, Ditherer &&ditherer, int width)
+        : renderer(renderer), x(x), y(y), top(top), ditherer(std::move(ditherer)), line(width) {}
+    void row(int i, const uint8_t *pixels, int width) override
+    {
+        memcpy(line.data(), pixels, width);
+        ditherer.row(line.data(), (top + i) & 1);   // serpentine by the page's rows, as whole
+        renderer.drawPictureRow(x, y, i, line.data(), width);
+    }
+};
 
-    // Errors carried to this row and the next, with a column of slack at each end.
-    std::vector<int32_t> currLine(width + 2, 0);
-    std::vector<int32_t> nextLine(width + 2, 0);
+} // namespace
 
-    for (int y = 0; y < height; y++) {
-        bool reverse = y & 1;
-        int step = reverse ? -1 : 1;
-        for (int i = 0; i < width; i++) {
-            int x = reverse ? width - 1 - i : i;
-            uint8_t &pixel = imageData[y * width + x];
-            if (margins && (x < contentX || x >= contentX + contentWidth || y < contentY || y >= contentY + contentHeight)) {
-                pixel = 255 - marginLevel * 85;
-                continue;   // no error into the margin, nor out of it
-            }
-            int own = linear[pixel], value = own + currLine[x + 1];
-            // Its ink, 0 white to 3 black: the nearest level, by the midpoints between them
-            // (twice the value against their sums), a tie going to the lighter level, but
-            // between dark gray and black to black.
-            int twice = 2 * value;
-            int level = twice >= BETWEEN[0] ? 0 : twice >= BETWEEN[1] ? 1 : twice > BETWEEN[2] ? 2 : 3;
-            // A frame of one plane keeps pictures as drawn, in black and white (displayList.h).
-            if (BOARD_ONE_PLANE) level = twice >= REFLECTANCE[0] + REFLECTANCE[3] ? 0 : 3;
-            int quantized = REFLECTANCE[level];
-            pixel = 255 - level * 85;   // white 255, light gray 170, dark gray 85, black 0
-
-            // Spread the error, in sixteenths, ahead on this row and to the row below.
-            int error = value - quantized;
-            if (abs(error) < deadZone && abs(own - quantized) < deadZone) error = 0;
-            currLine[x + 1 + step] += (error * 7 + 8) >> 4;
-            nextLine[x + 1 - step] += (error * 3 + 8) >> 4;
-            nextLine[x + 1]        += (error * 5 + 8) >> 4;
-            nextLine[x + 1 + step] += (error * 1 + 8) >> 4;
+// Without PSRAM, the picture is decoded twice and never held: once surveyed, at the least
+// size its decoder offers (a JPEG at an eighth on a side), for whether it is flat and its
+// edges' gray; then resized as its rows arrive, each row dithered and set in the frame as it
+// is made. What it holds is the decoder's, the resampler's few rows of sums, and two rows of
+// dithering errors, a few tens of KB in blocks of at most 4 KB, where a cover at the X3's page
+// was 418 KB. It draws as dithering the whole picture draws, but that the survey's histograms
+// are of the decoded picture rather than the resized one.
+void Image::drawInBands(Renderer &renderer, int startX, int startY, int width, int height, bool page)
+{
+    ProfileSpan span(PROFILE_IMAGE);
+    prepare();
+    const int sourceW = imageWidth, sourceH = imageHeight;
+    if (sourceW <= 0 || sourceH <= 0) return;
+    // At its size, or fitting the page, as decodeToPage places it.
+    int w = width, h = height;
+    if (page) {
+        double scale = std::min((double)width / sourceW, (double)height / sourceH);
+        w = std::min(width, std::max(1, (int)lround(sourceW * scale)));
+        h = std::min(height, std::max(1, (int)lround(sourceH * scale)));
+    }
+    const bool margins = page && (w < width || h < height);
+    const int left = margins ? (width - w) / 2 : 0, top = margins ? (height - h) / 2 : 0;
+    const int areaW = margins ? width : w, areaH = margins ? height : h;
+    struct Clear {
+        Image &image;
+        ~Clear() { image.rowOutput = nullptr; }
+    } clear{*this};
+    try {
+        // The survey and the drawer in the heap, as the decoders' state: this runs in a
+        // chapter's layout.
+        auto survey = std::make_unique<Survey>();
+        rowOutput = survey.get();
+        decodeAndScaleUnguarded(1, 1);   // the least size the decoder gives
+        imageWidth = sourceW;
+        imageHeight = sourceH;
+        if (!survey->pixels) {
+            ESP_LOGE(TAG, "Nothing decoded of %s; the picture is left out", imagePath.c_str());
+            return;
         }
-
-        currLine.swap(nextLine);
-        std::fill(nextLine.begin(), nextLine.end(), 0);
+        Ditherer ditherer(w, flatPicture(survey->histogram, survey->pixels));
+        renderer.beginPicture(startX, startY, areaW, areaH);
+        if (margins) {
+            uint8_t level = ditherer.solid(survey->margin(w < width, h < height));
+            renderer.fillPicture(startX, startY, width, top, level);
+            renderer.fillPicture(startX, startY + top + h, width, height - top - h, level);
+            renderer.fillPicture(startX, startY + top, left, h, level);
+            renderer.fillPicture(startX + left + w, startY + top, width - left - w, h, level);
+        }
+        survey.reset();
+        auto drawer = std::make_unique<BandDrawer>(renderer, startX + left, startY + top, top, std::move(ditherer), w);
+        rowOutput = drawer.get();
+        decodeAndScaleUnguarded(w, h);
+        ESP_LOGI(TAG, "%s drawn in bands, %dx%d into %dx%d", imagePath.c_str(), sourceW, sourceH, w, h);
+    } catch (const std::bad_alloc &) {
+        Memory::report(imagePath.c_str(), "out of memory; the picture is left out");
+        renderer.fillPicture(startX, startY, areaW, areaH, 255);
     }
-    ESP_LOGI(TAG, "timestamp 011 %d %lld",1,(long long)esp_timer_get_time());
+    imageWidth = sourceW;
+    imageHeight = sourceH;
 }
 
 namespace {

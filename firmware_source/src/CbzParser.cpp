@@ -164,9 +164,7 @@ bool CbzParser::renderPageToBuffers(int pageNumber, unsigned char *leftScreenBuf
          
         //image_left.prepare()
         image_left.zip = &(this->zip);
-        image_left.decodeAndScale(EPD_HEIGHT, EPD_WIDTH);
-        image_left.floydSteinbergDither();
-        Device::getInstance().renderer->drawImage(image_left,0,0);
+        image_left.draw(*Device::getInstance().renderer, 0, 0, EPD_HEIGHT, EPD_WIDTH, false);
     }
 ESP_LOGI(TAG, "timestamp 2 %d %lld",1,(long long)esp_timer_get_time());
     Device::getInstance().renderer->framebuffer = rightScreenBuffer;
@@ -176,9 +174,7 @@ ESP_LOGI(TAG, "timestamp 2 %d %lld",1,(long long)esp_timer_get_time());
         Image image_right = Image(imageList[pageNumber+1],getPath());
         //image_right.prepare();
         image_right.zip = &(this->zip);
-        image_right.decodeAndScale(EPD_HEIGHT, EPD_WIDTH);
-        image_right.floydSteinbergDither();
-        Device::getInstance().renderer->drawImage(image_right,0,0);
+        image_right.draw(*Device::getInstance().renderer, 0, 0, EPD_HEIGHT, EPD_WIDTH, false);
     }
     ESP_LOGI(TAG, "timestamp 3 %d %lld",1,(long long)esp_timer_get_time());
     int newTime = esp_timer_get_time();
