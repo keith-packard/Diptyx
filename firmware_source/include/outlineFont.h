@@ -209,6 +209,21 @@ private:
         uint8_t known; // INDEX_KNOWN, ADVANCE_KNOWN
     };
     static const uint8_t INDEX_KNOWN = 1, ADVANCE_KNOWN = 2;
-    FixedCache<CodeInfo, BOARD_PSRAM ? 9 : 6> codes;   // a face's, 64 without PSRAM: each size of a face has its own
+    // Each code point's glyph index and advance. With PSRAM, each font's own 512; without, one
+    // cache of 256 that every font shares, keyed by the font's codesSerial and the code point,
+    // where each font's 64 had taken 15 KB, a kilobyte each, of the X3's heap. A size change
+    // takes a new codesSerial, as the advances change, and the old entries are taken over by
+    // others as they come.
+#if BOARD_PSRAM
+    FixedCache<CodeInfo, 9> codes;
+#else
+    uint32_t codesSerial = 0;
+    static FixedCache<CodeInfo, 8> &sharedCodes();
+#endif
+    CodeInfo *findCode(int codepoint);
+    CodeInfo *claimCode(int codepoint);
+    void reserveCodes();
+    void releaseCodes();
+    void forgetAdvances();
     uint32_t glyphIndex(int codepoint);
 };

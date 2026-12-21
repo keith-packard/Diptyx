@@ -208,7 +208,7 @@ bool OutlineFont::openFile(const std::string &path)
     if (FT_New_Face(library(), file.c_str(), index, &face) == 0) {
         size = face->size;
         filePath = path;
-        codes.reserve();
+        reserveCodes();
         return true;
     }
     ESP_LOGE(TAG, "Could not open %s", path.c_str());
@@ -226,7 +226,7 @@ bool OutlineFont::openMemory(const uint8_t *data, size_t size)
         this->data = data;
         dataSize = size;
         this->size = face->size;
-        codes.reserve();
+        reserveCodes();
         return true;
     }
     ESP_LOGE(TAG, "Could not open an embedded font");
@@ -419,7 +419,7 @@ bool OutlineFont::openStream(const std::string &path)
     size = face->size;
     stream = std::shared_ptr<void>(source, [](void *p) { delete static_cast<StreamSource *>(p); });
     streamPath = path;
-    codes.reserve();
+    reserveCodes();
     return true;
 }
 
@@ -444,7 +444,7 @@ bool OutlineFont::openShared(const OutlineFont &source)
     filePath = source.filePath;
     data = source.data;
     dataSize = source.dataSize;
-    codes.reserve();
+    reserveCodes();
     return true;
 }
 
@@ -484,7 +484,7 @@ void OutlineFont::close()
     face = nullptr;
     size = nullptr;
     ownSize = false;
-    codes.release();
+    releaseCodes();
     stream.reset();
     streamPath.clear();
     filePath.clear();
@@ -548,6 +548,37 @@ static struct CffSubrStats : CacheStats::Counter {
     }
 } cffSubrStats;
 
+#if BOARD_PSRAM
+OutlineFont::CodeInfo *OutlineFont::findCode(int codepoint) { return codes.find((uint32_t)codepoint); }
+OutlineFont::CodeInfo *OutlineFont::claimCode(int codepoint) { return codes.claim((uint32_t)codepoint); }
+void OutlineFont::reserveCodes() { codes.reserve(); }
+void OutlineFont::releaseCodes() { codes.release(); }
+void OutlineFont::forgetAdvances() { codes.forEach([](CodeInfo &c) { c.known &= ~ADVANCE_KNOWN; }); }
+#else
+static uint32_t codesSerials = 0;
+FixedCache<OutlineFont::CodeInfo, 8> &OutlineFont::sharedCodes()
+{
+    static FixedCache<CodeInfo, 8> codes;
+    return codes;
+}
+OutlineFont::CodeInfo *OutlineFont::findCode(int codepoint)
+{
+    return codesSerial ? sharedCodes().find((uint64_t)codesSerial << 32 | (uint32_t)codepoint) : nullptr;
+}
+OutlineFont::CodeInfo *OutlineFont::claimCode(int codepoint)
+{
+    reserveCodes();
+    return sharedCodes().claim((uint64_t)codesSerial << 32 | (uint32_t)codepoint);
+}
+void OutlineFont::reserveCodes()
+{
+    if (!codesSerial) codesSerial = ++codesSerials;
+    sharedCodes().reserve();
+}
+void OutlineFont::releaseCodes() { codesSerial = 0; }
+void OutlineFont::forgetAdvances() { codesSerial = ++codesSerials; }
+#endif
+
 void OutlineFont::clearCache()
 {
     if (!cache.empty()) glyphStats.dropped();
@@ -561,7 +592,7 @@ void OutlineFont::clearCache()
     cache.clear();
     syncGlyphs();
     // The glyph indexes stay right at any size; the advances do not.
-    codes.forEach([](CodeInfo &c) { c.known &= ~ADVANCE_KNOWN; });
+    forgetAdvances();
 }
 
 bool OutlineFont::setPixelSize(int size)
@@ -599,14 +630,14 @@ bool OutlineFont::setPixelSize(int size)
 // character map is searched afresh each time.
 uint32_t OutlineFont::glyphIndex(int codepoint)
 {
-    CodeInfo *known = codes.find((uint32_t)codepoint);
+    CodeInfo *known = findCode(codepoint);
     if (known && (known->known & INDEX_KNOWN)) {
         indexStats.hit();
         return known->index;
     }
     indexStats.miss();
     uint32_t index = face ? FT_Get_Char_Index(face, codepoint) : 0;
-    if (CodeInfo *slot = codes.claim((uint32_t)codepoint)) {
+    if (CodeInfo *slot = claimCode(codepoint)) {
         slot->index = index;
         slot->known |= INDEX_KNOWN;
     }
@@ -658,7 +689,7 @@ int OutlineFont::advance(int codepoint)
     if (!face) return 0;
     // A bitmap strike's advance comes with its glyph.
     if (!FT_IS_SCALABLE(face)) return glyph(codepoint).advance;
-    CodeInfo *known = codes.find((uint32_t)codepoint);
+    CodeInfo *known = findCode(codepoint);
     if (known && (known->known & ADVANCE_KNOWN)) {
         advanceStats.hit();
         return known->advance;
