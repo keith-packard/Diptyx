@@ -218,9 +218,16 @@ StyleSheet::StyleSheet()
     *this = defaults;
 }
 
+namespace {
+struct Block;
+Block *cardBlocks();
+}
+
 void StyleSheet::prepareDefaults()
 {
     StyleSheet sheet;
+    // The blocks the sheets kept on the card are read through, made now with the defaults.
+    if (!BOARD_PSRAM) cardBlocks();
 }
 
 void StyleSheet::parse(const std::string &css, const std::string &base)
@@ -437,21 +444,22 @@ static CacheStats::Counter cardStats("css rules read"), cardBlockStats("css bloc
 // The card's sheets' bytes as they are read, a block at a time, BLOCKS of them for every
 // sheet, the least recently used given up first.
 namespace {
-const uint32_t BLOCK = 512, BLOCKS = 16;
+const uint32_t BLOCK = 512, BLOCKS = 8;
 struct Block {
     const void *owner = nullptr;
     uint32_t number = 0, length = 0;
     uint64_t used = 0;
     uint8_t bytes[BLOCK];
 };
-// In the heap, not static RAM the board lacks, each block on its own (one array of them, made
-// again after memory ran short, wanted 8.5 KB in one piece of a heap left in smaller ones);
-// let go when memory runs short, and made again as a sheet is next read.
-Block *heldBlocks[BLOCKS];
-Block *cardBlock(uint32_t i)
+// In the heap, not static RAM the board lacks: one array, made as the firmware starts
+// (StyleSheet::prepareDefaults) so it lies at the heap's bottom, and kept. Made later, or
+// given back and made again, blocks of it were left through the middle of the heap, where the
+// X3's larger allocations then found no room.
+Block *heldBlocks = nullptr;
+Block *cardBlocks()
 {
-    if (!heldBlocks[i]) heldBlocks[i] = new Block;
-    return heldBlocks[i];
+    if (!heldBlocks) heldBlocks = new Block[BLOCKS];
+    return heldBlocks;
 }
 uint64_t blockUse = 0;
 }
@@ -470,32 +478,27 @@ struct StyleSheet::CardSheet {
 
     ~CardSheet()
     {
-        for (uint32_t i = 0; i < BLOCKS; i++)
-            if (heldBlocks[i] && heldBlocks[i]->owner == this) heldBlocks[i]->owner = nullptr;
+        if (heldBlocks)
+            for (uint32_t i = 0; i < BLOCKS; i++)
+                if (heldBlocks[i].owner == this) heldBlocks[i].owner = nullptr;
         if (file) fclose(file);
     }
 
     bool read(uint32_t at, void *buffer, uint32_t length)
     {
         uint8_t *out = static_cast<uint8_t *>(buffer);
+        Block *blocks = cardBlocks();
         while (length) {
             uint32_t number = at / BLOCK;
             Block *block = nullptr;
             for (uint32_t i = 0; i < BLOCKS && !block; i++)
-                if (heldBlocks[i] && heldBlocks[i]->owner == this && heldBlocks[i]->number == number) block = heldBlocks[i];
+                if (blocks[i].owner == this && blocks[i].number == number) block = &blocks[i];
             if (block) cardBlockStats.hit();
             else {
                 cardBlockStats.miss(BLOCK);
-                // A slot not yet made, else the least recently used.
-                uint32_t slot = 0;
-                for (uint32_t i = 0; i < BLOCKS; i++) {
-                    if (!heldBlocks[i]) {
-                        slot = i;
-                        break;
-                    }
-                    if (heldBlocks[i]->used < heldBlocks[slot]->used) slot = i;
-                }
-                block = cardBlock(slot);
+                block = &blocks[0];
+                for (uint32_t i = 1; i < BLOCKS; i++)
+                    if (blocks[i].used < block->used) block = &blocks[i];
                 block->owner = nullptr;
                 if (fseek(file, number * BLOCK, SEEK_SET) != 0) return false;
                 block->length = (uint32_t)fread(block->bytes, 1, BLOCK, file);
@@ -671,15 +674,11 @@ std::vector<std::weak_ptr<StyleSheet::CardSheet>> &StyleSheet::cardSheets()
     return sheets;
 }
 
-// As memory runs short: every sheet's rules read, and the blocks, let go, to be read again.
+// As memory runs short: every sheet's rules read let go, to be read again. The blocks stay,
+// where they were made at the start.
 bool StyleSheet::releaseCardSheets()
 {
     bool any = false;
-    for (Block *&block : heldBlocks) {
-        any |= block != nullptr;
-        delete block;
-        block = nullptr;
-    }
     for (const auto &w : cardSheets())
         if (auto sheet = w.lock()) {
             any |= !sheet->loaded.rules.empty();
