@@ -32,6 +32,10 @@
 #include "esp_app_desc.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "board.h"
+#ifdef HAVE_TLSF
+#include "tlsfHeap.h"
+#endif
 #include "esp_timer.h"
 #include "mtp.h"
 #include "ninep.h"
@@ -78,9 +82,36 @@ esp_err_t adc_cali_create_scheme_curve_fitting(const adc_cali_curve_fitting_conf
 }
 esp_err_t adc_cali_raw_to_voltage(adc_cali_handle_t, int, int *voltage) { *voltage = 2100; return ESP_OK; }
 
-// As the device has: plenty of PSRAM, its internal RAM after startup.
-size_t heap_caps_get_free_size(unsigned caps) { return caps & MALLOC_CAP_INTERNAL ? 160 * 1024 : 6 * 1024 * 1024; }
-size_t heap_caps_get_largest_free_block(unsigned caps) { return caps & MALLOC_CAP_INTERNAL ? 100 * 1024 : 5 * 1024 * 1024; }
+// As the device has: plenty of PSRAM, its internal RAM after startup; or with the emulated
+// heap (--tlsf), what it holds, for the memory that heap stands for: PSRAM on a board with
+// it, all of a board's memory without (the X3's).
+#ifdef HAVE_TLSF
+static bool emulated(unsigned caps) { return tlsfHeapActive() && (!BOARD_PSRAM || !(caps & MALLOC_CAP_INTERNAL)); }
+#endif
+size_t heap_caps_get_free_size(unsigned caps)
+{
+#ifdef HAVE_TLSF
+    if (emulated(caps)) {
+        size_t free, largest;
+        long failures;
+        tlsfHeapInfo(free, largest, failures);
+        return free;
+    }
+#endif
+    return caps & MALLOC_CAP_INTERNAL ? 160 * 1024 : 6 * 1024 * 1024;
+}
+size_t heap_caps_get_largest_free_block(unsigned caps)
+{
+#ifdef HAVE_TLSF
+    if (emulated(caps)) {
+        size_t free, largest;
+        long failures;
+        tlsfHeapInfo(free, largest, failures);
+        return largest;
+    }
+#endif
+    return caps & MALLOC_CAP_INTERNAL ? 100 * 1024 : 5 * 1024 * 1024;
+}
 
 const esp_app_desc_t *esp_app_get_description(void)
 {

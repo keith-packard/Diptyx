@@ -115,9 +115,18 @@ bool tlsfHeapStart(size_t bytes)
     if (!start) return false;
     end = start + bytes;
     grow();
-    tlsf = tlsf_create_with_pool(start, bytes, 0);
+    // ESP-IDF's TLSF sizes its first-level index from the most it will hold; a pool that is not
+    // a power of two can hold a block past that index (a 250K pool faulted as it was made), so
+    // the most is the next power of two.
+    size_t most = 1;
+    while (most < bytes) most <<= 1;
+    tlsf = tlsf_create_with_pool(start, bytes, most);
     return tlsf != nullptr;
 }
+
+bool tlsfHeapStrictMode = false;
+void tlsfHeapStrict(bool on) { tlsfHeapStrictMode = on; }
+bool tlsfHeapIsStrict() { return tlsfHeapStrictMode; }
 
 bool tlsfHeapActive() { return tlsf != nullptr; }
 bool tlsfHeapOwns(const void *p) { return p >= (const void *)start && p < (const void *)end; }
@@ -158,10 +167,17 @@ static void account(void *p, bool taken)
     }
 }
 
-void *tlsfHeapTake(size_t size, size_t align)
+void *tlsfHeapTake(size_t size, size_t align, bool *refused)
 {
+    if (refused) *refused = false;
     if (!tlsf || recording) return nullptr;
     std::lock_guard<std::recursive_mutex> guard(lock);
+    if (size > stats.largestAsked) {
+        stats.largestAsked = size;
+        recording = true;   // backtrace's own allocations are glibc's
+        stats.largestDepth = backtrace(stats.largestFrames, 16);
+        recording = false;
+    }
     // The device's blocks are aligned to 4 bytes (TLSF configured for a 32-bit chip); the
     // computer's C library expects 16, as max_align_t is.
     void *p = tlsf_memalign(tlsf, align > 16 ? align : 16, size ? size : 1);
@@ -169,7 +185,8 @@ void *tlsfHeapTake(size_t size, size_t align)
         remember(p, size);
         account(p, true);
     }
-    else if (failures++ < 3) {
+    else if (refused) *refused = true;
+    if (!p && failures++ < 3) {
         // The first failures, where they were asked for, and the heap as it stood then
         // (to the file $TLSF_FAIL_DUMP names), as nothing on the device says.
         void *frames[24];

@@ -31,9 +31,14 @@
 
 bool tlsfHeapStart(size_t bytes);
 bool tlsfHeapActive();
-// A block from the heap, or null: not started, full (counted as a failure), or asked for
-// while the heap records a block.
-void *tlsfHeapTake(size_t size, size_t align);
+// A block from the heap, or null: not started, full (counted as a failure, and *refused set),
+// or asked for while the heap records a block.
+void *tlsfHeapTake(size_t size, size_t align, bool *refused = nullptr);
+// Strict: an allocation the heap refuses fails, as on the device, rather than coming from the
+// C library's heap. Set once the program's own start is over, so the host's libraries are
+// served as before.
+void tlsfHeapStrict(bool on);
+bool tlsfHeapIsStrict();
 bool tlsfHeapOwns(const void *p);
 size_t tlsfHeapUsable(void *p);
 void tlsfHeapRelease(void *p);
@@ -45,6 +50,11 @@ struct TlsfHeapStats {
     size_t bytesTaken = 0;          // bytes allocated
     size_t peakInUse = 0;           // the most in use at once
     size_t lowLargest = ~size_t(0); // the smallest largest free block seen (sampled)
+    // The largest block asked for, granted or not, and where: on a board without PSRAM (the
+    // X3), what a heap broken into small pieces cannot give.
+    size_t largestAsked = 0;
+    int largestDepth = 0;
+    void *largestFrames[16];
 };
 TlsfHeapStats tlsfHeapStats();
 void tlsfHeapInfo(size_t &free, size_t &largest, long &failures);

@@ -53,6 +53,7 @@
 #include "console.h"
 #ifdef HAVE_TLSF
 #include "tlsfHeap.h"
+#include <dlfcn.h>
 #endif
 #include "systemFonts.h"
 #include "sim.h"
@@ -322,6 +323,15 @@ static void run(const std::string &command)
                "%ld allocations, %ld frees, %zu K allocated, %ld card lookups\n",
                free / 1024, largest / 1024, failed, s.peakInUse / 1024, s.lowLargest / 1024, s.taken, s.released,
                s.bytesTaken / 1024, Paths::cardLookups);
+        // The largest block asked for since the mark, and its call stack, for addr2line.
+        printf("heap: largest asked %zu bytes, from", s.largestAsked);
+        for (int i = 0; i < s.largestDepth; i++) {
+            Dl_info info;
+            if (dladdr(s.largestFrames[i], &info) && info.dli_fname)
+                printf(" %s+0x%lx", strrchr(info.dli_fname, '/') ? strrchr(info.dli_fname, '/') + 1 : info.dli_fname,
+                       (unsigned long)((char *)s.largestFrames[i] - (char *)info.dli_fbase));
+        }
+        printf("\n");
         fflush(stdout);
     } else if (command.rfind("heap dump ", 0) == 0) {
         tlsfHeapDump(command.c_str() + 10);
@@ -802,6 +812,7 @@ int main(int argc, char **argv)
     bool headless = false;
     std::string consolePath;
     bool systemFonts = true; // the computer's fonts too, as if on the card
+    bool strictHeap = false; // --tlsf-strict: the emulated heap's refusals fail, as the device's
     double scale = 1.0;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
@@ -822,6 +833,7 @@ int main(int argc, char **argv)
             else if (end && (*end == 'K' || *end == 'k')) size *= 1024;
             if (!tlsfHeapStart((size_t)size)) { fprintf(stderr, "no TLSF heap\n"); return 2; }
         }
+        else if (a == "--tlsf-strict") strictHeap = true;
 #endif
         else if (a == "--model") Clock::modeled = true;
         else if (a == "--cpu-ratio" && i + 1 < argc) Clock::cpuRatio = atof(argv[++i]);
@@ -851,6 +863,10 @@ int main(int argc, char **argv)
                 Paths::assets.c_str(), Paths::collections.empty() ? "none" : Paths::collections.c_str());
 #ifndef HAVE_SDL3
     headless = true;
+#endif
+#ifdef HAVE_TLSF
+    // From the firmware's start on: what the host's libraries took setting up stays theirs.
+    if (strictHeap) tlsfHeapStrict(true);
 #endif
     start();
     Console::mainLoopRunning = true;

@@ -23,7 +23,8 @@
 // --tlsf: every allocation from ESP-IDF's heap allocator, over a region the size of the
 // device's PSRAM (tools/heap/tlsfHeap.cpp), so the free space breaks up as the device's does.
 // Before the heap is made, and once it is full, glibc's serves (the latter counted as a
-// failure, which the device would have had).
+// failure, which the device would have had), unless the heap is strict (--tlsf-strict), when
+// the allocation fails, as the device's would.
 #if defined(HAVE_TLSF)
 #include "tlsfHeap.h"
 #include <malloc.h>
@@ -37,7 +38,9 @@ void __libc_free(void *);
 
 static void *take(size_t size, size_t align)
 {
-    if (void *p = tlsfHeapTake(size, align)) return p;
+    bool refused;
+    if (void *p = tlsfHeapTake(size, align, &refused)) return p;
+    if (refused && tlsfHeapIsStrict()) return nullptr;
     return align > 8 ? __libc_memalign(align, size) : __libc_malloc(size);
 }
 static size_t usable(void *p) { return tlsfHeapOwns(p) ? tlsfHeapUsable(p) : malloc_usable_size(p); }
