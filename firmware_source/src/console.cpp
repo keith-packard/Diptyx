@@ -31,7 +31,10 @@
 #include "debugDump.h"
 #include "device.h"
 #include "esp_log.h"
+#include "board.h"
 #include "esp_timer.h"
+#include "libraryCatalog.h"
+#include <sys/stat.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "menuHandler.h"
@@ -413,18 +416,29 @@ bool Console::serve(bool &noticeShown)
         // One line a book, then an end line: a host finds a book's path here and opens it
         // with "open PATH", without walking the menus to it.
         libraryRequested = false;
-        for(Book *book : device.bookHandler->bookList)
-        {
+        auto print = [](const std::string &path, const std::string &title, const std::string &author) {
             cJSON *line = cJSON_CreateObject();
-            cJSON_AddStringToObject(line, "path", book->path.c_str());
-            cJSON_AddStringToObject(line, "title", book->title.c_str());
-            cJSON_AddStringToObject(line, "author", book->author.c_str());
+            cJSON_AddStringToObject(line, "path", path.c_str());
+            cJSON_AddStringToObject(line, "title", title.c_str());
+            cJSON_AddStringToObject(line, "author", author.c_str());
             char *text = cJSON_PrintUnformatted(line);
             printf("library: %s\n", text ? text : "{}");
             cJSON_free(text);
             cJSON_Delete(line);
-        }
-        printf("library: end %u\n", (unsigned)device.bookHandler->bookList.size());
+        };
+        unsigned count = 0;
+        if (BOARD_PSRAM) {
+            for (Book *book : device.bookHandler->bookList) print(book->path, book->title, book->author);
+            count = device.bookHandler->bookList.size();
+        } else if (LibraryCatalog::update() >= 0)
+            // Without PSRAM the library is the catalog's (libraryCatalog.h), in author order,
+            // brought up to date first, as its runs are opened only as the library is entered.
+            LibraryCatalog::forEach(Catalog::AUTHOR, [&](const Catalog::Book &book, const std::string &) {
+                print(book.path, book.title, book.author);
+                count++;
+                return true;
+            });
+        printf("library: end %u\n", count);
     }
     if(openRequested)
     {
@@ -433,9 +447,13 @@ bool Console::serve(bool &noticeShown)
         openRequested = false;
         noticeShown = false;
         std::string path = openRequest;
-        Book *found = libraryBook(path);
+        // Without PSRAM no Book is kept for the library: a book on the card is opened by its
+        // path, as the library's entry for it opens it (MenuHandler::openBookAt).
+        struct stat st;
+        Book *found = BOARD_PSRAM ? libraryBook(path) : nullptr;
+        bool onCard = !BOARD_PSRAM && stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode);
         const char *outcome = "opened";
-        if(!found) outcome = "no such book";
+        if(!found && !onCard) outcome = "no such book";
         else if(device.state == Device::State::Reading && reader->state != Reader::State::Reading)
             outcome = "leave the book's menu first";
         else if(device.state != Device::State::Reading && device.state != Device::State::Menu)
@@ -451,7 +469,8 @@ bool Console::serve(bool &noticeShown)
             // wait for Close, which would otherwise take every press in the book.
             device.memoryNoticeShown = false;
             try {
-                menuHandler->openBook(found);
+                if (found) menuHandler->openBook(found);
+                else menuHandler->openBookAt(path);
             } catch (...) {
                 // The host waits for an outcome; the main loop's guard recovers.
                 ESP_LOGI(TAG, "open %s: failed", path.c_str());
@@ -468,9 +487,23 @@ bool Console::serve(bool &noticeShown)
         // nothing kept in memory serves the opening either).
         forgetRequested = false;
         std::string path = forgetRequest;
-        Book *found = libraryBook(path);
+        Book *found = BOARD_PSRAM ? libraryBook(path) : nullptr;
         const char *outcome = "forgotten";
-        if(!found) outcome = "no such book";
+        struct stat st;
+        if(!BOARD_PSRAM)
+        {
+            // Without PSRAM no Book is kept for the library: the book's record is deleted, so
+            // its next opening reads it as new.
+            if(stat(path.c_str(), &st) != 0) outcome = "no such book";
+            else if(device.state == Device::State::Reading && reader->book && reader->book->path == path)
+                outcome = "leave the book first";
+            else
+            {
+                device.bookHandler->deleteBook(path.substr(path.find_last_of('/') + 1));
+                BookFontCache::forgetAtStart();
+            }
+        }
+        else if(!found) outcome = "no such book";
         else if(device.state == Device::State::Reading && reader->book == found) outcome = "leave the book first";
         else
         {
