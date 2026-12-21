@@ -32,17 +32,22 @@
 
 #include "expat.h"
 
+// Sixteen bytes of salt, as Expat 2.11 takes it (XML_SetHashSalt16Bytes).
 #ifdef ESP_PLATFORM
 #include "esp_random.h"
-static unsigned long hashSalt()
+static void hashSalt(uint8_t salt[16])
 {
-    return esp_random() | 1;
+    esp_fill_random(salt, 16);
 }
 #else
 #include <random>
-static unsigned long hashSalt()
+static void hashSalt(uint8_t salt[16])
 {
-    return std::random_device()() | 1;
+    std::random_device random;
+    for (int i = 0; i < 16; i += 4) {
+        uint32_t word = random();
+        memcpy(salt + i, &word, 4);
+    }
 }
 #endif
 
@@ -144,7 +149,7 @@ const XMLElement *XMLNode::NextSiblingElementIgnoreNamespace(const char *name) c
 
 long XMLDocument::BytesRead() const
 {
-    return reading ? (long)XML_GetCurrentByteIndex(static_cast<XML_Parser>(reading)) : -1;
+    return reading ? (long)XML_GetCurrentByteIndex64(static_cast<XML_Parser>(reading)) : -1;
 }
 
 const char *XMLDocument::ErrorIDToName(XMLError error)
@@ -541,7 +546,7 @@ void Reader::startElement(const XML_Char *name, const XML_Char **attributes)
     std::unique_ptr<XMLElement> made(new XMLElement(&doc));
     XMLElement *element = made.get();
     element->name = name;
-    element->startOffset = (long long)XML_GetCurrentByteIndex(parser);
+    element->startOffset = (long long)XML_GetCurrentByteIndex64(parser);
     element->hasPrecedingWhitespace = precedingWhitespace;
     precedingWhitespace = false;
     XMLAttribute **tail = &element->attributes;
@@ -633,7 +638,9 @@ XMLError Reader::run(Source source, void *context)
     }
     // A salt Expat cannot guess, against crafted documents that collide its hash tables.
     doc.reading = parser;
-    XML_SetHashSalt(parser, hashSalt());
+    uint8_t salt[16];
+    hashSalt(salt);
+    XML_SetHashSalt16Bytes(parser, salt);
     XML_SetUserData(parser, this);
     XML_SetElementHandler(parser, onStart, onEnd);
     XML_SetCdataSectionHandler(parser, onCdataStart, onCdataEnd);
@@ -695,7 +702,7 @@ XMLError Reader::run(Source source, void *context)
             if (done || failure) break;   // the visitor ended the walk, or a handler failed
             doc.error = XML_ERROR_PARSING;
             doc.errorText = XML_ErrorString(XML_GetErrorCode(parser));
-            doc.errorLine = (int)XML_GetCurrentLineNumber(parser);
+            doc.errorLine = (int)XML_GetCurrentLineNumber64(parser);
             break;
         }
         if (done || n == 0) break;
