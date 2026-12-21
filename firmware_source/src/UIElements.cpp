@@ -92,6 +92,25 @@ static int openMarkWidth(Renderer *renderer, const MenuMetrics &m)
 // the items continue there, in the same rows as on the left.
 // The end of a column of items beginning at first: items fill a page between the title and
 // the bottom, leaving a row above for ⌃ and one below for ⌄ and, but in the main menu, ↩.
+// The creature standing beside a menu's title, by its heading in English (art/vignettes.5c's
+// titles), whatever language shows it; -1 for a menu without one.
+static int titleCreature(const char *title)
+{
+    static const struct {
+        const char *title;
+        Art::Creature creature;
+    } pairs[] = {
+        {"library", Art::SQUIRREL},       {"book settings", Art::HEDGEHOG},  {"settings", Art::BADGER},
+        {"device settings", Art::BADGER}, {"e-ink settings", Art::MOLE},     {"catalog", Art::MOLE},
+        {"network libraries", Art::RABBIT}, {"wi-fi", Art::RABBIT},          {"saved networks", Art::RABBIT},
+        {"join a network", Art::RABBIT},  {"bluetooth", Art::WREN},          {"notes", Art::WREN},
+    };
+    if (title)
+        for (const auto &pair : pairs)
+            if (strcmp(title, pair.title) == 0) return pair.creature;
+    return -1;
+}
+
 int MenuElement::titleBand(const MenuMetrics &m) const
 {
     return m.statusTop + m.titleHeight + (subtitle.empty() ? 0 : m.line);
@@ -148,11 +167,31 @@ void MenuElement::renderElement(unsigned char *rightPage)
         int band = EPD_WIDTH - m.statusTop;   // the band's top
         renderer->drawPicture(logo, (EPD_HEIGHT - Art::width(logo)) / 2, band - (m.titleHeight - Art::height(logo)) / 2);
     } else {
+        // Its creature stands after the word, a third of an em from it, its feet on the
+        // baseline, word and creature centered together; in a right-to-left interface, before
+        // the word, facing it. The larger creature, by the logo's rule, with larger text.
+        int creature = titleCreature(title);
+        Art::Picture picture = Art::TITLES;
+        int pictureWidth = 0, gap = 0;
+        if (creature >= 0) {
+            bool mirrored = renderer->mirroring();
+            Art::Picture large = Art::title(Art::Creature(creature), mirrored, true);
+            picture = Art::height(large) * 4 <= m.titlePixels * 5 ? large
+                                                                    : Art::title(Art::Creature(creature), mirrored, false);
+            pictureWidth = Art::width(picture);
+            gap = m.titlePixels / 3;
+        }
+        int textRoom = titleWidth - pictureWidth - gap;
         std::string name = shownTitle();
         FontHandler::TextStyle style = renderer->titleStyle(m.titlePixels);
-        if (renderer->textWidthIn(name, style) > titleWidth) style = renderer->titleStyle(m.pixels);
-        std::string title = renderer->fitText(name, style, titleWidth);
-        renderer->drawTextIn((EPD_HEIGHT - renderer->textWidthIn(title, style)) / 2, titleBaseline, title, style);
+        if (renderer->textWidthIn(name, style) > textRoom) style = renderer->titleStyle(m.pixels);
+        std::string shown = renderer->fitText(name, style, textRoom);
+        int textWidth = renderer->textWidthIn(shown, style);
+        int left = (EPD_HEIGHT - textWidth - gap - pictureWidth) / 2;
+        bool before = renderer->mirroring();
+        renderer->drawTextIn(before ? left + pictureWidth + gap : left, titleBaseline, shown, style);
+        if (pictureWidth)
+            renderer->drawPicture(picture, before ? left : left + textWidth + gap, titleBaseline + Art::height(picture) - 1);
     }
     if (!subtitle.empty()) {
         std::string line = fitText(renderer, subtitle, false, m.pixels, titleWidth);

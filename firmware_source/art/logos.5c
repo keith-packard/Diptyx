@@ -159,6 +159,31 @@ logos_main(string directory)
         page.height = PAGE_H - BAND;
         write_vignette(v.name + "-x3", page, 528);
     }
+
+    /*
+     * The menus' titles' creatures (art.h's TITLES), in the order art.h lists them: each
+     * creature, facing left and then mirrored, at each board's sizes, as tall as
+     * title_sizes says, its feet on its bottom row
+     */
+    string[*] creatures =
+        { "squirrel", "hedgehog", "badger", "mole", "rabbit", "wren" };
+
+    for (int c = 0; c < dim(creatures); c++)
+        for (int m = 0; m < 2; m++) {
+            title_picture_t t = title_picture(creatures[c], m == 1);
+
+            for (int z = 0; z < dim(title_sizes); z++) {
+                int     w =
+                    floor(t.design.width * title_sizes[z].height / t.design.height + .5);
+                cairo_t cr = image(t.design, GRAY, w, true);
+                string  name = "title-" + creatures[c] + (m == 1 ? "-mirrored-" : "-")
+                    + title_sizes[z].board + "-" + title_sizes[z].size;
+
+                reduce(cr, FOUR_GRAYS);
+                write_art(cr, directory + "/" + name + ".art");
+                write_png(cr, directory + "/" + name + ".png");
+            }
+        }
 }
 
 /* Run only as the program, not when another program loads these drawings. */

@@ -153,6 +153,16 @@ foreach(vignette transfer-left transfer-right transfer-x3 opening-left opening-r
         menu library settings notice)
     list(APPEND LOGOS "${CMAKE_CURRENT_BINARY_DIR}/generated/vignette-${vignette}.art")
 endforeach()
+# The menus' titles' creatures, both boards' (art.cpp takes the board's)
+foreach(creature squirrel hedgehog badger mole rabbit wren)
+    foreach(mirrored "" "-mirrored")
+        foreach(board diptyx x3)
+            foreach(size small large)
+                list(APPEND LOGOS "${CMAKE_CURRENT_BINARY_DIR}/generated/title-${creature}${mirrored}-${board}-${size}.art")
+            endforeach()
+        endforeach()
+    endforeach()
+endforeach()
 add_custom_command(OUTPUT ${LOGOS}
     COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/generated"
     COMMAND ${NICKLE} logos.5c "${CMAKE_CURRENT_BINARY_DIR}/generated"

@@ -71,6 +71,9 @@ LOGOS = ["logo-name", "logo-line-small", "logo-line"]
 LOGOS += ["vignette-%s-%s" % (name, page) for name in ("transfer", "opening", "indexing", "standby", "off", "error")
           for page in ("left", "right", "x3")]
 LOGOS += ["vignette-" + name for name in ("menu", "library", "settings", "notice")]
+LOGOS += ["title-%s%s-%s-%s" % (creature, mirrored, board, size)
+          for creature in ("squirrel", "hedgehog", "badger", "mole", "rabbit", "wren")
+          for mirrored in ("", "-mirrored") for board in ("diptyx", "x3") for size in ("small", "large")]
 programs = [os.path.join(art, name) for name in ("logos.5c", "vignettes.5c", "cast.5c", "logo.5c")]
 if any(stale(os.path.join(generated, name + ".art"), *programs) for name in LOGOS):
     draw(programs[0], [generated], os.path.join(generated, LOGOS[0] + ".art"))

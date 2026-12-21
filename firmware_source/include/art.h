@@ -46,8 +46,19 @@ enum Picture : uint8_t {
     ERROR_LEFT, ERROR_RIGHT, ERROR_X3,           // the hedgehog, sheets blown off the line
     // The insets, 160 by 216, on the Diptyx's empty right pages
     MENU_INSET, LIBRARY_INSET, SETTINGS_INSET, NOTICE_INSET,
-    PICTURES
+    // The menus' titles' creatures, this board's (title): each creature, facing the word
+    // before it, then mirrored, facing the word after it, each small, at the default menu
+    // text, then large; their bottom rows are their feet, on the title's baseline.
+    TITLES,
+    PICTURES = TITLES + 6 * 2 * 2
 };
+
+// The creatures standing beside the menus' titles, in TITLES' order.
+enum Creature : uint8_t { SQUIRREL, HEDGEHOG, BADGER, MOLE, RABBIT, WREN };
+inline Picture title(Creature creature, bool mirrored, bool large)
+{
+    return Picture(TITLES + (creature * 2 + mirrored) * 2 + large);
+}
 
 // Its embedded data: the header, then the runs, to end.
 const uint8_t *data(Picture picture, const uint8_t **end);

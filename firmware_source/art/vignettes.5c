@@ -972,6 +972,88 @@ notice(cairo_t cr, palette_t p)
     letter(cr, p, 16, 92, 30, -.25);
 }
 
+/*
+ * ---- The menus' titles: a creature after the word (before it, facing it, mirrored, in a
+ * right-to-left interface), standing on the title's baseline. The firmware sets the word.
+ */
+
+typedef struct { string menu, creature; } title_t;
+
+title_t[*] titles = {
+    { menu = "library",           creature = "squirrel" },
+    { menu = "book settings",     creature = "hedgehog" },
+    { menu = "settings",          creature = "badger" },
+    { menu = "device settings",   creature = "badger" },
+    { menu = "e-ink settings",    creature = "mole" },
+    { menu = "catalog",           creature = "mole" },
+    { menu = "network libraries", creature = "rabbit" },
+    { menu = "wi-fi",             creature = "rabbit" },
+    { menu = "saved networks",    creature = "rabbit" },
+    { menu = "join a network",    creature = "rabbit" },
+    { menu = "bluetooth",         creature = "wren" },
+    { menu = "notes",             creature = "wren" },
+};
+
+/*
+ * The sizes, as each picture's height in pixels, whatever its creature's shape, so the low
+ * badger and hedgehog stand as tall as the others: for each board, at its default menu text
+ * (titles 22 px an em on the Diptyx, 30 on the X3), and a larger one for larger text. About
+ * one and a half times the title's cap height, as the one-line logo's dormouse is to its
+ * name, within the band above the baseline (25 px on the Diptyx, 34 on the X3).
+ */
+typedef struct {
+    string board, size;
+    int    height;
+} title_size_t;
+
+title_size_t[*] title_sizes = {
+    { board = "diptyx", size = "small", height = 23 },
+    { board = "diptyx", size = "large", height = 34 },
+    { board = "x3",     size = "small", height = 31 },
+    { board = "x3",     size = "large", height = 46 },
+};
+
+/*
+ * A title's creature as a picture: its drawing cropped to its ink, mirrored or not. Its feet
+ * are at the field's 96, which the firmware puts on the title's baseline; below is how far
+ * the picture reaches under it, in the field's units.
+ */
+typedef struct {
+    design_t design;
+    real     below;
+} title_picture_t;
+
+title_picture_t
+title_picture(string name, bool mirrored)
+{
+    drawing_t draw = void func(cairo_t cr, palette_t p) {
+                         creature(cr, p, name, 0, 96, 1, mirrored);
+                     };
+
+    /* Find the ink at 4 pixels a unit, a field of 96 with room below. */
+    cairo_t   cr = image((design_t) {
+        name = name, x = -8, y = 0, width = 112, height = 112, draw = draw },
+                         GRAY, 448, true);
+    surface_t s = get_target(cr);
+    int       x0 = 448, x1 = -1, y0 = 448, y1 = -1;
+
+    for (int y = 0; y < 448; y++)
+        for (int x = 0; x < 448; x++)
+            if ((Image::get_pixel(s, x, y) & 0xff) < 0xf8) {
+                x0 = min(x0, x);
+                x1 = max(x1, x);
+                y0 = min(y0, y);
+                y1 = max(y1, y);
+            }
+    real left = floor(x0 / 4) - 8, right = ceil((x1 + 1) / 4) - 8;
+    real top = floor(y0 / 4), bottom = max(96, ceil((y1 + 1) / 4));
+    return (title_picture_t) {
+        design = (design_t) { name = name, x = left, y = top, width = right - left,
+                              height = bottom - top, draw = draw },
+        below = bottom - 96
+    };
+}
+
 /* ---- Output */
 
 typedef struct {
@@ -1185,6 +1267,28 @@ vignettes_main(string directory)
         fill(page);
         write_png(page, out + v.name + "-x3.png");
     }
+
+    /* The titles' creatures, each at each size, as the firmware would draw them. */
+    string[*] creatures =
+        { "squirrel", "hedgehog", "badger", "mole", "rabbit", "wren" };
+    string    tout = out + "titles/";
+
+    make_directory(tout);
+    for (int c = 0; c < dim(creatures); c++)
+        for (int m = 0; m < 2; m++) {
+            title_picture_t t = title_picture(creatures[c], m == 1);
+
+            for (int z = 0; z < dim(title_sizes); z++) {
+                int     w =
+                    floor(t.design.width * title_sizes[z].height / t.design.height + .5);
+                cairo_t cr = image(t.design, GRAY, w, true);
+
+                reduce(cr, FOUR_GRAYS);
+                write_png(cr,
+                          tout + creatures[c] + (m == 1 ? "-mirrored-" : "-")
+                          + title_sizes[z].board + "-" + title_sizes[z].size + ".png");
+            }
+        }
 }
 
 /* Run only as the program, not when another program loads these drawings. */

@@ -22,6 +22,7 @@
 
 // The pictures (art.h).
 #include "art.h"
+#include "board.h"
 
 #define EMBEDDED_ART(name, symbol) \
     extern const uint8_t name##_start[] asm("_binary_" symbol "_art_start"); \
@@ -43,6 +44,23 @@ EMBEDDED_ART(menuInset, "vignette_menu")
 EMBEDDED_ART(libraryInset, "vignette_library")
 EMBEDDED_ART(settingsInset, "vignette_settings")
 EMBEDDED_ART(noticeInset, "vignette_notice")
+// The titles' creatures, both boards' embedded as the dog-ears are, this board's listed.
+#if BOARD_PAGES == 1
+#define TITLE_BOARD "x3"
+#else
+#define TITLE_BOARD "diptyx"
+#endif
+#define EMBEDDED_TITLE(name, symbol) \
+    EMBEDDED_ART(name##Small, "title_" symbol "_" TITLE_BOARD "_small") \
+    EMBEDDED_ART(name##Large, "title_" symbol "_" TITLE_BOARD "_large") \
+    EMBEDDED_ART(name##MirroredSmall, "title_" symbol "_mirrored_" TITLE_BOARD "_small") \
+    EMBEDDED_ART(name##MirroredLarge, "title_" symbol "_mirrored_" TITLE_BOARD "_large")
+EMBEDDED_TITLE(squirrel, "squirrel")
+EMBEDDED_TITLE(hedgehog, "hedgehog")
+EMBEDDED_TITLE(badger, "badger")
+EMBEDDED_TITLE(mole, "mole")
+EMBEDDED_TITLE(rabbit, "rabbit")
+EMBEDDED_TITLE(wren, "wren")
 
 namespace Art {
 namespace {
@@ -64,6 +82,10 @@ const Embedded pictures[PICTURES] = {
     {libraryInset_start, libraryInset_end},
     {settingsInset_start, settingsInset_end},
     {noticeInset_start, noticeInset_end},
+#define TITLE(name) {name##Small_start, name##Small_end}, {name##Large_start, name##Large_end}, \
+    {name##MirroredSmall_start, name##MirroredSmall_end}, {name##MirroredLarge_start, name##MirroredLarge_end}
+    TITLE(squirrel), TITLE(hedgehog), TITLE(badger), TITLE(mole), TITLE(rabbit), TITLE(wren),
+#undef TITLE
 };
 #undef SPREAD
 }
