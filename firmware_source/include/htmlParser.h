@@ -9,6 +9,7 @@
 #include <contentParser.h>
 #include <unordered_map>
 #include "miniCSS.h"
+#include "tocAnchors.h"
 #include <Epub.h>
 #include "styleHandler.h"
 #include <string_view>
@@ -283,7 +284,7 @@ public:
     // their entries; each entry found is noted, and placed on the page its first text or
     // picture is set on (after any page break its element asks for), in tocFound as the
     // entry and the page within the chapter.
-    const std::unordered_map<std::string, int> *tocAnchors = nullptr;
+    const TocAnchors *tocAnchors = nullptr;
     std::vector<int> tocPending;
     std::vector<std::pair<int, int>> tocFound;
     void placeTocEntries()

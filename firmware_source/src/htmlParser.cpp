@@ -690,8 +690,8 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
   if (tocAnchors && !measuring)
     if (const char *id = element.Attribute("id"))
     {
-      auto entry = tocAnchors->find(id);
-      if (entry != tocAnchors->end()) tocPending.push_back(entry->second);
+      int entry = tocAnchors->find(id);
+      if (entry >= 0) tocPending.push_back(entry);
     }
 
   if (floatCapture.element)

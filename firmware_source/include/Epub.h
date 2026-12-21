@@ -2,6 +2,7 @@
 #include <string>
 #include <vector>
 #include <unordered_map>
+#include <deque>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <memory>
@@ -10,17 +11,16 @@
 #include "byteSource.h"
 #include "cachePool.h"
 #include "miniCSS.h"
+#include "tocAnchors.h"
 
 class ZipFile;
 
-class EpubTocEntry
-{
-public:
-  std::string title;
-  std::string href;
-  std::string anchor;
-  int level;
-  EpubTocEntry(std::string title, std::string href, std::string anchor, int level) : title(title), href(href), anchor(anchor), level(level) {}
+// An entry of the table of contents as its reader gives it (EpubParser::readToc): its index in
+// the order of a walk of the tree, its depth (0 at the top), its title, its target's spine item
+// and the anchor in it, if any.
+struct TocSink {
+  virtual void entry(int index, int depth, const std::string &title, const std::string &href, const std::string &anchor) = 0;
+  virtual ~TocSink() = default;
 };
 
 class EpubParser: public FileParser
@@ -57,8 +57,26 @@ private:
   // (page-spread-left or -right, or rendition:page-spread-*): 0 any, 1 left, 2 right.
   std::vector<int> m_spineSides;
   std::vector<std::string> m_styleSheetItems;   // without PSRAM, the CSS files to cache as it loads
-  // the toc of the EPUB file
-  std::vector<EpubTocEntry> m_toc;
+  // The table of contents, an entry a record of a few bytes: its chapter (spine item, or -1),
+  // its depth, and whether it names an element there, by a hash of the id (TocAnchors). The
+  // records are in a deque, whose blocks are small, so that no block grows with the book: held
+  // whole, a long table of contents (Programming Rust's) asked a board without PSRAM for more
+  // than it has. Titles are kept for a window of the entries alone, read from the book again
+  // as the window moves (getTOCItemTitle).
+  struct TocRecord {
+    int16_t chapter;
+    uint8_t depth;
+    uint8_t anchored;
+    uint32_t anchorHash;
+  };
+  std::deque<TocRecord> m_toc;
+  enum class TocSource : uint8_t { None, Ncx, Nav } m_tocSource = TocSource::None;
+  static const int TOC_TITLE_WINDOW = 32;
+  int m_tocTitlesFirst = -1;               // the first entry the window's titles are for, or -1
+  std::vector<std::string> m_tocTitles;
+  // Read the table of contents from its source, each entry given to sink.
+  bool readToc(TocSink &sink);
+  int spineIndexOf(const std::string &href) const;
   // the base path for items in the EPUB file
   std::string m_base_path;
   // find the path for the content.opf file
@@ -67,8 +85,8 @@ private:
   // Whether META-INF/encryption.xml encrypts any of the spine's documents (DRM), as
   // opposed to obfuscating fonts.
   bool content_encrypted();
-  bool parse_toc_ncx_file();
-  bool parse_nav_file();
+  bool parse_toc_ncx_file(TocSink &sink);
+  bool parse_nav_file(TocSink &sink);
   ZipFile zip;
   std::unordered_map<std::string, StyleSheet> m_styleSheets; // styleSheetAfter's, by sequence
 
@@ -194,8 +212,8 @@ public:
   int tocEntryPage(int tocIndex, bool count) override;
   // The page the spine item at this path asks to begin on: 0 any, 1 left (verso), 2 right.
   int pageSpread(const std::string &path) const;
-  // The entries naming elements in a chapter, by id, to their indexes.
-  std::unordered_map<std::string, int> tocAnchors(int chapter);
+  // The entries naming elements in a chapter, by their ids' hashes, to their indexes.
+  TocAnchors tocAnchors(int chapter);
   // Whether a chapter has entries naming its elements that have not been looked for.
   bool tocUnplaced(int chapter);
   
@@ -218,7 +236,6 @@ public:
   int get_spine_item_id(std::string spine_key);
   int get_spine_items_count();
 
-  EpubTocEntry &get_toc_item(int toc_index);
   int get_toc_items_count();
   // work out the section index for a toc index
   int get_spine_index_for_toc_index(int toc_index);

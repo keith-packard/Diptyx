@@ -290,9 +290,10 @@ struct OpfStream : xml::XMLVisitor {
 
 namespace {
 // An NCX's navMap read as it streams past, each navPoint an entry of the table of contents in
-// the order a walk of the tree takes them, each given when its start tag is read and filled
-// in as its label and content follow: its title, the first text of its first navLabel's first
-// text element; its target, its first content's src.
+// the order a walk of the tree takes them, numbered when its start tag is read and given to the
+// sink once its label and content are read, at its first navPoint within or at its end: its
+// title, the first text of its first navLabel's first text element; its target, its first
+// content's src. Only the open navPoints' text is held.
 struct NcxStream : xml::XMLVisitor {
   enum Kind { OTHER, NCX, NAVMAP, NAVPOINT, NAVLABEL, TEXT };
   struct Open {
@@ -301,15 +302,25 @@ struct NcxStream : xml::XMLVisitor {
     int depth;              // a navPoint's, from 0 at the navMap's
     bool label, content;    // a navPoint's first navLabel and content seen; a navLabel's text
     bool first;             // a text element's first child seen
+    bool given;             // a navPoint given to the sink
+    std::string title, href, anchor;
   };
-  std::vector<EpubTocEntry> &toc;
+  TocSink &sink;
   std::string base;
   std::vector<Open> open;
+  int entries = 0;
   bool ncxSeen = false, navMapSeen = false;
 
-  NcxStream(std::vector<EpubTocEntry> &toc, const std::string &base) : toc(toc), base(base) {}
+  NcxStream(TocSink &sink, const std::string &base) : sink(sink), base(base) {}
 
   Open *top() { return open.empty() ? nullptr : &open.back(); }
+
+  void give(Open &point)
+  {
+    if (point.given) return;
+    point.given = true;
+    sink.entry(point.entry, point.depth, point.title, point.href.empty() ? base : point.href, point.anchor);
+  }
 
   // The text element's first child, whatever it is, names the entry, as Value() would.
   void titled(const char *value)
@@ -319,7 +330,7 @@ struct NcxStream : xml::XMLVisitor {
     t->first = true;
     for (size_t i = open.size(); i-- > 0;)
       if (open[i].kind == NAVPOINT) {
-        toc[open[i].entry].title = value ? value : "";
+        open[i].title = value ? value : "";
         break;
       }
   }
@@ -330,7 +341,7 @@ struct NcxStream : xml::XMLVisitor {
     titled(element.Name());
     Open *parent = top();
     Kind kind = OTHER;
-    Open made = { OTHER, -1, 0, false, false, false };
+    Open made = { OTHER, -1, 0, false, false, false, false, {}, {}, {} };
     if (!parent) {
       if (strcmp(name, "ncx") == 0 && !ncxSeen) kind = NCX, ncxSeen = true;
     } else if (parent->kind == NCX) {
@@ -338,9 +349,10 @@ struct NcxStream : xml::XMLVisitor {
     } else if (parent->kind == NAVMAP || parent->kind == NAVPOINT) {
       if (strcmp(name, "navPoint") == 0) {
         kind = NAVPOINT;
+        // The entry it is within is given first, as the walk numbers them.
+        if (parent->kind == NAVPOINT) give(*parent);
         made.depth = parent->kind == NAVPOINT ? parent->depth + 1 : 0;
-        made.entry = (int)toc.size();
-        toc.push_back(EpubTocEntry("", base, "", 0));
+        made.entry = entries++;
       } else if (parent->kind == NAVPOINT && strcmp(name, "navLabel") == 0 && !parent->label) {
         parent->label = true;
         kind = NAVLABEL;
@@ -349,12 +361,11 @@ struct NcxStream : xml::XMLVisitor {
         // Split the target on # into its file and anchor.
         std::string href = base + decodePercent20(element.Attribute("src"));
         size_t pos = href.find('#');
-        EpubTocEntry &entry = toc[parent->entry];
         if (pos != std::string::npos) {
-          entry.anchor = href.substr(pos + 1);
+          parent->anchor = href.substr(pos + 1);
           href.resize(pos);
         }
-        entry.href = href;
+        parent->href = href;
       }
     } else if (parent->kind == NAVLABEL) {
       if (strcmp(name, "text") == 0 && !parent->label) {
@@ -368,10 +379,8 @@ struct NcxStream : xml::XMLVisitor {
   }
   bool VisitExit(const xml::XMLElement &) override
   {
-    Open closed = open.back();
+    if (open.back().kind == NAVPOINT) give(open.back());
     open.pop_back();
-    // Subchapters are marked with a leading dot.
-    if (closed.kind == NAVPOINT && closed.depth > 0) toc[closed.entry].title.insert(0, "·");
     return true;
   }
   bool Visit(const xml::XMLText &text) override
@@ -622,7 +631,7 @@ while (cover)
   return true;
 }
 
-bool EpubParser::parse_toc_ncx_file()
+bool EpubParser::parse_toc_ncx_file(TocSink &sink)
 {
     // The ncx file should have been specified in the content.opf file
     if (m_toc_ncx_item.empty())
@@ -634,8 +643,7 @@ bool EpubParser::parse_toc_ncx_file()
     ESP_LOGI(TAG, "toc path: %s\n", m_toc_ncx_item.c_str());
 
     // Read as a stream (NcxStream): a long table of contents, as a tree, held too much.
-    NcxStream ncx(m_toc, m_base_path);
-    size_t before = m_toc.size();
+    NcxStream ncx(sink, m_base_path);
     std::unique_ptr<ByteSource> stream = zip.open_stream(m_toc_ncx_item.c_str());
     if (!stream)
     {
@@ -647,8 +655,7 @@ bool EpubParser::parse_toc_ncx_file()
     if (result != xml::XML_SUCCESS)
     {
         ESP_LOGE(TAG, "Error parsing toc %s", doc.ErrorIDToName(result));
-        m_toc.erase(m_toc.begin() + before, m_toc.end());   // as the tree, unread, gave none
-        return false;
+        return false;   // what it gave is dropped (load)
     }
     if (!ncx.ncxSeen)
     {
@@ -663,7 +670,7 @@ bool EpubParser::parse_toc_ncx_file()
     return true;
 }
 
-bool EpubParser::parse_nav_file()
+bool EpubParser::parse_nav_file(TocSink &sink)
 {
     // The nav file should have been specified in the content.opf file
     if (m_nav_item.empty())
@@ -708,8 +715,10 @@ bool EpubParser::parse_nav_file()
     std::string navBasePath =
         m_nav_item.substr(0, m_nav_item.find_last_of('/') + 1);
 
-    // Recursive function to process li elements and their nested ol elements
+    // Recursive function to process li elements and their nested ol elements; each entry is
+    // numbered as it is given.
     std::function<void(xml::XMLElement*, int)> processListItems;
+    int entries = 0;
 
     processListItems = [&](xml::XMLElement *li, int depth)
     {
@@ -721,12 +730,6 @@ bool EpubParser::parse_nav_file()
             {
                 const char* text = a->GetText();
                 std::string title = text ? text : "";
-
-                // Indent subchapters with a leading space
-                if (depth > 0)
-                {
-                    title.insert(0, "·");
-                }
 
                 const char* hrefAttr = a->Attribute("href");
 
@@ -750,7 +753,7 @@ bool EpubParser::parse_nav_file()
 
                     std::string href = normalise_path(navBasePath + src);
 
-                    m_toc.push_back(EpubTocEntry(title, href, anchor, 0));
+                    sink.entry(entries++, depth, title, href, anchor);
 
                     ESP_LOGD(TAG, "%s -> %s#%s",
                              title.c_str(), href.c_str(), anchor.c_str());
@@ -929,20 +932,41 @@ bool EpubParser::load(Book *activeBook)
   // The table of contents is only used for navigation, so a book without a usable one
   // still opens, with an empty chapter list.
   bool tocParsed = metadataOnly;   // not wanted for the library's listing
+  m_toc.clear();
+  m_tocTitlesFirst = -1;
+  m_tocTitles.clear();
+  m_tocSource = TocSource::None;
+  // Each entry kept as its record (TocRecord); the titles are read again for those shown.
+  struct RecordSink : TocSink {
+    EpubParser &book;
+    explicit RecordSink(EpubParser &book) : book(book) {}
+    void entry(int, int depth, const std::string &, const std::string &href, const std::string &anchor) override
+    {
+      TocRecord record;
+      record.chapter = (int16_t)book.spineIndexOf(href);
+      record.depth = (uint8_t)std::min(depth, 255);
+      record.anchored = !anchor.empty();
+      record.anchorHash = anchor.empty() ? 0 : TocAnchors::hash(anchor);
+      book.m_toc.push_back(record);
+    }
+  } records(*this);
   if (!tocParsed && !m_toc_ncx_item.empty())
   {
-    tocParsed = parse_toc_ncx_file();
+    tocParsed = parse_toc_ncx_file(records);
+    if (tocParsed) m_tocSource = TocSource::Ncx;
   }
   if (!tocParsed && !m_nav_item.empty())
   {
     m_toc.clear();
-    tocParsed = parse_nav_file();
+    tocParsed = parse_nav_file(records);
+    if (tocParsed) m_tocSource = TocSource::Nav;
   }
   if (!tocParsed)
   {
     m_toc.clear();
     ESP_LOGW(TAG, "No usable table of contents in %s", m_path.c_str());
   }
+  m_toc.shrink_to_fit();
   activeBook->author = get_author();
   activeBook->title = get_title();
   activeBook->sortTitle = m_sortTitle;
@@ -1357,7 +1381,7 @@ bool EpubParser::countChapter(int chapter, bool abandonOnInput)
     // table of contents entries' pages.
     bool estimated = chapter < (int)book->chapterEstimated.size() && book->chapterEstimated[chapter];
     if(!estimated && chapter < (int)book->pageStarts.size() && !book->pageStarts[chapter].empty() && !tocUnplaced(chapter)) return true;
-    std::unordered_map<std::string, int> anchors = tocAnchors(chapter);
+    TocAnchors anchors = tocAnchors(chapter);
     // The chapter holding the reading position, before this chapter's count moves it.
     int positionChapter = getCurrentChapter(book->currentPage);
     int start = getCurrentPageAbsolute(chapter, 0);
@@ -1453,7 +1477,7 @@ bool EpubParser::countChapter(int chapter, bool abandonOnInput)
         // The entries' pages: the first place each was found, else not found.
         parser->placeTocEntries();
         if(book->tocPages.size() != m_toc.size()) book->tocPages.assign(m_toc.size(), -1);
-        for(const auto &anchor : anchors) book->tocPages[anchor.second] = -2;
+        for(const auto &anchor : anchors.entries) book->tocPages[anchor.second] = -2;
         for(auto it = parser->tocFound.rbegin(); it != parser->tocFound.rend(); ++it) book->tocPages[it->first] = it->second;
         delete parser; parser = nullptr;
     }
@@ -1658,12 +1682,18 @@ int EpubParser::pageSpread(const std::string &path) const
   return 0;
 }
 
-std::unordered_map<std::string, int> EpubParser::tocAnchors(int chapter)
+TocAnchors EpubParser::tocAnchors(int chapter)
 {
-  std::unordered_map<std::string, int> anchors;
+  TocAnchors anchors;
   if (chapter < 0 || chapter >= (int)m_spine.size()) return anchors;
+  size_t count = 0;
+  for (const TocRecord &record : m_toc) count += record.anchored && record.chapter == chapter;
+  anchors.entries.reserve(count);   // one block, the chapter's entries' size
   for (int i = 0; i < (int)m_toc.size(); i++)
-    if (!m_toc[i].anchor.empty() && m_toc[i].href == m_spine[chapter].second) anchors.emplace(m_toc[i].anchor, i);
+    if (m_toc[i].anchored && m_toc[i].chapter == chapter) anchors.entries.emplace_back(m_toc[i].anchorHash, i);
+  // By hash, the first entry of each first, as a map kept the first.
+  std::stable_sort(anchors.entries.begin(), anchors.entries.end(),
+                   [](const std::pair<uint32_t, int> &a, const std::pair<uint32_t, int> &b) { return a.first < b.first; });
   return anchors;
 }
 
@@ -1671,7 +1701,7 @@ bool EpubParser::tocUnplaced(int chapter)
 {
   if (chapter < 0 || chapter >= (int)m_spine.size()) return false;
   for (int i = 0; i < (int)m_toc.size(); i++)
-    if (!m_toc[i].anchor.empty() && m_toc[i].href == m_spine[chapter].second &&
+    if (m_toc[i].anchored && m_toc[i].chapter == chapter &&
         (i >= (int)activeBook->tocPages.size() || activeBook->tocPages[i] == -1))
       return true;
   return false;
@@ -1682,7 +1712,7 @@ int EpubParser::tocEntryPage(int tocIndex, bool count)
   if (tocIndex < 0 || tocIndex >= (int)m_toc.size()) return -1;
   int chapter = get_spine_index_for_toc_index(tocIndex);
   if (chapter < 0) return -1;
-  if (m_toc[tocIndex].anchor.empty()) return getCurrentPageAbsolute(chapter, 0);
+  if (!m_toc[tocIndex].anchored) return getCurrentPageAbsolute(chapter, 0);
   if (count && tocUnplaced(chapter)) countChapter(chapter, false);
   int page = tocIndex < (int)activeBook->tocPages.size() ? activeBook->tocPages[tocIndex] : -1;
   return getCurrentPageAbsolute(chapter, page >= 0 ? page : 0);
@@ -1694,9 +1724,45 @@ int EpubParser::getTocIndexFromChapterindex(int chapterIndex)
 }
 
 
+// A window of the entries' titles is kept, from a little before the entry asked for, and read
+// from the table of contents again when an entry outside it is asked for: the contents list
+// asks for those it shows, a page at a time.
 std::string EpubParser::getTOCItemTitle(int TOCitemIndex)
 {
-  return get_toc_item(TOCitemIndex).title;
+  if (TOCitemIndex < 0 || TOCitemIndex >= (int)m_toc.size()) return "";
+  if (m_tocTitlesFirst < 0 || TOCitemIndex < m_tocTitlesFirst || TOCitemIndex >= m_tocTitlesFirst + TOC_TITLE_WINDOW) {
+    m_tocTitlesFirst = std::max(0, TOCitemIndex - TOC_TITLE_WINDOW / 4);
+    m_tocTitles.assign(TOC_TITLE_WINDOW, std::string());
+    struct TitleSink : TocSink {
+      int first;
+      std::vector<std::string> &titles;
+      TitleSink(int first, std::vector<std::string> &titles) : first(first), titles(titles) {}
+      void entry(int index, int depth, const std::string &title, const std::string &, const std::string &) override
+      {
+        if (index < first || index >= first + (int)titles.size()) return;
+        // Subchapters are marked with a leading dot.
+        titles[index - first] = depth > 0 ? "·" + title : title;
+      }
+    } sink(m_tocTitlesFirst, m_tocTitles);
+    if (!readToc(sink)) ESP_LOGW(TAG, "toc titles: the table of contents could not be read again");
+  }
+  return m_tocTitles[TOCitemIndex - m_tocTitlesFirst];
+}
+
+bool EpubParser::readToc(TocSink &sink)
+{
+  switch (m_tocSource) {
+  case TocSource::Ncx: return parse_toc_ncx_file(sink);
+  case TocSource::Nav: return parse_nav_file(sink);
+  default: return false;
+  }
+}
+
+int EpubParser::spineIndexOf(const std::string &href) const
+{
+  for (int i = 0; i < (int)m_spine.size(); i++)
+    if (m_spine[i].second == href) return i;
+  return -1;
 }
 
 const std::string &EpubParser::get_title()
@@ -2132,46 +2198,28 @@ std::string &EpubParser::get_spine_item(int spine_index)
   return m_spine[spine_index].second;
 }
 
-EpubTocEntry &EpubParser::get_toc_item(int toc_index)
-{
-  return m_toc[toc_index];
-}
-
 int EpubParser::get_toc_items_count()
 {
   return m_toc.size();
 }
 
-// work out the section index for a toc index
+// The spine item a table of contents entry names (found as it was read), or the start of the
+// book for one naming nothing in the spine.
 int EpubParser::get_spine_index_for_toc_index(int toc_index)
 {
-  // the toc entry should have an href that matches the spine item
-  // so we can find the spine index by looking for the href
-  for (int i = 0; i < m_spine.size(); i++)
-  {
-    if (m_spine[i].second == m_toc[toc_index].href)
-    {
-      return i;
-    }
-  }
+  if (toc_index < 0 || toc_index >= (int)m_toc.size()) return 0;
+  int chapter = m_toc[toc_index].chapter;
+  if (chapter >= 0) return chapter;
   ESP_LOGI(TAG, "Section not found");
-  // not found - default to the start of the book
   return 0;
 }
 
+// The first table of contents entry naming a spine item, or -1.
 int EpubParser::get_toc_index_for_spine_index(int spine_index)
 {
-  // the toc entry should have an href that matches the spine item
-  // so we can find the spine index by looking for the href
-  for (int i = 0; i < m_toc.size(); i++)
-  {
-    if (m_toc[i].href == m_spine[spine_index].second)
-    {
-      return i;
-    }
-  }
+  for (int i = 0; i < (int)m_toc.size(); i++)
+    if (m_toc[i].chapter == spine_index) return i;
   ESP_LOGI(TAG, "Section not found");
-  // not found - default to the start of the book
   return -1;
 }
 
