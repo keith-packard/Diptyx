@@ -10,6 +10,9 @@
 #include <algorithm>
 #include <strings.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unordered_map>
+#include "cardFolder.h"
 
 // The properties books' sheets and the reader's give most, and those the layout reads, sorted,
 // kept in flash; a name not among them is kept once, in others.
@@ -264,7 +267,10 @@ void StyleSheet::addFontFace(const StyleMap &declarations, const std::string &ba
     }
     found = declarations.find("font-style");
     if (found != declarations.end()) face.italic = lower(trim(found->second)) != "normal";
-    writable().fontFaces.push_back(face);
+    // Compiled for the card, the faces are written with it, and read from it as it is
+    // attached.
+    if (compiling) cardFace(face);
+    else writable().fontFaces.push_back(face);
 }
 
 // A shape-outside url() is relative to the style sheet it is written in, which its
@@ -289,11 +295,24 @@ static StyleMap withSheetUrls(StyleMap declarations, const std::string &base)
     return declarations;
 }
 
-void StyleSheet::parseStream(const std::function<size_t(char *, size_t)> &read, const std::string &base)
+void StyleSheet::parseStream(const std::function<size_t(char *, size_t)> &read, const std::string &base,
+                             const std::string &card)
 {
+    // Without PSRAM, a sheet the caller names is kept on the card: compiled the first time,
+    // from then on only opened. A sheet that cannot be is parsed into memory, within the
+    // rules' budget.
+    if (!BOARD_PSRAM && !card.empty() && cardBegin(card)) return;
+    struct Done {
+        StyleSheet &sheet;
+        bool finished = false;
+        ~Done()
+        {
+            if (!finished) sheet.cardEnd(false);   // left by an exception: the compiling dropped
+        }
+    } done{*this};
     // A piece ends where a block closes at the sheet's top level, outside comments and
     // quoted strings, once it holds a kilobyte or more.
-    parseStartFree = heap_caps_get_free_size(MALLOC_CAP_8BIT);
+    parseStartFree = compiling ? 0 : heap_caps_get_free_size(MALLOC_CAP_8BIT);
     auto unset = [this] { parseStartFree = 0; };
     struct Unset { decltype(unset) f; ~Unset() { f(); } } unsetAtEnd{unset};
     std::string piece;
@@ -328,6 +347,8 @@ void StyleSheet::parseStream(const std::function<size_t(char *, size_t)> &read, 
         }
     }
     if (!piece.empty()) parse(piece, ORIGIN_BOOK, base);
+    done.finished = true;
+    cardEnd(true);
 }
 
 void StyleSheet::parse(const std::string &rawCss, int origin, const std::string &base)
@@ -391,6 +412,424 @@ static uint32_t keyHash(const char *key, size_t length)
     return h;
 }
 
+// A style sheet kept on the card (parseStream): compiled once, in the order its rules come,
+// then read a rule at a time as the cascade asks. Little-endian:
+//   header   the magic, the rules, where the chains' heads are, the first-letter rules'
+//            chain, where the @font-face rules are and how many
+//   records  declaration blocks (a count, then each property and value), each written once
+//            for its selector list, and rules: the next rule in its chain, its key's hash, its
+//            declarations, its order in the sheet, its priority, its flags (contextual,
+//            ::first-letter), and its compounds (combinator, :first-child and :last-child,
+//            tag, id, classes)
+//   heads    a rule chain for each of HEADS hashes, by keyHash as the index files them
+//   faces    the @font-face rules (family, URL, base, weights, italic)
+// Strings are a 16-bit length and the bytes. Offsets of 0 end a chain.
+static const char *CARD_DIR = "/sdcard/book_data/styles";
+static const uint64_t CARD_BUDGET = 4ull << 20;
+static const char CARD_MAGIC[8] = {'D', 'X', 'C', 'S', 'S', ' ', '1', '\n'};
+static const uint32_t CARD_HEADER = 32, HEADS = 256;
+// The rules read from a sheet on the card are kept in memory up to this, then forgotten to
+// begin again, as are the memo's computed styles.
+static const size_t LOADED_BUDGET = 8 * 1024;
+static CacheStats::Counter cardStats("css rules read"), cardBlockStats("css blocks");
+
+// The card's sheets' bytes as they are read, a block at a time, BLOCKS of them for every
+// sheet, the least recently used given up first.
+namespace {
+const uint32_t BLOCK = 512, BLOCKS = 16;
+struct Block {
+    const void *owner = nullptr;
+    uint32_t number = 0, length = 0;
+    uint64_t used = 0;
+    uint8_t bytes[BLOCK];
+};
+Block *cardBlocks()
+{
+    static Block *blocks = new Block[BLOCKS];   // in the heap, not static RAM the board lacks
+    return blocks;
+}
+uint64_t blockUse = 0;
+}
+
+struct StyleSheet::CardSheet {
+    std::string path;
+    FILE *file = nullptr;
+    uint32_t rules = 0, headsAt = 0, firstLetterHead = 0, facesAt = 0, faceCount = 0, size = 0;
+    // The rules read so far, as a layer of their own that matching reads as it reads any
+    // other's; by where each was in the file; and their declarations, by where they were.
+    Data loaded;
+    std::unordered_map<uint32_t, uint32_t> ruleAt;
+    std::unordered_map<uint32_t, std::shared_ptr<const StyleMap>> declarationsAt;
+    size_t loadedBytes = 0;
+    bool failed = false;   // a read failed: no more rules are read
+
+    ~CardSheet()
+    {
+        Block *blocks = cardBlocks();
+        for (uint32_t i = 0; i < BLOCKS; i++)
+            if (blocks[i].owner == this) blocks[i].owner = nullptr;
+        if (file) fclose(file);
+    }
+
+    bool read(uint32_t at, void *buffer, uint32_t length)
+    {
+        uint8_t *out = static_cast<uint8_t *>(buffer);
+        Block *blocks = cardBlocks();
+        while (length) {
+            uint32_t number = at / BLOCK;
+            Block *block = nullptr;
+            for (uint32_t i = 0; i < BLOCKS && !block; i++)
+                if (blocks[i].owner == this && blocks[i].number == number) block = &blocks[i];
+            if (block) cardBlockStats.hit();
+            else {
+                cardBlockStats.miss(BLOCK);
+                block = &blocks[0];
+                for (uint32_t i = 1; i < BLOCKS; i++)
+                    if (blocks[i].used < block->used) block = &blocks[i];
+                block->owner = nullptr;
+                if (fseek(file, number * BLOCK, SEEK_SET) != 0) return false;
+                block->length = (uint32_t)fread(block->bytes, 1, BLOCK, file);
+                block->owner = this;
+                block->number = number;
+            }
+            block->used = ++blockUse;
+            uint32_t offset = at - number * BLOCK;
+            if (offset >= block->length) return false;
+            uint32_t n = std::min(length, block->length - offset);
+            memcpy(out, block->bytes + offset, n);
+            out += n;
+            at += n;
+            length -= n;
+        }
+        return true;
+    }
+    uint32_t word(uint32_t at)
+    {
+        uint8_t b[4];
+        if (!read(at, b, 4)) {
+            failed = true;
+            return 0;
+        }
+        return b[0] | b[1] << 8 | b[2] << 16 | (uint32_t)b[3] << 24;
+    }
+    uint32_t half(uint32_t &at)
+    {
+        uint8_t b[2];
+        if (!read(at, b, 2)) failed = true;
+        at += 2;
+        return failed ? 0 : b[0] | b[1] << 8;
+    }
+    uint8_t byte(uint32_t &at)
+    {
+        uint8_t b = 0;
+        if (!read(at, &b, 1)) failed = true;
+        at++;
+        return b;
+    }
+    std::string string(uint32_t &at)
+    {
+        uint32_t length = half(at);
+        std::string s(length, '\0');
+        if (length && !read(at, &s[0], length)) failed = true;
+        at += length;
+        return s;
+    }
+
+    bool open(const std::string &name, std::vector<FontFace> &faces)
+    {
+        path = name;
+        file = fopen(path.c_str(), "rb");
+        if (!file) return false;
+        uint8_t h[CARD_HEADER];
+        if (fread(h, 1, sizeof h, file) != sizeof h || memcmp(h, CARD_MAGIC, sizeof CARD_MAGIC) != 0) return false;
+        auto get = [&](int i) { return h[i] | h[i + 1] << 8 | h[i + 2] << 16 | (uint32_t)h[i + 3] << 24; };
+        rules = get(8);
+        headsAt = get(12);
+        firstLetterHead = get(16);
+        facesAt = get(20);
+        faceCount = get(24);
+        size = get(28);
+        // Whole: as long as its header says, as one cut short in its writing is not.
+        if (fseek(file, 0, SEEK_END) != 0 || ftell(file) != (long)size || headsAt + HEADS * 4 > size) return false;
+        uint32_t at = facesAt;
+        for (uint32_t i = 0; i < faceCount && !failed; i++) {
+            FontFace face;
+            face.family = string(at);
+            face.url = string(at);
+            face.base = string(at);
+            face.weightLow = half(at);
+            face.weightHigh = half(at);
+            face.italic = byte(at);
+            faces.push_back(face);
+        }
+        return !failed;
+    }
+
+    // The rule at at, read into the loaded layer if it is not there.
+    const Rule *load(uint32_t at)
+    {
+        auto known = ruleAt.find(at);
+        if (known != ruleAt.end()) return &loaded.rules[known->second];
+        cardStats.miss();
+        uint32_t p = at + 8;   // past the chain's next and the hash
+        uint32_t declarations = word(p);
+        Rule rule;
+        rule.order = (int)word(p + 4);
+        rule.priority = (int)word(p + 8);
+        p += 12;
+        uint8_t flags = byte(p);
+        rule.contextual = flags & 1;
+        rule.firstLetter = flags & 2;
+        rule.compoundCount = byte(p);
+        rule.compoundFirst = (uint32_t)loaded.compounds.size();
+        size_t bytes = 96;
+        for (int i = 0; i < rule.compoundCount && !failed; i++) {
+            Compound compound;
+            compound.combinator = (char)byte(p);
+            uint8_t position = byte(p);
+            compound.firstChild = position & 1;
+            compound.lastChild = position & 2;
+            std::string tag = string(p), id = string(p);
+            if (!tag.empty()) compound.tag = loaded.names.add(tag);
+            if (!id.empty()) compound.id = loaded.names.add(id);
+            compound.classCount = (uint16_t)half(p);
+            compound.classFirst = (uint32_t)loaded.classNames.size();
+            for (int k = 0; k < compound.classCount && !failed; k++) {
+                std::string name = string(p);
+                loaded.classNames.push_back(loaded.names.add(name));
+                bytes += name.size() + 8;
+            }
+            loaded.compounds.push_back(compound);
+            bytes += sizeof compound + tag.size() + id.size() + 2;
+        }
+        auto block = declarationsAt.find(declarations);
+        if (block != declarationsAt.end()) rule.declarations = block->second;
+        else {
+            StyleMap styles;
+            uint32_t q = declarations;
+            for (uint32_t n = half(q); n > 0 && !failed; n--) {
+                std::string property = string(q);
+                std::string value = string(q);
+                styles[property] = value;
+            }
+            styles.shrink();
+            bytes += styles.bytes() + 48;
+            rule.declarations = std::make_shared<const StyleMap>(std::move(styles));
+            declarationsAt[declarations] = rule.declarations;
+        }
+        if (failed) return nullptr;
+        ruleAt[at] = (uint32_t)loaded.rules.size();
+        loaded.rules.push_back(std::move(rule));
+        loadedBytes += bytes;
+        return &loaded.rules.back();
+    }
+
+    // Each rule of the chain from head whose key's hash is hash (any, for ::first-letter's).
+    template <typename F> void chain(uint32_t head, uint32_t hash, bool any, F &&each)
+    {
+        for (uint32_t at = head, steps = 0; at && !failed && steps < rules; steps++) {
+            uint32_t next = word(at);
+            if (any || word(at + 4) == hash)
+                if (const Rule *rule = load(at)) each(rule);
+            at = next;
+        }
+    }
+    uint32_t head(uint32_t hash) { return word(headsAt + (hash % HEADS) * 4); }
+
+    // Forget the rules read, past the budget: at the start of a lookup, so none a lookup
+    // found is forgotten while it is matched.
+    void trim()
+    {
+        if (loadedBytes <= LOADED_BUDGET) return;
+        cardStats.evicted(loaded.rules.size());
+        loaded.rules.clear();
+        loaded.compounds.clear();
+        loaded.classNames.clear();
+        loaded.names = NamePool();
+        ruleAt.clear();
+        declarationsAt.clear();
+        loadedBytes = 0;
+    }
+};
+
+// One CardSheet a file, shared by every sheet that links it while any does.
+std::vector<std::weak_ptr<StyleSheet::CardSheet>> &StyleSheet::cardSheets()
+{
+    static std::vector<std::weak_ptr<CardSheet>> sheets;
+    return sheets;
+}
+
+// A sheet as it is compiled for the card: its records written as its rules are parsed, the
+// chains' heads and @font-face rules kept until the end.
+struct StyleSheet::Compiler {
+    std::string path, part;
+    FILE *file = nullptr;
+    uint32_t at = 0, rules = 0, firstLetterHead = 0;
+    uint32_t heads[HEADS] = {};
+    std::vector<FontFace> faces;
+    bool ok = true;
+
+    ~Compiler()
+    {
+        if (file) {
+            fclose(file);
+            remove(part.c_str());
+        }
+    }
+    bool begin(const std::string &name)
+    {
+        path = name;
+        part = name + ".part";
+        mkdir("/sdcard/book_data", 0777);
+        mkdir(CARD_DIR, 0777);
+        file = fopen(part.c_str(), "wb");
+        if (!file) return false;
+        uint8_t zero[CARD_HEADER] = {};
+        bytes(zero, sizeof zero);
+        return ok;
+    }
+    void bytes(const void *data, size_t n)
+    {
+        ok = ok && fwrite(data, 1, n, file) == n;
+        at += (uint32_t)n;
+    }
+    void byte(uint8_t v) { bytes(&v, 1); }
+    void half(uint32_t v)
+    {
+        uint8_t b[2] = {(uint8_t)v, (uint8_t)(v >> 8)};
+        bytes(b, 2);
+    }
+    void word(uint32_t v)
+    {
+        uint8_t b[4] = {(uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16), (uint8_t)(v >> 24)};
+        bytes(b, 4);
+    }
+    void string(const std::string &s)
+    {
+        size_t n = std::min<size_t>(s.size(), 0xFFFF);
+        half((uint32_t)n);
+        bytes(s.data(), n);
+    }
+    uint32_t declarations(const StyleMap &styles)
+    {
+        uint32_t where = at;
+        half((uint32_t)styles.size());
+        for (const auto &[property, value] : styles) {
+            string(std::string(property));
+            string(value);
+        }
+        return where;
+    }
+    // A rule's record, its compounds written by compounds, linked into its chain.
+    template <typename F>
+    void rule(uint32_t hash, bool firstLetter, uint32_t declarationsAt, int priority, bool contextual, int count, F &&compounds)
+    {
+        uint32_t &head = firstLetter ? firstLetterHead : heads[hash % HEADS];
+        uint32_t where = at;
+        word(head);
+        word(hash);
+        word(declarationsAt);
+        word(rules++);
+        word((uint32_t)priority);
+        byte((contextual ? 1 : 0) | (firstLetter ? 2 : 0));
+        byte((uint8_t)count);
+        compounds();
+        head = where;
+    }
+    bool finish()
+    {
+        uint32_t headsAt = at;
+        for (uint32_t h : heads) word(h);
+        uint32_t facesAt = at;
+        for (const FontFace &face : faces) {
+            string(face.family);
+            string(face.url);
+            string(face.base);
+            half((uint32_t)face.weightLow);
+            half((uint32_t)face.weightHigh);
+            byte(face.italic);
+        }
+        uint8_t h[CARD_HEADER] = {};
+        memcpy(h, CARD_MAGIC, sizeof CARD_MAGIC);
+        uint32_t fields[] = {rules, headsAt, firstLetterHead, facesAt, (uint32_t)faces.size(), at};
+        for (int i = 0; i < 6; i++)
+            for (int k = 0; k < 4; k++) h[8 + 4 * i + k] = (uint8_t)(fields[i] >> (8 * k));
+        ok = ok && fseek(file, 0, SEEK_SET) == 0 && fwrite(h, 1, sizeof h, file) == sizeof h;
+        ok = fclose(file) == 0 && ok;
+        file = nullptr;
+        if (ok) {
+            remove(path.c_str());
+            ok = rename(part.c_str(), path.c_str()) == 0;
+        }
+        if (!ok) remove(part.c_str());
+        else trimCardFolder(CARD_DIR, CARD_BUDGET);
+        return ok;
+    }
+};
+
+// The sheet at path, compiled before, opened (or found open) and its rules put after this
+// sheet's own, its @font-face rules read. Whether it could be.
+bool StyleSheet::attachCard(const std::string &path)
+{
+    std::shared_ptr<CardSheet> card;
+    auto &sheets = cardSheets();
+    sheets.erase(std::remove_if(sheets.begin(), sheets.end(), [](const auto &w) { return w.expired(); }), sheets.end());
+    for (const auto &w : sheets)
+        if (auto open = w.lock(); open && open->path == path) card = open;
+    std::vector<FontFace> faces;
+    if (!card) {
+        card = std::make_shared<CardSheet>();
+        if (!card->open(path, faces)) return false;
+        sheets.push_back(card);
+    } else {
+        // Its faces, from the file, as each sheet linking it registers them.
+        uint32_t at = card->facesAt;
+        for (uint32_t i = 0; i < card->faceCount && !card->failed; i++) {
+            FontFace face;
+            face.family = card->string(at);
+            face.url = card->string(at);
+            face.base = card->string(at);
+            face.weightLow = card->half(at);
+            face.weightHigh = card->half(at);
+            face.italic = card->byte(at);
+            faces.push_back(face);
+        }
+    }
+    Data &sheet = writable();
+    for (FontFace &face : faces) sheet.fontFaces.push_back(std::move(face));
+    sheet.cards.push_back({card, (int)(sheet.baseRules + sheet.ordered)});
+    sheet.ordered += card->rules;
+    return true;
+}
+
+bool StyleSheet::cardBegin(const std::string &card)
+{
+    std::string path = std::string(CARD_DIR) + "/" + card;
+    if (attachCard(path)) return true;
+    auto compiler = std::make_unique<Compiler>();
+    if (compiler->begin(path)) compiling = compiler.release();
+    return false;
+}
+
+void StyleSheet::cardEnd(bool finish)
+{
+    if (!compiling) return;
+    std::unique_ptr<Compiler> compiler(compiling);
+    compiling = nullptr;
+    if (!finish) return;
+    // Written whole, it is attached as one compiled before would be. A sheet the card could
+    // not keep (full, or failing) is lost to this chapter, as its stream has been read.
+    if (!compiler->finish() || !attachCard(compiler->path))
+        ESP_LOGE("css", "%s could not be kept on the card; its rules are left out", compiler->path.c_str());
+    else
+        ESP_LOGI("css", "%s compiled for the card, %u rules", compiler->path.c_str(), (unsigned)compiler->rules);
+}
+
+void StyleSheet::cardFace(const FontFace &face)
+{
+    compiling->faces.push_back(face);
+}
+
 void StyleSheet::addRule(const std::string &selectors, const StyleMap &declarations, int origin)
 {
     // A selector's compound as it is read, before it is kept (Compound).
@@ -414,6 +853,11 @@ void StyleSheet::addRule(const std::string &selectors, const StyleMap &declarati
     std::shared_ptr<const StyleMap> shared[2];
     if (!normal.empty()) shared[0] = std::make_shared<const StyleMap>(std::move(normal));
     if (!important.empty()) shared[1] = std::make_shared<const StyleMap>(std::move(important));
+    // Compiled for the card, each block is written once, before the rules of its list.
+    uint32_t declarationsAt[2] = {};
+    if (compiling)
+        for (int pass = 0; pass < 2; pass++)
+            if (shared[pass]) declarationsAt[pass] = compiling->declarations(*shared[pass]);
 
     // Each selector of the list, between commas, as forEachField takes them (split.h).
     std::string text;
@@ -485,13 +929,33 @@ void StyleSheet::addRule(const std::string &selectors, const StyleMap &declarati
         std::string key = !last.id.empty() ? "#" + last.id : !last.classes.empty() ? "." + last.classes[0] : last.tag.empty() ? "*" : last.tag;
         uint32_t hash = keyHash(key.data(), key.size());
         bool contextual = selector.size() > 1 || last.firstChild || last.lastChild;
+        if (compiling) {
+            if (selector.size() > 255) continue;
+            for (int pass = 0; pass < 2; pass++) {
+                if (!shared[pass]) continue;
+                compiling->rule(hash, firstLetter, declarationsAt[pass], (pass ? 3 * 1000000 : origin * 1000000) + specificity,
+                                contextual, (int)selector.size(), [&] {
+                                    for (const Parsed &parsed : selector) {
+                                        compiling->byte((uint8_t)parsed.combinator);
+                                        compiling->byte((parsed.firstChild ? 1 : 0) | (parsed.lastChild ? 2 : 0));
+                                        compiling->string(parsed.tag);
+                                        compiling->string(parsed.id);
+                                        compiling->half((uint32_t)parsed.classes.size());
+                                        for (const std::string &name : parsed.classes) compiling->string(name);
+                                    }
+                                });
+            }
+            continue;
+        }
         Data *kept = nullptr;   // the sheet its compounds are kept in, once
         uint32_t first = 0;
         for (int pass = 0; pass < 2; pass++) {
             if (!shared[pass]) continue;
             if (!BOARD_PSRAM && parseStartFree && parseStartFree > heap_caps_get_free_size(MALLOC_CAP_8BIT) + RULE_BUDGET) {
                 Data &held = writable();
-                if (!held.full) ESP_LOGW("css", "a style sheet's rules past %u bytes are left out", (unsigned)RULE_BUDGET);
+                if (!held.full)
+                    ESP_LOGW("css", "a style sheet's rules past %u bytes are left out, %u kept", (unsigned)RULE_BUDGET,
+                             (unsigned)held.rules.size());
                 held.full = true;
                 return;
             }
@@ -519,7 +983,7 @@ void StyleSheet::addRule(const std::string &selectors, const StyleMap &declarati
             rule.declarations = shared[pass];
             rule.priority = (pass ? 3 * 1000000 : origin * 1000000) + specificity;
             rule.firstLetter = firstLetter;
-            rule.order = sheet.baseRules + sheet.rules.size();
+            rule.order = (int)(sheet.baseRules + sheet.ordered++);
             uint32_t number = (uint32_t)sheet.rules.size();
             if (firstLetter) sheet.firstLetterRules.push_back(number);
             else sheet.index.insert(std::upper_bound(sheet.index.begin(), sheet.index.end(), std::make_pair(hash, UINT32_MAX)),
@@ -612,12 +1076,22 @@ const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
     // Each layer's: the book's, and the defaults below them.
     std::vector<Found> &candidates = work.candidates;
     candidates.clear();
+    // A sheet kept on the card forgets the rules it read past its budget before the lookup,
+    // never during it, so none found here is forgotten while it is matched.
+    for (const Data *layer = data.get(); layer; layer = layer->base.get())
+        for (const Data::Card &card : layer->cards) card.sheet->trim();
     auto gather = [&](const std::string &key) {
         uint32_t hash = keyHash(key.data(), key.size());
-        for (const Data *layer = data.get(); layer; layer = layer->base.get())
+        for (const Data *layer = data.get(); layer; layer = layer->base.get()) {
             for (auto at = std::lower_bound(layer->index.begin(), layer->index.end(), std::make_pair(hash, 0u));
                  at != layer->index.end() && at->first == hash; ++at)
                 candidates.push_back({layer, &layer->rules[at->second]});
+            for (const Data::Card &card : layer->cards) {
+                CardSheet &sheet = *card.sheet;
+                sheet.chain(sheet.head(hash), hash, false,
+                            [&](const Rule *rule) { candidates.push_back({&sheet.loaded, rule, card.orderBase}); });
+            }
+        }
     };
     auto lookup = [&](char prefix, const char *name, size_t length) {
         std::string &key = work.key;
@@ -645,13 +1119,13 @@ const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
     std::sort(candidates.begin(), candidates.end());
     candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
 
-    std::vector<const Rule *> &matching = work.matching;
+    std::vector<Found> &matching = work.matching;
     matching.clear();
     for (const Found &candidate : candidates)
-        if (matches(*candidate.layer, *candidate.rule, candidate.rule->compoundCount - 1, &element)) matching.push_back(candidate.rule);
+        if (matches(*candidate.layer, *candidate.rule, candidate.rule->compoundCount - 1, &element)) matching.push_back(candidate);
     // Rules' orders differ, so this orders them fully, as a stable sort would.
-    std::sort(matching.begin(), matching.end(), [](const Rule *a, const Rule *b) {
-        return a->priority != b->priority ? a->priority < b->priority : a->order < b->order;
+    std::sort(matching.begin(), matching.end(), [](const Found &a, const Found &b) {
+        return a.rule->priority != b.rule->priority ? a.rule->priority < b.rule->priority : a.order() < b.order();
     });
 
     bool contextFree = true;
@@ -677,15 +1151,15 @@ const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
     // caption) is kept together as <figure> is, at the reader's origin, which the book's
     // rules override.
     if (role && strcasecmp(role, "figure") == 0) styles["break-inside"] = "avoid";
-    for (const Rule *rule : matching)
-        for (const auto &[property, value] : *rule->declarations) styles[property] = value;
+    for (const Found &found : matching)
+        for (const auto &[property, value] : *found.rule->declarations) styles[property] = value;
     // The style attribute outranks the rules, other than !important ones.
     if (attribute) {
         for (const auto &[property, value] : parse_declarations(attribute))
             if (value.find("!important") == std::string::npos) styles[property] = value;
-        for (const Rule *rule : matching)
-            if (rule->priority >= 3 * 1000000)
-                for (const auto &[property, value] : *rule->declarations) styles[property] = value;
+        for (const Found &found : matching)
+            if (found.rule->priority >= 3 * 1000000)
+                for (const auto &[property, value] : *found.rule->declarations) styles[property] = value;
     }
     if (contextFree) data->memoBytes += styles.bytes();
     memoStats.holds(data->memoBytes, data->memo.size());
@@ -696,17 +1170,25 @@ const StyleMap &StyleSheet::firstLetter(const xml::XMLElement &element) const
 {
     StyleMap &styles = work.firstLetter;
     styles.clear();
-    std::vector<const Rule *> &matching = work.matching;
+    std::vector<Found> &matching = work.matching;
     matching.clear();
-    for (const Data *layer = data.get(); layer; layer = layer->base.get())
+    for (const Data *layer = data.get(); layer; layer = layer->base.get()) {
+        for (const Data::Card &card : layer->cards) card.sheet->trim();
         for (int index : layer->firstLetterRules)
             if (matches(*layer, layer->rules[index], layer->rules[index].compoundCount - 1, &element))
-                matching.push_back(&layer->rules[index]);
+                matching.push_back({layer, &layer->rules[index]});
+        for (const Data::Card &card : layer->cards) {
+            CardSheet &sheet = *card.sheet;
+            sheet.chain(sheet.firstLetterHead, 0, true, [&](const Rule *rule) {
+                if (matches(sheet.loaded, *rule, rule->compoundCount - 1, &element)) matching.push_back({&sheet.loaded, rule, card.orderBase});
+            });
+        }
+    }
     if (matching.empty()) return styles;
-    std::sort(matching.begin(), matching.end(), [](const Rule *a, const Rule *b) {
-        return a->priority != b->priority ? a->priority < b->priority : a->order < b->order;
+    std::sort(matching.begin(), matching.end(), [](const Found &a, const Found &b) {
+        return a.rule->priority != b.rule->priority ? a.rule->priority < b.rule->priority : a.order() < b.order();
     });
-    for (const Rule *rule : matching)
-        for (const auto &[property, value] : *rule->declarations) styles[property] = value;
+    for (const Found &found : matching)
+        for (const auto &[property, value] : *found.rule->declarations) styles[property] = value;
     return styles;
 }

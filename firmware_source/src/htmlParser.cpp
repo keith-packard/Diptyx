@@ -26,6 +26,9 @@ static CacheStats::Counter imageSizeStats("picture sizes");
 // Text nodes before a preview's page: skipped whole without decoding (hits), or decoded (misses).
 static CacheStats::Counter skippedTextStats("text skipped undecoded");
 static const char *TAG = "HTML Parser";
+// Without PSRAM, a chapter's <style> block up to this long is parsed into memory; a longer one
+// is kept on the card.
+static const size_t INLINE_IN_MEMORY = 2048;
 
 const std::vector<std::string_view> HEADER_TAGS = {"h1", "h2", "h3", "h4", "h5", "h6"};
 // Elements laid out as blocks unless the book's CSS says otherwise.
@@ -802,8 +805,30 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
     if (!styleHierarchy.empty()) noResumes = true;
     for (const xml::XMLNode *child = element.FirstChild(); child; child = child->NextSibling())
       if (child->ToText()) {
-        inlineStyleStats.miss(strlen(child->Value()));
-        styleSheet.parse(child->Value(), base_path);
+        const char *text = child->Value();
+        size_t length = strlen(text);
+        inlineStyleStats.miss(length);
+        // A short block is parsed into memory, which it takes little of (many chapters carry
+        // one of a rule or two, as much as a sheet's file on the card takes for its chains).
+        if (BOARD_PSRAM || length <= INLINE_IN_MEMORY) {
+          styleSheet.parse(text, base_path);
+          continue;
+        }
+        // Without PSRAM, a longer one is kept on the card as a linked sheet is
+        // (StyleSheet::parseStream), named by its text and the chapter's path, which its URLs
+        // are resolved against.
+        uint32_t hash = 2166136261u, baseHash = 2166136261u;   // FNV-1a
+        for (size_t i = 0; i < length; i++) hash = (hash ^ (unsigned char)text[i]) * 16777619u;
+        for (unsigned char c : base_path) baseHash = (baseHash ^ c) * 16777619u;
+        char name[48];
+        snprintf(name, sizeof name, "i%08lx-%lu-%08lx", (unsigned long)hash, (unsigned long)length, (unsigned long)baseHash);
+        size_t at = 0;
+        styleSheet.parseStream([&](char *buffer, size_t size) {
+          size_t n = std::min(size, length - at);
+          memcpy(buffer, text + at, n);
+          at += n;
+          return n;
+        }, base_path, name);
       }
     sheetsShared = false; // no other chapter has this sheet
     registerFontFaces();

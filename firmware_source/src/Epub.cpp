@@ -2179,7 +2179,21 @@ long EpubParser::parseStyleSheet(const std::string &item_href, StyleSheet &sheet
   }
   itemStats.miss(stream->size());
   ByteSource *source = stream.get();
-  sheet.parseStream([source](char *buffer, size_t size) { return source->read(reinterpret_cast<uint8_t *>(buffer), size); }, base);
+  // Named for the card (StyleSheet::parseStream) by its bytes, as the zip gives their CRC-32
+  // and size, and by the path its URLs are resolved against, which its compiled rules hold.
+  std::string card;
+  uint32_t crc;
+  size_t size;
+  if (zip.file_info(normalise_path(item_href).c_str(), crc, size))
+  {
+    uint32_t hash = 2166136261u;   // FNV-1a of the base
+    for (unsigned char c : base) hash = (hash ^ c) * 16777619u;
+    char name[48];
+    snprintf(name, sizeof name, "%08lx-%lu-%08lx", (unsigned long)crc, (unsigned long)size, (unsigned long)hash);
+    card = name;
+  }
+  sheet.parseStream([source](char *buffer, size_t size) { return source->read(reinterpret_cast<uint8_t *>(buffer), size); },
+                    base, card);
   return (long)stream->size();
 }
 

@@ -44,8 +44,11 @@ public:
         int chapterStart = 0; // where chapters begin (ChapterStart)
     };
     // The page layout's version. It is raised when the firmware lays books out differently,
-    // so books are paginated again.
-    static const int LAYOUT_VERSION = 51;
+    // so books are paginated again. Without PSRAM it is one more: there books' style sheets
+    // were cut short in memory, and are now kept whole on the card (StyleSheet::parseStream),
+    // so the pages counted before no longer match: laid out from their old starts, the X3's
+    // simulator's heap reached 1.6 MB.
+    static const int LAYOUT_VERSION = BOARD_PSRAM ? 51 : 52;
 
     struct BookMark {
         int pageIndex = 0;

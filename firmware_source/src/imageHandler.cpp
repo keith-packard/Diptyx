@@ -10,8 +10,8 @@
 #include "esp_heap_caps.h"  // for heap_caps_get_free_size
 #include "esp_timer.h"
 #include "ZipFile.h"
+#include "cardFolder.h"
 #include <array>
-#include <dirent.h>
 #include <sys/stat.h>
 
 // The light and dark grays' reflectance, in thousandths of white's, as dithering takes them:
@@ -1554,33 +1554,6 @@ struct PictureWriter : RowOutput {
     }
 };
 
-// The oldest pictures removed until those left come within the budget: a pass over the
-// folder for each, holding nothing but the oldest found, as it runs only past the budget.
-void trimPictures()
-{
-    for (;;) {
-        DIR *dir = opendir(PICTURE_DIR);
-        if (!dir) return;
-        uint64_t total = 0;
-        std::string oldest;
-        time_t oldestTime = 0;
-        while (struct dirent *e = readdir(dir)) {
-            if (e->d_name[0] == '.') continue;
-            std::string path = std::string(PICTURE_DIR) + "/" + e->d_name;
-            struct stat st;
-            if (stat(path.c_str(), &st) != 0) continue;
-            total += st.st_size;
-            if (oldest.empty() || st.st_mtime < oldestTime) {
-                oldest = path;
-                oldestTime = st.st_mtime;
-            }
-        }
-        closedir(dir);
-        if (total <= PICTURE_BUDGET || oldest.empty()) return;
-        remove(oldest.c_str());
-    }
-}
-
 // Draw the cached picture as BandDrawer draws one as it is made; false if the file is not
 // this picture at this size.
 bool drawCached(Renderer &renderer, const std::string &file, int startX, int startY, int width, int height, int w, int h,
@@ -1742,7 +1715,7 @@ Image::Converted Image::convert(const std::string &file, int w, int h)
     }
     ESP_LOGI(TAG, "%s converted, %dx%d into %dx%d, in %lld ms", imagePath.c_str(), sourceW, sourceH, w, h,
              (long long)((esp_timer_get_time() - from) / 1000));
-    trimPictures();
+    trimCardFolder(PICTURE_DIR, PICTURE_BUDGET);
     return Converted::WRITTEN;
 }
 

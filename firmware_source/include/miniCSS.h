@@ -86,9 +86,27 @@ public:
     // A book's sheet read as it streams in, read filling a buffer and returning how much it
     // filled (0 at the end): in pieces that each end where a rule closes, so the sheet is
     // never held whole, nor copied without its comments.
-    void parseStream(const std::function<size_t(char *, size_t)> &read, const std::string &base = "");
+    // Given card, a name for the sheet (its bytes and base), and without PSRAM, its rules are
+    // kept in a file on the card, compiled once (the first time any book's chapter links it)
+    // and read as the cascade asks for them, so a sheet of any length costs a few KB of
+    // memory (CardSheet); its @font-face rules are read into memory.
+    void parseStream(const std::function<size_t(char *, size_t)> &read, const std::string &base = "",
+                     const std::string &card = "");
 private:
     size_t parseStartFree = 0;   // the heap's free bytes as a streamed sheet's parse began
+    struct CardSheet;
+    struct Compiler;
+    Compiler *compiling = nullptr;   // while a sheet is compiled for the card
+    static std::vector<std::weak_ptr<CardSheet>> &cardSheets();
+    bool attachCard(const std::string &path);
+    // The sheet named card attached if it was compiled before (true), else its compiling
+    // begun, if the card can take it; ended, the compiled sheet attached (finish) or dropped.
+    bool cardBegin(const std::string &card);
+    void cardEnd(bool finish);
+public:
+    struct FontFace;
+private:
+    void cardFace(const FontFace &face);
 public:
     // A FontFace is a font the book supplies (@font-face). It records the family as CSS
     // names it, lowercased, the face's style, and its file, a URL relative to base. Its
@@ -153,10 +171,14 @@ private:
         int order;
     };
     struct Data;
-    // A rule found for an element, and the sheet's layer it is in, which holds its compounds.
+    // A rule found for an element, and the sheet's layer it is in, which holds its compounds;
+    // and, for a rule read from a sheet on the card, where that sheet's rules begin in its
+    // layer's order (a card's rules are numbered from 0).
     struct Found {
         const Data *layer;
         const Rule *rule;
+        int orderBase = 0;
+        int order() const { return orderBase + rule->order; }
         bool operator<(const Found &other) const { return rule < other.rule; }
         bool operator==(const Found &other) const { return rule == other.rule; }
     };
@@ -172,6 +194,15 @@ private:
         // follow.
         std::shared_ptr<const Data> base;
         size_t baseRules = 0;
+        // Rules numbered in this layer, its own and its sheets' on the card, which number
+        // the next one (a rule's order is baseRules and this).
+        uint32_t ordered = 0;
+        // Its sheets kept on the card, each with where its rules begin in the order.
+        struct Card {
+            std::shared_ptr<CardSheet> sheet;
+            int orderBase;
+        };
+        std::vector<Card> cards;
         bool defaults = false;   // this is the reader's defaults
         bool full = false;   // its rules reached their budget (StyleSheet::addRule)
         std::vector<FontFace> fontFaces;
@@ -203,7 +234,7 @@ private:
         StyleMap firstLetter;
         std::string memoKey, key;
         std::vector<Found> candidates;
-        std::vector<const Rule *> matching;
+        std::vector<Found> matching;
         Work() = default;
         Work(const Work &) {}
         Work &operator=(const Work &) { return *this; }
