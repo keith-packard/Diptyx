@@ -504,6 +504,23 @@ static void start()
         device.deviceSettings.doubleTapJoystickMs = 0;
     }
     device.loadFont();
+    if (!BOARD_PSRAM) {
+        // As the X3 starts (x3Main.cpp): the library is not listed, its menu read from the
+        // catalog when entered; the book read last is opened from its record.
+        menus->updateSettingsValues();
+        struct stat st;
+        std::string path = device.state == Device::State::Reading ? device.activeBookPath : std::string();
+        Book *book = !path.empty() && stat(path.c_str(), &st) == 0 ? books->openBeforeListing(path) : nullptr;
+        if (book) {
+            books->openedEarly = book;
+            menus->openBook(book);
+        }
+        if (!reader->book) {
+            device.state = Device::State::Menu;
+            menus->drawMenu();
+        }
+        return;
+    }
     books->listBooks();
     menus->updateSettingsValues();
     menus->layoutLibraryMenu();
@@ -834,6 +851,9 @@ int main(int argc, char **argv)
             if (!tlsfHeapStart((size_t)size)) { fprintf(stderr, "no TLSF heap\n"); return 2; }
         }
         else if (a == "--tlsf-strict") strictHeap = true;
+        // --heap-peak-dump FILE: the emulated heap dumped at each new peak of use, so the file
+        // left shows what was held at the highest.
+        else if (a == "--heap-peak-dump" && i + 1 < argc) tlsfHeapPeakDump(argv[++i]);
 #endif
         else if (a == "--model") Clock::modeled = true;
         else if (a == "--cpu-ratio" && i + 1 < argc) Clock::cpuRatio = atof(argv[++i]);

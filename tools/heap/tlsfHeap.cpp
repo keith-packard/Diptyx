@@ -146,6 +146,17 @@ TlsfHeapStats tlsfHeapStats()
     return stats;
 }
 
+// Where the heap is dumped at each new peak (tlsfHeapPeakDump), and the use last dumped.
+static std::string peakDumpPath;
+static size_t peakDumped = 0;
+
+void tlsfHeapPeakDump(const char *path)
+{
+    std::lock_guard<std::recursive_mutex> guard(lock);
+    peakDumpPath = path ? path : "";
+    peakDumped = 0;
+}
+
 static void account(void *p, bool taken)
 {
     size_t size = tlsf_block_size(p);
@@ -154,6 +165,15 @@ static void account(void *p, bool taken)
         stats.taken++;
         stats.bytesTaken += size;
         if (inUse > stats.peakInUse) stats.peakInUse = inUse;
+        // A peak 4 KB past the last one dumped is dumped, so the file left shows what was held
+        // at the highest: what made the device's lowest free memory.
+        if (!peakDumpPath.empty() && inUse >= peakDumped + 4096 && inUse >= stats.peakInUse) {
+            peakDumped = inUse;
+            bool was = recording;
+            recording = true;   // the dump's own allocations are glibc's
+            tlsfHeapDump(peakDumpPath.c_str());
+            recording = was;
+        }
         // A new peak is sampled once it passes the last peak sampled by 64 KB, as use rises
         // an allocation at a time while a book loads.
         if (inUse >= sampledPeak + 65536 || stats.taken % SAMPLE == 0) {

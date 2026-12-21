@@ -61,3 +61,6 @@ void tlsfHeapInfo(size_t &free, size_t &largest, long &failures);
 // Each block, used or free, in address order: offset, size, used or free, and for one in use
 // its mark and call stack as module+offset, for addr2line.
 void tlsfHeapDump(const char *path);
+// Dump the heap to path at each new peak of use (4 KB past the last dumped), so the file left
+// shows what was held at the highest; null stops it.
+void tlsfHeapPeakDump(const char *path);
