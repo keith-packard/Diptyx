@@ -301,6 +301,11 @@ public:
     bool nodeLeadingSpace = false;
     // Whether an element starts a block that is parsed whole to be kept together.
     bool keptTogether(const xml::XMLElement &element);
+    // The last element keptTogether chose for being kept together (break-inside: avoid),
+    // rather than for being a float or an inline block, whose layout needs all of it: the
+    // one the parse may let go of, laid out then as it streams (MayRelease).
+    const xml::XMLElement *keptBlock = nullptr;
+    bool MayRelease(const xml::XMLElement &element) override;
     // The style keptTogether computed, as its element's start tag was read, for the visit
     // of that element that follows at once, rather than computed again; used once.
     struct {

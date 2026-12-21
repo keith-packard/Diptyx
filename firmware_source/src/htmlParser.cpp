@@ -1003,8 +1003,10 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
         if (!blockifiedInlineBlock) blockifiedInlineBlock = &element;
       }
     }
-    // A block kept together is measured first, and its picture shrunk or a page begun for it.
-    if (!hidden && block && style.keepTogether && style.floatSide == FLOAT_NONE && !measuring &&
+    // A block kept together is measured first, and its picture shrunk or a page begun for it;
+    // unless its parse let go of it as too large to hold (xml::XMLElement::Released), when it
+    // is laid out as it streams, breaking where it must.
+    if (!hidden && block && style.keepTogether && style.floatSide == FLOAT_NONE && !measuring && !element.Released() &&
         !style.breakBefore && !breakPending && !(previewElement >= 0 && !previewStarted))
     {
       fitFigure(element);
@@ -1043,7 +1045,7 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
         if (style.breakBefore) placeOnSide(style.breakSide);
         // A block kept together that begins a page (a chapter's heading, picture and all) is
         // fitted there, on its fresh page, once the break is taken.
-        if (!hidden && style.keepTogether && style.floatSide == FLOAT_NONE && !measuring &&
+        if (!hidden && style.keepTogether && style.floatSide == FLOAT_NONE && !measuring && !element.Released() &&
             !(previewElement >= 0 && !previewStarted))
         {
           fitFigure(element);
@@ -1481,7 +1483,16 @@ bool HtmlParser::keptTogether(const xml::XMLElement &element)
   if (sideFloat(style.floatSide) && !style.initialLetter && strcasecmp(element.Name(), "table") != 0 &&
       !matches(element.Name(), LIST_TAGS))
     return true;
-  return style.keepTogether && style.floatSide == FLOAT_NONE;
+  if (!style.keepTogether || style.floatSide != FLOAT_NONE) return false;
+  keptBlock = &element;
+  return true;
+}
+
+bool HtmlParser::MayRelease(const xml::XMLElement &element)
+{
+  if (&element != keptBlock) return false;
+  ESP_LOGI(TAG, "<%s> kept together is too large to hold: laid out as it streams", element.Name());
+  return true;
 }
 
 // A floated element that is a picture and nothing else (with white space) floats as the
@@ -1734,6 +1745,11 @@ void HtmlParser::parse()
     // stopped below a fixed amount of free PSRAM, which this replaces, left out chapters that
     // would have fit.) Failing in the visit leaves only this parser half done, and it is not
     // used again.
+    // Without PSRAM, a block kept together that holds more than this while it is read whole
+    // is let go and laid out as it streams, as any block too tall for a page is broken: an
+    // O'Reilly book's code listings, each a block kept together of hundreds of spans, ran
+    // the X3 out of memory.
+    doc.wholeBudget = BOARD_PSRAM ? SIZE_MAX : 6 * 1024;
     try {
       if (source) doc.ParseVisiting(source, sourceContext, this, parsedWhole);
       else doc.ParseVisiting(htmlRaw, htmlLength, this, parsedWhole);

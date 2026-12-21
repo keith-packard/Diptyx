@@ -153,6 +153,9 @@ public:
     // Where its start tag begins in the input, in bytes from the start (ParseVisiting), for a
     // later reading to resume there (XMLDocument::resuming).
     long long StartOffset() const { return startOffset; }
+    // An element ParseVisiting began reading whole and let go of past the document's
+    // wholeBudget (XMLVisitor::MayRelease): visited as it streams in, as any other.
+    bool Released() const { return released; }
 
     bool Accept(XMLVisitor *visitor) const override;
 
@@ -164,6 +167,7 @@ private:
     unsigned index = 0;
     unsigned elements = 0;   // child elements seen, kept or not
     long long startOffset = -1;
+    bool released = false;
 };
 
 class XMLText : public XMLNode {
@@ -205,6 +209,10 @@ public:
     // A reading that resumes (XMLDocument::resuming) is given the processing instruction
     // diptyx-resume here, where its own text ends and the document's resumes.
     virtual void Resumed(const char *) {}
+    // Whether an element ParseVisiting is reading whole, which has grown past the document's
+    // wholeBudget, may be visited as it streams in after all: entered now, its children read
+    // so far visited, and the rest as they come.
+    virtual bool MayRelease(const XMLElement &) { return false; }
 };
 
 // Where ParseVisiting's input comes from: each call fills buffer with up to size bytes and
@@ -259,6 +267,9 @@ public:
 
     // Earlier siblings ParseVisiting keeps of each element (for CSS's + and ~).
     static constexpr unsigned KEPT_SIBLINGS = 8;
+    // About the most an element read whole may hold of memory, past which its visitor is
+    // asked whether it may be let go (XMLVisitor::MayRelease); unbounded unless set.
+    size_t wholeBudget = SIZE_MAX;
 
     // A reading resumed partway through a document is given, after the document's text up to
     // the element its open elements begin with, start tags reopening those elements, with the

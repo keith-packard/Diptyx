@@ -279,6 +279,10 @@ private:
     std::string text;
     bool textCdata = false;
     bool done = false;
+    // About what the element being read whole holds so far (XMLDocument::wholeBudget).
+    size_t wholeBytes = 0;
+    void held(size_t bytes);
+    void release();
 
     void child(XMLNode *node);
     void childFailed();
@@ -444,7 +448,11 @@ void Reader::child(XMLNode *node)
     current->append(node);
     if (!visitor) return;
     const Level &level = levels.back();
-    if (level.keep) return;
+    if (level.keep) {
+        const XMLText *t = node->ToText();
+        held(sizeof(XMLText) + (t ? strlen(t->Value()) : 0));
+        return;
+    }
     bool result = level.visitChildren && !level.exited ? node->Accept(visitor) : true;
     current->remove(node);
     if (!result) childFailed();
@@ -467,6 +475,58 @@ void Reader::childFailed()
         }
         if (visitor->VisitExit(*level.node->ToElement())) return;
     }
+}
+
+// A node joined the element being read whole: past the budget, it is let go if its visitor
+// allows.
+void Reader::held(size_t bytes)
+{
+    wholeBytes += bytes;
+    if (wholeBytes > doc.wholeBudget) release();
+}
+
+// Let the element being read whole go: visited from here as it would have been had it never
+// been read whole, so the visitor sees the same calls in the same order. It is entered, each
+// of its children and theirs read so far is visited, the open ones entered as they come, and
+// the rest are visited as they stream in.
+void Reader::release()
+{
+    size_t root = 0;
+    while (root < levels.size() && !levels[root].wholeRoot) root++;
+    if (root == levels.size()) return;
+    XMLElement *element = levels[root].node->ToElement();
+    if (!element || !visitor->MayRelease(*element)) {
+        wholeBytes = 0;   // asked again only once as much more is held
+        return;
+    }
+    element->released = true;
+    for (size_t i = root; i < levels.size(); i++) levels[i].keep = levels[i].wholeRoot = false;
+    for (size_t i = root; i < levels.size(); i++) {
+        Level &level = levels[i];
+        const Level &parent = levels[i - 1];
+        // Entered as startElement enters an element, if its parent's children are visited.
+        if (parent.visitChildren && !parent.exited) {
+            XMLElement *open = level.node->ToElement();
+            level.entered = true;
+            level.visitChildren = visitor->VisitEnter(*open, open->FirstAttribute());
+        }
+        // Its children read so far, all complete but the next level's, visited and let go as
+        // endElement and child let them go: a text gone, an element kept, empty, as an
+        // earlier sibling.
+        XMLNode *open = i + 1 < levels.size() ? levels[i + 1].node : nullptr;
+        for (XMLNode *n = const_cast<XMLNode *>(level.node->FirstChild()); n && n != open;) {
+            XMLNode *next = const_cast<XMLNode *>(n->NextSibling());
+            bool result = level.visitChildren && !level.exited ? n->Accept(visitor) : true;
+            if (n->ToElement()) n->DeleteChildren();
+            else level.node->remove(n);
+            if (!result) {
+                childFailed();
+                return;
+            }
+            n = next;
+        }
+    }
+    wholeBytes = 0;
 }
 
 void Reader::startElement(const XML_Char *name, const XML_Char **attributes)
@@ -508,12 +568,21 @@ void Reader::startElement(const XML_Char *name, const XML_Char **attributes)
         if (!parent.keep && parent.visitChildren && !parent.exited) {
             if (whole && whole(*element)) {
                 level.keep = level.wholeRoot = true;
+                wholeBytes = 0;
             } else {
                 level.entered = true;
                 level.visitChildren = visitor->VisitEnter(*element, element->FirstAttribute());
             }
         }
         levels.push_back(level);
+        current = element;
+        if (level.keep) {
+            size_t bytes = sizeof(XMLElement) + element->name.size();
+            for (const XMLAttribute *a = element->attributes; a; a = a->next)
+                bytes += sizeof(XMLAttribute) + a->name.size() + a->value.size();
+            held(bytes);
+        }
+        return;
     }
     current = element;
     if (!visitor && prune && prune(*element)) pruned = 1;
