@@ -21,6 +21,7 @@
  */
 
 #include "cardFs.h"
+#include "allocation.h"
 #include "board.h"
 
 #include <algorithm>
@@ -121,6 +122,10 @@ bool SharedFiles::seekTo(Node *node, off_t offset)
 int SharedFiles::open(const char *path, int flags, int mode)
 {
     std::lock_guard<std::mutex> guard(lock);
+    // The handles and the files kept open for sharing outlast the caller: never in its arena
+    // (Memory::Arena), where a block still held keeps every chunk from being given back, and
+    // the library's catalog, reading each book in one, grew until it could not write a run.
+    Memory::Arena::Pause pause;
     std::string key = keyOf(path);
     bool write = (flags & O_ACCMODE) != O_RDONLY;
     int fd = 0;
