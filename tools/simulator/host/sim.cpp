@@ -521,8 +521,21 @@ static void start()
 // acted on; the action finished, and presses held back the 10 ms the loop then waits; what
 // it owes drawn; the console's requests served (console.cpp), and "ready" said once all of
 // it is done, as the device's main loop says it; and the book paginated while idle. The
-// caller waits between passes.
+// caller waits between passes. A pass that throws, for want of memory (--tlsf-strict), is
+// abandoned as the device's is, and the device's recovery shows its notice.
+static void passOnce();
 static void pass()
+{
+    try {
+        passOnce();
+    } catch (const std::bad_alloc &) {
+        Device::recoverFromShortage("out of memory");
+    } catch (const std::exception &e) {
+        Device::recoverFromShortage(e.what());
+    }
+}
+
+static void passOnce()
 {
     Device &device = Device::getInstance();
     // Every press latched is owed a "ready", as is the main loop's start.

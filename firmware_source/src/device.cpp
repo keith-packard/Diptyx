@@ -1162,3 +1162,39 @@ void Device::loadAppState() {
 
     nvs_close(nvs);
 }
+
+// Free what is kept only to save time, leave the book if one was open (its pages, part laid
+// out, are not to be trusted), and say so; the next press goes on from the menu. Failures one
+// after another with nothing between them end in an abort, for a core dump and a restart into
+// the menu, rather than a loop.
+void Device::recoverFromShortage(const char *what) noexcept
+{
+    static int inARow = 0;
+    static int64_t last = 0;
+    Memory::report("main loop", what);
+    int64_t now = esp_timer_get_time();
+    inARow = now - last < 10000000 ? inARow + 1 : 1;
+    last = now;
+    if (inARow > 3) {
+        ESP_LOGE(TAG, "memory: failures one after another; restarting");
+        abort();
+    }
+    try {
+        Device &device = getInstance();
+        Memory::release();
+        // The book is closed at once, read or being opened, as freeing it is what makes room;
+        // the notice says so and waits for Close.
+        bool bookClosed = device.reader && device.reader->book != nullptr;
+        if (bookClosed) device.reader->close();   // saved, and its pages and caches freed
+        device.state = State::Menu;
+        device.clearButtonLatches();
+        device.clearQueuedButtons();
+        device.notificationHandler->drawMemoryNotice(bookClosed);
+        device.memoryNoticeShown = true;
+        ESP_LOGI(TAG, "memory: recovered, in the menu");
+        ESP_LOGI(TAG, "ready");
+    } catch (...) {
+        ESP_LOGE(TAG, "memory: recovering failed too; restarting");
+        abort();
+    }
+}

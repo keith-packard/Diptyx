@@ -191,15 +191,10 @@ RTC_NOINIT_ATTR static uint32_t failMagic, failCount;
 static const uint32_t FAIL_MAGIC = 0xfa11ed02;
 RTC_NOINIT_ATTR static char failWhat[4][96];
 
-// A pass of the main loop threw, most likely for want of memory, and its work was abandoned
-// as it unwound: as the Diptyx's recoverFromShortage (main.cpp), the caches give way, the book
-// is closed (its pages, part laid out, are not to be trusted), and a notice says so. Failures
-// one after another with nothing between them end in an abort and a restart, not a loop.
+// A pass of the main loop threw, most likely for want of memory (Device::recoverFromShortage),
+// first kept in RTC memory, for the stall report after a restart.
 static void recoverFromShortage(const char *what) noexcept
 {
-    static int inARow = 0;
-    static int64_t last = 0;
-    Memory::report("main loop", what);
     if (failMagic != FAIL_MAGIC) {
         failMagic = FAIL_MAGIC;
         failCount = 0;
@@ -207,28 +202,7 @@ static void recoverFromShortage(const char *what) noexcept
     snprintf(failWhat[failCount % 4], sizeof failWhat[0], "%lld s: %s; %u free, largest %u", (long long)(esp_timer_get_time() / 1000000),
              what, (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
     failCount++;
-    int64_t now = esp_timer_get_time();
-    inARow = now - last < 10000000 ? inARow + 1 : 1;
-    last = now;
-    if (inARow > 3) {
-        ESP_LOGE(TAG, "memory: failures one after another; restarting");
-        abort();
-    }
-    try {
-        Device &device = Device::getInstance();
-        Memory::release();
-        bool bookClosed = device.reader && device.reader->book != nullptr;
-        if (bookClosed) device.reader->close();   // saved, and its pages and caches freed
-        device.state = Device::State::Menu;
-        device.clearButtonLatches();
-        device.clearQueuedButtons();
-        device.notificationHandler->drawMemoryNotice(bookClosed);
-        device.memoryNoticeShown = true;
-        ESP_LOGI(TAG, "memory: recovered, in the menu");
-    } catch (...) {
-        ESP_LOGE(TAG, "memory: recovering failed too; restarting");
-        abort();
-    }
+    Device::recoverFromShortage(what);
 }
 
 static void reportStall()

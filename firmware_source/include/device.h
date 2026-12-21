@@ -385,6 +385,9 @@ public:
     // middle; in the menus, the left page button, or the right where they are mirrored.
     gpio_num_t backButton();
     bool memoryNoticeShown = false;   // the notice that memory ran out, until Close (Page Left)
+    // A pass of the main loop threw, most likely for want of memory, and its work was
+    // abandoned as it unwound: each board's loop (and the simulator's) calls this.
+    static void recoverFromShortage(const char *what) noexcept;
     static void saveLanguage(const std::string &tag);
     // Index the card's fonts again, after fonts arrived or went while the device ran, keeping
     // the book and menu fonts by family name. Returns whether the menu font changed.
