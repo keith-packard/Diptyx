@@ -98,6 +98,7 @@ private:
     struct Compiler;
     Compiler *compiling = nullptr;   // while a sheet is compiled for the card
     static std::vector<std::weak_ptr<CardSheet>> &cardSheets();
+    static bool releaseCardSheets();
     bool attachCard(const std::string &path);
     // The sheet named card attached if it was compiled before (true), else its compiling
     // begun, if the card can take it; ended, the compiled sheet attached (finish) or dropped.

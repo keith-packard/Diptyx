@@ -1,4 +1,5 @@
 #include "profile.h"
+#include "allocation.h"
 #include "cacheStats.h"
 #include "miniCSS.h"
 #include "board.h"
@@ -443,10 +444,14 @@ struct Block {
     uint64_t used = 0;
     uint8_t bytes[BLOCK];
 };
-Block *cardBlocks()
+// In the heap, not static RAM the board lacks, each block on its own (one array of them, made
+// again after memory ran short, wanted 8.5 KB in one piece of a heap left in smaller ones);
+// let go when memory runs short, and made again as a sheet is next read.
+Block *heldBlocks[BLOCKS];
+Block *cardBlock(uint32_t i)
 {
-    static Block *blocks = new Block[BLOCKS];   // in the heap, not static RAM the board lacks
-    return blocks;
+    if (!heldBlocks[i]) heldBlocks[i] = new Block;
+    return heldBlocks[i];
 }
 uint64_t blockUse = 0;
 }
@@ -465,27 +470,32 @@ struct StyleSheet::CardSheet {
 
     ~CardSheet()
     {
-        Block *blocks = cardBlocks();
         for (uint32_t i = 0; i < BLOCKS; i++)
-            if (blocks[i].owner == this) blocks[i].owner = nullptr;
+            if (heldBlocks[i] && heldBlocks[i]->owner == this) heldBlocks[i]->owner = nullptr;
         if (file) fclose(file);
     }
 
     bool read(uint32_t at, void *buffer, uint32_t length)
     {
         uint8_t *out = static_cast<uint8_t *>(buffer);
-        Block *blocks = cardBlocks();
         while (length) {
             uint32_t number = at / BLOCK;
             Block *block = nullptr;
             for (uint32_t i = 0; i < BLOCKS && !block; i++)
-                if (blocks[i].owner == this && blocks[i].number == number) block = &blocks[i];
+                if (heldBlocks[i] && heldBlocks[i]->owner == this && heldBlocks[i]->number == number) block = heldBlocks[i];
             if (block) cardBlockStats.hit();
             else {
                 cardBlockStats.miss(BLOCK);
-                block = &blocks[0];
-                for (uint32_t i = 1; i < BLOCKS; i++)
-                    if (blocks[i].used < block->used) block = &blocks[i];
+                // A slot not yet made, else the least recently used.
+                uint32_t slot = 0;
+                for (uint32_t i = 0; i < BLOCKS; i++) {
+                    if (!heldBlocks[i]) {
+                        slot = i;
+                        break;
+                    }
+                    if (heldBlocks[i]->used < heldBlocks[slot]->used) slot = i;
+                }
+                block = cardBlock(slot);
                 block->owner = nullptr;
                 if (fseek(file, number * BLOCK, SEEK_SET) != 0) return false;
                 block->length = (uint32_t)fread(block->bytes, 1, BLOCK, file);
@@ -636,11 +646,13 @@ struct StyleSheet::CardSheet {
     }
     uint32_t head(uint32_t hash) { return word(headsAt + (hash % HEADS) * 4); }
 
-    // Forget the rules read, past the budget: at the start of a lookup, so none a lookup
-    // found is forgotten while it is matched.
-    void trim()
+    // Forget the rules read, past the budget (or all of them, as memory runs short): at the
+    // start of a lookup, so none a lookup found is forgotten while it is matched, or outside
+    // any lookup (Memory::Busy).
+    void trim(bool all = false)
     {
-        if (loadedBytes <= LOADED_BUDGET) return;
+        if (!all && loadedBytes <= LOADED_BUDGET) return;
+        if (loaded.rules.empty()) return;
         cardStats.evicted(loaded.rules.size());
         loaded.rules.clear();
         loaded.compounds.clear();
@@ -657,6 +669,23 @@ std::vector<std::weak_ptr<StyleSheet::CardSheet>> &StyleSheet::cardSheets()
 {
     static std::vector<std::weak_ptr<CardSheet>> sheets;
     return sheets;
+}
+
+// As memory runs short: every sheet's rules read, and the blocks, let go, to be read again.
+bool StyleSheet::releaseCardSheets()
+{
+    bool any = false;
+    for (Block *&block : heldBlocks) {
+        any |= block != nullptr;
+        delete block;
+        block = nullptr;
+    }
+    for (const auto &w : cardSheets())
+        if (auto sheet = w.lock()) {
+            any |= !sheet->loaded.rules.empty();
+            sheet->trim(true);
+        }
+    return any;
 }
 
 // A sheet as it is compiled for the card: its records written as its rules are parsed, the
@@ -778,6 +807,9 @@ bool StyleSheet::attachCard(const std::string &path)
         if (auto open = w.lock(); open && open->path == path) card = open;
     std::vector<FontFace> faces;
     if (!card) {
+        static bool registered = false;
+        if (!registered) Memory::onShortage(releaseCardSheets);
+        registered = true;
         card = std::make_shared<CardSheet>();
         if (!card->open(path, faces)) return false;
         sheets.push_back(card);
@@ -1048,13 +1080,14 @@ static CacheStats::Counter memoStats("cascade"), contextStats("cascade unremembe
 // The most the memo holds, emptied to begin again when an entry would pass it, and at most
 // 512 entries. Without PSRAM it is a cost the opening of a book bears at its lowest: in the
 // X3's simulator, Programming Rust's memo held 53 KB, its keys an element's id among them.
-static const size_t MEMO_BUDGET = BOARD_PSRAM ? SIZE_MAX : 16 * 1024;
+static const size_t MEMO_BUDGET = BOARD_PSRAM ? SIZE_MAX : 8 * 1024;
 // An entry's own share: its node, key, and computed styles' vector.
 static const size_t MEMO_ENTRY = 64;
 
 const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
 {
     ProfileSpan span(PROFILE_STYLE);
+    Memory::Busy busy;   // the card's rules read here are not let go while they are matched
     const char *id = element.Attribute("id");
     const char *classes = element.Attribute("class");
     const char *attribute = element.Attribute("style");
@@ -1168,6 +1201,7 @@ const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
 
 const StyleMap &StyleSheet::firstLetter(const xml::XMLElement &element) const
 {
+    Memory::Busy busy;   // as computed's
     StyleMap &styles = work.firstLetter;
     styles.clear();
     std::vector<Found> &matching = work.matching;
