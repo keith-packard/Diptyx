@@ -63,6 +63,7 @@ private:
     TableColumns measureColumns(const xml::XMLElement &table, const Style &style);
     TableColumns columnsFrom(std::vector<int> widths, const Style &style);
     bool streamedWidths(const xml::XMLElement &table, const Style &style, std::vector<int> &widths);
+    bool readAgain(const xml::XMLElement &element, xml::XMLVisitor &visitor);
     int cellWidth(const xml::XMLElement &cell, const Style &style);
     std::vector<OpenElement> openElements;
     std::vector<int> listCounters; // the last number of each open list

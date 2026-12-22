@@ -1482,8 +1482,9 @@ static bool parsedWhole(const xml::XMLElement &element)
 
 bool HtmlParser::measuresAgain(const xml::XMLElement &element) const
 {
-  static bool whole = getenv("TABLES_WHOLE") != nullptr;   // TEMPORARY: for comparing
-  if (whole) return false;
+  // Not one the resuming text reopens (an earlier sibling kept as an empty element), which is
+  // not where its start tag is in the chapter.
+  if (resuming && !resumed) return false;
   return !BOARD_PSRAM && epub && source && element.GetDocument() && element.GetDocument()->CanReadAgain() &&
          element.StartOffset() >= 0;
 }
@@ -1491,10 +1492,26 @@ bool HtmlParser::measuresAgain(const xml::XMLElement &element) const
 // The widest text of each column of a table being read now, measured by reading it again from
 // its start tag, as measureColumns measures one read whole: its rows the table's <tr>s and those
 // of the groups in it, each cell's text in its own style beneath the table's and its row's.
+// Visit an element being read now, not held whole, as Accept would visit it whole: entered,
+// its descendants read again from the card (XMLDocument::ReadAgain), and exited.
+bool HtmlParser::readAgain(const xml::XMLElement &element, xml::XMLVisitor &visitor)
+{
+  std::unique_ptr<ByteSource> text = epub->openChapterAt(base_path, (size_t)(element.StartOffset() + offsetShift));
+  if (!text) return false;
+  struct Read {
+    static long more(void *context, char *buffer, size_t size)
+    {
+      return (long)static_cast<ByteSource *>(context)->read(reinterpret_cast<uint8_t *>(buffer), size);
+    }
+  };
+  xml::XMLDocument *doc = const_cast<xml::XMLDocument *>(element.GetDocument());
+  xml::XMLError result = doc->ReadAgain(const_cast<xml::XMLElement &>(element), Read::more, text.get(), &visitor);
+  if (result != xml::XML_SUCCESS) ESP_LOGW(TAG, "<%s> at %lld could not be read again", element.Name(), element.StartOffset());
+  return result == xml::XML_SUCCESS;
+}
+
 bool HtmlParser::streamedWidths(const xml::XMLElement &table, const Style &style, std::vector<int> &widths)
 {
-  std::unique_ptr<ByteSource> text = epub->openChapterAt(base_path, (size_t)(table.StartOffset() + offsetShift));
-  if (!text) return false;
   class Measure : public xml::XMLVisitor {
   public:
     Measure(HtmlParser &parser, std::vector<int> &widths) : parser(parser), widths(widths) {}
@@ -1563,20 +1580,12 @@ bool HtmlParser::streamedWidths(const xml::XMLElement &table, const Style &style
     size_t column = 0;
     int cell = 0;
   } measure(*this, widths);
-  struct Read {
-    static long more(void *context, char *buffer, size_t size)
-    {
-      return (long)static_cast<ByteSource *>(context)->read(reinterpret_cast<uint8_t *>(buffer), size);
-    }
-  };
   styleHierarchy.push_back(style);
   size_t depth = styleHierarchy.size();
   auto unwindStyles = Memory::onUnwind([&] { styleHierarchy.resize(depth - 1); });
-  xml::XMLDocument *doc = const_cast<xml::XMLDocument *>(table.GetDocument());
-  xml::XMLError result = doc->ReadAgain(const_cast<xml::XMLElement &>(table), Read::more, text.get(), &measure);
+  bool read = readAgain(table, measure);
   styleHierarchy.resize(depth - 1);
-  if (result != xml::XML_SUCCESS) ESP_LOGW(TAG, "<table> at %lld: its columns could not be read again", table.StartOffset());
-  return result == xml::XML_SUCCESS;
+  return read;
 }
 
 bool HtmlParser::keptTogether(const xml::XMLElement &element)
@@ -1599,6 +1608,8 @@ bool HtmlParser::keptTogether(const xml::XMLElement &element)
       !matches(element.Name(), LIST_TAGS))
     return true;
   if (!style.keepTogether || style.floatSide != FLOAT_NONE) return false;
+  // Measured by reading it again from the card instead (measureFigure), where that can be.
+  if (measuresAgain(element)) return false;
   keptBlock = &element;
   return true;
 }
@@ -1778,7 +1789,14 @@ int HtmlParser::measureFigure(const xml::XMLElement &element, int imageLimit, in
   measuring = true;
   contentParser->imageHeightLimit = imageLimit;
   contentParser->images = 0;
-  element.Accept(this);
+  if (!element.FirstChild() && measuresAgain(element))
+  {
+    // Not held whole: its content read again from the card, between its entry and exit, as
+    // Accept would visit it.
+    if (VisitEnter(element, element.FirstAttribute()) && !doneParsing) readAgain(element, *this);
+    VisitExit(element);
+  }
+  else element.Accept(this);
   int pages = currentPage - before.currentPage;
   images = contentParser->images;
   imageHeight = contentParser->imageHeight;

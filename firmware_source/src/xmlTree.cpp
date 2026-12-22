@@ -551,7 +551,9 @@ void Reader::startElement(const XML_Char *name, const XML_Char **attributes)
     std::unique_ptr<XMLElement> made(new XMLElement(&doc));
     XMLElement *element = made.get();
     element->name = name;
-    element->startOffset = (long long)XML_GetCurrentByteIndex64(parser);
+    // Read again, the input begins at the element's own start tag: offsets stay the outer
+    // reading's, so an element within it can be read again in turn.
+    element->startOffset = (long long)XML_GetCurrentByteIndex64(parser) + (within ? within->startOffset : 0);
     element->hasPrecedingWhitespace = precedingWhitespace;
     precedingWhitespace = false;
     XMLAttribute **tail = &element->attributes;
