@@ -628,6 +628,12 @@ static void *fromHeap(std::size_t size, void *caller, bool test)
              test ? "test: injected" : "out of memory:", (unsigned)size, caller,
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_CONTENT),
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_CONTENT));
+    // The first time, the pools as they stand: what held the memory that ran out.
+    static bool reported = false;
+    if (!test && !reported) {
+        reported = true;
+        Memory::Pool::report();
+    }
     throw std::bad_alloc();
 }
 
