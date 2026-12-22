@@ -655,8 +655,18 @@ static void passOnce()
         device.menuHandler->pollWifiScan();
         if (!noticeShown && device.menuHandler->tickClock()) device.menuHandler->drawMenu();
     }
+    // As the X3's main loop does (x3Main.cpp): with a page shown and no menu over it, the
+    // interface fonts' faces and the sizes nothing shown uses are closed until drawn with.
+    if (!BOARD_PSRAM && device.state == Device::State::Reading && device.reader &&
+        device.reader->state != Reader::State::BookMarkMenu && !device.drawOwed && !device.pressWaiting()) {
+        device.renderer->fontHandler.releaseUiFonts();
+        device.renderer->fontHandler.releaseUnusedSizes();
+    }
     paginating = false;
-    if (device.state == Device::State::Reading && device.reader->book && !device.inputPending() && !device.drawOwed)
+    // Counting a book's pages in idle time is not yet on without PSRAM, as on the X3, whose
+    // loop leaves it out (x3Main.cpp); a chapter is counted as it is opened.
+    if (BOARD_PSRAM && device.state == Device::State::Reading && device.reader->book && !device.inputPending() &&
+        !device.drawOwed)
         paginating = device.reader->paginateInBackground();
 }
 
