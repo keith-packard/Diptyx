@@ -133,6 +133,9 @@ const Hyphenator *Hyphenator::forLanguage(int id)
         return found->second.get();
     }
     patternStats.miss();
+    // The card's index and the patterns are kept until the book is closed (forget), so never
+    // in the arena of the job that first asks for them.
+    Memory::Region::Use region(Memory::kept);
     readCardIndex();
     // A language whose table cannot be had, once the caches have given way, is not hyphenated:
     // German's is 342 KB and Hungarian's 637 KB.

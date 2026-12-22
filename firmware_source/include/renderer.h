@@ -208,7 +208,7 @@ public:
     void progressBarSpan(int &x, int &width);
     // Pages filled by a full-panel image (a cover), on which the page number and battery
     // are omitted.
-    std::set<const unsigned char *> fullBleed;
+    std::set<const unsigned char *, std::less<const unsigned char *>, Memory::Lasting<const unsigned char *>> fullBleed;
     void clearScreenBuffer(void);
     void clearScreenBuffer(unsigned char* framebuffer);
     void drawScreenPartial(bool screenID,int partialMinX,int partialMinY,int partialMaxX,int partialMaxY);
