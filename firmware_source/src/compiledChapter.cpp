@@ -25,6 +25,7 @@
 #include "allocation.h"
 #include "byteSource.h"
 #include "chapterSheet.h"
+#include "device.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "xmlTree.h"
@@ -143,6 +144,7 @@ struct Compiler : xml::XMLVisitor {
     static constexpr uint32_t SLOTS = 512;
     Slot slots[SLOTS];
     std::string check;
+    bool abandonOnInput = false, abandoned = false;
 
     Compiler(EpubParser *epub, const std::string &path) : sheet(epub, path, false) {}
 
@@ -214,6 +216,11 @@ struct Compiler : xml::XMLVisitor {
 
     bool VisitEnter(const xml::XMLElement &element, const xml::XMLAttribute *) override
     {
+        // Compiling ahead gives way to a press at once; the chapter is compiled again later.
+        if (abandonOnInput && (Device::getInstance().inputPending() || Device::getInstance().consoleAsked)) {
+            abandoned = true;
+            return false;
+        }
         endCdata();
         const char *name = element.Name();
         bool style = strcasecmp(name, "style") == 0, link = strcasecmp(name, "link") == 0;
@@ -257,7 +264,7 @@ struct Compiler : xml::XMLVisitor {
         write("</");
         write(element.Name());
         write(">");
-        return ok;
+        return ok && !abandoned;
     }
     bool Visit(const xml::XMLText &text) override
     {
@@ -266,17 +273,17 @@ struct Compiler : xml::XMLVisitor {
             if (!inCdata) write("<![CDATA[");
             inCdata = true;
             write(text.Value());
-            return ok;
+            return ok && !abandoned;
         }
         endCdata();
         write(text.Value());
-        return ok;
+        return ok && !abandoned;
     }
     bool Visit(const xml::XMLComment &) override
     {
         endCdata();
         write("<!---->");
-        return ok;
+        return ok && !abandoned;
     }
     void Instruction() override
     {
@@ -294,7 +301,8 @@ long readSource(void *context, char *buffer, size_t size)
     return n ? (long)n : -1;
 }
 
-bool compile(EpubParser &epub, const std::string &path, const std::string &xhtml, const std::string &table)
+bool compile(EpubParser &epub, const std::string &path, const std::string &xhtml, const std::string &table,
+             bool abandonOnInput = false)
 {
     int64_t from = esp_timer_get_time();
     std::unique_ptr<ByteSource> source = epub.openItem(path);
@@ -303,6 +311,7 @@ bool compile(EpubParser &epub, const std::string &path, const std::string &xhtml
     // Its parse in an arena of its own, given back at the end (allocation.h).
     Memory::Arena work("compile");
     std::unique_ptr<Compiler> compiler(new Compiler(&epub, path));
+    compiler->abandonOnInput = abandonOnInput;
     compiler->out = fopen(xhtmlPart.c_str(), "wb");
     compiler->styles = fopen(tablePart.c_str(), "w+b");
     auto closeFiles = [&] {
@@ -330,6 +339,10 @@ bool compile(EpubParser &epub, const std::string &path, const std::string &xhtml
                                              [](const xml::XMLElement &e) { return strcasecmp(e.Name(), "style") == 0; });
     compiler->endCdata();
     compiler->flush();
+    if (compiler->abandoned) {
+        discard();
+        return false;
+    }
     // A malformed chapter is laid out up to its error, as the original is: the compiled copy
     // ends there too, its open elements closed by the parse's end.
     if (result != xml::XML_SUCCESS) ESP_LOGW(TAG, "%s: malformed (%s); compiled up to its error", path.c_str(), doc.ErrorStr());
@@ -361,6 +374,21 @@ bool compile(EpubParser &epub, const std::string &path, const std::string &xhtml
 }
 
 } // namespace
+
+bool isCompiled(EpubParser &epub, const std::string &path)
+{
+    if (!on || !ready(epub.get_path())) return false;
+    struct stat st;
+    return stat(chapterFile(epub.get_path(), path, "xhtml").c_str(), &st) == 0 &&
+           stat(chapterFile(epub.get_path(), path, "sty").c_str(), &st) == 0;
+}
+
+bool compileChapter(EpubParser &epub, const std::string &path, bool abandonOnInput)
+{
+    if (!on || !ready(epub.get_path())) return false;
+    return compile(epub, path, chapterFile(epub.get_path(), path, "xhtml"), chapterFile(epub.get_path(), path, "sty"),
+                   abandonOnInput);
+}
 
 std::unique_ptr<ByteSource> chapter(EpubParser &epub, const std::string &path)
 {

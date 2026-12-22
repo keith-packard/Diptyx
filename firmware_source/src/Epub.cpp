@@ -2107,6 +2107,24 @@ std::unique_ptr<ByteSource> EpubParser::openChapterAt(const std::string &path, s
   return source;
 }
 
+bool EpubParser::compileAhead(int chapter)
+{
+  int count = m_index.spineCount();
+  if (!Compiled::enabled() || count <= 0 || m_compiledAll) return false;
+  chapter = std::max(0, std::min(chapter, count - 1));
+  for (int k = 0; k < count; k++)
+  {
+    std::string path = normalise_path(m_index.href((chapter + k) % count));
+    if (Compiled::isCompiled(*this, path)) continue;
+    // One chapter at each call; given way to a press, it is compiled again later. One the
+    // card refuses is compiled as it is opened instead, and the rest left until then.
+    if (Compiled::compileChapter(*this, path, true) || Device::getInstance().inputPending()) return true;
+    break;
+  }
+  m_compiledAll = true;
+  return false;
+}
+
 std::unique_ptr<ByteSource> EpubParser::openItem(const std::string &path)
 {
   return zip.open_stream(path.c_str());

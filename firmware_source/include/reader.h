@@ -38,6 +38,9 @@ public:
     // position first, giving way to a press; returns whether any remain.
     bool paginateInBackground();
     bool paginateStep();
+    // Compile the open book's next chapter not yet compiled, the reading position's first,
+    // giving way to a press; returns whether any remain.
+    bool compileAhead();
     // Draw the spread offset pages from the reading position. Without PSRAM, its pictures not
     // yet in the picture cache are left out of its layout, converted once it is done, and the
     // spread laid out again (Image::Deferring).

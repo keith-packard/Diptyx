@@ -572,6 +572,11 @@ static void pass()
     if (esp_timer_get_time() - epd.DisplayPowerTimer > epd.holdUs() && epd.displaysPoweredOn && !device.inputPending() &&
         !device.pressWaiting())
         epd.SleepBoth();
+    // The open book's chapters compiled ahead (compiledChapter.h), the reading position's
+    // first, one at each pass, a press stopping it: each in pages of its own, given back.
+    if (device.state == Device::State::Reading && device.reader->book && !device.inputPending() && !device.drawOwed &&
+        !device.pressWaiting())
+        device.reader->compileAhead();
     // Not yet: counting a book's pages in idle time breaks up the heap chapter by chapter
     // (2026-12-20, Mona Lisa Overdrive: after 13 chapters, 31 KB free in blocks of at most
     // 3.4 KB, and chapter 14's 6 KB text node did not fit; 18 KB the largest once counting

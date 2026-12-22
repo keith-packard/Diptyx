@@ -724,6 +724,21 @@ bool Reader::paginateInBackground()
     return more;
 }
 
+bool Reader::compileAhead()
+{
+    // Compiling that runs out of memory stops for the book; its chapters are compiled as they
+    // are opened instead.
+    static const Book *givenUp = nullptr;
+    if(!book || !fileParser || book == givenUp) return false;
+    try {
+        return fileParser->compileAhead(fileParser->getCurrentChapter(book->currentPage));
+    } catch (const std::bad_alloc &) {
+        Memory::report("compiling ahead", "out of memory; the book's chapters are compiled as they are opened");
+        givenUp = book;
+        return false;
+    }
+}
+
 bool Reader::paginateStep()
 {
     if(!book || !fileParser) return false;
