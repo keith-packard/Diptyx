@@ -76,6 +76,11 @@ bool FrameLoan::give(void *pointer)
     return true;
 }
 
+// The same, for C (stb_image.c).
+extern "C" void *frameLoanTake(size_t size) { return FrameLoan::take(size); }
+extern "C" int frameLoanGive(void *pointer) { return FrameLoan::give(pointer); }
+extern "C" int frameLoanHolds(const void *pointer) { return FrameLoan::holds(pointer); }
+
 Reader::Reader()
 {
     // A board of one page has the one frame: no right pages, and no spreads laid out ahead,
