@@ -1155,8 +1155,16 @@
     /* small overhead for correctly authored fonts.                      */
 
     /* Use 50% more than declared, with minimum safety margin of 128. */
+#if TT_SHARED_STACK
+    /* Diptyx: without PSRAM, as declared and a little more: the Vera   */
+    /* faces' programs reach 1364 of their 1517, and the half again     */
+    /* was 3 KB.  A font that overruns it has the glyph loaded again    */
+    /* unhinted (OutlineFont::glyph), so it still draws.                */
+    exec->stackSize = maxp->maxStackElements + 32;
+#else
     exec->stackSize = maxp->maxStackElements +
                       FT_MAX( maxp->maxStackElements / 2, 128 );
+#endif
 
     exec->storeSize = maxp->maxStorage;
     exec->cvtSize   = face->cvt_size;

@@ -858,8 +858,16 @@ const OutlineFont::Glyph &OutlineFont::render(int key, uint32_t index, bool gray
         failed.failed = true;
         return failed;
     };
-    if (FT_Error error = FT_Load_Glyph(face, index, gray ? FT_LOAD_TARGET_MONO : FT_LOAD_RENDER | FT_LOAD_TARGET_MONO))
-        return failure(error);
+    FT_Int32 flags = gray ? FT_LOAD_TARGET_MONO : FT_LOAD_RENDER | FT_LOAD_TARGET_MONO;
+    if (FT_Error error = FT_Load_Glyph(face, index, flags))
+    {
+        // A font whose hinting cannot run (its programs overrun the interpreter's stack,
+        // which without PSRAM is no deeper than the font declares) has the glyph drawn
+        // unhinted rather than not at all.
+        if (FT_Load_Glyph(face, index, flags | FT_LOAD_NO_HINTING) != 0) return failure(error);
+        static int said = 0;
+        if (said++ < 4) ESP_LOGW(TAG, "%s: glyph %u drawn unhinted, its hinting failed: FreeType error %d", filePath.c_str(), index, error);
+    }
     FT_GlyphSlot slot = face->glyph;
     if (gray) if (FT_Error error = FT_Render_Glyph(slot, FT_RENDER_MODE_NORMAL)) return failure(error);
     if (gray && slot->bitmap.pixel_mode == FT_PIXEL_MODE_GRAY)
