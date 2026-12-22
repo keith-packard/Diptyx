@@ -323,6 +323,7 @@ bool compile(EpubParser &epub, const std::string &path, const std::string &xhtml
     std::string xhtmlPart = xhtml + ".part", tablePart = table + ".part";
     // Its parse in an arena of its own, given back at the end (allocation.h).
     Memory::Arena work("compile");
+    StyleSheet::LentBlocks lent(24 * 1024);
     std::unique_ptr<Compiler> compiler(new Compiler(&epub, path));
     compiler->abandonOnInput = abandonOnInput;
     compiler->out = fopen(xhtmlPart.c_str(), "wb");

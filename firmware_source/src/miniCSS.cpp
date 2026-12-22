@@ -435,17 +435,17 @@ static uint32_t keyHash(const char *key, size_t length)
 // then read a rule at a time as the cascade asks. Little-endian:
 //   header   the magic, the rules, where the chains' heads are, the first-letter rules'
 //            chain, where the @font-face rules are and how many
-//   records  declaration blocks (a count, then each property and value), each written once
-//            for its selector list, and rules: the next rule in its chain, its key's hash, its
-//            declarations, its order in the sheet, its priority, its flags (contextual,
-//            ::first-letter), and its compounds (combinator, :first-child and :last-child,
-//            tag, id, classes)
+//   records  rules, each chain's together (regrouped once the sheet is read): the next rule
+//            in its chain, its key's hash, its declarations, its order in the sheet, its
+//            priority, its flags (contextual, ::first-letter), and its compounds (combinator,
+//            :first-child and :last-child, tag, id, classes), each followed by its declaration
+//            block (a count, then each property and value)
 //   heads    a rule chain for each of HEADS hashes, by keyHash as the index files them
 //   faces    the @font-face rules (family, URL, base, weights, italic)
 // Strings are a 16-bit length and the bytes. Offsets of 0 end a chain.
 static const char *CARD_DIR = "/sdcard/book_data/styles";
 static const uint64_t CARD_BUDGET = 4ull << 20;
-static const char CARD_MAGIC[8] = {'D', 'X', 'C', 'S', 'S', ' ', '1', '\n'};
+static const char CARD_MAGIC[8] = {'D', 'X', 'C', 'S', 'S', ' ', '2', '\n'};   // 2: rules by chain
 static const uint32_t CARD_HEADER = 32, HEADS = 256;
 // The rules read from a sheet on the card are kept in memory up to this, then forgotten to
 // begin again, as are the memo's computed styles.
@@ -473,6 +473,45 @@ Block *cardBlocks()
     return heldBlocks;
 }
 uint64_t blockUse = 0;
+
+// Blocks lent while a chapter is compiled (StyleSheet::LentBlocks): the blocks of the first
+// sheet read meanwhile whose file they hold, each at its number, so walking its rules'
+// chains, which run through the whole file, reads each block from the card once. Compiling
+// Programming Rust's chapters read 1.2 million blocks through the eight above; its sheet is
+// 47 KB. In chunks of a page each, as many as the heap gives.
+struct LentBlock {
+    uint32_t length;   // EMPTY until read
+    uint8_t bytes[BLOCK];
+};
+const uint32_t EMPTY = UINT32_MAX, PER_CHUNK = 15, CHUNKS = 16;   // 15 blocks fit a page of 8 KB
+LentBlock *lentChunks[CHUNKS];
+uint32_t lentCount = 0;   // blocks
+const void *lentOwner = nullptr;
+LentBlock *lentBlock(uint32_t number) { return &lentChunks[number / PER_CHUNK][number % PER_CHUNK]; }
+void emptyLent()
+{
+    lentOwner = nullptr;
+    for (uint32_t i = 0; i < lentCount; i++) lentBlock(i)->length = EMPTY;
+}
+}
+
+StyleSheet::LentBlocks::LentBlocks(size_t most)
+{
+    uint32_t chunks = 0;
+    while (chunks < CHUNKS && chunks * PER_CHUNK * BLOCK < most) {
+        LentBlock *chunk = new (std::nothrow) LentBlock[PER_CHUNK];
+        if (!chunk) break;
+        lentChunks[chunks++] = chunk;
+    }
+    lentCount = chunks * PER_CHUNK;
+    emptyLent();
+}
+
+StyleSheet::LentBlocks::~LentBlocks()
+{
+    for (uint32_t i = 0; i * PER_CHUNK < lentCount; i++) delete[] lentChunks[i];
+    lentCount = 0;
+    lentOwner = nullptr;
 }
 
 struct StyleSheet::CardSheet {
@@ -492,6 +531,7 @@ struct StyleSheet::CardSheet {
         if (heldBlocks)
             for (uint32_t i = 0; i < BLOCKS; i++)
                 if (heldBlocks[i].owner == this) heldBlocks[i].owner = nullptr;
+        if (lentOwner == this) emptyLent();
         if (file) fclose(file);
     }
 
@@ -501,6 +541,24 @@ struct StyleSheet::CardSheet {
         Block *blocks = cardBlocks();
         while (length) {
             uint32_t number = at / BLOCK;
+            // From the lent blocks, for the sheet that has them, when its file fits.
+            if (lentCount && (lentOwner == this || !lentOwner) && number < lentCount) {
+                lentOwner = this;
+                LentBlock &lent = *lentBlock(number);
+                if (lent.length == EMPTY) {
+                    cardBlockStats.miss(BLOCK);
+                    if (fseek(file, number * BLOCK, SEEK_SET) != 0) return false;
+                    lent.length = (uint32_t)fread(lent.bytes, 1, BLOCK, file);
+                } else cardBlockStats.hit();
+                uint32_t offset = at - number * BLOCK;
+                if (offset >= lent.length) return false;
+                uint32_t n = std::min(length, lent.length - offset);
+                memcpy(out, lent.bytes + offset, n);
+                out += n;
+                at += n;
+                length -= n;
+                continue;
+            }
             Block *block = nullptr;
             for (uint32_t i = 0; i < BLOCKS && !block; i++)
                 if (blocks[i].owner == this && blocks[i].number == number) block = &blocks[i];
@@ -775,8 +833,115 @@ struct StyleSheet::Compiler {
         compounds();
         head = where;
     }
+    // The rules again, chain by chain, each followed by its declarations, into the file at
+    // path: a chain is walked for each element's keys, and through the rules in the order
+    // they came it read a block of the card for nearly every rule, the eight kept giving
+    // way to one another (compiling Programming Rust's chapters read 1.2 million). Laid out
+    // so, it reads a block or two. Its heads are made the new places.
+    bool regroup(const std::string &to)
+    {
+        FILE *in = fopen(part.c_str(), "rb");
+        FILE *out = in ? fopen(to.c_str(), "wb") : nullptr;
+        if (!out) {
+            if (in) fclose(in);
+            return false;
+        }
+        bool good = true;
+        uint32_t written = 0;
+        std::string record, block;
+        auto put = [&](const void *p, size_t n) {
+            good = good && fwrite(p, 1, n, out) == n;
+            written += (uint32_t)n;
+        };
+        auto get = [&](uint32_t where, void *p, size_t n) {
+            return fseek(in, (long)where, SEEK_SET) == 0 && fread(p, 1, n, in) == n;
+        };
+        auto put32 = [](std::string &s, size_t i, uint32_t v) {
+            for (int k = 0; k < 4; k++) s[i + k] = (char)(v >> (8 * k));
+        };
+        // The bytes of a string (its 16-bit length and itself) at where, appended to s.
+        auto take = [&](uint32_t &where, std::string &s) {
+            uint8_t b[2];
+            if (!get(where, b, 2)) return false;
+            uint32_t n = b[0] | b[1] << 8;
+            size_t was = s.size();
+            s.resize(was + 2 + n);
+            s[was] = (char)b[0];
+            s[was + 1] = (char)b[1];
+            where += 2;
+            if (n && !get(where, &s[was + 2], n)) return false;
+            where += n;
+            return true;
+        };
+        uint8_t zero[CARD_HEADER] = {};
+        put(zero, sizeof zero);
+        auto chain = [&](uint32_t &head) {
+            uint32_t from = head;
+            head = from ? written : 0;
+            while (from && good) {
+                // The record: next, hash, declarations, order, priority, flags, count, compounds.
+                record.assign(22, '\0');
+                if (!get(from, &record[0], 22)) return false;
+                auto word = [&](size_t i) { return (uint32_t)(uint8_t)record[i] | (uint32_t)(uint8_t)record[i + 1] << 8 |
+                                                   (uint32_t)(uint8_t)record[i + 2] << 16 | (uint32_t)(uint8_t)record[i + 3] << 24; };
+                uint32_t next = word(0), declarations = word(8), count = (uint8_t)record[21], where = from + 22;
+                for (uint32_t c = 0; c < count; c++) {
+                    char two[2];
+                    if (!get(where, two, 2)) return false;
+                    record.append(two, 2);
+                    where += 2;
+                    if (!take(where, record) || !take(where, record)) return false;   // tag, id
+                    uint8_t b[2];
+                    if (!get(where, b, 2)) return false;
+                    record.append((const char *)b, 2);
+                    where += 2;
+                    for (uint32_t k = 0, n = b[0] | b[1] << 8; k < n; k++)
+                        if (!take(where, record)) return false;
+                }
+                // Its declarations, right after it.
+                block.clear();
+                uint32_t q = declarations;
+                uint8_t b[2];
+                if (!get(q, b, 2)) return false;
+                block.append((const char *)b, 2);
+                q += 2;
+                for (uint32_t n = b[0] | b[1] << 8; n > 0; n--)
+                    if (!take(q, block) || !take(q, block)) return false;
+                uint32_t here = written;
+                put32(record, 0, next ? here + (uint32_t)(record.size() + block.size()) : 0);
+                put32(record, 8, here + (uint32_t)record.size());
+                put(record.data(), record.size());
+                put(block.data(), block.size());
+                from = next;
+            }
+            return good;
+        };
+        for (uint32_t &h : heads) good = good && chain(h);
+        good = good && chain(firstLetterHead);
+        fclose(in);
+        at = written;
+        // The rest (the heads, the faces, the header) written there, by finish.
+        std::swap(file, out);
+        if (out) fclose(out);
+        if (good) remove(part.c_str());
+        else {
+            fclose(file);
+            file = nullptr;
+            remove(to.c_str());
+        }
+        part = to;
+        return good;
+    }
     bool finish()
     {
+        // The rules regrouped by chain (a second file, the first removed).
+        ok = ok && fflush(file) == 0;
+        if (ok) {
+            fclose(file);
+            file = nullptr;
+            ok = regroup(path + ".chains");
+        }
+        if (!ok) return false;
         uint32_t headsAt = at;
         for (uint32_t h : heads) word(h);
         uint32_t facesAt = at;

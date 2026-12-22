@@ -92,6 +92,17 @@ public:
     // memory (CardSheet); its @font-face rules are read into memory.
     void parseStream(const std::function<size_t(char *, size_t)> &read, const std::string &base = "",
                      const std::string &card = "");
+    // While one is held (a chapter compiled, with memory to spare), blocks of up to most bytes
+    // in all, from the current pool, that the sheets on the card may read their blocks into:
+    // the first sheet read whose file fits keeps its blocks there, read from the card once
+    // rather than again and again through the few blocks that are always there. As many as
+    // the heap gives, none if it gives none.
+    struct LentBlocks {
+        explicit LentBlocks(size_t most);
+        ~LentBlocks();
+        LentBlocks(const LentBlocks &) = delete;
+        LentBlocks &operator=(const LentBlocks &) = delete;
+    };
 private:
     struct CardSheet;
     struct Compiler;
