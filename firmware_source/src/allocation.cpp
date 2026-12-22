@@ -260,6 +260,19 @@ void peakDump(const char *name, int slot, size_t use)
     dumpPool(slot, path);
     dumping = false;
 }
+// OOM_POOLS=DIR: each pool dumped to DIR/NAME.tsv at the first allocation that fails, so the
+// files show what the pools held then.
+void failDump()
+{
+    const char *dir = getenv("OOM_POOLS");
+    if (!dir) return;
+    for (int i = 0; i < SLOTS; i++) {
+        if (!slots[i].inUse) continue;
+        char path[512];
+        snprintf(path, sizeof path, "%s/%s.tsv", dir, slots[i].pool ? slots[i].pool->name : "draining");
+        dumpPool(i, path);
+    }
+}
 void printHeld(const char *where, int slot)
 {
     int shown = 0;
@@ -278,6 +291,7 @@ static void recordStack(const void *, int) {}
 static void forgetStack(const void *) {}
 static void printHeld(const char *, int) {}
 static void peakDump(const char *, int, size_t) {}
+static void failDump() {}
 #endif
 
 bool Memory::startPages(size_t reserve)
@@ -633,6 +647,7 @@ static void *fromHeap(std::size_t size, void *caller, bool test)
     if (!test && !reported) {
         reported = true;
         Memory::Pool::report();
+        failDump();
         memoryFailed();
     }
     throw std::bad_alloc();
