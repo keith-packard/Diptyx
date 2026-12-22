@@ -105,13 +105,24 @@ static bool ready(const std::string &bookPath)
         same = n == want.size() && memcmp(buffer, want.data(), n) == 0;
     }
     if (!same) {
+        ESP_LOGI(TAG, "%s: compiled again (%s)", bookPath.c_str(), id);
         mkdir("/sdcard/book_data", 0777);
         mkdir(ROOT, 0777);
         mkdir(dir.c_str(), 0777);
-        if (DIR *d = opendir(dir.c_str())) {
+        // Each file removed with the folder read afresh, as removing while it is read can
+        // find the same entries again; a file that will not go ends it.
+        for (bool removed = true; removed;) {
+            removed = false;
+            DIR *d = opendir(dir.c_str());
+            if (!d) break;
+            std::string name;
             while (struct dirent *e = readdir(d))
-                if (e->d_name[0] != '.') remove((dir + "/" + e->d_name).c_str());
+                if (e->d_name[0] != '.') {
+                    name = dir + "/" + e->d_name;
+                    break;
+                }
             closedir(d);
+            if (!name.empty()) removed = remove(name.c_str()) == 0;
         }
         FILE *f = fopen(idPath.c_str(), "wb");
         if (!f) return false;
@@ -307,6 +318,8 @@ bool compile(EpubParser &epub, const std::string &path, const std::string &xhtml
     int64_t from = esp_timer_get_time();
     std::unique_ptr<ByteSource> source = epub.openItem(path);
     if (!source) return false;
+    size_t bytes = source->size();
+    ESP_LOGI(TAG, "%s: compiling, %u bytes%s", path.c_str(), (unsigned)bytes, abandonOnInput ? ", ahead" : "");
     std::string xhtmlPart = xhtml + ".part", tablePart = table + ".part";
     // Its parse in an arena of its own, given back at the end (allocation.h).
     Memory::Arena work("compile");
@@ -369,7 +382,8 @@ bool compile(EpubParser &epub, const std::string &path, const std::string &xhtml
         remove(xhtml.c_str());
         return false;
     }
-    ESP_LOGI(TAG, "%s compiled in %lld ms", path.c_str(), (long long)((esp_timer_get_time() - from) / 1000));
+    ESP_LOGI(TAG, "%s compiled in %lld ms (%u bytes)", path.c_str(), (long long)((esp_timer_get_time() - from) / 1000),
+             (unsigned)bytes);
     return true;
 }
 
