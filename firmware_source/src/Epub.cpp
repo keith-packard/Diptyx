@@ -2360,7 +2360,11 @@ CacheStats::Counter styleSheetStats("style sheets");
 
 void EpubParser::keepStyleSheet(const std::string &sequence, const StyleSheet &sheet)
 {
-  if (m_styleSheets.size() >= 4) {
+  // Without PSRAM, one: each is a copy of its rules' tables and the book's font faces (What
+  // If?'s 26, three strings each), and its linked sheets' rules are on the card, so another is
+  // soon made again.
+  const size_t KEPT = BOARD_PSRAM ? 4 : 1;
+  if (m_styleSheets.size() >= KEPT) {
     styleSheetStats.evicted(m_styleSheets.size());
     m_styleSheets.clear();
   }
