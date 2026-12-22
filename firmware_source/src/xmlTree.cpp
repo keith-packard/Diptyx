@@ -408,12 +408,22 @@ private:
     }
     void addText(const char *s, int length);
     void flushText(bool cdata, bool closing = false);
+    void flushPiece();
     bool precedingWhitespace = false;
 };
+
+// Without PSRAM, a long text visited as it streams is passed on in pieces of about this many
+// bytes, rather than gathered whole: a book in one <pre> (Gutenberg's plain-text editions)
+// would otherwise be held entire. Each piece ends after white space where it can, so no word
+// is cut; the cuts fall where they do on every reading, so the texts' places recorded in
+// pages' starts stay true.
+static constexpr size_t TEXT_PIECE = BOARD_PSRAM ? SIZE_MAX : 1024;
 
 void Reader::addText(const char *s, int length)
 {
     if (pruned) return;
+    // In pieces only as it streams: an element read whole holds its text anyway.
+    bool pieces = TEXT_PIECE != SIZE_MAX && visitor && !levels.empty() && !levels.back().keep;
     // Line ends become newlines, as XML says (the default handler sees them as written).
     for (int i = 0; i < length; i++) {
         if (s[i] == '\r') {
@@ -422,12 +432,45 @@ void Reader::addText(const char *s, int length)
         } else {
             text += s[i];
         }
+        // Asked at each character, so where a piece ends depends on the text alone, not on
+        // where Expat's chunks of it fall, which differ as a reading begins elsewhere.
+        if (pieces && text.size() >= TEXT_PIECE) flushPiece();
     }
 }
 
 void Reader::flushText()
 {
     flushText(false);
+}
+
+// Pass on the text so far as a text of its own, but for what follows its last white space
+// (or, with none, the end of its last whole character, outside an entity reference), which
+// begins the next piece. Text all white space is kept, as flushText would take it for none.
+void Reader::flushPiece()
+{
+    size_t start = text.find_first_not_of(" \t\n");
+    if (start == std::string::npos) {
+        // White space alone so far (a long run of it in a <pre>): kept as its last character,
+        // which is as much of it as flushText would pass on.
+        text.erase(0, text.size() - 1);
+        return;
+    }
+    // After the last white space past the text's start; else after the last whole character,
+    // outside an entity reference; else all of it.
+    size_t cut = text.find_last_of(" \t\n");
+    if (cut != std::string::npos && cut > start) cut++;
+    else {
+        cut = text.size();
+        while (cut > start && (static_cast<unsigned char>(text[cut - 1]) & 0xc0) == 0x80) cut--;   // a character's continuation
+        if (cut > start && static_cast<unsigned char>(text[cut - 1]) >= 0xc0) cut--;              // its first byte
+        size_t amp = text.find_last_of('&', cut - 1);
+        if (amp != std::string::npos && amp > start && text.find(';', amp) >= cut) cut = amp;     // an entity reference
+        if (cut <= start) cut = text.size();
+    }
+    Memory::XmlString rest(text, cut);
+    text.resize(cut);
+    flushText(textCdata);
+    text.swap(rest);
 }
 
 // Text ends at markup. White space alone before markup is not text, as TinyXML-2 has it, but

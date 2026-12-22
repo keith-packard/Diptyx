@@ -193,23 +193,24 @@ static const struct { const char *name; gpio_num_t pin; } BUTTONS[] = {
     {"middle", MIDDLE_BUTTON},
 };
 
-// Commands from standard input (headless) or the window, taken by the main loop.
+// Commands from standard input (headless) or the window, taken by the main loop: in the
+// host's memory, as the device holds no such queue.
 static std::mutex commandsLock;
-static std::deque<std::string> commands;
+static std::deque<Sim::HostString, Sim::HostAllocator<Sim::HostString>> commands;
 static std::atomic<bool> quitting{false};
 static bool headlessPresses = false; // scripted presses are spaced as a hand's
 
 void simCommand(const std::string &command)
 {
     std::lock_guard<std::mutex> guard(commandsLock);
-    commands.push_back(command);
+    commands.push_back(Sim::HostString(command.begin(), command.end()));
 }
 
 static bool takeCommand(std::string &command)
 {
     std::lock_guard<std::mutex> guard(commandsLock);
     if (commands.empty()) return false;
-    command = commands.front();
+    command.assign(commands.front().begin(), commands.front().end());
     commands.pop_front();
     return true;
 }
@@ -287,7 +288,7 @@ static bool yielded = false;
 static void putBack(const std::string &command)
 {
     std::lock_guard<std::mutex> guard(commandsLock);
-    commands.push_front(command);
+    commands.push_front(Sim::HostString(command.begin(), command.end()));
     yielded = true;
 }
 

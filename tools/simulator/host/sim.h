@@ -22,6 +22,8 @@
 // The simulator's program, shared by its parts.
 #pragma once
 #include <cstdint>
+#include <cstdlib>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -49,6 +51,23 @@ struct HostMemory {
     HostMemory();
     ~HostMemory();
 };
+// An allocator of the host's memory, for the simulator's own containers (its queue of
+// commands), which the device would never hold.
+template <typename T> struct HostAllocator {
+    using value_type = T;
+    HostAllocator() = default;
+    template <typename U> HostAllocator(const HostAllocator<U> &) {}
+    T *allocate(size_t n)
+    {
+        HostMemory host;
+        if (T *p = static_cast<T *>(malloc(n * sizeof(T)))) return p;
+        throw std::bad_alloc();
+    }
+    void deallocate(T *p, size_t) { free(p); }
+    template <typename U> bool operator==(const HostAllocator<U> &) const { return true; }
+    template <typename U> bool operator!=(const HostAllocator<U> &) const { return false; }
+};
+using HostString = std::basic_string<char, std::char_traits<char>, HostAllocator<char>>;
 // Whether a note or a text box is open, which the computer's keyboard types into.
 bool typing();
 // Text a note cut or copied since last asked, for the computer's clipboard; empty if none.
