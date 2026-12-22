@@ -101,6 +101,18 @@
 
 int64_t last_interaction_time = 0;
 
+#ifdef HAVE_TLSF
+// The heap as it stood at the first allocation that failed, to the file $OOM_DUMP names, in
+// the form "heap dump" writes.
+extern "C" void memoryFailed(void)
+{
+    if (const char *path = getenv("OOM_DUMP")) {
+        Sim::HostMemory host;
+        tlsfHeapDump(path);
+    }
+}
+#endif
+
 namespace Sim {
 bool verbose = false;
 bool console = false;
@@ -344,6 +356,7 @@ static void run(const std::string &command)
         OutlineFont::report();
         fflush(stdout);
     } else if (command.rfind("heap dump ", 0) == 0) {
+        Sim::HostMemory host;
         tlsfHeapDump(command.c_str() + 10);
         printf("heap dumped %s\n", command.c_str() + 10);
         fflush(stdout);

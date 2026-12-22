@@ -633,9 +633,13 @@ static void *fromHeap(std::size_t size, void *caller, bool test)
     if (!test && !reported) {
         reported = true;
         Memory::Pool::report();
+        memoryFailed();
     }
     throw std::bad_alloc();
 }
+
+// Nothing on the device; the simulator's dumps the heap ($OOM_DUMP).
+extern "C" __attribute__((weak)) void memoryFailed(void) {}
 
 // Memory::In<T, pool>, Memory::InPool: from pool, whatever pool is current; else the heap,
 // as operator new.

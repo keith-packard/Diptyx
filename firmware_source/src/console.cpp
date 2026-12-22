@@ -70,6 +70,9 @@ static volatile int chapterRequested = -1;
 // -1 all, -2 none, -3 the reading position's.
 static volatile int resumeCheckRequested = -2;
 static volatile bool catalogBenchRequested = false;
+// "toc": the open book's table of contents, an entry a line: its index, spine item, page as
+// counted so far (no chapter is counted for it), and title.
+static volatile bool tocRequested = false;
 
 // "catalog bench": the library's books written as a run of the catalog (catalog.h), on the
 // card, then read back a screen of ten at a time in the author order, timed, before the
@@ -199,6 +202,11 @@ bool Console::line(const char *line)
     if(strcmp(line, "catalog bench") == 0)
     {
         catalogBenchRequested = true;
+        return true;
+    }
+    if(strcmp(line, "toc") == 0)
+    {
+        tocRequested = true;
         return true;
     }
     if(strncmp(line, "resume check", 12) == 0)
@@ -544,6 +552,16 @@ bool Console::serve(bool &noticeShown)
     {
         catalogBenchRequested = false;
         catalogBench();
+    }
+    if(tocRequested)
+    {
+        tocRequested = false;
+        FileParser *parser = device.state==Device::State::Reading && reader->book ? reader->fileParser.get() : nullptr;
+        int entries = parser ? parser->getTOCLength() : 0;
+        for(int i = 0; i < entries; i++)
+            printf("toc: %d %d %d %s\n", i, parser->getChapterIndexFromTOCindex(i), parser->tocEntryPage(i, false),
+                   parser->getTOCItemTitle(i).c_str());
+        printf("toc: %d entries\n", entries);
     }
     if(resumeCheckRequested != -2)
     {

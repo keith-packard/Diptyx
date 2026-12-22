@@ -45,6 +45,9 @@ extern "C" void memoryFree(void *p);
 // Whether a block is one of the pages' (Memory's pages, below), which only memoryFree frees:
 // for the simulator's free to catch one given it.
 extern "C" bool memoryPaged(const void *p);
+// Called once, at the first allocation that fails, after the pools are reported: nothing on
+// the device; the simulator dumps its heap there.
+extern "C" void memoryFailed(void);
 // The same from the kept pool (Memory::kept), else the heap, whatever pool is current: for C
 // libraries whose every block lasts as long as what made it (HarfBuzz's faces and fonts).
 // Null when there is no room, after the caches give way.
