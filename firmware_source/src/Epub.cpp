@@ -1455,6 +1455,10 @@ bool EpubParser::countChapter(int chapter, bool abandonOnInput)
             if (!BOARD_PSRAM && Device::getInstance().renderer) Device::getInstance().renderer->fontHandler.releaseUnusedSizes();
         }
     } releaseSizes;
+    // A count that ran out of memory is not tried again until the next press: the reader asks
+    // for it once for each chapter of the book as it looks for a spread to draw, and each try
+    // ran out as the last had, Programming Rust's 33 times.
+    if(chapter == countFailedChapter && countFailedPresses == Device::getInstance().pressesTaken) return true;
     Book *book = activeBook;
     if(chapter < 0 || chapter >= (int)book->chapterPageCounts.size()) return true;
     // A chapter counted already is laid out again only for its pages' starts, and for its
@@ -1520,6 +1524,8 @@ bool EpubParser::countChapter(int chapter, bool abandonOnInput)
         {
             ESP_LOGW(TAG, "chapter %d: memory ran out counting it; its count is not kept", chapter);
             delete parser; parser = nullptr;
+            countFailedChapter = chapter;
+            countFailedPresses = Device::getInstance().pressesTaken;
             return true;
         }
         if(book->currentPageChapterIndex == chapter) position = parser->bookMarks.back().pageIndex;

@@ -66,6 +66,10 @@ private:
   enum class TocSource : uint8_t { None, Ncx, Nav } m_tocSource = TocSource::None;
   static const int TOC_TITLE_WINDOW = 32;
   int m_tocTitlesFirst = -1;               // the first entry the window's titles are for, or -1
+  // The chapter whose count last ran out of memory, and the presses taken then: it is not
+  // counted again before the next press (countChapter).
+  int countFailedChapter = -1;
+  uint32_t countFailedPresses = 0;
   std::vector<std::string> m_tocTitles;
   // Read the table of contents from its source, each entry given to sink.
   bool readToc(TocSink &sink);
