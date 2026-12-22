@@ -28,7 +28,6 @@
 #include "xmlTree.h"
 #include <esp_log.h>
 #include <algorithm>
-#include <optional>
 #include <string.h>
 
 extern CacheStats::Counter styleSheetStats;
@@ -61,6 +60,8 @@ void ChapterSheet::readStyle(const xml::XMLElement &element)
       for (unsigned char c : basePath) baseHash = (baseHash ^ c) * 16777619u;
       char name[48];
       snprintf(name, sizeof name, "i%08lx-%lu-%08lx", (unsigned long)hash, (unsigned long)length, (unsigned long)baseHash);
+      // In kept, as a linked sheet's are: its sheet on the card is listed for every sheet.
+      Memory::Region::Use region(Memory::kept);
       size_t at = 0;
       sheet.parseStream([&](char *buffer, size_t size) {
         size_t n = std::min(size, length - at);
@@ -94,10 +95,11 @@ bool ChapterSheet::readLink(const xml::XMLElement &element)
   if (kept) {
     sheet = *kept;
   } else {
-    // Kept for the book's later chapters, so made in the kept region, out of the pass's
-    // arena (Memory::kept); a sheet of its own, in the current pool.
-    std::optional<Memory::Region::Use> region;
-    if (keeps) region.emplace(Memory::kept);
+    // Made in the kept region, out of the pass's arena (Memory::kept): kept for the book's
+    // later chapters, or, a sheet of its own, freed from there with it. Its sheets on the card
+    // are shared by every sheet linking them, and listed for as long as any does, so a
+    // compiler's, made in its arena, held that arena's pages and its heap's slot after it.
+    Memory::Region::Use region(Memory::kept);
     // Read as it streams in, never held whole (none on the web).
     long size = cssPath.empty() ? -1 : epub->parseStyleSheet(cssPath, sheet, cssPath);
     if (size >= 0) {

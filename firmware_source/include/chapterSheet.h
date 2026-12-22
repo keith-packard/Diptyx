@@ -40,11 +40,10 @@ std::string resolve_relative_path(const std::string &base_file, const std::strin
 
 class ChapterSheet {
 public:
-    // With shared false, the sheets it reads are its own, made in the current pool and freed
-    // with it, neither taken from nor left in the book's (the compiler's, which outlive
-    // nothing it compiles).
+    // With shared false, the sheets it reads are its own, freed with it, neither taken from
+    // nor left in the book's (the compiler's, which outlive nothing it compiles).
     ChapterSheet(EpubParser *epub, const std::string &basePath, bool shared = true)
-        : epub(epub), basePath(basePath), shared(shared), keeps(shared) {}
+        : epub(epub), basePath(basePath), shared(shared) {}
     StyleSheet sheet;
     // Read a <style> element's text into the sheet.
     void readStyle(const xml::XMLElement &element);
@@ -56,5 +55,4 @@ private:
     std::string basePath;
     std::string sequence;      // the book style sheets read so far, for EpubParser's cache
     bool shared = true;        // false once a <style> element makes the sheet the chapter's own
-    bool keeps = true;         // whether its sheets are the book's, made in kept
 };
