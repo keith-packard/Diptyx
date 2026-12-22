@@ -66,8 +66,12 @@
 #define BOARD_PAGE_RESERVE (48 * 1024)
 #endif
 // The most pages the caches (Memory::kept) hold: FreeType's faces (35 KB for Programming
-// Rust's), the glyphs, the style memo and rules read from the card.
-#define BOARD_KEPT_PAGES 7
+// Rust's), the glyphs, the style memo and rules read from the card. At 7, what they asked
+// past it filled the heap left to the C library, and Programming Rust's walk in the X3's
+// simulator ran out of memory 127 times at 8 pages, once at 9 or 10.
+#ifndef BOARD_KEPT_PAGES
+#define BOARD_KEPT_PAGES 9
+#endif
 // The frame is one plane, any ink, and what drew its grays is kept in a display list,
 // drawn again for each plane the panel takes (displayList.h): two planes were 104 KB of the
 // heap. (The simulator may set it 0, to compare.)
