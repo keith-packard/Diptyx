@@ -1371,7 +1371,10 @@ bool EpubParser::renderPreview(int chapter, int element, int offset, bool forced
   if (!text.ok()) return false;
   Device::getInstance().renderer->clearScreenBuffer(buffer);
   Style::bookLanguage = m_language;
-  HtmlParser parser(ChapterReader::read, &text, text.size(), chapterPath, 0, this, buffer, nullptr);
+  // On the heap, as every layout's parser is: on the main task's stack, a few KB that its
+  // deepest calls need.
+  std::unique_ptr<HtmlParser> owned(new HtmlParser(ChapterReader::read, &text, text.size(), chapterPath, 0, this, buffer, nullptr));
+  HtmlParser &parser = *owned;
   parser.startSide = 1; // the reader's right page
   parser.contentParser->lastPage = chapterLastPage(chapter);
   parser.previewElement = element;
@@ -1661,7 +1664,10 @@ void EpubParser::locatePosition(int chapter)
         if(!text.ok()) return;
         int64_t began = esp_timer_get_time();
         Style::bookLanguage = m_language;
-        HtmlParser parser(ChapterReader::read, &text, text.size(), path, -2, this, nullptr, nullptr);
+        // On the heap, as every layout's parser is: on the main task's stack, the X3's
+        // overran it into the heap once the parser grew.
+        std::unique_ptr<HtmlParser> owned(new HtmlParser(ChapterReader::read, &text, text.size(), path, -2, this, nullptr, nullptr));
+        HtmlParser &parser = *owned;
         parser.parseInPlace = true;
         parser.zip = &(this->zip);
         parser.indexingMode = true;
