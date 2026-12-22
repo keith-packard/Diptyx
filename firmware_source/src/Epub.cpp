@@ -1445,6 +1445,16 @@ void EpubParser::beginIndexing()
 
 bool EpubParser::countChapter(int chapter, bool abandonOnInput)
 {
+    // Without PSRAM, the sizes its headings and code opened are closed once it is counted,
+    // however it ends, as nothing a count lays out is drawn: a chapter is counted and then
+    // its spread laid out with no rest between, where the X3's loop closes them, and each
+    // size holds its font's CVT and storage, 1 to 1.4 KB for the Vera faces.
+    struct ReleaseSizes {
+        ~ReleaseSizes()
+        {
+            if (!BOARD_PSRAM && Device::getInstance().renderer) Device::getInstance().renderer->fontHandler.releaseUnusedSizes();
+        }
+    } releaseSizes;
     Book *book = activeBook;
     if(chapter < 0 || chapter >= (int)book->chapterPageCounts.size()) return true;
     // A chapter counted already is laid out again only for its pages' starts, and for its
