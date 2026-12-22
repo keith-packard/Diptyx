@@ -27,7 +27,10 @@
 // the allocation fails, as the device's would.
 #if defined(HAVE_TLSF)
 #include "tlsfHeap.h"
+#include <execinfo.h>
 #include <malloc.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 extern "C" {
@@ -59,15 +62,29 @@ extern "C" int posix_memalign(void **p, size_t align, size_t size)
     *p = take(size, align);
     return *p ? 0 : 12; // ENOMEM
 }
+// A block of the firmware's pages (allocation.h) given to free or realloc, which would break
+// up both its pool and this heap, which the pages came from: stopped, with its call stack.
+extern "C" bool memoryPaged(const void *p);
+static void notPaged(void *p, const char *what)
+{
+    if (!memoryPaged(p)) return;
+    fprintf(stderr, "%s of a block of the firmware's pages, which only memoryFree frees:\n", what);
+    void *frames[24];
+    backtrace_symbols_fd(frames, backtrace(frames, 24), 2);
+    abort();
+}
+
 extern "C" void free(void *p)
 {
     if (!p) return;
+    notPaged(p, "free");
     if (tlsfHeapOwns(p)) tlsfHeapRelease(p);
     else __libc_free(p);
 }
 extern "C" void *realloc(void *p, size_t size)
 {
     if (!p) return malloc(size);
+    notPaged(p, "realloc");
     if (!size) { free(p); return nullptr; }
     size_t old = usable(p);
     void *q = malloc(size);

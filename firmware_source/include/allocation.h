@@ -42,12 +42,20 @@ extern "C" void *memoryAllocate(size_t bytes);
 extern "C" void *memoryReallocate(void *p, size_t bytes);
 extern "C" void *memoryCallocate(size_t count, size_t bytes);
 extern "C" void memoryFree(void *p);
-// The same from the kept region (Memory::kept), else the heap, whatever scope is current:
-// for C libraries whose every block lasts as long as what made it (HarfBuzz's faces and
-// fonts). Null when there is no room, after the caches give way.
+// Whether a block is one of the pages' (Memory's pages, below), which only memoryFree frees:
+// for the simulator's free to catch one given it.
+extern "C" bool memoryPaged(const void *p);
+// The same from the kept pool (Memory::kept), else the heap, whatever pool is current: for C
+// libraries whose every block lasts as long as what made it (HarfBuzz's faces and fonts).
+// Null when there is no room, after the caches give way.
 extern "C" void *memoryKeptAllocate(size_t bytes);
 extern "C" void *memoryKeptReallocate(void *p, size_t bytes);
 extern "C" void *memoryKeptCallocate(size_t count, size_t bytes);
+// cJSON's (cJSON_InitHooks, with memoryFree): from the json pool (Memory::json), whatever pool
+// is current, as a JSON tree lives only while it is read or written.
+extern "C" void *memoryJsonAllocate(size_t bytes);
+// Expat's (xmlTree.cpp's memory suite, with memoryReallocate and memoryFree): the xml pool's.
+extern "C" void *memoryXmlAllocate(size_t bytes);
 
 namespace Memory {
     // Something that frees memory held only to save time, for operator new to call when an
@@ -70,155 +78,155 @@ namespace Memory {
     void *allocate(size_t bytes, uint32_t caps = 0);
     void *reallocate(void *p, size_t bytes);
 
-    // A block of memory that a bounded job allocates from, given back whole when the job is
-    // done, so the job leaves no holes in the heap: the X3's heap broke up into pieces too
-    // small for a book's next read, though most of it was free.
+    // Pages and pools. Without PSRAM, the main task's memory is pages of PAGE bytes, taken from
+    // the heap at startup (startPages), and each allocation comes from the pool of its
+    // lifetime, which takes pages as it needs them and gives each back once nothing is left on
+    // it: what lasts as long as a book or the program (lasting), what a cache keeps from one
+    // layout pass to the next (kept), and what a bounded job, such as a chapter's layout, makes
+    // and frees (an Arena). So no lifetime's blocks are set among another's: the X3's heap,
+    // one heap for all, broke into a thousand holes between the caches' entries and the
+    // layout's blocks, with 40 KB free and nothing larger than 3 KB. Within a pool, blocks are
+    // kept by TLSF (components/tlsf), its pages added to it as pools; a run of pages makes a
+    // block larger than a page. The heap left over serves the other tasks and the C library.
     //
-    // While one is current, the main task's operator new and the C allocators that free
-    // through memoryFree (memoryAllocate, memoryCallocate, memoryReallocate: Expat, miniz,
-    // cJSON) take from it. It is a chain of chunks taken from the heap as they are needed,
-    // each of chunk bytes, or larger for a block that needs it, so it grows in pieces the
-    // heap can give even when broken up; a block is a freed one that fits, else bumped from
-    // the newest chunk. A chunk that cannot be had leaves the block to the heap.
-    // Memory::allocate, whose callers free with plain free, never takes from it. What a job
-    // keeps is made under a Pause, from the heap. reset gives every chunk back, once every
-    // block has been freed. Should blocks outlive the arena, which is logged, the chunks
-    // holding them are kept, each until the last of its blocks is freed, and the rest given
-    // back.
-    class Arena {
-    public:
-        explicit Arena(size_t chunk = 8 * 1024);
-        ~Arena();
-        Arena(const Arena &) = delete;
-        Arena &operator=(const Arena &) = delete;
-        // Empty again, its chunks given back; false (and nothing changed) while blocks taken
-        // from it are held.
-        bool reset();
-        // The most its chunks have held at once, and in use by blocks, since it was made.
-        size_t peakChunks() const { return highestChunks; }
-        size_t peakUse() const { return highestUse; }
-        // Allocations go to the heap while one is held.
-        struct Pause {
-            Pause();
-            ~Pause();
-            Arena *was;
-        };
-        // For the allocators: a block from the current arena, or null; and whether a block
-        // is an arena's, freed or reallocated if it is.
-        static void *take(size_t bytes, void *caller = nullptr);
-        // Each block still held, with what allocated it (a code address, for addr2line) and
-        // its first bytes, to the log: the allocations that outlive the job.
-        void reportHeld(const char *where) const;
-        static bool give(void *block);
-        static bool resize(void *block, size_t bytes, void *&moved);
-        struct Chunk;
-        struct Free;
-    private:
-        Chunk *chunks = nullptr;      // the newest first
-        Free *freed = nullptr;        // blocks freed, for reuse
-        size_t chunkBytes;
-        size_t chunkTotal = 0, use = 0, highestChunks = 0, highestUse = 0;
-        int held = 0;
-        Arena *previous = nullptr;     // the arena made before it, not yet ended
-        Arena *wasCurrent = nullptr;   // the arena current when it was made
-        Chunk *owner(const void *block) const;
-        void *allocate(size_t bytes, void *caller);
-        void release(void *block, Chunk *chunk);
-        void giveChunksBack();
-    };
-
-    // A heap of its own for allocations of one lifetime, so their blocks are never set among
-    // others': without PSRAM, a cache's entries, made one by one as a chapter is laid out and
-    // kept after, were left between the layout's own blocks, so that once those were freed
-    // the X3's heap was a thousand holes beside them, 40 KB free and nothing larger than 3 KB.
-    //
-    // Its memory is taken from the heap whole, the first time it is used (at startup, while
-    // the heap is whole), and kept. Within it, blocks are kept by ESP-IDF's own allocator
-    // (multi_heap, TLSF), so freed ones join again. While a Use of it is held, the main
-    // task's operator new and the C allocators that free through memoryFree take from it,
-    // ahead of any arena; what does not fit, even after the caches give way, comes from the
-    // heap, and is counted (spilled). A block is given back to whichever region holds it,
-    // whatever is current when it is freed. Only the main task uses one. With no size (a
-    // board with PSRAM, whose heap is large enough to stay whole) it is not made, and every
+    // While a Use of a pool is held, the main task's operator new and the C allocators that
+    // free through memoryFree (memoryAllocate, memoryCallocate, memoryReallocate: Expat,
+    // miniz, cJSON) take from it; with none, from lasting. A container that outlives the
+    // scope it is changed in names its pool in its type (Lasting, Kept, below). A block is
+    // given back to the pool that holds it, whatever is current when it is freed: a pool
+    // ended with blocks held keeps their pages until they are freed, which is logged.
+    // Memory::allocate, whose callers free with plain free, takes from the heap. Without
+    // pages (a board with PSRAM, whose heap is large enough to stay whole), every pool's
     // allocation goes to the heap.
-    class Region {
+    static const size_t PAGE = 8 * 1024;
+    // Take the heap's memory as pages, leaving reserve bytes for the other tasks and the C
+    // library; whether any were taken.
+    bool startPages(size_t reserve);
+
+    struct PoolAccess;   // allocation.cpp's, to its pools' accounts
+    class Pool {
     public:
-        constexpr Region(const char *name, size_t bytes) : name(name), bytes(bytes) {}
-        Region(const Region &) = delete;
-        Region &operator=(const Region &) = delete;
+        explicit Pool(const char *name);
+        ~Pool();
+        Pool(const Pool &) = delete;
+        Pool &operator=(const Pool &) = delete;
+        // A block from its pages, taking another when none has room; null if no page can be
+        // had, even after the caches give way.
+        void *allocate(size_t bytes);
+        // The most pages it may hold: at that, the caches give way within its own pages
+        // rather than it taking more, as a cache's eviction frees blocks here and there and
+        // rarely a whole page for another pool. 0, no limit.
+        void limitPages(int most) { pageLimit = most; }
         struct Use {
-            explicit Use(Region &region);
+            explicit Use(Pool &pool);
             ~Use();
             Use(const Use &) = delete;
             Use &operator=(const Use &) = delete;
-            Region *was;
+            Pool *was;
         };
-        // A block from it, or null; free with memoryFree (or operator delete).
-        void *allocate(size_t size);
-        // A block from the current region, or null.
-        static void *take(size_t size);
-        // Whether a region holds block, given back if so; resized in place or moved (null in
-        // moved, the block kept, if there is no room anywhere).
+        // For the allocators: a block from the current pool (lasting, with none), or null;
+        // whether a block is a page's, freed or resized if it is; the bytes a page's block has,
+        // or 0 for another's.
+        static void *take(size_t bytes);
         static bool give(void *block);
-        static bool resize(void *block, size_t size, void *&moved);
-        // The bytes a block a region holds has, or 0 for another's.
+        static bool resize(void *block, size_t bytes, void *&moved);
         static size_t usable(const void *block);
-        // Each region's use, to the log.
+        // Its pages now and at most, its blocks' bytes at most, and its blocks held.
+        int pages() const;
+        int highestPages() const { return mostPages; }
+        size_t highestUse() const { return mostUse; }
+        int held() const;
+        // Each block still held, to the log (in the simulator, with its call stack).
+        void reportHeld(const char *where) const;
+        // The pages, and each pool's, to the log.
         static void report();
         const char *const name;
-        const size_t bytes;
+    protected:
+        // Where it takes pages: from the top of memory (what lasts), or the bottom (a job's),
+        // so what lasts gathers at one end and runs of free pages stay between.
+        bool high = true;
     private:
-        bool start();
-        bool owns(const void *block) const;
-        void *heap = nullptr;          // its multi_heap
-        uint8_t *memory = nullptr;
-        bool tried = false;
-        uint32_t spilled = 0;          // allocations it had no room for
-        size_t largestSpilled = 0;     // the largest of them
-        size_t lowest = SIZE_MAX;      // its least free
+        friend struct PoolAccess;
+        int slot = -1;             // its TLSF heap (allocation.cpp's slots), made when first used
+        int pageLimit = 0;
+        int mostPages = 0;
+        size_t mostUse = 0;
+        uint32_t spilled = 0;      // allocations it had no page for
+        size_t largestSpilled = 0;
+        bool bind();
     };
-    // The region for what is kept from one layout pass to the next: the caches that fill as
-    // books are laid out and drawn (glyphs, the style memo, rules read from the card's style
-    // sheets), and FreeType's faces and their work. One region, so each takes the others'
-    // room, and the caches give way to the faces when it is full: as two, each had to have
-    // room for its worst, and either overflowed into the heap while the other had room.
-    extern Region kept;
+    // What lasts as long as a book or the program; and what a cache keeps from one layout pass
+    // to the next (the glyphs, the style memo, rules read from the card's style sheets, the
+    // fonts' faces and FreeType's and HarfBuzz's work): the caches give way to each other.
+    extern Pool lasting;
+    extern Pool kept;
+    // cJSON's trees and the text printed from them, each made, read or written, and deleted
+    // (memoryJsonAllocate): 25 KB of a book's record, which were left among what lasts.
+    extern Pool json;
+    // An XML document's tree and Expat's parser, as long as the document is read (xmlTree.h).
+    extern Pool xml;
+    using Region = Pool;
+
+    // A bounded job's pool, current from when it is made until it ends (a chapter's layout,
+    // a book's reading for the catalog), so the job's blocks take pages of their own, given
+    // back as they empty. What the job keeps is made under a Pause (from lasting), or named
+    // Lasting or Kept in its type.
+    class Arena : public Pool {
+    public:
+        explicit Arena(const char *name = "arena");
+        ~Arena();
+        // Whether no block is held (its pages are all given back).
+        bool reset() const { return held() == 0; }
+        size_t peakChunks() const { return (size_t)highestPages() * PAGE; }
+        size_t peakUse() const { return highestUse(); }
+        // Allocations go to lasting while one is held.
+        struct Pause : Pool::Use {
+            Pause();
+        };
+    private:
+        Use current;
+    };
 
     // Where a long-lived container's blocks come from, named in its type, so it takes them
-    // from there whatever scope it is changed in: a book's list of picture sizes, added to
-    // as a chapter is laid out, took its entries from the layout's arena and kept the arena's
-    // chunks. Lasting is the heap, never an arena or a region (what lasts as long as a book
-    // or the program); Kept is the kept region, else the heap (what a cache keeps from one
-    // layout pass to the next). What is left unmarked takes from the current scope (an
-    // arena, a region's Use), as the short-lived blocks of a layout pass do. Freed through
-    // memoryFree, which finds each block's owner. Both throw std::bad_alloc when there is no
-    // room, after the caches give way, as operator new does.
-    void *lastingAllocate(size_t bytes);
-    void *keptAllocate(size_t bytes);
-    template <typename T>
-    struct Lasting {
+    // from there whatever pool is current when it is changed: a book's list of picture sizes,
+    // added to as a chapter is laid out, took its entries from the layout's arena and kept its
+    // pages. Lasting is the lasting pool (what lasts as long as a book or the program); Kept
+    // the kept pool (what a cache keeps from one layout pass to the next); each the heap,
+    // without pages. What is left unmarked takes from the current pool, as the short-lived
+    // blocks of a layout pass do. Freed through memoryFree, which finds each block's owner.
+    // Both throw std::bad_alloc when there is no room, after the caches give way, as
+    // operator new does.
+    void *poolAllocate(Pool &pool, size_t bytes);
+    // A container's allocator taking its blocks from pool P: In<T, kept>, as Kept<T> names it.
+    template <typename T, Pool &P>
+    struct In {
         using value_type = T;
-        Lasting() = default;
         template <typename U>
-        Lasting(const Lasting<U> &) {}
-        T *allocate(size_t n) { return static_cast<T *>(lastingAllocate(n * sizeof(T))); }
+        struct rebind {
+            using other = In<U, P>;
+        };
+        In() = default;
+        template <typename U>
+        In(const In<U, P> &) {}
+        T *allocate(size_t n) { return static_cast<T *>(poolAllocate(P, n * sizeof(T))); }
         void deallocate(T *p, size_t) { memoryFree(p); }
         template <typename U>
-        bool operator==(const Lasting<U> &) const { return true; }
+        bool operator==(const In<U, P> &) const { return true; }
     };
     template <typename T>
-    struct Kept {
-        using value_type = T;
-        Kept() = default;
-        template <typename U>
-        Kept(const Kept<U> &) {}
-        T *allocate(size_t n) { return static_cast<T *>(keptAllocate(n * sizeof(T))); }
-        void deallocate(T *p, size_t) { memoryFree(p); }
-        template <typename U>
-        bool operator==(const Kept<U> &) const { return true; }
-    };
+    using Lasting = In<T, lasting>;
+    template <typename T>
+    using Kept = In<T, kept>;
     using LastingString = std::basic_string<char, std::char_traits<char>, Lasting<char>>;
     using KeptString = std::basic_string<char, std::char_traits<char>, Kept<char>>;
+    using XmlString = std::basic_string<char, std::char_traits<char>, In<char, xml>>;
+    // Allocation for a class whose objects all live in one pool: its operator new and delete
+    // (OutlineFont's, in kept; the XML tree's nodes, in xml).
+    template <Pool &P>
+    struct InPool {
+        static void *operator new(size_t size) { return poolAllocate(P, size); }
+        static void operator delete(void *p) { memoryFree(p); }
+    };
 
     // Held while a cache's containers are being changed, so a failed allocation in the middle
     // of it does not free them underneath.

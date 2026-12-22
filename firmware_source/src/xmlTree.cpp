@@ -280,8 +280,8 @@ private:
     bool (*whole)(const XMLElement &);
     XML_Parser parser = nullptr;
     XMLNode *current;
-    std::vector<Level> levels;
-    std::string text;
+    std::vector<Level, Memory::In<Level, Memory::xml>> levels;   // as long as the document (xmlTree.h)
+    Memory::XmlString text;
     bool textCdata = false;
     bool done = false;
     // About what the element being read whole holds so far (XMLDocument::wholeBudget).
@@ -628,8 +628,9 @@ XMLError Reader::run(Source source, void *context)
     doc.errorText.clear();
     doc.errorLine = 0;
     doc.utf16 = false;
-    // Expat's memory through the firmware's allocator, so the caches give way to it.
-    static const XML_Memory_Handling_Suite memory = { memoryAllocate, memoryReallocate, memoryFree };
+    // Expat's memory through the firmware's allocator, so the caches give way to it: the xml
+    // pool's, as the tree's (xmlTree.h).
+    static const XML_Memory_Handling_Suite memory = { memoryXmlAllocate, memoryReallocate, memoryFree };
     parser = XML_ParserCreate_MM(nullptr, &memory, nullptr);
     if (!parser) {
         doc.error = XML_ERROR_PARSING;

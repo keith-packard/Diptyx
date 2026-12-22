@@ -69,6 +69,7 @@
 #include "bookHandler.h"
 #include "device.h"
 #include "frame.h"
+#include "cJSON.h"
 #include "menuHandler.h"
 #include "miniz_custom.h"
 #include "noteEditor.h"
@@ -468,6 +469,9 @@ static void start()
     // fails, as main_task makes it on the device; until it is named, none ever did. Its
     // computing is the device's time, with --model.
     Memory::setMainTask();
+    // cJSON's blocks through Memory, as both boards' main tasks set them.
+    static cJSON_Hooks hooks = {memoryJsonAllocate, memoryFree};
+    cJSON_InitHooks(&hooks);
     Clock::setMainThread();
     Response::cardKinds = CardModel::totals;
     Device &device = Device::getInstance();
@@ -484,6 +488,8 @@ static void start()
     NotificationHandler *notices = new NotificationHandler(renderer);
     device.notificationHandler = notices;
     device.sd = new SDCard();
+    // Pages, as the X3's main task takes them after the card (allocation.h); none with PSRAM.
+    Memory::startPages(BOARD_PAGE_RESERVE);
     Translation::scan();
     Translation::use(Device::savedLanguage());
     StyleSheet::prepareDefaults();  // as app_main makes them, before the fonts

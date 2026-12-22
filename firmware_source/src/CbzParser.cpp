@@ -94,7 +94,7 @@ bool CbzParser::load(Book *activeBook)
     xml::XMLDocument comicInfoDoc;
     auto result = comicInfoDoc.Parse(meta_info);
     // finished with the data as it's been parsed
-    free(meta_info);
+    memoryFree(meta_info);
     if (result != xml::XML_SUCCESS)
     {
         ESP_LOGE(TAG, "Could not parse META-INF/container.xml");

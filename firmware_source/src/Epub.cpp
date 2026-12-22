@@ -84,7 +84,7 @@ bool EpubParser::find_content_opf_file(std::string &content_opf_file)
 {
   // open up the meta data to find where the content.opf file lives
   char *meta_info = (char *)zip.read_file_to_memory("META-INF/container.xml");
-  auto unwindMeta_info = Memory::onUnwind([&] { free(meta_info); });
+  auto unwindMeta_info = Memory::onUnwind([&] { memoryFree(meta_info); });
   if (!meta_info)
   {
     ESP_LOGE(TAG, "Could not find META-INF/container.xml");
@@ -95,7 +95,7 @@ bool EpubParser::find_content_opf_file(std::string &content_opf_file)
   xml::XMLDocument meta_data_doc;
   auto result = meta_data_doc.Parse(meta_info);
   // finished with the data as it's been parsed
-  free(meta_info); meta_info = nullptr;
+  memoryFree(meta_info); meta_info = nullptr;
   if (result != xml::XML_SUCCESS)
   {
     ESP_LOGE(TAG, "Could not parse META-INF/container.xml");
@@ -837,31 +837,31 @@ bool EpubParser::content_encrypted()
   if (zip.has_file("rights.xml") && !m_spine.empty()) {
     size_t length = 0;
     char *rights = (char *)zip.read_file_to_memory("rights.xml", &length);
-    auto unwindRights = Memory::onUnwind([&] { free(rights); });
+    auto unwindRights = Memory::onUnwind([&] { memoryFree(rights); });
     bool kobo = false;
     if (rights) {
       xml::XMLDocument doc;
       kobo = doc.Parse(rights, length) == xml::XML_SUCCESS && doc.RootElement() &&
              strcmp(doc.RootElement()->Name(), "kdrm") == 0;
-      free(rights); rights = nullptr;
+      memoryFree(rights); rights = nullptr;
     }
     if (kobo) {
       size_t length = 0;
       std::string first = normalise_path(m_spine.front().second);
       char *text = (char *)zip.read_file_to_memory(first.c_str(), &length);
-      auto unwindText = Memory::onUnwind([&] { free(text); });
+      auto unwindText = Memory::onUnwind([&] { memoryFree(text); });
       size_t i = 0;
       if (text && length >= 3 && (uint8_t)text[0] == 0xEF && (uint8_t)text[1] == 0xBB && (uint8_t)text[2] == 0xBF) i = 3;
       while (text && i < length && isspace((unsigned char)text[i])) i++;
       bool xml = text && i < length && text[i] == '<';
-      free(text); text = nullptr;
+      memoryFree(text); text = nullptr;
       if (!xml) return true;
     }
   }
   if (!zip.has_file("META-INF/encryption.xml")) return false;
   size_t size = 0;
   char *xml = (char *)zip.read_file_to_memory("META-INF/encryption.xml", &size);
-  auto unwindXml = Memory::onUnwind([&] { free(xml); });
+  auto unwindXml = Memory::onUnwind([&] { memoryFree(xml); });
   if (!xml) return false;
   bool encrypted = false;
   xml::XMLDocument doc;
@@ -880,7 +880,7 @@ bool EpubParser::content_encrypted()
       for (const auto &item : m_spine)
         if (normalise_path(item.second) == path) encrypted = true;
     }
-  free(xml); xml = nullptr;
+  memoryFree(xml); xml = nullptr;
   return encrypted;
 }
 
@@ -1824,7 +1824,7 @@ bool EpubParser::font_obfuscation(const std::string &path, size_t &length, std::
           const char *uri = reference ? reference->Attribute("URI") : nullptr;
           if (algorithm && uri) m_obfuscated.push_back({normalise_path(uri), algorithm});
         }
-      free(xml);
+      memoryFree(xml);
     }
   }
   length = 0;
@@ -1925,7 +1925,7 @@ void EpubParser::ItemMember::evictOldest()
   auto oldest = std::min_element(cache.begin(), cache.end(), [](const CachedItem &a, const CachedItem &b) { return a.used < b.used; });
   if (oldest == cache.end()) return;
   CachePool::removed(*this, oldest->size + 1);
-  heap_caps_free(oldest->data);
+  memoryFree(oldest->data);
   cache.erase(oldest);
   itemStats.holds(held, cache.size());
 }
@@ -1933,7 +1933,7 @@ void EpubParser::ItemMember::evictOldest()
 bool EpubParser::releaseCaches()
 {
   bool held = !m_itemCache.empty();
-  for (auto &item : m_itemCache) heap_caps_free(item.data);
+  for (auto &item : m_itemCache) memoryFree(item.data);
   if (!m_itemCache.empty()) itemStats.dropped();
   std::vector<CachedItem>().swap(m_itemCache);
   CachePool::removed(m_itemMember, m_itemMember.held);
@@ -2151,7 +2151,7 @@ uint8_t *EpubParser::get_item_contents(const std::string &item_href, size_t *siz
   for (auto &item : m_itemCache)
     if (item.path == path)
     {
-      uint8_t *copy = (uint8_t *)malloc(item.size + 1);
+      uint8_t *copy = (uint8_t *)memoryAllocate(item.size + 1);   // freed with memoryFree
       if (!copy) break;
       memcpy(copy, item.data, item.size + 1);
       item.used = CachePool::tick();
@@ -2168,15 +2168,15 @@ uint8_t *EpubParser::get_item_contents(const std::string &item_href, size_t *siz
   }
   itemStats.miss(length);
   // Returned to the caller, but freed should keeping a copy of it throw.
-  auto unwindContent = Memory::onUnwind([&] { free(content); });
+  auto unwindContent = Memory::onUnwind([&] { memoryFree(content); });
   if (size) *size = length;
   // The items used least recently past the cap, and the cache pool's past its budget, give
   // way.
   if (CachePool::makeRoom(m_itemMember, length + 1))
   {
-    if (uint8_t *kept = (uint8_t *)heap_caps_malloc(length + 1, MALLOC_CAP_CONTENT))
+    if (uint8_t *kept = (uint8_t *)memoryKeptAllocate(length + 1))   // a cache's (Memory::kept)
     {
-      auto unwindKept = Memory::onUnwind([&] { heap_caps_free(kept); });
+      auto unwindKept = Memory::onUnwind([&] { memoryFree(kept); });
       memcpy(kept, content, length + 1);
       m_itemCache.push_back({path, kept, length, CachePool::tick()});
       CachePool::added(m_itemMember, length + 1);

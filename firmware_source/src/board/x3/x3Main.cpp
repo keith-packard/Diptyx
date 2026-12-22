@@ -585,7 +585,7 @@ static void mainTask(void *) noexcept
     Memory::guarded("main", [] {
         Memory::setMainTask();
         Memory::setWaker(Device::wake);
-        static cJSON_Hooks hooks = {memoryAllocate, memoryFree};   // an arena's blocks too (allocation.h)
+        static cJSON_Hooks hooks = {memoryJsonAllocate, memoryFree};   // the json pool's (allocation.h)
         cJSON_InitHooks(&hooks);
         Device::getInstance().keyDispatcher = dispatchButtonKey;   // the buttons, as keys (x3Io.h)
         Device &device = Device::getInstance();
@@ -610,6 +610,10 @@ static void mainTask(void *) noexcept
             Device::shutdown();
         }
         memoryReport("card");
+        // What the main task allocates from here on comes from pages of its lifetimes, the
+        // rest of the heap left to the other tasks and the C library (allocation.h).
+        Memory::startPages(BOARD_PAGE_RESERVE);
+        memoryReport("pages");
         Translation::scan();
         Translation::use(Device::savedLanguage());
         memoryReport("translations");

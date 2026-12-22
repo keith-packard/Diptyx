@@ -33,6 +33,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include "allocation.h"
 
 namespace xml {
 
@@ -51,7 +52,9 @@ enum Whitespace {
 
 enum XMLError { XML_SUCCESS = 0, XML_ERROR_PARSING = 1, XML_ERROR_EMPTY_DOCUMENT = 2, XML_ERROR_STOPPED = 3 };
 
-class XMLAttribute {
+// The tree's nodes, attributes, and their text live as long as the document is read, in the
+// xml pool (Memory::xml), apart from what the reading makes and keeps.
+class XMLAttribute : public Memory::InPool<Memory::xml> {
 public:
     const char *Name() const { return name.c_str(); }
     const char *Value() const { return value.c_str(); }
@@ -61,11 +64,11 @@ public:
 private:
     friend class XMLElement;
     friend class Reader;
-    std::string name, value;
+    Memory::XmlString name, value;
     XMLAttribute *next = nullptr;
 };
 
-class XMLNode {
+class XMLNode : public Memory::InPool<Memory::xml> {
 public:
     virtual ~XMLNode();
     XMLNode(const XMLNode &) = delete;
@@ -162,7 +165,7 @@ public:
 private:
     friend class Reader;
     explicit XMLElement(XMLDocument *document) : XMLNode(document) {}
-    std::string name;
+    Memory::XmlString name;
     XMLAttribute *attributes = nullptr;
     unsigned index = 0;
     unsigned elements = 0;   // child elements seen, kept or not
@@ -181,7 +184,7 @@ public:
 private:
     friend class Reader;
     explicit XMLText(XMLDocument *document) : XMLNode(document) {}
-    std::string text;
+    Memory::XmlString text;
     bool cdata = false;
 };
 
@@ -194,7 +197,7 @@ public:
 private:
     friend class Reader;
     explicit XMLComment(XMLDocument *document) : XMLNode(document) {}
-    std::string text;
+    Memory::XmlString text;
 };
 
 class XMLVisitor {

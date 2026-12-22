@@ -145,8 +145,7 @@ void profileReport(const char *phase)
 uint8_t *ZipFile::read_file_to_memory(const char *filename, size_t *size)
 {
   ProfileSpan span(PROFILE_ZIP);
-  // From the heap, never an arena (allocation.h): its callers free it with plain free.
-  Memory::Arena::Pause notInArena;
+  // From the current pool, as its caller's work is (allocation.h); freed with memoryFree.
   // open up the epub file using miniz
   uint64_t t0 = esp_timer_get_time();
   // find the file
@@ -182,7 +181,7 @@ uint8_t *ZipFile::read_file_to_memory(const char *filename, size_t *size)
   {
     ESP_LOGE(TAG, "mz_zip_reader_extract_to_mem() failed!\n");
     ESP_LOGE(TAG, "Error %s\n", mz_zip_get_error_string(m_zip_archive.m_last_error));
-    free(file_data);
+    memoryFree(file_data);
     return nullptr;
   }
   uint64_t t5 = esp_timer_get_time();

@@ -175,6 +175,9 @@ add_executable(layout-check main.cpp host.cpp "${CMAKE_CURRENT_BINARY_DIR}/embed
     "${FW}/lib/miniz/miniz_custom.c" "${FW}/lib/JPEGDEC-master/src/JPEGDEC.cpp"
     "${FW}/src/inflater.c" "${FW}/lib/png/PNGdec/src/PNGdec.cpp" "${FW}/lib/tjpgd3/src/tjpgd.c"
     "${FW}/lib/stb_image/src/stb_image.c" "${CMAKE_CURRENT_SOURCE_DIR}/../heap/multiHeap.cpp" ${TLSF_SOURCES})
+if(EXISTS "${FW}/components/tlsf/tlsf.c")
+    target_sources(layout-check PRIVATE "${FW}/components/tlsf/tlsf.c")
+endif()
 if(TLSF_SOURCES)
     target_compile_definitions(layout-check PRIVATE HAVE_TLSF)
     target_include_directories(layout-check PRIVATE "${IDF_HEAP}/tlsf" "${IDF_HEAP}/tlsf/include"

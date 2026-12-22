@@ -31,9 +31,9 @@
 #include <new>
 #include "esp_heap_caps.h"
 #include "esp_log.h"
-#include "multi_heap.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "../components/tlsf/include/tlsf.h"   // the firmware's copy, under its own names
 
 static const char *TAG = "memory";
 
@@ -128,50 +128,83 @@ void *Memory::reallocate(void *old, size_t bytes)
 }
 #pragma GCC diagnostic pop
 
-// The arena allocations on the main task come from, if any (Memory::Arena), and those that
-// outlived their arenas, kept until their last block is freed.
-static Memory::Arena *currentArena = nullptr;
-// Every arena not yet ended, the newest first, whose blocks are freed to it whether or not it
-// is current (a block is freed under a Pause, say).
-static Memory::Arena *liveArenas = nullptr;
+// ---- Pages (allocation.h) ----
 
-// A chunk of an arena, its blocks after it, each after a header holding its size, rounded up.
-struct Memory::Arena::Chunk {
-    Chunk *next;
-    size_t size, top;   // the bytes after the chunk's header, and those taken
-    int live;           // its blocks not yet freed
-    uint8_t *data() { return reinterpret_cast<uint8_t *>(this + 1); }
+// The pages, in a few spans of the heap's memory, each its pages in order.
+static const int MOST_PAGES = 64;
+static const int MOST_SPANS = 8;
+struct Span {
+    uint8_t *start;
+    int first, count;   // its first page's number, and its pages
 };
-// A freed block, kept for reuse: its payload holds the link.
-struct Memory::Arena::Free {
-    Free *next;
+static Span spans[MOST_SPANS];
+static int spanCount = 0, pageTotal = 0;
+
+// Each page: free, or a pool's, in a segment, the pages added to its TLSF heap as one pool,
+// whose first page holds the segment's length and its blocks held.
+struct PageInfo {
+    int8_t slot = -1;      // its pool's slot, or -1 when free
+    uint8_t length = 0;    // on a segment's first page, its pages
+    uint16_t first = 0;    // its segment's first page
+    uint16_t blocks = 0;   // on a segment's first page, its blocks held
 };
-// The header: the block's size, and what allocated it (a code address, or 1 when unknown),
-// 0 once it is freed, so the blocks still held can be found (reportHeld).
-static const size_t ARENA_HEADER = 8;
-static size_t arenaRounded(size_t bytes) { return (std::max<size_t>(bytes, sizeof(void *)) + 7) & ~(size_t)7; }
-static uint32_t &blockSize(void *block) { return *reinterpret_cast<uint32_t *>(static_cast<uint8_t *>(block) - ARENA_HEADER); }
-static uint32_t &blockCaller(void *block) { return reinterpret_cast<uint32_t *>(static_cast<uint8_t *>(block) - ARENA_HEADER)[1]; }
+static PageInfo pageInfo[MOST_PAGES];
+
+static uint8_t *pageAddress(int page)
+{
+    for (int i = 0; i < spanCount; i++)
+        if (page >= spans[i].first && page < spans[i].first + spans[i].count)
+            return spans[i].start + (size_t)(page - spans[i].first) * Memory::PAGE;
+    return nullptr;
+}
+
+static int pageOf(const void *block)
+{
+    const uint8_t *p = static_cast<const uint8_t *>(block);
+    for (int i = 0; i < spanCount; i++)
+        if (p >= spans[i].start && p < spans[i].start + (size_t)spans[i].count * Memory::PAGE)
+            return spans[i].first + (int)((p - spans[i].start) / Memory::PAGE);
+    return -1;
+}
+
+// Each pool's TLSF heap, in a slot of its own, so that when a pool ends with blocks held, the
+// heap that holds them stays until they are freed (draining).
+static const int SLOTS = 6;
+static const size_t MOST_SEGMENT = 128 * 1024;   // the most a block of a pool may hold
+struct Slot {
+    alignas(8) uint8_t control[256 * sizeof(void *)];   // TLSF's control: 920 bytes, or 1,788 with 64-bit pointers
+    tlsf_t tlsf = nullptr;
+    Memory::Pool *pool = nullptr;   // null: free, or draining when inUse
+    bool inUse = false;
+    int pages = 0;                  // its pages
+    int blocks = 0;                 // its blocks held
+    size_t use = 0;                 // their bytes
+    int spare = -1;                 // an empty page kept for its next block, or -1
+};
+static Slot slots[SLOTS];
+
+// The pool the main task's allocations come from (lasting, with none).
+static Memory::Pool *currentPool = nullptr;
+
+Memory::Pool Memory::lasting("lasting");
+Memory::Pool Memory::kept("kept");
+Memory::Pool Memory::json("json");
+Memory::Pool Memory::xml("xml");
+
 #if defined(__linux__)
 // On a computer (the simulator), an address in the program counted from its start, as
-// addr2line takes it, so it fits the word and can be looked up whatever the program was
-// loaded at.
+// addr2line takes it, so it can be looked up whatever the program was loaded at.
 extern "C" char __executable_start;
-static uint32_t callerWord(void *caller) { return caller ? (uint32_t)((uintptr_t)caller - (uintptr_t)&__executable_start) : 1; }
-#else
-static uint32_t callerWord(void *caller) { return caller ? (uint32_t)(uintptr_t)caller : 1; }
 #endif
 
-// The chunks of ended arenas that still hold blocks, each kept until its last is freed.
-static Memory::Arena::Chunk *keptChunks = nullptr;
-
 #if defined(DIPTYX_SIMULATOR) && defined(__linux__)
-// TEMPORARY: in the simulator, each arena block's call stack, in a table of its own (it may
+// TEMPORARY: in the simulator, each block's call stack and pool, in a table of its own (it may
 // not allocate), for reportHeld: a block's caller is mostly the C++ library's.
 #include <execinfo.h>
 namespace {
 struct BlockStack {
     const void *block;
+    int slot;   // its pool's slot, or -1 once freed
     void *frames[24];
     int depth;
 };
@@ -185,356 +218,314 @@ BlockStack &stackSlot(const void *block)
     }
     return blockStacks[at];
 }
-void recordStack(const void *block)
+void recordStack(const void *block, int slot)
 {
     BlockStack &s = stackSlot(block);
     s.block = block;
+    s.slot = slot;
     s.depth = backtrace(s.frames, 24);
 }
-void printStack(const void *block)
+void forgetStack(const void *block)
 {
     BlockStack &s = stackSlot(block);
-    if (s.block != block) return;
-    char line[512];
-    int at = 0;
-    for (int i = 2; i < s.depth && at < (int)sizeof line - 12; i++)
-        at += snprintf(line + at, sizeof line - at, " %lx", (unsigned long)((uintptr_t)s.frames[i] - (uintptr_t)&__executable_start));
-    ESP_LOGW(TAG, "  stack:%s", line);
+    if (s.block == block) s.slot = -1;
+}
+// Each block of slot's pool held, to path, in the simulator's heap dumps' form (tlsfHeap.h):
+// offset, size, "used", mark 0, then its stack's frames as the program and an offset in it.
+void dumpPool(int slot, const char *path)
+{
+    FILE *f = fopen(path, "w");
+    if (!f) return;
+    for (const BlockStack &s : blockStacks) {
+        if (!s.block || s.slot != slot) continue;
+        fprintf(f, "%ld\t%u\tused\t0", (long)(uintptr_t)s.block, (unsigned)tlsf_block_size(const_cast<void *>(s.block)));
+        for (int i = 2; i < s.depth; i++)
+            fprintf(f, "\tduodecimo-simulator+%#lx", (unsigned long)((uintptr_t)s.frames[i] - (uintptr_t)&__executable_start));
+        fprintf(f, "\n");
+    }
+    fclose(f);
+}
+// POOL_PEAK_DUMP=DIR: each pool dumped to DIR/NAME.tsv at each new peak of its blocks' bytes,
+// 4 KB past the last, so the file left shows what it held at its highest.
+void peakDump(const char *name, int slot, size_t use)
+{
+    static const char *dir = getenv("POOL_PEAK_DUMP");
+    static size_t dumped[SLOTS];
+    static bool dumping = false;   // writing the file may allocate
+    if (!dir || dumping || use < dumped[slot] + 4096) return;
+    dumped[slot] = use;
+    dumping = true;
+    char path[512];
+    snprintf(path, sizeof path, "%s/%s.tsv", dir, name);
+    dumpPool(slot, path);
+    dumping = false;
+}
+void printHeld(const char *where, int slot)
+{
+    int shown = 0;
+    for (const BlockStack &s : blockStacks) {
+        if (!s.block || s.slot != slot || shown++ >= 24) continue;
+        char line[512];
+        int at = 0;
+        for (int i = 2; i < s.depth && at < (int)sizeof line - 12; i++)
+            at += snprintf(line + at, sizeof line - at, " %lx", (unsigned long)((uintptr_t)s.frames[i] - (uintptr_t)&__executable_start));
+        ESP_LOGW(TAG, "%s: held, %u bytes: stack:%s", where, (unsigned)tlsf_block_size(const_cast<void *>(s.block)), line);
+    }
 }
 }
 #else
-static void recordStack(const void *) {}
-static void printStack(const void *) {}
+static void recordStack(const void *, int) {}
+static void forgetStack(const void *) {}
+static void printHeld(const char *, int) {}
+static void peakDump(const char *, int, size_t) {}
 #endif
 
-static Memory::Arena::Chunk *chunkHolding(Memory::Arena::Chunk *chunks, const void *block)
+bool Memory::startPages(size_t reserve)
 {
-    for (Memory::Arena::Chunk *c = chunks; c; c = c->next)
-        if (block >= c->data() && block < c->data() + c->size) return c;
-    return nullptr;
-}
-
-static void freeChunks(Memory::Arena::Chunk *chunks)
-{
-    while (chunks) {
-        Memory::Arena::Chunk *next = chunks->next;
-        heap_caps_free(chunks);
-        chunks = next;
+    if (BOARD_PSRAM || pageTotal) return pageTotal > 0;
+    kept.limitPages(BOARD_KEPT_PAGES);
+    // The largest pieces of the heap, until what is left is the reserve: the other tasks and
+    // the C library have the smaller pieces.
+    while (spanCount < MOST_SPANS && pageTotal < MOST_PAGES) {
+        size_t free = heap_caps_get_free_size(MALLOC_CAP_8BIT);
+        size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
+        if (free < reserve + PAGE) break;
+        size_t want = std::min(largest, free - reserve);
+        int count = std::min((int)(want / PAGE), MOST_PAGES - pageTotal);
+        if (count < 1) break;
+        uint8_t *start = static_cast<uint8_t *>(heap_caps_malloc((size_t)count * PAGE, MALLOC_CAP_8BIT));
+        if (!start) break;
+        spans[spanCount++] = {start, pageTotal, count};
+        pageTotal += count;
     }
+    ESP_LOGI(TAG, "%d pages of %u bytes in %d spans; the heap keeps %u bytes", pageTotal, (unsigned)PAGE, spanCount,
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT));
+    return pageTotal > 0;
 }
 
-Memory::Arena::Arena(size_t chunk) : chunkBytes(chunk)
+// The pages of a new segment of length pages, all free and in one span: from the top of
+// memory, or the bottom; -1 if there are none.
+static int freeRun(int length, bool high)
 {
-    previous = liveArenas;
-    liveArenas = this;
-    wasCurrent = currentArena;
-    currentArena = this;
+    for (int s = high ? spanCount - 1 : 0; high ? s >= 0 : s < spanCount; s += high ? -1 : 1) {
+        const Span &span = spans[s];
+        int run = 0;
+        for (int i = 0; i < span.count; i++) {
+            int page = high ? span.first + span.count - 1 - i : span.first + i;
+            run = pageInfo[page].slot < 0 ? run + 1 : 0;
+            if (run == length) return high ? page : page - length + 1;
+        }
+    }
+    return -1;
 }
 
-Memory::Arena::~Arena()
+// Give a segment's pages back, its heap's pool removed.
+static void removeSegment(Slot &slot, int first)
 {
-    if (currentArena == this) currentArena = wasCurrent;
-    for (Arena **link = &liveArenas; *link; link = &(*link)->previous)
-        if (*link == this) {
-            *link = previous;
+    int length = pageInfo[first].length;
+    tlsf_remove_pool(slot.tlsf, pageAddress(first));
+    for (int i = 0; i < length; i++) pageInfo[first + i] = PageInfo();
+    slot.pages -= length;
+    if (slot.spare == first) slot.spare = -1;
+}
+
+struct Memory::PoolAccess {
+    static Slot *slotOf(const Pool &pool) { return pool.slot >= 0 ? &slots[pool.slot] : nullptr; }
+    static void used(Pool &pool, const Slot &s)
+    {
+        pool.mostPages = std::max(pool.mostPages, s.pages);
+        pool.mostUse = std::max(pool.mostUse, s.use);
+    }
+    static void spill(Pool &pool, size_t bytes)
+    {
+        pool.spilled++;
+        pool.largestSpilled = std::max(pool.largestSpilled, bytes);
+    }
+};
+
+Memory::Pool::Pool(const char *name) : name(name) {}
+
+Memory::Pool::~Pool()
+{
+    if (slot < 0) return;
+    Slot &s = slots[slot];
+    if (s.spare >= 0) removeSegment(s, s.spare);
+    if (s.blocks == 0) {
+        s = Slot();
+    } else {
+        // Its blocks outlived it: their pages, and its heap, stay until they are freed.
+        ESP_LOGW(TAG, "%s ended with %d blocks held: %d pages are kept until they are freed", name, s.blocks, s.pages);
+        static int reported = 0;   // TEMPORARY: what outlives the layout's pools
+        if (reported++ < 12) reportHeld("outlived its pool");
+        s.pool = nullptr;
+    }
+    if (currentPool == this) currentPool = nullptr;
+}
+
+bool Memory::Pool::bind()
+{
+    for (int i = 0; i < SLOTS; i++)
+        if (!slots[i].inUse) {
+            Slot &s = slots[i];
+            s = Slot();
+            s.tlsf = tlsf_create(s.control, MOST_SEGMENT);
+            if (!s.tlsf || tlsf_size(s.tlsf) > sizeof s.control) {
+                ESP_LOGE(TAG, "%s: no TLSF heap", name);
+                return false;
+            }
+            s.inUse = true;
+            s.pool = this;
+            slot = i;
+            return true;
+        }
+    ESP_LOGE(TAG, "%s: no slot for its heap", name);
+    return false;
+}
+
+void *Memory::Pool::allocate(size_t bytes)
+{
+    if (!pageTotal || xTaskGetCurrentTaskHandle() != mainTask) return nullptr;
+    if (slot < 0 && !bind()) return nullptr;
+    Slot &s = slots[slot];
+    void *block = tlsf_malloc(s.tlsf, bytes);
+    // Else a page more, or a run of them for a larger block; once more after the caches
+    // give way, which may free pages.
+    for (int tries = 0; !block && tries < 2; tries++) {
+        size_t need = bytes + tlsf_pool_overhead() + 4 * tlsf_alloc_overhead() + 16;
+        int length = (int)((need + PAGE - 1) / PAGE);
+        if ((size_t)length * PAGE > MOST_SEGMENT) break;
+        if (pageLimit && s.pages + length > pageLimit) {
+            // At its limit: room made within its own pages, once.
+            if (tries == 0 && release()) {
+                block = tlsf_malloc(s.tlsf, bytes);
+                continue;
+            }
             break;
         }
-    if (!held) {
-        giveChunksBack();
-        return;
-    }
-    // Blocks outlived it: the chunks holding them are kept, each until its last is freed
-    // (give), and the rest given back.
-    static int reported = 0;   // TEMPORARY: what outlives the layout's arenas
-    if (reported++ < 12) reportHeld("outlived an arena");
-    size_t kept = 0;
-    for (Chunk *c = chunks; c;) {
-        Chunk *next = c->next;
-        if (c->live) {
-            kept += sizeof(Chunk) + c->size;
-            c->next = keptChunks;
-            keptChunks = c;
-        } else heap_caps_free(c);
-        c = next;
-    }
-    chunks = nullptr;
-    ESP_LOGW(TAG, "an arena ended with %d blocks held; %u bytes of it are kept until they are freed", held, (unsigned)kept);
-}
-
-void Memory::Arena::giveChunksBack()
-{
-    freeChunks(chunks);
-    chunks = nullptr;
-    freed = nullptr;
-    chunkTotal = use = 0;
-}
-
-bool Memory::Arena::reset()
-{
-    if (held) return false;
-    giveChunksBack();
-    return true;
-}
-
-Memory::Arena::Pause::Pause() : was(currentArena) { currentArena = nullptr; }
-Memory::Arena::Pause::~Pause() { currentArena = was; }
-
-Memory::Arena::Chunk *Memory::Arena::owner(const void *block) const
-{
-    return chunkHolding(chunks, block);
-}
-
-void *Memory::Arena::allocate(size_t bytes, void *caller)
-{
-    size_t need = arenaRounded(bytes);
-    // A freed block that fits, without wasting more than it holds.
-    for (Free **link = &freed; *link; link = &(*link)->next) {
-        size_t has = blockSize(*link);
-        if (has >= need && has <= 2 * need + 64) {
-            void *block = *link;
-            *link = (*link)->next;
-            owner(block)->live++;
-            blockCaller(block) = callerWord(caller);
-            recordStack(block);
-            held++;
-            use += has;
-            highestUse = std::max(highestUse, use);
-            return block;
+        int first = freeRun(length, high);
+        if (first < 0) {
+            if (tries == 0 && release()) continue;
+            break;
         }
+        if (!tlsf_add_pool(s.tlsf, pageAddress(first), (size_t)length * PAGE)) break;
+        for (int i = 0; i < length; i++) pageInfo[first + i] = {(int8_t)slot, 0, (uint16_t)first, 0};
+        pageInfo[first].length = (uint8_t)length;
+        s.pages += length;
+        block = tlsf_malloc(s.tlsf, bytes);
     }
-    // Else bumped from the newest chunk, or a new one.
-    if (!chunks || chunks->top + ARENA_HEADER + need > chunks->size) {
-        size_t size = std::max(chunkBytes, ARENA_HEADER + need);
-        Chunk *chunk = static_cast<Chunk *>(heap_caps_malloc(sizeof(Chunk) + size, MALLOC_CAP_8BIT));
-        if (!chunk) return nullptr;
-        *chunk = {chunks, size, 0, 0};
-        chunks = chunk;
-        chunkTotal += sizeof(Chunk) + size;
-        highestChunks = std::max(highestChunks, chunkTotal);
+    if (!block) {
+        PoolAccess::spill(*this, bytes);
+        return nullptr;
     }
-    uint8_t *block = chunks->data() + chunks->top + ARENA_HEADER;
-    chunks->top += ARENA_HEADER + need;
-    chunks->live++;
-    blockSize(block) = (uint32_t)need;
-    blockCaller(block) = callerWord(caller);
-    recordStack(block);
-    held++;
-    use += need;
-    highestUse = std::max(highestUse, use);
+    int first = pageInfo[pageOf(block)].first;
+    pageInfo[first].blocks++;
+    if (s.spare == first) s.spare = -1;
+    s.blocks++;
+    s.use += tlsf_block_size(block);
+    PoolAccess::used(*this, s);
+    recordStack(block, slot);
+    peakDump(name, slot, s.use);
     return block;
 }
 
-void Memory::Arena::release(void *block, Chunk *chunk)
+Memory::Pool::Use::Use(Pool &pool) : was(currentPool) { currentPool = &pool; }
+Memory::Pool::Use::~Use() { currentPool = was; }
+
+void *Memory::Pool::take(size_t bytes)
 {
-    size_t size = blockSize(block);
-    blockCaller(block) = 0;
-    held--;
-    chunk->live--;
-    use -= size;
-    // The topmost block of its chunk gives its room back; any other is kept for reuse.
-    if (static_cast<uint8_t *>(block) + size == chunk->data() + chunk->top) chunk->top -= ARENA_HEADER + size;
-    else {
-        Free *f = static_cast<Free *>(block);
-        f->next = freed;
-        freed = f;
-    }
+    return (currentPool ? currentPool : &lasting)->allocate(bytes);
 }
 
-void *Memory::Arena::take(size_t bytes, void *caller)
-{
-    Arena *arena = currentArena;
-    if (!arena || xTaskGetCurrentTaskHandle() != mainTask) return nullptr;
-    return arena->allocate(bytes, caller);
-}
-
-void Memory::Arena::reportHeld(const char *where) const
-{
-    int shown = 0;
-    for (Chunk *c = chunks; c; c = c->next)
-        for (size_t at = 0; at < c->top;) {
-            uint8_t *block = c->data() + at + ARENA_HEADER;
-            size_t size = blockSize(block);
-            if (uint32_t caller = blockCaller(block); caller && shown++ < 24) {
-                char text[17];
-                for (int i = 0; i < 16; i++) text[i] = i < (int)size && block[i] >= 32 && block[i] < 127 ? (char)block[i] : '.';
-                text[16] = 0;
-                ESP_LOGW(TAG, "%s: held, %u bytes from 0x%08lx: |%s|", where, (unsigned)size, (unsigned long)caller, text);
-                printStack(block);
-            }
-            at += ARENA_HEADER + size;
-        }
-}
-
-bool Memory::Arena::give(void *block)
+bool Memory::Pool::give(void *block)
 {
     if (!block) return false;
-    // The arenas not yet ended, current or not, then the chunks kept from those ended.
-    for (Arena *arena = liveArenas; arena; arena = arena->previous)
-        if (Chunk *chunk = arena->owner(block)) {
-            arena->release(block, chunk);
-            return true;
-        }
-    for (Chunk **link = &keptChunks; *link; link = &(*link)->next)
-        if (Chunk *c = *link; block >= c->data() && block < c->data() + c->size) {
-            blockCaller(block) = 0;
-            if (--c->live == 0) {
-                *link = c->next;
-                heap_caps_free(c);
-            }
-            return true;
-        }
-    return false;
+    int page = pageOf(block);
+    if (page < 0) return false;
+    int first = pageInfo[page].first;
+    Slot &s = slots[pageInfo[page].slot];
+    forgetStack(block);
+    s.use -= tlsf_block_size(block);
+    tlsf_free(s.tlsf, block);
+    s.blocks--;
+    // An empty page goes back at once: kept for its pool's next block, the pools' spares held
+    // pages that others needed.
+    if (--pageInfo[first].blocks == 0) removeSegment(s, first);
+    if (!s.pool && s.blocks == 0) {
+        if (s.spare >= 0) removeSegment(s, s.spare);
+        s = Slot();   // a draining heap, its last block freed
+    }
+    return true;
 }
 
-bool Memory::Arena::resize(void *block, size_t bytes, void *&moved)
+bool Memory::Pool::resize(void *block, size_t bytes, void *&moved)
 {
     if (!block) return false;
-    Arena *arena = nullptr;
-    Chunk *chunk = nullptr;
-    for (Arena *a = liveArenas; a && !chunk; a = a->previous)
-        if ((chunk = a->owner(block))) arena = a;
-    bool kept = chunkHolding(keptChunks, block) != nullptr;
-    if (!chunk && !kept) return false;
-    size_t had = blockSize(block);
-    // The topmost block of its chunk grows or shrinks in place where there is room.
-    if (chunk && static_cast<uint8_t *>(block) + had == chunk->data() + chunk->top) {
-        size_t start = static_cast<uint8_t *>(block) - chunk->data(), want = arenaRounded(bytes);
-        if (start + want <= chunk->size) {
-            blockSize(block) = (uint32_t)want;
-            chunk->top = start + want;
-            arena->use = arena->use - had + want;
-            arena->highestUse = std::max(arena->highestUse, arena->use);
-            moved = block;
-            return true;
-        }
+    int page = pageOf(block);
+    if (page < 0) return false;
+    size_t had = tlsf_block_size(block);
+    if (bytes <= had) {
+        moved = block;
+        return true;
     }
-    void *grown = take(bytes);
+    // From the pool that holds it, if it has not ended, else the current one, else the heap;
+    // the old block kept, with moved null, if there is no room anywhere.
+    Slot &s = slots[pageInfo[page].slot];
+    void *grown = s.pool ? s.pool->allocate(bytes) : take(bytes);
     if (!grown) grown = Memory::allocate(bytes);
     if (grown) {
-        memcpy(grown, block, std::min<size_t>(had, bytes));
+        memcpy(grown, block, had);
         give(block);
     }
-    moved = grown;   // null, the old block kept, if there is no room anywhere
+    moved = grown;
     return true;
 }
 
-Memory::Region Memory::kept("kept", BOARD_KEPT_REGION);
-static Memory::Region *const regions[] = {&Memory::kept};
-static Memory::Region *currentRegion = nullptr;
-
-Memory::Region::Use::Use(Region &region) : was(currentRegion) { currentRegion = &region; }
-Memory::Region::Use::~Use() { currentRegion = was; }
-
-bool Memory::Region::start()
+size_t Memory::Pool::usable(const void *block)
 {
-    if (tried) return heap != nullptr;
-    tried = true;
-    if (!bytes) return false;
-    // From the heap itself, as it is when first used, and kept.
-    memory = static_cast<uint8_t *>(heap_caps_malloc(bytes, MALLOC_CAP_8BIT));
-    if (memory) heap = multi_heap_register(memory, bytes);
-    if (!heap) {
-        ESP_LOGE(TAG, "no room for the %s region's %u bytes", name, (unsigned)bytes);
-        free(memory);
-        memory = nullptr;
-        return false;
-    }
-    return true;
+    return block && pageOf(block) >= 0 ? tlsf_block_size(const_cast<void *>(block)) : 0;
 }
 
-bool Memory::Region::owns(const void *block) const
+int Memory::Pool::pages() const { return slot >= 0 ? slots[slot].pages : 0; }
+int Memory::Pool::held() const { return slot >= 0 ? slots[slot].blocks : 0; }
+
+void Memory::Pool::reportHeld(const char *where) const
 {
-    return memory && block >= memory && block < memory + bytes;
+    if (slot >= 0) printHeld(where, slot);
 }
 
-void *Memory::Region::allocate(size_t size)
+void Memory::Pool::report()
 {
-    if (xTaskGetCurrentTaskHandle() != mainTask || !start()) return nullptr;
-    multi_heap_handle_t h = static_cast<multi_heap_handle_t>(heap);
-    void *block = multi_heap_malloc(h, size);
-    // The caches give way (the ones it holds among them), and once more.
-    if (!block && release()) block = multi_heap_malloc(h, size);
-    if (!block) {
-        spilled++;
-        largestSpilled = std::max(largestSpilled, size);
-    }
-    lowest = std::min(lowest, multi_heap_free_size(h));
-    return block;
+    if (!pageTotal) return;
+    int free = 0;
+    for (int i = 0; i < pageTotal; i++) free += pageInfo[i].slot < 0;
+    ESP_LOGI(TAG, "pages: %d of %d free; the heap %u free, largest %u", free, pageTotal,
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+    for (const Slot &s : slots)
+        if (s.inUse)
+            ESP_LOGI(TAG, "pool %s: %d pages, %d blocks of %u bytes", s.pool ? s.pool->name : "(ended, draining)", s.pages,
+                     s.blocks, (unsigned)s.use);
+    for (Pool *pool : {&lasting, &kept})
+        ESP_LOGI(TAG, "pool %s: at most %d pages, %u bytes of blocks; %u spilled, the largest %u", pool->name,
+                 pool->mostPages, (unsigned)pool->mostUse, (unsigned)pool->spilled, (unsigned)pool->largestSpilled);
 }
 
-void *Memory::Region::take(size_t size)
-{
-    return currentRegion ? currentRegion->allocate(size) : nullptr;
-}
+Memory::Arena::Arena(const char *name) : Pool(name), current(*this) { high = false; }
 
-bool Memory::Region::give(void *block)
-{
-    if (!block) return false;
-    for (Region *region : regions)
-        if (region->owns(block)) {
-            multi_heap_free(static_cast<multi_heap_handle_t>(region->heap), block);
-            return true;
-        }
-    return false;
-}
+Memory::Arena::~Arena() {}
 
-bool Memory::Region::resize(void *block, size_t size, void *&moved)
-{
-    if (!block) return false;
-    for (Region *region : regions)
-        if (region->owns(block)) {
-            multi_heap_handle_t h = static_cast<multi_heap_handle_t>(region->heap);
-            moved = multi_heap_realloc(h, block, size);
-            if (!moved) {
-                // Elsewhere, keeping the block should there be no room anywhere.
-                size_t had = multi_heap_get_allocated_size(h, block);
-                moved = Memory::allocate(size);
-                if (moved) {
-                    memcpy(moved, block, std::min(had, size));
-                    multi_heap_free(h, block);
-                }
-                region->spilled++;
-            }
-            region->lowest = std::min(region->lowest, multi_heap_free_size(h));
-            return true;
-        }
-    return false;
-}
-
-size_t Memory::Region::usable(const void *block)
-{
-    if (block)
-        for (Region *region : regions)
-            if (region->owns(block))
-                return multi_heap_get_allocated_size(static_cast<multi_heap_handle_t>(region->heap), const_cast<void *>(block));
-    return 0;
-}
-
-void Memory::Region::report()
-{
-    for (Region *region : regions)
-        if (region->heap) {
-            multi_heap_info_t info;
-            multi_heap_get_info(static_cast<multi_heap_handle_t>(region->heap), &info);
-            ESP_LOGI(TAG, "region %s: %u of %u free, largest %u, least %u; %u blocks; %u spilled, the largest %u",
-                     region->name, (unsigned)info.total_free_bytes, (unsigned)region->bytes,
-                     (unsigned)info.largest_free_block, (unsigned)region->lowest, (unsigned)info.allocated_blocks,
-                     (unsigned)region->spilled, (unsigned)region->largestSpilled);
-        }
-}
+Memory::Arena::Pause::Pause() : Use(lasting) {}
 
 // For stb_image, which is C (lib/stb_image/src/stb_image.c).
 extern "C" void *memoryAllocate(size_t bytes)
 {
-    if (void *block = Memory::Region::take(bytes)) return block;
-    if (void *block = Memory::Arena::take(bytes, __builtin_return_address(0))) return block;
+    if (void *block = Memory::Pool::take(bytes)) return block;
     return Memory::allocate(bytes);
 }
 extern "C" void *memoryReallocate(void *p, size_t bytes)
 {
+    if (!p) return memoryAllocate(bytes);
     void *moved;
-    if (Memory::Region::resize(p, bytes, moved)) return moved;
-    if (Memory::Arena::resize(p, bytes, moved)) return moved;
+    if (Memory::Pool::resize(p, bytes, moved)) return moved;
     return Memory::reallocate(p, bytes);
 }
 // For HarfBuzz, which is C++ but allocates as C does (components/harfbuzz/hb-diptyx-config.h).
@@ -554,7 +545,7 @@ extern "C" void *memoryKeptReallocate(void *p, size_t bytes)
 {
     if (!p) return memoryKeptAllocate(bytes);
     void *moved;
-    if (Memory::Region::resize(p, bytes, moved)) return moved;
+    if (Memory::Pool::resize(p, bytes, moved)) return moved;
     return Memory::reallocate(p, bytes);   // a block that came from the heap stays there
 }
 extern "C" void *memoryKeptCallocate(size_t count, size_t bytes)
@@ -564,9 +555,20 @@ extern "C" void *memoryKeptCallocate(size_t count, size_t bytes)
     if (p) memset(p, 0, count * bytes);
     return p;
 }
+extern "C" void *memoryJsonAllocate(size_t bytes)
+{
+    if (void *block = Memory::json.allocate(bytes)) return block;
+    return Memory::allocate(bytes);
+}
+extern "C" void *memoryXmlAllocate(size_t bytes)
+{
+    if (void *block = Memory::xml.allocate(bytes)) return block;
+    return Memory::allocate(bytes);
+}
+extern "C" bool memoryPaged(const void *p) { return p && pageOf(p) >= 0; }
 extern "C" void memoryFree(void *p)
 {
-    if (!Memory::Region::give(p) && !Memory::Arena::give(p)) free(p);
+    if (!Memory::Pool::give(p)) free(p);
 }
 
 Memory::Busy::Busy() { if (xTaskGetCurrentTaskHandle() == mainTask) busy++; }
@@ -607,9 +609,7 @@ static void *allocate(std::size_t size, void *caller)
     if (xTaskGetCurrentTaskHandle() == mainTask) serveAsked();
     bool test = injected();
     if (!test)
-        if (void *block = Memory::Region::take(size)) return block;
-    if (!test)
-        if (void *block = Memory::Arena::take(size, caller)) return block;
+        if (void *block = Memory::Pool::take(size)) return block;
     return fromHeap(size, caller, test);
 }
 
@@ -631,19 +631,17 @@ static void *fromHeap(std::size_t size, void *caller, bool test)
     throw std::bad_alloc();
 }
 
-// Memory::Lasting and Memory::Kept: whatever arena or region is current.
-void *Memory::lastingAllocate(size_t bytes)
+// Memory::In<T, pool>, Memory::InPool: from pool, whatever pool is current; else the heap,
+// as operator new.
+void *Memory::poolAllocate(Pool &pool, size_t bytes)
 {
     if (bytes == 0) bytes = 1;
     allocated.fetch_add(1, std::memory_order_relaxed);
     if (xTaskGetCurrentTaskHandle() == mainTask) serveAsked();
-    return fromHeap(bytes, __builtin_return_address(0), injected());
-}
-void *Memory::keptAllocate(size_t bytes)
-{
-    if (bytes == 0) bytes = 1;
-    if (void *block = kept.allocate(bytes)) return block;
-    return lastingAllocate(bytes);
+    bool test = injected();
+    if (!test)
+        if (void *block = pool.allocate(bytes)) return block;
+    return fromHeap(bytes, __builtin_return_address(0), test);
 }
 
 void *operator new(std::size_t size) { return allocate(size, __builtin_return_address(0)); }

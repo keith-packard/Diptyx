@@ -62,9 +62,11 @@ constexpr int LINEAR_MAX = 32767;
 // The filter's own small buffers (its weights, a source line, a row of sums) in internal
 // RAM while there is some to spare, else PSRAM: they are read for every tap, and from PSRAM
 // a resize of 600 by 479 pixels to 464 by 370 took 400 ms on the device.
+// Without PSRAM, there is only internal RAM: they come from the current pool (allocation.h).
 constexpr size_t INTERNAL_SPARE = 64 * 1024;
 void *fastAlloc(size_t bytes)
 {
+    if (!BOARD_PSRAM) return memoryAllocate(bytes);
     void *p = nullptr;
     if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) > bytes + INTERNAL_SPARE)
         p = heap_caps_malloc(bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
@@ -82,7 +84,7 @@ template <typename T> struct FastAllocator {
         if (!p) throw std::bad_alloc();   // as operator new does once nothing more gives way
         return p;
     }
-    void deallocate(T *p, size_t) { heap_caps_free(p); }
+    void deallocate(T *p, size_t) { memoryFree(p); }
     bool operator==(const FastAllocator &) const { return true; }
     bool operator!=(const FastAllocator &) const { return false; }
 };
@@ -397,9 +399,9 @@ namespace {
 // have given way.
 uint8_t *resample(const uint8_t *source, int sourceW, int sourceH, int targetW, int targetH)
 {
-    uint8_t *out = (uint8_t *)Memory::allocate((size_t)targetW * targetH);
+    uint8_t *out = (uint8_t *)memoryAllocate((size_t)targetW * targetH);   // freed with memoryFree
     if (!out) return nullptr;
-    auto freeOut = Memory::onUnwind([&] { free(out); });
+    auto freeOut = Memory::onUnwind([&] { memoryFree(out); });
     RowResampler resampler(sourceW, sourceH, targetW, targetH, out);
     for (int y = 0; y < sourceH; y++) resampler.add(source + (size_t)y * sourceW);
     return out;
@@ -1103,7 +1105,7 @@ void Image::decodePNGAndScale(int targetW, int targetH)
     stbi_uc *pixels = nullptr;
     uint8_t *scaled = nullptr;
     char *data = nullptr;   // the whole file, for stb_image's interlaced path alone
-    auto freeAll = Memory::onUnwind([&] { free(data); stbi_image_free(pixels); free(scaled); s_pngCtx = nullptr; });
+    auto freeAll = Memory::onUnwind([&] { memoryFree(data); stbi_image_free(pixels); memoryFree(scaled); s_pngCtx = nullptr; });
 
     // --- Open the PNG, read in pieces as it decodes ---
     if (!basePath.empty() && zip == nullptr) {
@@ -1128,13 +1130,13 @@ void Image::decodePNGAndScale(int targetW, int targetH)
             return;
         }
         int width, height, channels;
-        if (!(data = (char *)Memory::allocate(size)) || !source->seek(0) || source->read((uint8_t *)data, size) != size) {
+        if (!(data = (char *)memoryAllocate(size)) || !source->seek(0) || source->read((uint8_t *)data, size) != size) {
             ESP_LOGE(TAG, "Interlaced PNG of %u bytes left out: it does not fit in memory", (unsigned)size);
-            free(data); data = nullptr;
+            memoryFree(data); data = nullptr;
             return;
         }
         pixels = stbi_load_from_memory((const stbi_uc *)data, (int)size, &width, &height, &channels, 2);
-        free(data); data = nullptr;
+        memoryFree(data); data = nullptr;
         if (!pixels) {
             ESP_LOGE(TAG, "Interlaced PNG decode failed: %s", stbi_failure_reason());
             return;
@@ -1242,7 +1244,7 @@ void Image::scaleImage(int targetW, int targetH) {
 
     // Commit atomically
     imageData.assign(dst, dst + newSize);
-    free(dst);
+    memoryFree(dst);
 
     imageWidth  = targetW;
     imageHeight = targetH;
@@ -1611,6 +1613,8 @@ void Image::convertOwed()
     decltype(owedPictures) owed;
     owed.swap(owedPictures);
     for (const Owed &o : owed) {
+        // Each picture's decoding in pages of its own, given back once it is converted.
+        Memory::Arena work("picture");
         Image image(std::string(o.imagePath), std::string(o.basePath));
         image.zip = o.zip;
         Converted result = Converted::UNDECODED;
@@ -1736,6 +1740,8 @@ Image::Converted Image::convert(const std::string &file, int w, int h)
 void Image::drawInBands(Renderer &renderer, int startX, int startY, int width, int height, bool page)
 {
     ProfileSpan span(PROFILE_IMAGE);
+    // Its decoding in pages of its own, given back once it is drawn (allocation.h).
+    Memory::Arena work("picture");
     prepare();
     const int sourceW = imageWidth, sourceH = imageHeight;
     if (sourceW <= 0 || sourceH <= 0) return;

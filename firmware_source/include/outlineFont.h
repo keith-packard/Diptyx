@@ -50,12 +50,10 @@ struct UsedGlyph {
 // Every font's rendered glyphs, most recently used first (Memory::Kept, as the glyphs are).
 using GlyphOrder = std::list<UsedGlyph, Memory::Kept<UsedGlyph>>;
 
-class OutlineFont {
+// A font, its glyphs, and FreeType's face are kept from one layout pass to the next, though a
+// pass opens it as its text asks: in the kept pool (Memory::kept).
+class OutlineFont : public Memory::InPool<Memory::kept> {
 public:
-    // A font, its glyphs, and FreeType's face are kept from one layout pass to the next,
-    // though a pass opens it as its text asks: in the kept region (Memory::Kept).
-    static void *operator new(size_t size) { return Memory::keptAllocate(size); }
-    static void operator delete(void *p) { memoryFree(p); }
     struct Glyph {
         int16_t advance = 0;      // pixels, rounded from the unhinted advance
         int16_t left = 0;         // pixels from the origin to the bitmap's left column

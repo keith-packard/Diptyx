@@ -25,6 +25,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <new>
+#include "allocation.h"
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -73,7 +74,7 @@ public:
     }
     ~Label()
     {
-        if (owned) free(const_cast<char *>(text));
+        if (owned) memoryFree(const_cast<char *>(text));
     }
 
     const char *c_str() const { return text; }
@@ -93,7 +94,8 @@ private:
     void assign(const char *s, size_t n)
     {
         if (!n) return;   // empty, as a default label is, without a copy
-        char *copy = static_cast<char *>(malloc(n + 1));
+        // From the current pool, as a container's blocks (allocation.h): a menu's, kept.
+        char *copy = static_cast<char *>(memoryAllocate(n + 1));
         if (!copy) throw std::bad_alloc();
         memcpy(copy, s, n);
         copy[n] = 0;

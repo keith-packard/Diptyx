@@ -17,7 +17,7 @@ endif()
 idf_component_register(
     SRCS ${app_sources}
     INCLUDE_DIRS "." "../include"
-    REQUIRES harfbuzz ${board_requires}
+    REQUIRES harfbuzz tlsf ${board_requires}
 )
 
 # Every fwrite is the one in fwrite.c, for picolibc 1.8.10's issue 1374.
