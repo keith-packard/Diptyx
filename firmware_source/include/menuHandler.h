@@ -184,8 +184,8 @@ class MenuHandler
         void addCatalogBooks(MenuElement &menu, const std::string &part);
         // Open the book at path: from its record, else read as the library reads it.
         void openBookAt(const std::string &path);
-        // Show the notes, as a note closes.
-        void showNotes();
+        // Show the main menu, Notes selected, as a note closes.
+        void closeNotes();
         Library library; // the one browsed
         struct LibrarySearch {
             struct mdns_search_once_s *search;

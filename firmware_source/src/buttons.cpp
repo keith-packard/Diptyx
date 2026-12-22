@@ -126,6 +126,9 @@ bool Device::dispatchPresses()
         for(gpio_num_t pin : noteButtons)
             if(buttonFires(pin)) NoteEditor::instance().button(pin);
         if(NoteEditor::instance().poll()) interacted = true;
+        // The presses were the editor's, even one that closed it: the menus below must not
+        // take them too (Close's Center chose the menu's selected item as well).
+        return interacted;
     }
 #endif
     // The notice that memory ran out takes no press but Close, above Page Left, which

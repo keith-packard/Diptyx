@@ -1958,12 +1958,13 @@ void MenuHandler::openBookAt(const std::string &path)
     openBook(book);
 }
 
-void MenuHandler::showNotes()
+void MenuHandler::closeNotes()
 {
     if (!BOARD_NOTES) return;
     build();
-    openNotes();
-    currentElement = notesMenu;
+    currentElement = mainMenu;
+    for (size_t i = 0; i < mainMenu->children.size(); i++)
+        if (mainMenu->children[i] == notesMenu) mainMenu->selectedChildIndex = (int)i;
     renderer->epd.forceRefresh();
     drawMenu();
 }

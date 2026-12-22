@@ -198,7 +198,11 @@ void NoteEditor::close()
     held = {};
     Device &device = Device::getInstance();
     device.state = Device::State::Menu;
-    device.menuHandler->showNotes();
+    // The press that closed it is used up: left latched, the menu shown next would take it
+    // too, choosing its selected item (Notes again).
+    device.clearButtonLatches();
+    device.setLatchTimeOut(100000);
+    device.menuHandler->closeNotes();
 }
 
 void NoteEditor::deleteNote()
