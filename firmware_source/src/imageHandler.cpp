@@ -926,10 +926,10 @@ void Image::decodeJPEGAndScale(int targetW, int targetH)
                      (info.used == 1 && info.h[0] <= 2 && info.v[0] <= 2 &&
                       std::all_of(info.h + 1, info.h + info.components, [](int h) { return h == 1; }) &&
                       std::all_of(info.v + 1, info.v + info.components, [](int v) { return v == 1; }));
+    int stbShift = 0;
+    while (stbShift < 3 && (info.width >> (stbShift + 1)) >= targetW && (info.height >> (stbShift + 1)) >= targetH) stbShift++;
     if (info.progressive || !luminance) {
-        int shift = 0;
-        while (shift < 3 && (info.width >> (shift + 1)) >= targetW && (info.height >> (shift + 1)) >= targetH) shift++;
-        decodeWithStb(*source, shift, targetW, targetH);
+        decodeWithStb(*source, stbShift, targetW, targetH);
         return;
     }
     // The decoder's state (17 KB) in the heap: a picture in a page is decoded deep in its
@@ -939,7 +939,12 @@ void Image::decodeJPEGAndScale(int targetW, int targetH)
     if (!source->seek(0) ||
         !jpeg.open(reinterpret_cast<const char *>(source.get()), ByteSource::decoderOpen, ByteSource::decoderClose,
                    ByteSource::decoderRead<JPEGFILE>, ByteSource::decoderSeek<JPEGFILE>, jpegDrawCallback)) {
-        ESP_LOGE(TAG, "JPEGDEC open failed: %d", jpeg.getLastError());
+        // One it cannot open (Mona Lisa Overdrive's cover, a baseline picture whose Huffman
+        // tables it refuses, after 24 KB of Photoshop's and XMP's segments) is given to
+        // stb_image, as one it cannot draw is.
+        ESP_LOGW(TAG, "JPEGDEC open failed: %d; decoding %s with stb_image", jpeg.getLastError(), imagePath.c_str());
+        decoder.reset();
+        if (source->seek(0)) decodeWithStb(*source, stbShift, targetW, targetH);
         return;
     }
     // Must be set AFTER openRAM().
