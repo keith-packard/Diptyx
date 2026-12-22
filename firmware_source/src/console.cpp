@@ -34,6 +34,7 @@
 #include "board.h"
 #include "esp_timer.h"
 #include "libraryCatalog.h"
+#include "compiledChapter.h"
 #include <sys/stat.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -207,6 +208,18 @@ bool Console::line(const char *line)
     if(strcmp(line, "toc") == 0)
     {
         tocRequested = true;
+        return true;
+    }
+    // "compile on|off": whether chapters are laid out from their compiled copies
+    // (compiledChapter.h), for checking them; reopen the book after, as chapters read
+    // already are kept as they were read.
+    if(strncmp(line, "compile", 7) == 0 && (line[7] == 0 || line[7] == ' '))
+    {
+        const char *which = line + 7;
+        while(*which == ' ') which++;
+        if(strcmp(which, "on") == 0) Compiled::enable(true);
+        else if(strcmp(which, "off") == 0) Compiled::enable(false);
+        printf("compile: %s\n", Compiled::enabled() ? "on" : "off");
         return true;
     }
     if(strncmp(line, "resume check", 12) == 0)

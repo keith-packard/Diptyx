@@ -398,6 +398,9 @@ private:
             if (reader->pruned) return;
             reader->flushText();
             reader->precedingWhitespace = false;
+            // Within the document, where it ends a text node (a compiled copy keeps the break).
+            if (reader->visitor && reader->current != &reader->doc && !reader->levels.back().keep)
+                reader->visitor->Instruction();
             if (!reader->doc.resuming) return;
             if (!strcmp(target, "diptyx-index")) {
                 if (XMLElement *element = reader->current->ToElement()) element->elements = (unsigned)strtoul(data, nullptr, 10);

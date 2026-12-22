@@ -1,0 +1,111 @@
+/*
+ * SPDX-License-Identifier: MIT
+ *
+ * Copyright © 2026 Keith Packard
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of this
+ * software and associated documentation files (the "Software"), to deal in the Software
+ * without restriction, including without limitation the rights to use, copy, modify, merge,
+ * publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+ * to whom the Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all copies or
+ * substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+ * PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+ * FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+ * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+ * DEALINGS IN THE SOFTWARE.
+ */
+
+// A book's chapters compiled on the card, so laying one out reads no style sheet and no
+// attribute it does not use.
+//
+// Each chapter is read once and written again (book_data/compiled/BOOK/CHAPTER.xhtml) with
+// every element and text node it had, byte for byte in its text, so the layout counts and
+// finds them as in the original (page starts, resume points, elements read again), but with
+// only the attributes the layout reads, each element given its cascaded declarations
+// (StyleSheet::computed) as a place in the chapter's table of styles (CHAPTER.sty):
+// diptyx-style, and diptyx-letter for its ::first-letter declarations. Style sheets and <style>
+// blocks are read at compiling only. The declarations do not depend on the reader's settings,
+// which apply as the layout turns them into styles (Style::apply), so changing a setting
+// leaves the compiled chapters as they are.
+//
+// The table: "DXSTY 1\n"; the book's font faces' count and where they begin (32 bits each,
+// little-endian); then each distinct set of declarations, each property's name and value
+// ending in nulls, the set ending in an empty name; then the faces, each its family, URL,
+// and base ending in nulls and its weights and style (two 16-bit numbers and a byte).
+//
+// A book's compiled chapters are kept until the book's file changes (its size and time, in
+// BOOK/book.id, with VERSION, which a change to the compiler or to what it writes raises).
+#pragma once
+#include "miniCSS.h"
+#include <memory>
+#include <stdint.h>
+#include <stdio.h>
+#include <string>
+#include <vector>
+
+class ByteSource;
+class EpubParser;
+namespace xml { class XMLElement; }
+
+namespace Compiled {
+
+constexpr int VERSION = 1;
+
+// Whether chapters are compiled and laid out from their compiled copies (off until the
+// layout from them is checked against the original's, page for page).
+bool enabled();
+void enable(bool on);
+
+// The compiled copy of the chapter at path (normalised) in the book epub reads, compiled now
+// if it is not on the card yet; null to read the original instead (the card refused it).
+std::unique_ptr<ByteSource> chapter(EpubParser &epub, const std::string &path);
+
+// A compiled chapter's table of styles, read through a fixed cache of two blocks and the
+// last few sets of declarations read.
+class Styles {
+public:
+    // The table of the chapter at path in the book at bookPath; false if it is not there.
+    bool open(const std::string &bookPath, const std::string &path);
+    bool isOpen() const { return file != nullptr; }
+    ~Styles();
+    // The declarations an element was compiled with (its diptyx-style), or none; and its
+    // ::first-letter's (diptyx-letter). Each lasts until the next call.
+    const StyleMap &declarations(const xml::XMLElement &element);
+    const StyleMap &firstLetter(const xml::XMLElement &element);
+    // The faces of the chapter's style sheets (@font-face).
+    const std::vector<StyleSheet::FontFace> &fontFaces() const { return faces; }
+
+private:
+    static constexpr int BLOCK = 512, KEPT = 8;
+    FILE *file = nullptr;
+    std::vector<StyleSheet::FontFace> faces;
+    struct Block {
+        int64_t at = -1;
+        uint32_t used = 0;
+        uint8_t bytes[BLOCK];
+    };
+    Block blocks[2];
+    struct Kept {
+        uint32_t at = 0;   // 0 for none
+        uint32_t used = 0;
+        StyleMap declarations;
+    };
+    Kept kept[KEPT];
+    uint32_t uses = 0;
+    StyleMap none;
+    const StyleMap &at(const char *place);
+    bool read(uint32_t at, void *out, size_t length);
+    bool string(uint32_t &at, std::string &out);
+    void close();
+};
+
+// The folder of the book at bookPath's compiled chapters, and a chapter's files there.
+std::string folder(const std::string &bookPath);
+std::string chapterFile(const std::string &bookPath, const std::string &path, const char *extension);
+
+} // namespace Compiled

@@ -10,6 +10,7 @@
 #include <unordered_map>
 #include "miniCSS.h"
 #include "chapterSheet.h"
+#include "compiledChapter.h"
 #include "tocAnchors.h"
 #include <Epub.h>
 #include "styleHandler.h"
@@ -34,6 +35,13 @@ private:
     std::string base_path;
     ChapterSheet chapterSheet;
     StyleSheet &styleSheet = chapterSheet.sheet;
+    // A compiled chapter's styles (compiledChapter.h), which take the place of its sheet's.
+    Compiled::Styles compiledStyles;
+    bool compiled = false;
+    // The cascaded declarations of an element, from the sheet or the compiled table; and of
+    // its ::first-letter. Each lasts until the next call.
+    const StyleMap &declarationsOf(const xml::XMLElement &element);
+    const StyleMap &firstLetterOf(const xml::XMLElement &element);
     // An element in the body whose style is on styleHierarchy. openElements holds them,
     // innermost last.
     struct OpenElement {

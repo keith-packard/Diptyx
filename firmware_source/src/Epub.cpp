@@ -21,6 +21,7 @@
 #include "device.h"
 #include "frame.h"
 #include "hyphenator.h"
+#include "compiledChapter.h"
 #include "imageHandler.h"
 #include "pictureSizes.h"
 #include "styleHandler.h"
@@ -2101,9 +2102,20 @@ void EpubParser::dropChapter(ChapterText *chapter)
 
 std::unique_ptr<ByteSource> EpubParser::openChapterAt(const std::string &path, size_t offset)
 {
-  std::unique_ptr<ByteSource> source = zip.open_stream(normalise_path(path).c_str());
+  std::unique_ptr<ByteSource> source = openChapterSource(normalise_path(path));
   if (source && !source->seek(offset)) source.reset();
   return source;
+}
+
+std::unique_ptr<ByteSource> EpubParser::openItem(const std::string &path)
+{
+  return zip.open_stream(path.c_str());
+}
+
+std::unique_ptr<ByteSource> EpubParser::openChapterSource(const std::string &path)
+{
+  if (std::unique_ptr<ByteSource> compiled = Compiled::chapter(*this, path)) return compiled;
+  return zip.open_stream(path.c_str());
 }
 
 EpubParser::ChapterReader::ChapterReader(EpubParser *epub, const std::string &item_href) : epub(epub)
@@ -2122,7 +2134,7 @@ EpubParser::ChapterReader::ChapterReader(EpubParser *epub, const std::string &it
       length = chapter->size;
       return;
     }
-  stream = epub->zip.open_stream(path.c_str());
+  stream = epub->openChapterSource(path);
   if (!stream)
   {
     ESP_LOGE(TAG, "Failed to read item %s", path.c_str());

@@ -17,6 +17,9 @@
 
 class ZipFile;
 
+// A path within the book with its dot segments resolved, as the zip names its files.
+std::string normalise_path(const std::string &path);
+
 // An entry of the table of contents as its reader gives it (EpubParser::readToc): its index in
 // the order of a walk of the tree, its depth (0 at the top), its title, its target's spine item
 // and the anchor in it, if any.
@@ -97,6 +100,11 @@ public:
   // again, XMLDocument::ReadAgain): from the card's inflated copy without PSRAM, where seeking
   // is a seek. Null when it cannot be had.
   std::unique_ptr<ByteSource> openChapterAt(const std::string &path, size_t offset);
+  // A file of the book (path normalised), inflated as it is read.
+  std::unique_ptr<ByteSource> openItem(const std::string &path);
+  // A chapter (path normalised) as the layout reads it: its compiled copy when compiling is on
+  // (compiledChapter.h), else the book's own.
+  std::unique_ptr<ByteSource> openChapterSource(const std::string &path);
   EpubParser(const std::string& m_path);
   ~EpubParser();
   std::string &get_base_path() { return m_base_path; }

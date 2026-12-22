@@ -185,7 +185,7 @@ Style HtmlParser::elementStyle(const xml::XMLElement &element, bool &block, bool
   }
   startStyleStats.miss();
   Style style(styleHierarchy.empty() ? nullptr : &styleHierarchy.back());
-  const StyleMap &declarations = styleSheet.computed(element);
+  const StyleMap &declarations = declarationsOf(element);
   std::string tag = element.Name();
   for (char &c : tag) c = tolower((unsigned char)c);
   block = matches(tag, BLOCK_TAGS);
@@ -325,12 +325,23 @@ TableColumns HtmlParser::columnsFrom(std::vector<int> widths, const Style &style
   return columns;
 }
 
+const StyleMap &HtmlParser::declarationsOf(const xml::XMLElement &element)
+{
+  return compiled ? compiledStyles.declarations(element) : styleSheet.computed(element);
+}
+
+const StyleMap &HtmlParser::firstLetterOf(const xml::XMLElement &element)
+{
+  return compiled ? compiledStyles.firstLetter(element) : styleSheet.firstLetter(element);
+}
+
 void HtmlParser::registerFontFaces()
 {
   if (!epub) return; // the sample page in Book settings has no book
-  for (; fontFacesRegistered < styleSheet.fontFaces().size(); fontFacesRegistered++)
+  const std::vector<StyleSheet::FontFace> &faces = compiled ? compiledStyles.fontFaces() : styleSheet.fontFaces();
+  for (; fontFacesRegistered < faces.size(); fontFacesRegistered++)
   {
-    const StyleSheet::FontFace &face = styleSheet.fontFaces()[fontFacesRegistered];
+    const StyleSheet::FontFace &face = faces[fontFacesRegistered];
     std::string path = resolve_relative_path(face.base, face.url, epub->get_base_path());
     if (path.empty()) continue; // on the web, outside the book
     // Written out to the card only when first needed (FontHandler::addEmbeddedFace).
@@ -799,7 +810,7 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
         this->styleHierarchy.back().direction = htmlDirection(dir, DIRECTION_LTR);
         break;
       }
-    this->styleHierarchy.back().apply(styleSheet.computed(element), false);
+    this->styleHierarchy.back().apply(declarationsOf(element), false);
     this->styleHierarchy.back().paragraphDirection = this->styleHierarchy.back().direction;
     this->styleHierarchy.back().bodyClass = this->styleHierarchy.back().fontClass;
     // The chapter's language, for hyphenation: the body's, else the html element's, else the
@@ -959,7 +970,7 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
       }
       if (block)
       {
-        const StyleMap &letter = styleSheet.firstLetter(element);
+        const StyleMap &letter = firstLetterOf(element);
         if (!letter.empty())
         {
           firstLetterBlock = &element;
@@ -1747,6 +1758,10 @@ void HtmlParser::parse()
   doc.resuming = resuming;
   // Expat gives every chapter's text as UTF-8, converted from the encoding it declares.
   encoding = UTF8;
+  // A compiled chapter (as EpubParser reads it, when compiling is on) has its styles in its
+  // table, its book's faces among them, rather than in sheets it links.
+  compiled = epub && Compiled::enabled() && compiledStyles.open(epub->get_path(), normalise_path(base_path));
+  if (compiled) registerFontFaces();
   // A chapter is laid out as it is parsed, holding only the open elements and their
   // earlier siblings, so even a chapter of tens of thousands of elements fits in memory.
   parsing = this;

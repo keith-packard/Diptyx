@@ -212,6 +212,9 @@ public:
     // A reading that resumes (XMLDocument::resuming) is given the processing instruction
     // diptyx-resume here, where its own text ends and the document's resumes.
     virtual void Resumed(const char *) {}
+    // A processing instruction within the document, read as it streams in (ParseVisiting),
+    // which ends the text before it.
+    virtual void Instruction() {}
     // Whether an element ParseVisiting is reading whole, which has grown past the document's
     // wholeBudget, may be visited as it streams in after all: entered now, its children read
     // so far visited, and the rest as they come.
