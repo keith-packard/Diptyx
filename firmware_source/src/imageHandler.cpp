@@ -773,7 +773,13 @@ void Image::prepare()
             zip = new ZipFile(basePath.c_str());
         }
         // Stopped by the callback once the size is known, which extract_to reports as failing.
+        zip->clear_error();
         zip->extract_to(imagePath.c_str(), [&](size_t, const uint8_t *data, size_t n) { return geometry.feed(data, n); });
+        // Not read for want of memory: the layout runs out of memory, as it does when its own
+        // allocations fail, rather than going on with the picture at no size (What If?'s, at
+        // 252 KB in the X3's simulator), which counted the chapter's pages wrongly and left its
+        // pictures blank.
+        if (!geometry.done && zip->ran_out_of_memory()) throw std::bad_alloc();
     }
     if (!geometry.done || geometry.width <= 0 || geometry.height <= 0 || geometry.width > 10000 || geometry.height > 10000) {
         ESP_LOGE(TAG, "No size read from %s", imagePath.c_str());

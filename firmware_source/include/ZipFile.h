@@ -34,6 +34,9 @@ public:
   bool extract_to(const char *filename, const std::function<bool(size_t, const uint8_t *, size_t)> &write);
   // A file of the zip, inflated in pieces as it is read (ByteSource); null if it is not found.
   std::unique_ptr<ByteSource> open_stream(const char *filename);
+  // Whether the archive's last failure, since clear_error, was for want of memory.
+  void clear_error() { mz_zip_clear_last_error(&m_zip_archive); }
+  bool ran_out_of_memory() { return mz_zip_peek_last_error(&m_zip_archive) == MZ_ZIP_ALLOC_FAILED; }
   // On a board without PSRAM, inflate a large file of the zip into the card's cache of
   // inflated items (book_data/items), if it is not there already, so open_stream reads it
   // from there with no inflate window. Whether it is there now.

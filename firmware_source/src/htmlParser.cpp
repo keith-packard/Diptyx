@@ -548,6 +548,8 @@ void HtmlParser::layoutImage(const std::string &imagePath, Style style)
     image.cached = true;   // parseImage need not read its size again
   }
   int ownWidth = image.imageWidth, ownHeight = image.imageHeight;
+  // A size not read (the header could not be) is not kept, so the next layout reads it again.
+  if (ownWidth <= 0 || ownHeight <= 0) known = true;
 
   if (style.floatSide == FLOAT_SNAP_INLINE)
     style.floatSide = contentParser->snapInlineSide(image, style, style.display != DISPLAY_BLOCK && contentParser->lineHasWords());
