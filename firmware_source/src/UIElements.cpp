@@ -3,6 +3,7 @@
 #include "UIElements.h"
 #include "device.h"
 #include "engravings.h"
+#include "menuTitle.h"
 #include <algorithm>
 #include <strings.h>
 #include <set>
@@ -157,7 +158,7 @@ void MenuElement::renderElement(unsigned char *rightPage)
     bool back = elementName != "Diptyx E-reader";
     if (back) renderer->drawUiCharacter(MENU_SIDE + m.pad, m.pad + m.titleDescent, renderer->mirroring() ? 0x21AA : 0x21A9, m.titlePixels, false);
     // The title spans the page at the title size if it fits, else at the text size,
-    // shortened if it still does not fit, in the titles' face, as the logo's name is set. The
+    // shortened if it still does not fit (below, for each kind of menu). The
     // main menu's is the logo on one line, centered in the title's band: the larger
     // only when it is at most a quarter taller than the title's text, so the logo grows with
     // the menu text size rather than with the panel's density.
@@ -166,7 +167,20 @@ void MenuElement::renderElement(unsigned char *rightPage)
         Art::Picture logo = Art::height(Art::LOGO_LINE) * 4 <= m.titlePixels * 5 ? Art::LOGO_LINE : Art::LOGO_LINE_SMALL;
         int band = EPD_WIDTH - m.statusTop;   // the band's top
         renderer->drawPicture(logo, (EPD_HEIGHT - Art::width(logo)) / 2, band - (m.titleHeight - Art::height(logo)) / 2);
-    } else {
+    }
+    // A titled menu's heading is a picture of it set in the titles' face, made once and kept
+    // on the card (menuTitle.h), so drawing the menu opens no face for it. A menu named for
+    // what it holds (an author, a folder, a catalog) is headed by its name in the interface's
+    // bold, as the menus' text is: names are many, and each would make a picture.
+    MenuTitle heading;
+    bool titled = back && title;
+    if (back && !titled) {
+        std::string name = shownName();
+        int titlePixels = renderer->uiTextWidth(name, true, m.titlePixels) <= titleWidth ? m.titlePixels : m.pixels;
+        std::string shown = fitText(renderer, name, true, titlePixels, titleWidth);
+        renderer->drawUiText((EPD_HEIGHT - renderer->uiTextWidth(shown, true, titlePixels)) / 2, titleBaseline, shown,
+                             titlePixels, true);
+    } else if (titled) {
         // Its creature stands after the word, a third of an em from it, its feet on the
         // baseline, word and creature centered together; in a right-to-left interface, before
         // the word, facing it. The larger creature, by the logo's rule, with larger text.
@@ -182,16 +196,14 @@ void MenuElement::renderElement(unsigned char *rightPage)
             gap = m.titlePixels / 3;
         }
         int textRoom = titleWidth - pictureWidth - gap;
-        std::string name = shownTitle();
-        FontHandler::TextStyle style = renderer->titleStyle(m.titlePixels);
-        if (renderer->textWidthIn(name, style) > textRoom) style = renderer->titleStyle(m.pixels);
-        std::string shown = renderer->fitText(name, style, textRoom);
-        int textWidth = renderer->textWidthIn(shown, style);
-        int left = (EPD_HEIGHT - textWidth - gap - pictureWidth) / 2;
-        bool before = renderer->mirroring();
-        renderer->drawTextIn(before ? left + pictureWidth + gap : left, titleBaseline, shown, style);
-        if (pictureWidth)
-            renderer->drawPicture(picture, before ? left : left + textWidth + gap, titleBaseline + Art::height(picture) - 1);
+        if (menuTitle(*renderer, shownTitle(), m.titlePixels, m.pixels, textRoom, heading)) {
+            int left = (EPD_HEIGHT - heading.width - gap - pictureWidth) / 2;
+            bool before = renderer->mirroring();
+            int textLeft = before ? left + pictureWidth + gap : left;
+            renderer->drawPicture(heading.picture, textLeft - heading.margin, titleBaseline + heading.ascent - 1);
+            if (pictureWidth)
+                renderer->drawPicture(picture, before ? left : left + heading.width + gap, titleBaseline + Art::height(picture) - 1);
+        }
     }
     if (!subtitle.empty()) {
         std::string line = fitText(renderer, subtitle, false, m.pixels, titleWidth);

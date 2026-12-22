@@ -187,6 +187,21 @@ public:
     // counts up from the page's bottom); paintPicture draws it without recording it.
     void drawPicture(Art::Picture picture, int x, int top);
     void paintPicture(Art::Picture picture, int x, int top);
+    // Pictures made as the firmware runs, in the art's form (art.h: the width and height,
+    // then runs of 2-bit ink), held in a few slots numbered after the art's own, which
+    // drawPicture draws, and the display list draws again, as any of the art: the menus'
+    // titles (menuTitle.h). A slot is taken over by the next picture held after the one
+    // after it, so a page may show the last two held.
+    static const int HELD_PICTURES = 2;
+    Art::Picture holdPicture(std::vector<uint8_t> runs);
+    int pictureWidth(Art::Picture picture);
+    int pictureHeight(Art::Picture picture);
+    // What is drawn from begin to end, each pixel's ink at its darkest, kept in a rectangle
+    // (page coordinates, its top a row's y, counting up from the page's bottom) rather than
+    // drawn into a frame or recorded, and returned in the art's form: text set once, to be
+    // drawn as a picture after.
+    void beginCapture(int x, int top, int width, int height);
+    std::vector<uint8_t> endCapture();
     void drawProgressBar(int y, int percent); // across the page, sized for the menu text
     // Returns the progress bar's left edge and width. Its partial updates are limited to
     // them, so they send nothing else in its rows.

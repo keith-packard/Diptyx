@@ -36,10 +36,88 @@ static const char *TAG = "renderer";
 // which it is not to record again.
 static int quietDrawing = 0;
 
+// What Renderer::beginCapture keeps: while on, drawing goes into it, not a frame.
+static struct Capture {
+    bool on = false;
+    int x = 0, top = 0, width = 0, height = 0;
+    std::vector<uint8_t> levels;   // a pixel's ink a byte, 0 to 3, rows from the top
+    uint8_t *at(int px, int y)
+    {
+        int column = px - x, row = top - y;
+        if (column < 0 || column >= width || row < 0 || row >= height) return nullptr;
+        return &levels[row * width + column];
+    }
+} capture;
+
 // Whether drawing into frame now goes into the display list (displayList.h).
 static bool recordInto(const unsigned char *frame)
 {
-    return BOARD_ONE_PLANE && !quietDrawing && DisplayList::recording(frame);
+    return BOARD_ONE_PLANE && !quietDrawing && !capture.on && DisplayList::recording(frame);
+}
+
+void Renderer::beginCapture(int x, int top, int width, int height)
+{
+    capture.on = true;
+    capture.x = x;
+    capture.top = top;
+    capture.width = width;
+    capture.height = height;
+    capture.levels.assign((size_t)width * height, 0);
+}
+
+std::vector<uint8_t> Renderer::endCapture()
+{
+    capture.on = false;
+    std::vector<uint8_t> runs = {(uint8_t)capture.width, (uint8_t)(capture.width >> 8), (uint8_t)capture.height,
+                                 (uint8_t)(capture.height >> 8)};
+    for (size_t i = 0; i < capture.levels.size();) {
+        uint8_t level = capture.levels[i];
+        size_t length = 1;
+        while (length < 64 && i + length < capture.levels.size() && capture.levels[i + length] == level) length++;
+        runs.push_back((uint8_t)(level << 6 | (length - 1)));
+        i += length;
+    }
+    std::vector<uint8_t>().swap(capture.levels);
+    return runs;
+}
+
+// The pictures held (holdPicture), each in the art's form, from the heap as they last while
+// a page shows them (Memory::Lasting).
+static std::vector<uint8_t, Memory::Lasting<uint8_t>> heldPictures[Renderer::HELD_PICTURES];
+static int nextHeld = 0;
+
+Art::Picture Renderer::holdPicture(std::vector<uint8_t> runs)
+{
+    int slot = nextHeld;
+    nextHeld = (nextHeld + 1) % HELD_PICTURES;
+    heldPictures[slot].assign(runs.begin(), runs.end());
+    return Art::Picture(Art::PICTURES + slot);
+}
+
+// A picture's data, the art's or one held, and its end.
+static const uint8_t *pictureData(Art::Picture picture, const uint8_t **end)
+{
+    if (picture < Art::PICTURES) return Art::data(picture, end);
+    const auto &held = heldPictures[(picture - Art::PICTURES) % Renderer::HELD_PICTURES];
+    static const uint8_t empty[4] = {};
+    if (held.size() < 4) {
+        *end = empty + 4;
+        return empty;
+    }
+    *end = held.data() + held.size();
+    return held.data();
+}
+
+int Renderer::pictureWidth(Art::Picture picture)
+{
+    const uint8_t *end, *data = pictureData(picture, &end);
+    return data[0] | data[1] << 8;
+}
+
+int Renderer::pictureHeight(Art::Picture picture)
+{
+    const uint8_t *end, *data = pictureData(picture, &end);
+    return data[2] | data[3] << 8;
 }
 
 
@@ -643,6 +721,23 @@ void Renderer::drawOutlineGlyph(int x, int baseline, const OutlineFont::Glyph &g
                                 bool color)
 {
     if (!framebuffer) return;   // a page the board does not have (board.h)
+    if (capture.on) {
+        // Each pixel's ink, the darker kept (white text, the lighter), into the capture.
+        for (int r = 0; r < glyph.rows; r++) {
+            int k = glyph.top - 1 - r;
+            int slant = slanted ? syntheticSlant(k) : 0;
+            for (int c = 0; c < glyph.width; c++) {
+                int level = glyph.level(r, c);
+                if (!level) continue;
+                for (int pass = 0; pass <= overstrike; pass++)
+                    for (int sy = 0; sy < scale; sy++)
+                        for (int sx = 0; sx < scale; sx++)
+                            if (uint8_t *at = capture.at(x + (glyph.left + c + slant + pass) * scale + sx, baseline + k * scale + sy))
+                                *at = color ? std::max<uint8_t>(*at, level) : std::min<uint8_t>(*at, 3 - level);
+            }
+        }
+        return;
+    }
     for (int r = 0; r < glyph.rows; r++)
     {
         int k = glyph.top - 1 - r; // row above the baseline
@@ -1393,6 +1488,10 @@ void Renderer::drawPixel(int x, int y, bool ink)
     int byteLoc = (flippedY / 8) + flippedX * (EPD_WIDTH / 8);
     int bitLoc = 7 - (flippedY % 8);
 
+    if (capture.on) {
+        if (uint8_t *level = capture.at(x, y)) *level = ink ? 3 : 0;
+        return;
+    }
     if (recordInto(framebuffer)) DisplayList::rect(x, y, 1, 1, ink);
     // Both planes: black or white.
     if (ink) {
@@ -1461,6 +1560,10 @@ void Renderer::drawLevel(int x, int y, int level)
     if (!framebuffer) return;
     if (x < 0 || x >= EPD_HEIGHT) return;
     if (y < 0 || y >= EPD_WIDTH) return;
+    if (capture.on) {
+        if (uint8_t *at = capture.at(x, y)) *at = (uint8_t)level;
+        return;
+    }
     int flippedX = (EPD_HEIGHT - 1) - x;
     int flippedY = (EPD_WIDTH  - 1) - y;
     int byteLoc = (flippedY / 8) + flippedX * (EPD_WIDTH / 8);
@@ -1525,8 +1628,8 @@ void Renderer::drawPicture(Art::Picture picture, int x, int top)
 
 void Renderer::paintPicture(Art::Picture picture, int x, int top)
 {
-    const uint8_t *end, *run = Art::data(picture, &end);
-    int width = Art::width(picture), height = Art::height(picture);
+    const uint8_t *end, *run = pictureData(picture, &end);
+    int width = run[0] | run[1] << 8, height = run[2] | run[3] << 8;
     int column = 0, row = 0;
     for (run += 4; run < end && row < height; run++) {
         int level = *run >> 6, length = (*run & 63) + 1;
