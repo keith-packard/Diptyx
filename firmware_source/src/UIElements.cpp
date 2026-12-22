@@ -180,9 +180,12 @@ void MenuElement::renderElement(unsigned char *rightPage)
     // the menu text size rather than with the panel's density.
     int titleWidth = EPD_HEIGHT - 2 * MENU_SIDE;
     if (!back) {
-        Art::Picture logo = Art::height(Art::LOGO_LINE) * 4 <= m.titlePixels * 5 ? Art::LOGO_LINE : Art::LOGO_LINE_SMALL;
+        // The logo's letters take its top 60 of 72 units; below them hangs the dormouse's
+        // tail (art/logo.5c's line_after), so the letters are what is centered and compared.
+        auto letters = [](Art::Picture logo) { return Art::height(logo) * 60 / 72; };
+        Art::Picture logo = letters(Art::LOGO_LINE) * 4 <= m.titlePixels * 5 ? Art::LOGO_LINE : Art::LOGO_LINE_SMALL;
         int band = EPD_WIDTH - m.statusTop;   // the band's top
-        renderer->drawPicture(logo, (EPD_HEIGHT - Art::width(logo)) / 2, band - (m.titleHeight - Art::height(logo)) / 2);
+        renderer->drawPicture(logo, (EPD_HEIGHT - Art::width(logo)) / 2, band - (m.titleHeight - letters(logo)) / 2);
     }
     // A titled menu's heading is a picture of it set in the titles' face, made once and kept
     // on the card (menuTitle.h), so drawing the menu opens no face for it. A menu named for
@@ -205,9 +208,9 @@ void MenuElement::renderElement(unsigned char *rightPage)
         int pictureWidth = 0, gap = 0;
         if (creature >= 0) {
             bool mirrored = renderer->mirroring();
-            Art::Picture large = Art::title(Art::Creature(creature), mirrored, true);
-            picture = Art::height(large) * 4 <= m.titlePixels * 5 ? large
-                                                                    : Art::title(Art::Creature(creature), mirrored, false);
+            // The large picture once the title is nearer the size it is drawn for.
+            picture = Art::title(Art::Creature(creature), mirrored,
+                                 m.titlePixels * 2 >= BOARD_TITLE_EM_SMALL + BOARD_TITLE_EM_LARGE);
             pictureWidth = Art::width(picture);
             gap = m.titlePixels / 3;
         }

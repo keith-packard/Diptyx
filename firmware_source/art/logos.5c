@@ -104,13 +104,13 @@ logos_main(string directory)
         {
             name = "logo-line-small",
             design = (design_t) { name = "line", x = 0, y = -8, width = 424,
-                                  height = 60, draw = line_after },
+                                  height = 72, draw = line_after }, /* to 64, below the tail */
             width = 212
         },
         {
             name = "logo-line",
             design = (design_t) { name = "line", x = 0, y = -8, width = 424,
-                                  height = 60, draw = line_after },
+                                  height = 72, draw = line_after },
             width = 318
         },
     };
@@ -162,8 +162,8 @@ logos_main(string directory)
 
     /*
      * The menus' titles' creatures (art.h's TITLES), in the order art.h lists them: each
-     * creature, facing left and then mirrored, at each board's sizes, as tall as
-     * title_sizes says, its feet on its bottom row
+     * creature, facing left and then mirrored, at each board's sizes, its head as high as
+     * title_width makes it, its feet on its bottom row
      */
     string[*] creatures =
         { "squirrel", "hedgehog", "badger", "mole", "rabbit", "wren" };
@@ -173,8 +173,7 @@ logos_main(string directory)
             title_picture_t t = title_picture(creatures[c], m == 1);
 
             for (int z = 0; z < dim(title_sizes); z++) {
-                int     w =
-                    floor(t.design.width * title_sizes[z].height / t.design.height + .5);
+                int     w = title_width(t.design, creatures[c], title_sizes[z].em);
                 cairo_t cr = image(t.design, GRAY, w, true);
                 string  name = "title-" + creatures[c] + (m == 1 ? "-mirrored-" : "-")
                     + title_sizes[z].board + "-" + title_sizes[z].size;

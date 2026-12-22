@@ -46,6 +46,10 @@
 #endif
 #define BOARD_NAME   "Xteink X3"
 #define BOARD_PAGES  1
+// The menus' title sizes, pixels an em, that the creatures beside titles are drawn for: the
+// default menu text's, and a larger (art/vignettes.5c's title_sizes).
+#define BOARD_TITLE_EM_SMALL 30
+#define BOARD_TITLE_EM_LARGE 45
 // An ESP32-C3: about 250 KB of RAM in all, and no PSRAM, so caches of content keep little or
 // nothing.
 #define BOARD_PSRAM  0
@@ -89,6 +93,8 @@
 // Two pages of 480 by 648, each 5.83 inches across its diagonal (UC8179).
 #define BOARD_NAME   "Diptyx"
 #define BOARD_PAGES  2
+#define BOARD_TITLE_EM_SMALL 22   // the menus' title sizes the title creatures are drawn for
+#define BOARD_TITLE_EM_LARGE 32
 // An ESP32-S3 with 8 MB of PSRAM.
 #define BOARD_PSRAM  1
 // Fonts from the card's fonts folder, and books' own.

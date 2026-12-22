@@ -432,21 +432,27 @@ nest(cairo_t cr, palette_t p)
     dormouse_at(cr, p, 34, 12, 112 / 87, false);
 }
 
-/* On one line, 60 high: before the name, facing it, or after it. */
-const real BESIDE = 60 / 82;
+/*
+ * On one line, before the name, facing it, or after it, as the menus' creatures stand beside
+ * their titles: the dormouse curled with its body on the letters' baseline (their ink's foot,
+ * 52), its tail just below, and its back a tenth above the ascenders, 52 tall. Its body
+ * rests at its field's 84, its back at 8.
+ */
+const real BESIDE = 1.1 * 52 / (84 - 8);
+const real BESIDE_FEET = 52 + (96 - 84) * BESIDE; /* where its field's 96 goes */
 
 void
 line_before(cairo_t cr, palette_t p)
 {
     name(cr, p);
-    dormouse_at(cr, p, -12, 52, BESIDE, true);
+    dormouse_at(cr, p, -10, BESIDE_FEET, BESIDE, true);
 }
 
 void
 line_after(cairo_t cr, palette_t p)
 {
     name(cr, p);
-    dormouse_at(cr, p, NAME + 12, 52, BESIDE, false);
+    dormouse_at(cr, p, NAME + 10, BESIDE_FEET, BESIDE, false);
 }
 
 /* Asleep on a book, whose spine is at the left. */
@@ -733,10 +739,10 @@ main(string directory)
     design_t[*]  designs = {
         { name = "duodecimo", x = 0, y = -96,
           width = NAME, height = 148, draw = nest },
-        { name = "line-before", x = -76, y = -8,
-          width = 424, height = 60, draw = line_before },
+        { name = "line-before", x = -76, y = -8, width = 424,
+          height = 72, draw = line_before }, /* to 64, below the tail */
         { name = "line-after", x = 0, y = -8,
-          width = 424, height = 60, draw = line_after },
+          width = 424, height = 72, draw = line_after },
         { name = "book", x = 0, y = 0, width = 104, height = 108, draw = book },
         { name = "dormouse", x = 0, y = 8, width = 96, height = 92,
           draw = void func(cairo_t cr, palette_t p) {

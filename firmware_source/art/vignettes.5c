@@ -984,6 +984,7 @@ mole(cairo_t cr, palette_t p)
 {
     /* The indexing spread's case, crate, and mole, drawn as there and scaled to the inset. */
     real k = .64;
+
     save(cr);
     translate(cr, 2 - 22 * k, 150 - 150 * k);
     scale(cr, k, k);
@@ -1033,23 +1034,65 @@ title_t[*] titles = {
 };
 
 /*
- * The sizes, as each picture's height in pixels, whatever its creature's shape, so the low
- * badger and hedgehog stand as tall as the others: for each board, at its default menu text
- * (titles 22 px an em on the Diptyx, 30 on the X3), and a larger one for larger text. About
- * one and a half times the title's cap height, as the one-line logo's dormouse is to its
- * name, within the band above the baseline (25 px on the Diptyx, 34 on the X3).
+ * A creature stands beside a title as a letter would: its feet on the baseline, the top of
+ * its head (or of its body, where that is higher) a tenth above the title's cap height, and
+ * its ears and tail rising above that as ascenders do. So each is sized by its head, not by
+ * its whole height: the squirrel's tall tail no longer shrinks it, nor are the low badger
+ * and hedgehog stretched to the others' height. heads gives each one's head top in its
+ * field's units, its feet at 96.
+ */
+typedef struct {
+    string creature;
+    real   head;
+} head_t;
+
+head_t[*] heads = {
+    { creature = "squirrel", head = 18 },
+    { creature = "hedgehog", head = 40 }, /* the top of its body, where the quills begin */
+    { creature = "badger",   head = 38 },
+    { creature = "mole",     head = 22 },
+    { creature = "rabbit",   head = 28 },
+    { creature = "wren",     head = 36 },
+};
+
+real
+head_of(string creature)
+{
+    for (int i = 0; i < dim(heads); i++)
+        if (heads[i].creature == creature)
+            return heads[i].head;
+    raise invalid_argument("no head for", 0, creature);
+}
+
+/* Twin Sans SemiBold's cap height, a fraction of its em (1520 of 2048 units). */
+const real TITLE_CAP = 1520 / 2048;
+
+/*
+ * The title sizes, in pixels an em, that the creatures are drawn for: for each board, its
+ * default menu text's (titles 22 px an em on the Diptyx, 30 on the X3), and a larger one for
+ * larger text. The firmware takes the large picture once the title is nearer its size
+ * (board.h's BOARD_TITLE_EM_SMALL and BOARD_TITLE_EM_LARGE, which must match these).
  */
 typedef struct {
     string board, size;
-    int    height;
+    real   em;
 } title_size_t;
 
 title_size_t[*] title_sizes = {
-    { board = "diptyx", size = "small", height = 23 },
-    { board = "diptyx", size = "large", height = 34 },
-    { board = "x3",     size = "small", height = 31 },
-    { board = "x3",     size = "large", height = 46 },
+    { board = "diptyx", size = "small", em = 22 },
+    { board = "diptyx", size = "large", em = 32 },
+    { board = "x3",     size = "small", em = 30 },
+    { board = "x3",     size = "large", em = 45 },
 };
+
+/* A creature's picture's width in pixels, for a title of em pixels an em (heads). */
+int
+title_width(design_t design, string creature, real em)
+{
+    real s = 1.1 * TITLE_CAP * em / (96 - head_of(creature)); /* pixels a unit */
+
+    return floor(design.width * s + .5);
+}
 
 /*
  * A title's creature as a picture: its drawing cropped to its ink, mirrored or not. Its feet
@@ -1321,8 +1364,7 @@ vignettes_main(string directory)
             title_picture_t t = title_picture(creatures[c], m == 1);
 
             for (int z = 0; z < dim(title_sizes); z++) {
-                int     w =
-                    floor(t.design.width * title_sizes[z].height / t.design.height + .5);
+                int     w = title_width(t.design, creatures[c], title_sizes[z].em);
                 cairo_t cr = image(t.design, GRAY, w, true);
 
                 reduce(cr, FOUR_GRAYS);
