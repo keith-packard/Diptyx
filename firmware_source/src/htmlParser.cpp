@@ -262,6 +262,11 @@ int HtmlParser::cellWidth(const xml::XMLElement &cell, const Style &style)
 TableColumns HtmlParser::measureColumns(const xml::XMLElement &table, const Style &style)
 {
   std::vector<int> widths;
+  if (!table.FirstChild() && measuresAgain(table)) {
+    // Not held whole: its columns from reading it again.
+    if (!streamedWidths(table, style, widths)) widths.clear();
+    return columnsFrom(widths, style);
+  }
   std::vector<const xml::XMLElement *> rows;
   for (const xml::XMLElement *child = table.FirstChildElement(); child; child = child->NextSiblingElement())
   {
@@ -286,6 +291,12 @@ TableColumns HtmlParser::measureColumns(const xml::XMLElement &table, const Styl
     styleHierarchy.pop_back();
   }
   styleHierarchy.pop_back();
+  return columnsFrom(widths, style);
+}
+
+// A table's columns from the widest text of each.
+TableColumns HtmlParser::columnsFrom(std::vector<int> widths, const Style &style)
+{
   TableColumns columns;
   if (widths.size() < 2) return columns;
   int room = contentParser->lineRoom(style), gap = style.pixels;
@@ -1463,8 +1474,109 @@ bool HtmlParser::VisitExit(const xml::XMLElement &element)
 static HtmlParser *parsing = nullptr;
 static bool parsedWhole(const xml::XMLElement &element)
 {
-  return strcasecmp(element.Name(), "table") == 0 || strcasecmp(element.Name(), "style") == 0 ||
-         (parsing && parsing->keptTogether(element));
+  // Without PSRAM a table is read twice from the card instead: once for its columns, once to
+  // lay it out (HtmlParser::streamedWidths).
+  if (strcasecmp(element.Name(), "table") == 0) return !(parsing && parsing->measuresAgain(element));
+  return strcasecmp(element.Name(), "style") == 0 || (parsing && parsing->keptTogether(element));
+}
+
+bool HtmlParser::measuresAgain(const xml::XMLElement &element) const
+{
+  static bool whole = getenv("TABLES_WHOLE") != nullptr;   // TEMPORARY: for comparing
+  if (whole) return false;
+  return !BOARD_PSRAM && epub && source && element.GetDocument() && element.GetDocument()->CanReadAgain() &&
+         element.StartOffset() >= 0;
+}
+
+// The widest text of each column of a table being read now, measured by reading it again from
+// its start tag, as measureColumns measures one read whole: its rows the table's <tr>s and those
+// of the groups in it, each cell's text in its own style beneath the table's and its row's.
+bool HtmlParser::streamedWidths(const xml::XMLElement &table, const Style &style, std::vector<int> &widths)
+{
+  std::unique_ptr<ByteSource> text = epub->openChapterAt(base_path, (size_t)(table.StartOffset() + offsetShift));
+  if (!text) return false;
+  class Measure : public xml::XMLVisitor {
+  public:
+    Measure(HtmlParser &parser, std::vector<int> &widths) : parser(parser), widths(widths) {}
+    bool VisitEnter(const xml::XMLElement &element, const xml::XMLAttribute *) override
+    {
+      Kind parent = frames.empty() ? TABLE : frames.back().kind;
+      Frame frame;
+      bool block;
+      if (parent == TABLE || parent == GROUP) {
+        if (strcasecmp(element.Name(), "tr") == 0) frame.kind = ROW;
+        else if (parent == TABLE) frame.kind = GROUP;   // a <tbody>, its style not among the rows'
+        else frame.kind = SKIPPED;
+        if (frame.kind == ROW) {
+          frame.style = parser.elementStyle(element, block);
+          parser.styleHierarchy.push_back(frame.style);
+          column = 0;
+        }
+      } else if (parent == ROW) {
+        frame.kind = CELL;
+        frame.style = parser.elementStyle(element, block);
+        parser.styleHierarchy.push_back(frame.style);
+        cell = 0;
+      } else if (parent == CELL || parent == INNER) {
+        frame.kind = INNER;
+        frame.style = parser.elementStyle(element, block);
+        parser.styleHierarchy.push_back(frame.style);
+      } else frame.kind = SKIPPED;
+      frames.push_back(frame);
+      return frame.kind != SKIPPED;
+    }
+    bool VisitExit(const xml::XMLElement &) override
+    {
+      Frame frame = frames.back();
+      frames.pop_back();
+      if (frame.kind == ROW || frame.kind == CELL || frame.kind == INNER) parser.styleHierarchy.pop_back();
+      if (frame.kind == CELL) {
+        if (column >= widths.size()) widths.push_back(0);
+        widths[column] = std::max(widths[column], cell + 1);
+        column++;
+      }
+      return true;
+    }
+    bool Visit(const xml::XMLText &node) override
+    {
+      if (frames.empty() || (frames.back().kind != CELL && frames.back().kind != INNER)) return true;
+      const Style &style = frames.back().style;
+      FontHandler::TextStyle text;
+      text.pixels = style.pixels;
+      text.bold = style.bold;
+      text.italic = style.italic;
+      text.family = parser.renderer->fontHandler.runFamily(style.fontClass, style.namedFamily, style.bodyClass,
+                                                           Device::getInstance().renderSettings.fontUsage);
+      for (int c : decodeHtmlEntities(utf8ToCodePoints(node.Value())))
+        cell += parser.renderer->fontHandler.textWidth(c == 0x00A0 ? ' ' : c, text);
+      return true;
+    }
+  private:
+    enum Kind { TABLE, GROUP, ROW, CELL, INNER, SKIPPED };
+    struct Frame {
+      Kind kind = SKIPPED;
+      Style style;
+    };
+    HtmlParser &parser;
+    std::vector<int> &widths;
+    std::vector<Frame> frames;
+    size_t column = 0;
+    int cell = 0;
+  } measure(*this, widths);
+  struct Read {
+    static long more(void *context, char *buffer, size_t size)
+    {
+      return (long)static_cast<ByteSource *>(context)->read(reinterpret_cast<uint8_t *>(buffer), size);
+    }
+  };
+  styleHierarchy.push_back(style);
+  size_t depth = styleHierarchy.size();
+  auto unwindStyles = Memory::onUnwind([&] { styleHierarchy.resize(depth - 1); });
+  xml::XMLDocument *doc = const_cast<xml::XMLDocument *>(table.GetDocument());
+  xml::XMLError result = doc->ReadAgain(const_cast<xml::XMLElement &>(table), Read::more, text.get(), &measure);
+  styleHierarchy.resize(depth - 1);
+  if (result != xml::XML_SUCCESS) ESP_LOGW(TAG, "<table> at %lld: its columns could not be read again", table.StartOffset());
+  return result == xml::XML_SUCCESS;
 }
 
 bool HtmlParser::keptTogether(const xml::XMLElement &element)

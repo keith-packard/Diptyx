@@ -39,8 +39,12 @@ void *__libc_memalign(size_t, size_t);
 void __libc_free(void *);
 }
 
+// Within a Sim::HostMemory, the simulator's own work (a screenshot's encoding), not the device's.
+static thread_local int hostOnly = 0;
+
 static void *take(size_t size, size_t align)
 {
+    if (hostOnly) return align > 8 ? __libc_memalign(align, size) : __libc_malloc(size);
     bool refused;
     if (void *p = tlsfHeapTake(size, align, &refused)) return p;
     if (refused && tlsfHeapIsStrict()) return nullptr;
@@ -93,4 +97,16 @@ extern "C" void *realloc(void *p, size_t size)
     free(p);
     return q;
 }
+#endif
+
+#include "sim.h"
+
+// The simulator's own memory (a screenshot's image and its encoding), from the host rather
+// than the device's heap, which the device would never spend on them; free() takes it back.
+#if defined(HAVE_TLSF)
+Sim::HostMemory::HostMemory() { hostOnly++; }
+Sim::HostMemory::~HostMemory() { hostOnly--; }
+#else
+Sim::HostMemory::HostMemory() {}
+Sim::HostMemory::~HostMemory() {}
 #endif

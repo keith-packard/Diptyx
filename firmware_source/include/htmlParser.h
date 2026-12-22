@@ -61,6 +61,8 @@ private:
     // Each open table's column positions, empty when its columns do not fit a line.
     std::vector<TableColumns> tableColumns;
     TableColumns measureColumns(const xml::XMLElement &table, const Style &style);
+    TableColumns columnsFrom(std::vector<int> widths, const Style &style);
+    bool streamedWidths(const xml::XMLElement &table, const Style &style, std::vector<int> &widths);
     int cellWidth(const xml::XMLElement &cell, const Style &style);
     std::vector<OpenElement> openElements;
     std::vector<int> listCounters; // the last number of each open list
@@ -301,6 +303,8 @@ public:
     bool nodeLeadingSpace = false;
     // Whether an element starts a block that is parsed whole to be kept together.
     bool keptTogether(const xml::XMLElement &element);
+    // Whether a table is measured by reading it again rather than held whole (parsedWhole).
+    bool measuresAgain(const xml::XMLElement &element) const;
     // The last element keptTogether chose for being kept together (break-inside: avoid),
     // rather than for being a float or an inline block, whose layout needs all of it: the
     // one the parse may let go of, laid out then as it streams (MayRelease).

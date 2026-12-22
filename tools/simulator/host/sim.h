@@ -43,6 +43,12 @@ uint32_t updates();
 void showPage(bool left, const unsigned char *frame);
 // Write both pages, side by side, as a PNG.
 bool savePng(const std::string &path);
+// While one lives, malloc on this thread is the host's, outside the device's heap (heap.cpp),
+// for the simulator's own work; free() takes such memory back as any other.
+struct HostMemory {
+    HostMemory();
+    ~HostMemory();
+};
 // Whether a note or a text box is open, which the computer's keyboard types into.
 bool typing();
 // Text a note cut or copied since last asked, for the computer's clipboard; empty if none.

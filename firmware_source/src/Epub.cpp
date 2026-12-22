@@ -1995,6 +1995,13 @@ void EpubParser::dropChapter(ChapterText *chapter)
   chapterStats.holds(m_chapterBytes, m_chapterCache.size());
 }
 
+std::unique_ptr<ByteSource> EpubParser::openChapterAt(const std::string &path, size_t offset)
+{
+  std::unique_ptr<ByteSource> source = zip.open_stream(normalise_path(path).c_str());
+  if (source && !source->seek(offset)) source.reset();
+  return source;
+}
+
 EpubParser::ChapterReader::ChapterReader(EpubParser *epub, const std::string &item_href) : epub(epub)
 {
   ProfileSpan span(PROFILE_CHAPTER);

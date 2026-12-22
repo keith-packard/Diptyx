@@ -264,9 +264,13 @@ public:
     // Building the whole tree, the elements for which it returns true are kept without their
     // content (XMLDocument::Parse).
     bool (*prune)(const XMLElement &) = nullptr;
+    // Reading an element open in the document again (XMLDocument::ReadAgain): its start tag,
+    // the input's first, stands for it, and its end tag ends the reading.
+    XMLElement *within = nullptr;
 
 private:
     int pruned = 0;   // within a pruned element: how deep, counting it
+    int withinDepth = 0;   // reading within: the elements open, counting it
     // Each level of ParseVisiting is the document or an open element: whether its children
     // are visited, whether it was entered and so is owed an exit, whether it has already
     // been exited (a child's walk returned false), and whether it is in, or is the root
@@ -540,6 +544,7 @@ void Reader::startElement(const XML_Char *name, const XML_Char **attributes)
         pruned++;
         return;
     }
+    if (within && withinDepth++ == 0) return;   // the element read again itself
     flushText();
     // Owned here until it joins the tree, so its name or an attribute that cannot be
     // allocated does not leave it behind.
@@ -602,6 +607,12 @@ void Reader::endElement()
     pruned = 0;
     flushText(false, true);
     precedingWhitespace = false;
+    if (within && --withinDepth == 0) {
+        // The element read again ends: so does the reading.
+        done = true;
+        XML_StopParser(parser, XML_FALSE);
+        return;
+    }
     XMLElement *element = current->ToElement();
     current = current->Parent();
     if (!visitor) return;
@@ -623,20 +634,34 @@ void Reader::endElement()
 
 XMLError Reader::run(Source source, void *context)
 {
-    doc.DeleteChildren();
-    doc.error = XML_SUCCESS;
-    doc.errorText.clear();
-    doc.errorLine = 0;
-    doc.utf16 = false;
+    if (!within) {
+        doc.DeleteChildren();
+        doc.error = XML_SUCCESS;
+        doc.errorText.clear();
+        doc.errorLine = 0;
+        doc.utf16 = false;
+        doc.encoding.clear();
+    }
     // Expat's memory through the firmware's allocator, so the caches give way to it: the xml
     // pool's, as the tree's (xmlTree.h).
     static const XML_Memory_Handling_Suite memory = { memoryXmlAllocate, memoryReallocate, memoryFree };
-    parser = XML_ParserCreate_MM(nullptr, &memory, nullptr);
+    // Read again, the element's text has no declaration, so it is read in the document's.
+    parser = XML_ParserCreate_MM(within && !doc.encoding.empty() ? doc.encoding.c_str() : nullptr, &memory, nullptr);
     if (!parser) {
+        if (within) return XML_ERROR_PARSING;
         doc.error = XML_ERROR_PARSING;
         doc.errorText = "out of memory";
         return doc.error;
     }
+    void *outerReading = doc.reading;
+    // What reading the element again changes, put back after: the document's state, and the
+    // element's count of its children, which its outer reading has yet to see.
+    struct Outer {
+        XMLError error;
+        int errorLine;
+        bool utf16, hadChild;
+        unsigned elements;
+    } outer = { doc.error, doc.errorLine, doc.utf16, within && within->hadChild, within ? within->elements : 0 };
     // A salt Expat cannot guess, against crafted documents that collide its hash tables.
     doc.reading = parser;
     uint8_t salt[16];
@@ -658,7 +683,16 @@ XMLError Reader::run(Source source, void *context)
     } else {
         XML_SetDefaultHandler(parser, onDefault);
     }
-    if (visitor) {
+    if (!within)
+        XML_SetXmlDeclHandler(parser, [](void *r, const XML_Char *, const XML_Char *encoding, int) {
+            guard(r, [&] {
+                if (encoding) static_cast<Reader *>(r)->doc.encoding = encoding;
+            });
+        });
+    if (within) {
+        current = within;
+        levels.push_back({ within, true, false, false, false, false });
+    } else if (visitor) {
         doc.streaming = true;
         levels.push_back({ &doc, visitor->VisitEnter(doc), true, false, false, false });
     }
@@ -707,6 +741,22 @@ XMLError Reader::run(Source source, void *context)
             break;
         }
         if (done || n == 0) break;
+    }
+    if (within) {
+        // The outer reading's again, with the element as it found it.
+        doc.reading = outerReading;
+        XML_ParserFree(parser);
+        parser = nullptr;
+        within->DeleteChildren();
+        bool read = done && doc.error == outer.error;
+        doc.error = outer.error;
+        if (doc.error == XML_SUCCESS) doc.errorText.clear();
+        doc.errorLine = outer.errorLine;
+        doc.utf16 = outer.utf16;
+        within->hadChild = outer.hadChild;
+        within->elements = outer.elements;
+        if (failure) std::rethrow_exception(failure);
+        return read ? XML_SUCCESS : XML_ERROR_PARSING;
     }
     if (failure) {
         doc.reading = nullptr;
@@ -771,6 +821,14 @@ XMLError XMLDocument::ParseVisiting(const char *xml, size_t nBytes, XMLVisitor *
 {
     Memory memory = { xml, xml ? nBytes : 0 };
     return ParseVisiting(readMemory, &memory, visitor, whole);
+}
+
+XMLError XMLDocument::ReadAgain(XMLElement &element, Source source, void *context, XMLVisitor *visitor)
+{
+    if (!CanReadAgain()) return XML_ERROR_PARSING;
+    Reader reader(*this, visitor, nullptr);
+    reader.within = &element;
+    return reader.run(source, context);
 }
 
 }

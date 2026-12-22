@@ -165,15 +165,19 @@ bool savePng(const std::string &path)
     // The pages, a gutter of 24 pixels between them, on gray, as duodecimo capture draws them.
     const int border = 24, pageW = EPD_HEIGHT, pageH = EPD_WIDTH;
     const int width = BOARD_PAGES * pageW + (BOARD_PAGES + 1) * border, height = pageH + 2 * border;
-    std::vector<uint8_t> image(width * height, 160);
+    // Outside the device's heap, which a strict one (--tlsf-strict) would refuse it from.
+    HostMemory host;
+    std::unique_ptr<uint8_t, void (*)(void *)> image((uint8_t *)malloc((size_t)width * height), free);
+    if (!image) return false;
+    memset(image.get(), 160, (size_t)width * height);
     {
         std::lock_guard<std::mutex> guard(pagesLock);
         for (int side = 0; side < BOARD_PAGES; side++)
             for (int y = 0; y < pageH; y++)
-                memcpy(&image[(border + y) * width + border + side * (pageW + border)], &pages[side == 0][y * pageW], pageW);
+                memcpy(&image.get()[(border + y) * width + border + side * (pageW + border)], &pages[side == 0][y * pageW], pageW);
     }
     size_t length = 0;
-    void *png = tdefl_write_image_to_png_file_in_memory_ex(image.data(), width, height, 1, &length, 6, false);
+    void *png = tdefl_write_image_to_png_file_in_memory_ex(image.get(), width, height, 1, &length, 6, false);
     if (!png) return false;
     FILE *f = fopen(path.c_str(), "wb");
     bool ok = f && fwrite(png, 1, length, f) == length;

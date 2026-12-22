@@ -97,6 +97,10 @@ public:
   // the same ones copies it rather than reading and parsing them again. A few are kept.
   const StyleSheet *styleSheetAfter(const std::string &sequence) const;
   void keepStyleSheet(const std::string &sequence, const StyleSheet &sheet);
+  // A chapter's text from offset on, read apart from its layout's own reading (an element read
+  // again, XMLDocument::ReadAgain): from the card's inflated copy without PSRAM, where seeking
+  // is a seek. Null when it cannot be had.
+  std::unique_ptr<ByteSource> openChapterAt(const std::string &path, size_t offset);
   EpubParser(const std::string& m_path);
   ~EpubParser();
   std::string &get_base_path() { return m_base_path; }

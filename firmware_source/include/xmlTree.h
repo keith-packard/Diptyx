@@ -251,6 +251,16 @@ public:
     // The same, reading nBytes of xml.
     XMLError ParseVisiting(const char *xml, size_t nBytes, XMLVisitor *visitor,
                            bool (*whole)(const XMLElement &) = nullptr);
+    // During ParseVisiting, read an element open there again from its start tag in source
+    // (its input from StartOffset on, in the document's encoding), visiting its descendants
+    // as ParseVisiting does, beneath the element itself, so they have its ancestors; the
+    // element is neither entered nor exited, and reading stops at its end tag, its children
+    // then let go. So an element measured before it is laid out (a table's columns) need not
+    // be held whole: it is read twice instead.
+    XMLError ReadAgain(XMLElement &element, Source source, void *context, XMLVisitor *visitor);
+    // Whether ReadAgain can read the element being read now: not in UTF-16, as offsets there
+    // are not of characters a reading can begin at.
+    bool CanReadAgain() const { return streaming && !utf16 && reading; }
     // Whether every element now visited has all its siblings: true unless ParseVisiting is
     // visiting an element as its start tag is read; inside an element read whole, it is true.
     bool SiblingsComplete() const { return !streaming || wholeDepth > 0; }
@@ -291,6 +301,7 @@ private:
     Whitespace whitespace;
     bool streaming = false;
     bool utf16 = false;
+    std::string encoding;   // as the XML declaration names it, for ReadAgain
     int wholeDepth = 0;
     void *reading = nullptr;   // the Expat parser, while reading
     XMLError error = XML_SUCCESS;
