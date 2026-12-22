@@ -27,6 +27,7 @@
 #include <ctype.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 static const char *TAG = "pictureSizes";
 static const char FOLDER[] = "/sdcard/book_data/index";
@@ -125,7 +126,7 @@ bool PictureSizes::open(const std::string &bookPath)
     std::string name = fileName(bookPath);
     file = fopen(name.c_str(), "r+b");
     if (file) {
-        uint8_t h[HEADER];
+        uint8_t h[HEADER] = {};
         std::string kept;
         if (fread(h, 1, HEADER, file) == HEADER && memcmp(h, MAGIC, sizeof MAGIC) == 0 &&
             get32(h + 8) == (uint32_t)st.st_size && get32(h + 12) == (uint32_t)st.st_mtime &&
@@ -136,6 +137,8 @@ bool PictureSizes::open(const std::string &bookPath)
             ready = slots > 0 && (slots & (slots - 1)) == 0;
             if (ready) return true;
         }
+        ESP_LOGI(TAG, "%s: measured again (its table %s)", bookPath.c_str(),
+                 memcmp(h, MAGIC, sizeof MAGIC) != 0 ? "incomplete" : "of another file of the book");
         close(false);
         book = bookPath;
     }
@@ -242,7 +245,10 @@ void PictureSizes::measure(const std::function<bool(const std::string &, int &, 
     put32(h + 12, slots);
     put32(h + 16, slotsAt);
     // The size and time, written at the opening, kept.
-    ok = ok && read(sizeof MAGIC, h, 8) && write(sizeof MAGIC, h, sizeof h) && write(0, MAGIC, sizeof MAGIC) && fflush(file) == 0;
+    // Synced as well as flushed: the file stays open to be read, and FatFS records its
+    // length in its folder only as it is synced or closed, so a restart left it empty.
+    ok = ok && read(sizeof MAGIC, h, 8) && write(sizeof MAGIC, h, sizeof h) && write(0, MAGIC, sizeof MAGIC) &&
+         fflush(file) == 0 && fsync(fileno(file)) == 0;
     if (!ok) {
         ESP_LOGW(TAG, "%s: its pictures' table not written; their headers are read as they are laid out", book.c_str());
         close(true);
