@@ -433,13 +433,10 @@ static bool lightStandby(Renderer *renderer)
             if (!gpio_get_level(button_pins[i])) return true;
         return false;
     };
-    // A press sent on the console ("press NAME") wakes it too, for tests.
-    auto consolePress = [] {
-        bool any = false;
-        for (int i = 0; i < NUM_BUTTONS; i++)
-            any = Device::getInstance().takeQueuedPress(button_pins[i]) || any;
-        return any;
-    };
+    // A press already queued wakes it too: a tap too short for pressed() to see, or one sent on
+    // the console ("press NAME"). It stays queued, so the main loop acts on it once the page is
+    // back, as it would on a running device.
+    auto queuedPress = [] { return Device::getInstance().pressWaiting(); };
     auto woken = [&] {
         if (gpio_get_level(GPIO_NUM_42)) {
             startHold(esp_timer_get_time());
@@ -460,12 +457,8 @@ static bool lightStandby(Renderer *renderer)
         // the main loop once it has resumed.
         int64_t entered = esp_timer_get_time();
         while (gpio_get_level(GPIO_NUM_16)) {
-            if (pressed() || consolePress()) return woken();
+            if (pressed() || queuedPress()) return woken();
             if (Console::lastLineAt() > entered) {
-                // A "press" line queues its press just after the line is read: given a moment,
-                // it is taken here, waking the device as a press would, rather than also acting.
-                vTaskDelay(pdMS_TO_TICKS(20));
-                if (consolePress()) return woken();
                 ESP_LOGI(TAG, "Standby: woken by the console");
                 return true;
             }
@@ -1454,7 +1447,15 @@ void main_task(void *param) {
             if(device.state==Device::State::Menu)
             {
                 if(rest) { if(!noticeShown) menuHandler->refreshStatus(); }
-                else menuHandler->drawMenu();
+                else
+                {
+                    // Owed, not drawn now: drawing the menu clears the latches, and the press
+                    // that ended the rest is still to be acted on. It is drawn after, with that
+                    // press's own change.
+                    device.deferDraws = true;
+                    menuHandler->drawMenu();
+                    device.deferDraws = false;
+                }
             }
         }
         int64_t standbyAfter = standbyAfterUs(device);
