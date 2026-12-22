@@ -216,14 +216,88 @@ static bool pruneOutsideMetadata(const xml::XMLElement &element)
 }
 
 namespace {
+// A package's manifest items, each an id and a path, kept while the package is read so the
+// spine's ids can be given their paths: packed one after another in memory with PSRAM, else in
+// a file on the card (MacKay's Information Theory lists over a thousand pictures, 60 KB, which
+// the X3 could not give in one piece). An id is looked for from where the last was found, as
+// the spine names the items mostly in the manifest's order.
+struct Manifest {
+  static constexpr const char *FILE_PATH = "/sdcard/book_data/index/manifest.tmp";
+  std::string items;        // in memory: each id and path, each ended by a null
+  FILE *file = nullptr;     // on the card, the same
+  long length = 0, last = 0;
+  bool any = false;
+  std::string found;        // the path find gave last
+
+  Manifest()
+  {
+    if (BOARD_PSRAM) return;
+    mkdir("/sdcard/book_data", 0777);
+    mkdir("/sdcard/book_data/index", 0777);
+    file = fopen(FILE_PATH, "w+b");
+  }
+  ~Manifest()
+  {
+    if (!file) return;
+    Memory::released(file, fclose);
+    remove(FILE_PATH);
+  }
+  void add(const char *id, const std::string &href)
+  {
+    any = true;
+    if (!file) {
+      items.append(id).push_back(0);
+      items.append(href).push_back(0);
+      return;
+    }
+    fseek(file, length, SEEK_SET);
+    size_t n = strlen(id) + 1;
+    if (fwrite(id, 1, n, file) == n && fwrite(href.c_str(), 1, href.size() + 1, file) == href.size() + 1)
+      length += (long)(n + href.size() + 1);
+  }
+  // The path of the item id, or null.
+  const char *find(const char *id)
+  {
+    if (!file) {
+      for (size_t at = 0; at < items.size();) {
+        const char *itemId = items.c_str() + at;
+        const char *href = itemId + strlen(itemId) + 1;
+        if (strcmp(itemId, id) == 0) return href;
+        at = href + strlen(href) + 1 - items.c_str();
+      }
+      return nullptr;
+    }
+    // From the item after the last found to the end, then from the start up to it.
+    std::string itemId;
+    for (int lap = 0; lap < 2; lap++) {
+      long from = lap ? 0 : last, to = lap ? last : length;
+      if (fseek(file, from, SEEK_SET) != 0) return nullptr;
+      for (long at = from; at < to;) {
+        itemId.clear();
+        found.clear();
+        int c;
+        while ((c = getc(file)) > 0 && itemId.size() < 1024) itemId += (char)c;
+        while ((c = getc(file)) > 0 && found.size() < 4096) found += (char)c;
+        if (c < 0) return nullptr;
+        at += (long)(itemId.size() + found.size() + 2);
+        if (itemId == id) {
+          last = at < length ? at : 0;
+          return found.c_str();
+        }
+      }
+    }
+    return nullptr;
+  }
+};
+
 // The manifest and spine of a package, read as they stream past rather than held as a tree:
 // a manifest can list hundreds of files, at about 300 bytes each as elements with their
-// attributes. Each item keeps its id and path, packed one after another.
+// attributes. Each item keeps its id and path (Manifest).
 struct OpfStream : xml::XMLVisitor {
   std::string base;          // the package's folder, which its paths are relative to
   const char *coverId;       // the cover's item, from the metadata
   std::vector<const char *> path;  // the open elements' local names, alive while they are open
-  std::string items;         // each item's id and path, each ended by a null
+  Manifest items;            // each item's id and path
   std::string spine;         // each itemref's idref, ended by a null
   std::vector<int> sides;    // and its page-spread side
   std::string toc;           // the spine's toc attribute
@@ -244,8 +318,7 @@ struct OpfStream : xml::XMLVisitor {
       const char *id = element.Attribute("id");
       std::string href = base + decodePercent20(element.Attribute("href"));
       if (id) {
-        items.append(id).push_back(0);
-        items.append(href).push_back(0);
+        items.add(id, href);
         if (coverId && strcmp(id, coverId) == 0) cover = href;
       }
       // EPUB 2 names the NCX in the spine's toc attribute, which many books omit. Without
@@ -274,17 +347,8 @@ struct OpfStream : xml::XMLVisitor {
     path.pop_back();
     return true;
   }
-  // The path of the item id, or null.
-  const char *find(const char *id) const
-  {
-    for (size_t at = 0; at < items.size();) {
-      const char *itemId = items.c_str() + at;
-      const char *href = itemId + strlen(itemId) + 1;
-      if (strcmp(itemId, id) == 0) return href;
-      at = href + strlen(href) + 1 - items.c_str();
-    }
-    return nullptr;
-  }
+  // The path of the item id, or null; good until the next.
+  const char *find(const char *id) { return items.find(id); }
 };
 }
 
@@ -595,7 +659,7 @@ while (cover)
     ESP_LOGE(TAG, "Error reading content.opf's manifest - %s", streamed.ErrorIDToName(result));
     return false;
   }
-  if (opf.items.empty())
+  if (!opf.items.any)
   {
     ESP_LOGE(TAG, "Missing manifest");
     return false;
