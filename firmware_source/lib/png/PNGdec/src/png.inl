@@ -27,8 +27,18 @@ enum { Z_OK = 0, Z_STREAM_END = 1, Z_STREAM_ERROR = -2, Z_DATA_ERROR = -3, Z_MEM
 // Diptyx: the rows and the inflater from the firmware's allocator, which has its caches give
 // way when the heap has no room.
 #include "allocation.h"
-static void *pngAllocate(void *, size_t size) { return memoryAllocate(size); }
-static void pngRelease(void *, void *pointer) { memoryFree(pointer); }
+// Diptyx: the window's pieces from the frame while it is lent (FrameLoan), as the zip's are.
+#include "frame.h"
+static void *pngAllocate(void *, size_t size)
+{
+    if (size >= 4096)
+        if (void *lent = FrameLoan::take(size)) return lent;
+    return memoryAllocate(size);
+}
+static void pngRelease(void *, void *pointer)
+{
+    if (!FrameLoan::give(pointer)) memoryFree(pointer);
+}
 //
 // Convert 8-bit grayscale into RGB565
 //

@@ -212,7 +212,14 @@ bool Reader::renderPages(unsigned char* leftPageFrameBuffer,unsigned char* right
     Image::Deferring deferring;
     bool ready = renderPagesOnce(leftPageFrameBuffer, rightPageFrameBuffer, pageCacheIndex, offset);
     if (!Image::owing()) return ready;
-    Image::convertOwed();
+    {
+        // The frame lent while they are converted, as the spread is drawn again after from its
+        // start: a picture read from the book is inflated twice, out of the zip and as a
+        // PNG, each inflater's window up to 32 KB, which the heap alone could not give
+        // (Programming Rust's chapter 21 on the X3: its pictures were left out).
+        FrameLoan loan;
+        Image::convertOwed();
+    }
     return renderPagesOnce(leftPageFrameBuffer, rightPageFrameBuffer, pageCacheIndex, offset);
 }
 
