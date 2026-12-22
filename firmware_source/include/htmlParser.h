@@ -9,6 +9,7 @@
 #include <contentParser.h>
 #include <unordered_map>
 #include "miniCSS.h"
+#include "chapterSheet.h"
 #include "tocAnchors.h"
 #include <Epub.h>
 #include "styleHandler.h"
@@ -31,10 +32,8 @@ class HtmlParser : public xml::XMLVisitor
 {
 private:
     std::string base_path;
-    std::string styleSheetRef;
-    StyleSheet styleSheet;
-    std::string sheetSequence;     // the book style sheets read so far, for EpubParser's cache
-    bool sheetsShared = true;      // false once a <style> element makes the sheet the chapter's own
+    ChapterSheet chapterSheet;
+    StyleSheet &styleSheet = chapterSheet.sheet;
     // An element in the body whose style is on styleHierarchy. openElements holds them,
     // innermost last.
     struct OpenElement {

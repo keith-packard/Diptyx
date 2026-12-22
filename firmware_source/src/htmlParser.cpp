@@ -16,18 +16,9 @@
 
 //This code is a heavily modified version of Atomic 14's Epub reader
 
-extern CacheStats::Counter styleSheetStats;
-// Style sheets parsed again at each reading of a chapter, as nothing keeps them: a chapter's
-// own <style> sheets, and the sheets it links after one.
-static CacheStats::Counter inlineStyleStats("chapter style sheets");
-// Pictures' own sizes, kept for a book while it is open (Book::ImageSizes); Image::prepare
-// counts every reading of a picture's header.
 // Text nodes before a preview's page: skipped whole without decoding (hits), or decoded (misses).
 static CacheStats::Counter skippedTextStats("text skipped undecoded");
 static const char *TAG = "HTML Parser";
-// Without PSRAM, a chapter's <style> block up to this long is parsed into memory; a longer one
-// is kept on the card.
-static const size_t INLINE_IN_MEMORY = 2048;
 
 const std::vector<std::string_view> HEADER_TAGS = {"h1", "h2", "h3", "h4", "h5", "h6"};
 // Elements laid out as blocks unless the book's CSS says otherwise.
@@ -71,7 +62,7 @@ static std::string normalize_path(const std::string& path) {
 
 // Chapters are parsed without replacing entities (text is decoded as it is drawn), so a
 // path in an attribute, such as "J&amp;W.css", has its XML entities replaced here.
-static std::string attributePath(const char *value)
+std::string attributePath(const char *value)
 {
     std::string out;
     for (const char *p = value; *p; p++) {
@@ -128,6 +119,7 @@ std::string resolve_relative_path(const std::string& base_file,
 }
 
 HtmlParser::HtmlParser(const char *html, int length, const std::string &base_path,int page, EpubParser *epub, unsigned char *leftScreenBuffer, unsigned char *rightScreenBuffer)
+  : chapterSheet(epub, base_path)
 {
   this->base_path = base_path;
   this->targetPage = page;
@@ -788,34 +780,7 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
   else if (strcasecmp(tag_name, "style") == 0) // a style sheet in the chapter
   {
     if (!styleHierarchy.empty()) noResumes = true;
-    for (const xml::XMLNode *child = element.FirstChild(); child; child = child->NextSibling())
-      if (child->ToText()) {
-        const char *text = child->Value();
-        size_t length = strlen(text);
-        inlineStyleStats.miss(length);
-        // A short block is parsed into memory, which it takes little of (many chapters carry
-        // one of a rule or two, as much as a sheet's file on the card takes for its chains).
-        if (BOARD_PSRAM || length <= INLINE_IN_MEMORY) {
-          styleSheet.parse(text, base_path);
-          continue;
-        }
-        // Without PSRAM, a longer one is kept on the card as a linked sheet is
-        // (StyleSheet::parseStream), named by its text and the chapter's path, which its URLs
-        // are resolved against.
-        uint32_t hash = 2166136261u, baseHash = 2166136261u;   // FNV-1a
-        for (size_t i = 0; i < length; i++) hash = (hash ^ (unsigned char)text[i]) * 16777619u;
-        for (unsigned char c : base_path) baseHash = (baseHash ^ c) * 16777619u;
-        char name[48];
-        snprintf(name, sizeof name, "i%08lx-%lu-%08lx", (unsigned long)hash, (unsigned long)length, (unsigned long)baseHash);
-        size_t at = 0;
-        styleSheet.parseStream([&](char *buffer, size_t size) {
-          size_t n = std::min(size, length - at);
-          memcpy(buffer, text + at, n);
-          at += n;
-          return n;
-        }, base_path, name);
-      }
-    sheetsShared = false; // no other chapter has this sheet
+    chapterSheet.readStyle(element);
     registerFontFaces();
     return false;
   }
@@ -899,56 +864,7 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
   else if (matches(tag_name, LINK_TAGS))
   {
     if (!styleHierarchy.empty()) noResumes = true;
-    const char *rel = element.Attribute("rel");
-    if (rel)
-    {
-      ESP_LOGD(TAG, "link found in chapter: %s",rel);
-        if(strcmp(rel,"stylesheet")==0)
-        {
-          const char *href = element.Attribute("href");
-          if(href)
-          {
-            std::string hrefStr = attributePath(href);
-            if (hrefStr.size() >= 4 && hrefStr.compare(hrefStr.size() - 4, 4, ".css") == 0) {
-                // rel ends with ".css"
-              ESP_LOGD(TAG, "css stylesheet found in chapter: %s", href);
-              this->styleSheetRef = hrefStr;
-
-              std::string css_path = resolve_relative_path(
-                  this->base_path,                 // full path of current HTML
-                  this->styleSheetRef,             // href
-                  this->epub->get_base_path()      // EPUB root path
-              );
-              ESP_LOGD(TAG, "css path: %s", css_path.c_str());
-              std::string sequence = sheetSequence + css_path + "\n";
-              const StyleSheet *kept = sheetsShared ? this->epub->styleSheetAfter(sequence) : nullptr;
-              if (sheetsShared) {
-                  if (kept) styleSheetStats.hit();
-                  else styleSheetStats.miss();
-              }
-              if (kept) {
-                  styleSheet = *kept;
-                  registerFontFaces();
-              } else {
-                  // Kept for the book's later chapters, so made in the kept region, out of
-                  // the pass's arena (Memory::kept).
-                  Memory::Region::Use region(Memory::kept);
-                  // Read as it streams in, never held whole (none on the web).
-                  long css_size = css_path.empty() ? -1 : this->epub->parseStyleSheet(css_path, styleSheet, css_path);
-                  if (css_size >= 0) {
-                      if (sheetsShared) styleSheetStats.missBytes += css_size;
-                      else inlineStyleStats.miss(css_size);
-                      registerFontFaces();
-                  }
-                  if (sheetsShared) this->epub->keepStyleSheet(sequence, styleSheet);
-              }
-              sheetSequence = sequence;
-            }
-
-          }
-          
-        }
-    }
+    if (epub && chapterSheet.readLink(element)) registerFontFaces();
   }
   else if (!styleHierarchy.empty())
   {
