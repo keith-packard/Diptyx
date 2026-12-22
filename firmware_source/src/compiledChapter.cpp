@@ -156,6 +156,10 @@ struct Compiler : xml::XMLVisitor {
     Slot slots[SLOTS];
     std::string check;
     bool abandonOnInput = false, abandoned = false;
+    // Elements entered so far; resuming, those before skipUntil were written by a compiling
+    // before, which gave way to a press there, and nothing is written until it is reached.
+    uint32_t entered = 0, skipUntil = 0;
+    bool skipping = false;
 
     Compiler(EpubParser *epub, const std::string &path) : sheet(epub, path, false) {}
 
@@ -227,16 +231,23 @@ struct Compiler : xml::XMLVisitor {
 
     bool VisitEnter(const xml::XMLElement &element, const xml::XMLAttribute *) override
     {
-        // Compiling ahead gives way to a press at once; the chapter is compiled again later.
-        if (abandonOnInput && (Device::getInstance().inputPending() || Device::getInstance().consoleAsked)) {
+        // Compiling ahead gives way to a press at once, going on from here later; for tests,
+        // DUODECIMO_COMPILE_YIELD=N gives way after each N elements written, as if pressed.
+        static const uint32_t yieldEvery = getenv("DUODECIMO_COMPILE_YIELD") ? (uint32_t)atoi(getenv("DUODECIMO_COMPILE_YIELD")) : 0;
+        bool yield = yieldEvery && entered > skipUntil && entered - skipUntil >= yieldEvery;
+        if (abandonOnInput && (yield || Device::getInstance().inputPending() || Device::getInstance().consoleAsked)) {
+            if (!skipping) endCdata();
             abandoned = true;
             return false;
         }
-        endCdata();
         const char *name = element.Name();
         bool style = strcasecmp(name, "style") == 0, link = strcasecmp(name, "link") == 0;
+        // The sheet is built again as the chapter is read again, written or not.
         if (style) sheet.readStyle(element);
         else if (link) sheet.readLink(element);
+        skipping = entered++ < skipUntil;
+        if (skipping) return !style;
+        endCdata();
         if (element.hasPrecedingWhitespace) write(" ");
         write("<");
         write(name);
@@ -271,6 +282,7 @@ struct Compiler : xml::XMLVisitor {
     }
     bool VisitExit(const xml::XMLElement &element) override
     {
+        if (skipping) return !abandoned;
         endCdata();
         write("</");
         write(element.Name());
@@ -279,6 +291,7 @@ struct Compiler : xml::XMLVisitor {
     }
     bool Visit(const xml::XMLText &text) override
     {
+        if (skipping) return !abandoned;
         // Pieces of one long CDATA section (xmlTree's TEXT_PIECE) are written as one again.
         if (text.CData()) {
             if (!inCdata) write("<![CDATA[");
@@ -292,12 +305,14 @@ struct Compiler : xml::XMLVisitor {
     }
     bool Visit(const xml::XMLComment &) override
     {
+        if (skipping) return !abandoned;
         endCdata();
         write("<!---->");
         return ok && !abandoned;
     }
     void Instruction() override
     {
+        if (skipping) return;
         endCdata();
         write("<?diptyx-break?>");
     }
@@ -312,22 +327,54 @@ long readSource(void *context, char *buffer, size_t size)
     return n ? (long)n : -1;
 }
 
-bool compile(EpubParser &epub, const std::string &path, const std::string &xhtml, const std::string &table,
-             bool abandonOnInput = false)
+Outcome compile(EpubParser &epub, const std::string &path, const std::string &xhtml, const std::string &table,
+                bool abandonOnInput = false)
 {
     int64_t from = esp_timer_get_time();
     std::unique_ptr<ByteSource> source = epub.openItem(path);
-    if (!source) return false;
+    if (!source) return FAILED;
     size_t bytes = source->size();
     ESP_LOGI(TAG, "%s: compiling, %u bytes%s", path.c_str(), (unsigned)bytes, abandonOnInput ? ", ahead" : "");
-    std::string xhtmlPart = xhtml + ".part", tablePart = table + ".part";
+    std::string xhtmlPart = xhtml + ".part", tablePart = table + ".part", checkpoint = xhtml + ".ckpt";
     // Its parse in an arena of its own, given back at the end (allocation.h).
     Memory::Arena work("compile");
     StyleSheet::LentBlocks lent(24 * 1024);
     std::unique_ptr<Compiler> compiler(new Compiler(&epub, path));
     compiler->abandonOnInput = abandonOnInput;
-    compiler->out = fopen(xhtmlPart.c_str(), "wb");
-    compiler->styles = fopen(tablePart.c_str(), "w+b");
+    // Where a compiling that gave way to a press left off: the elements it had written, and
+    // the bytes of each file then, which are kept, the rest written after them. Giving way, it
+    // wrote nothing past them, so files of other lengths are not its, and are begun again.
+    uint8_t mark[24] = {};
+    uint32_t keptXhtml = 0;
+    if (FILE *f = fopen(checkpoint.c_str(), "rb")) {
+        bool whole = fread(mark, 1, sizeof mark, f) == sizeof mark;
+        Memory::released(f, fclose);
+        if (whole && memcmp(mark, "DXCKP 1\n", 8) == 0 && get32(mark + 8) == (uint32_t)VERSION) {
+            compiler->out = fopen(xhtmlPart.c_str(), "r+b");
+            compiler->styles = fopen(tablePart.c_str(), "r+b");
+            keptXhtml = get32(mark + 16);
+            compiler->stylesEnd = get32(mark + 20);
+            struct stat x, t;
+            if (compiler->out && compiler->styles && stat(xhtmlPart.c_str(), &x) == 0 && stat(tablePart.c_str(), &t) == 0 &&
+                (uint32_t)x.st_size == keptXhtml && (uint32_t)t.st_size == compiler->stylesEnd &&
+                fseek(compiler->out, keptXhtml, SEEK_SET) == 0) {
+                compiler->skipUntil = get32(mark + 12);
+                compiler->skipping = true;
+                ESP_LOGI(TAG, "%s: resumed at element %u", path.c_str(), (unsigned)compiler->skipUntil);
+            } else {
+                if (compiler->out) Memory::released(compiler->out, fclose);
+                if (compiler->styles) Memory::released(compiler->styles, fclose);
+                compiler->stylesEnd = STYLES_HEADER;
+                keptXhtml = 0;
+            }
+        }
+        remove(checkpoint.c_str());
+    }
+    bool resumed = compiler->skipUntil > 0;
+    if (!resumed) {
+        compiler->out = fopen(xhtmlPart.c_str(), "wb");
+        compiler->styles = fopen(tablePart.c_str(), "w+b");
+    }
     auto closeFiles = [&] {
         if (compiler->out) Memory::released(compiler->out, fclose);
         if (compiler->styles) Memory::released(compiler->styles, fclose);
@@ -337,25 +384,47 @@ bool compile(EpubParser &epub, const std::string &path, const std::string &xhtml
         closeFiles();
         remove(xhtmlPart.c_str());
         remove(tablePart.c_str());
+        remove(checkpoint.c_str());
     };
     auto unwind = Memory::onUnwind(discard);
     if (!compiler->out || !compiler->styles) {
         discard();
-        return false;
+        return FAILED;
     }
     uint8_t header[STYLES_HEADER] = {};
-    memcpy(header, STYLES_MAGIC, sizeof STYLES_MAGIC);
-    header[0] = 0;   // the magic written once the table is whole
-    if (fwrite(header, 1, sizeof header, compiler->styles) != sizeof header) compiler->ok = false;
-    compiler->write("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    if (!resumed) {
+        memcpy(header, STYLES_MAGIC, sizeof STYLES_MAGIC);
+        header[0] = 0;   // the magic written once the table is whole
+        if (fwrite(header, 1, sizeof header, compiler->styles) != sizeof header) compiler->ok = false;
+        compiler->write("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    }
     xml::XMLDocument doc(false, xml::PEDANTIC_WHITESPACE);
     xml::XMLError result = doc.ParseVisiting(readSource, source.get(), compiler.get(),
                                              [](const xml::XMLElement &e) { return strcasecmp(e.Name(), "style") == 0; });
     compiler->endCdata();
     compiler->flush();
     if (compiler->abandoned) {
-        discard();
-        return false;
+        // Kept to go on from, given way to before any element past those written before.
+        uint32_t written = std::max(compiler->entered, compiler->skipUntil);
+        long at = compiler->entered > compiler->skipUntil ? ftell(compiler->out) : (long)keptXhtml;
+        // Closed, so FatFS records their lengths, before the checkpoint names them.
+        bool kept = compiler->ok && at > 0 && fflush(compiler->out) == 0 && fflush(compiler->styles) == 0;
+        closeFiles();
+        if (kept && written > 0) {
+            memcpy(mark, "DXCKP 1\n", 8);
+            put32(mark + 8, (uint32_t)VERSION);
+            put32(mark + 12, written);
+            put32(mark + 16, (uint32_t)at);
+            put32(mark + 20, compiler->stylesEnd);
+            FILE *f = fopen(checkpoint.c_str(), "wb");
+            kept = f && fwrite(mark, 1, sizeof mark, f) == sizeof mark;
+            if (f) kept = fclose(f) == 0 && kept;
+        }
+        if (!kept) discard();
+        else ESP_LOGI(TAG, "%s: gave way at element %u, %lld ms", path.c_str(), (unsigned)written,
+                      (long long)((esp_timer_get_time() - from) / 1000));
+        // Given way, with what was written kept to go on from, or begun again later.
+        return kept || compiler->ok ? GAVE_WAY : FAILED;
     }
     // A malformed chapter is laid out up to its error, as the original is: the compiled copy
     // ends there too, its open elements closed by the parse's end.
@@ -378,14 +447,14 @@ bool compile(EpubParser &epub, const std::string &path, const std::string &xhtml
     ok = ok && fseek(compiler->styles, 0, SEEK_SET) == 0 && fwrite(header, 1, sizeof header, compiler->styles) == sizeof header;
     closeFiles();
     if (!ok || rename(xhtmlPart.c_str(), xhtml.c_str()) != 0 || rename(tablePart.c_str(), table.c_str()) != 0) {
-        ESP_LOGW(TAG, "%s: not compiled; read from the book", path.c_str());
+        ESP_LOGW(TAG, "%s: not compiled (%s); read from the book", path.c_str(), strerror(errno));
         discard();
         remove(xhtml.c_str());
-        return false;
+        return FAILED;
     }
     ESP_LOGI(TAG, "%s compiled in %lld ms (%u bytes)", path.c_str(), (long long)((esp_timer_get_time() - from) / 1000),
              (unsigned)bytes);
-    return true;
+    return COMPILED;
 }
 
 } // namespace
@@ -398,9 +467,9 @@ bool isCompiled(EpubParser &epub, const std::string &path)
            stat(chapterFile(epub.get_path(), path, "sty").c_str(), &st) == 0;
 }
 
-bool compileChapter(EpubParser &epub, const std::string &path, bool abandonOnInput)
+Outcome compileChapter(EpubParser &epub, const std::string &path, bool abandonOnInput)
 {
-    if (!on || !ready(epub.get_path())) return false;
+    if (!on || !ready(epub.get_path())) return FAILED;
     return compile(epub, path, chapterFile(epub.get_path(), path, "xhtml"), chapterFile(epub.get_path(), path, "sty"),
                    abandonOnInput);
 }
@@ -411,7 +480,7 @@ std::unique_ptr<ByteSource> chapter(EpubParser &epub, const std::string &path)
     std::string xhtml = chapterFile(epub.get_path(), path, "xhtml"), table = chapterFile(epub.get_path(), path, "sty");
     struct stat st;
     if (stat(xhtml.c_str(), &st) != 0 || stat(table.c_str(), &st) != 0) {
-        if (!compile(epub, path, xhtml, table)) return nullptr;
+        if (compile(epub, path, xhtml, table) != COMPILED) return nullptr;
     }
     FILE *file = fopen(xhtml.c_str(), "rb");
     if (!file) return nullptr;

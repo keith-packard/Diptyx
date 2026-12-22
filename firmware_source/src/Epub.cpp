@@ -2122,9 +2122,9 @@ bool EpubParser::compileAhead(int chapter)
   {
     std::string path = normalise_path(m_index.href((chapter + k) % count));
     if (Compiled::isCompiled(*this, path)) continue;
-    // One chapter at each call; given way to a press, it is compiled again later. One the
-    // card refuses is compiled as it is opened instead, and the rest left until then.
-    if (Compiled::compileChapter(*this, path, true) || Device::getInstance().inputPending()) return true;
+    // One chapter at each call; given way to a press, it goes on at a later one. One the card
+    // refuses is compiled as it is opened instead, and the rest left until then.
+    if (Compiled::compileChapter(*this, path, true) != Compiled::FAILED) return true;
     break;
   }
   m_compiledAll = true;

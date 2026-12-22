@@ -64,10 +64,12 @@ void enable(bool on);
 // The compiled copy of the chapter at path (normalised) in the book epub reads, compiled now
 // if it is not on the card yet; null to read the original instead (the card refused it).
 std::unique_ptr<ByteSource> chapter(EpubParser &epub, const std::string &path);
-// Whether the chapter at path is compiled on the card; and compile it, given way to a press
-// (returning false, nothing kept) with abandonOnInput, as idle time compiles ahead.
+// Whether the chapter at path is compiled on the card; and compile it, giving way to a press
+// with abandonOnInput, as idle time compiles ahead: what it wrote is kept, with where it
+// stopped, and the next compiling of the chapter goes on from there.
+enum Outcome { FAILED, COMPILED, GAVE_WAY };
 bool isCompiled(EpubParser &epub, const std::string &path);
-bool compileChapter(EpubParser &epub, const std::string &path, bool abandonOnInput);
+Outcome compileChapter(EpubParser &epub, const std::string &path, bool abandonOnInput);
 
 // A compiled chapter's table of styles, read through a fixed cache of two blocks and the
 // last few sets of declarations read.
