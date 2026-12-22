@@ -54,7 +54,7 @@ static inline int kindOf(const char *path)
     if (ends(".epub") || ends(".cbz") || ends(".txt")) return BOOK;
     if (ends(".ttf") || ends(".otf") || ends(".otb") || ends(".pfb") || ends(".pfa") || strstr(path, "/book_data/fonts/"))
         return FONT;
-    if (ends(".json")) return RECORD;
+    if (ends(".book") || ends(".json")) return RECORD;
     if (ends(".idx") || ends(".log") || ends(".chars")) return INDEX;
     return OTHER;
 }

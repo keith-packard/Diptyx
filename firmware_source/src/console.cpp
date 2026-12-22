@@ -89,7 +89,7 @@ static void catalogBench()
         c.title = b->title;
         c.author = b->author;
         c.path = b->path;
-        c.record = b->fileName + ".json";
+        c.record = b->fileName + ".book";   // bookRecord.h
         c.progress = b->totalPageCount > 1 ? (uint16_t)std::min(1000, 1000 * b->currentPage / b->totalPageCount) : 0;
         c.flags = (b->favorite ? Catalog::FAVORITE : 0) | (b->badParse ? Catalog::PARSE_ERROR : 0);
         std::string sortAuthor = b->sortAuthor.empty() ? b->author : b->sortAuthor;

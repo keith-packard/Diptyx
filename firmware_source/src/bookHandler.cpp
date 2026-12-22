@@ -1,6 +1,7 @@
 #include <cstring>
 #include "allocation.h"
 #include "bookHandler.h"
+#include "bookRecord.h"
 #include "translation.h"
 #include "notificationHandler.h"
 #include "htmlParser.h"
@@ -722,19 +723,9 @@ bool BookHandler::loadIndex()
             for (auto it = books.begin(); it != books.end();)
                 if (it->second->fileName == name) { delete it->second; it = books.erase(it); }
                 else ++it;
-            std::string file = std::string(bookDataPath()) + "/" + name + ".json";
-            if (FILE *f = fopen(file.c_str(), "r")) {
-                auto unwind_f = Memory::onUnwind([&] { if (f) fclose(f); });
-                fseek(f, 0, SEEK_END);
-                long length = ftell(f);
-                fseek(f, 0, SEEK_SET);
-                if (length > MAX_RECORD_BYTES) length = 0;
-                std::string json(length > 0 ? length : 0, '\0');
-                bool got = length > 0 && fread(&json[0], 1, length, f) == (size_t)length;
-                Memory::released(f, fclose);
-                Book *book = got ? Book::fromJSON(json) : nullptr;
+            if (Book *book = BookRecord::readIn(bookDataPath(), name)) {
                 summarize(book);
-                if (book) books[book->path] = book;
+                books[book->path] = book;
             }
             journaled++;
         }
@@ -764,24 +755,10 @@ void BookHandler::journal(const std::string &fileName)
     Memory::released(j, fclose);
 }
 
-static std::string recordPath(const std::string &fileName)
+// A book's record, by its file name (bookRecord.h).
+static Book *readRecord(const std::string &fileName)
 {
-    return std::string(bookDataPath()) + "/" + fileName + ".json";
-}
-
-static Book *readRecord(const std::string &file)
-{
-    FILE *f = fopen(file.c_str(), "r");
-    auto unwind_f = Memory::onUnwind([&] { if (f) fclose(f); });
-    if (!f) return nullptr;
-    fseek(f, 0, SEEK_END);
-    long length = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    if (length > MAX_RECORD_BYTES) length = 0;
-    std::string json(length > 0 ? length : 0, '\0');
-    bool got = length > 0 && fread(&json[0], 1, length, f) == (size_t)length;
-    Memory::released(f, fclose);
-    return got ? Book::fromJSON(json) : nullptr;
+    return BookRecord::readIn(bookDataPath(), fileName);
 }
 
 bool BookHandler::indexReady()
@@ -803,7 +780,7 @@ void BookHandler::complete(Book *book)
 {
     if (!book || !book->partial) return;
     book->partial = false;
-    Book *record = readRecord(recordPath(book->fileName));
+    Book *record = readRecord(book->fileName);
     if (!record) {
         ESP_LOGW(TAG, "No record to complete %s from", book->path.c_str());
         return;
@@ -850,7 +827,7 @@ Book *BookHandler::openBeforeListing(const std::string &path)
     // a book it cannot show, and the manual is never the library's.
     if (path == MANUAL_PATH) return nullptr;
     std::string name = path.substr(path.find_last_of('/') + 1);
-    Book *book = readRecord(recordPath(name));
+    Book *book = readRecord(name);
     struct stat st;
     // A book that could not be read by other firmware, or in another state of its file, is
     // tried again, as the listing would (parseFingerprint).
@@ -986,10 +963,23 @@ void BookHandler::loadBooks()
         tProgress += esp_timer_get_time() - p0;
         if (directoryEntry(basePath, entry)) continue;
 
-        std::string filename(entry->d_name);
-        if (!ends_with(filename.c_str(), ".json")) continue;
+        std::string filename(entry->d_name), recordName;
+        if (!BookRecord::isRecord(filename, &recordName)) continue;
 
         std::string fullPath = std::string(basePath) + "/" + filename;
+        if (ends_with(filename.c_str(), ".book")) {
+            int64_t r0 = esp_timer_get_time();
+            Book *book = BookRecord::read(fullPath);
+            summarize(book);
+            tParse += esp_timer_get_time() - r0;
+            if (book) indexedBooks[book->path] = book;
+            else ESP_LOGW(TAG, "Invalid book record: %s", fullPath.c_str());
+            continue;
+        }
+        // A record as JSON, of the firmware before, unless the book has its own since; it is
+        // written again as its own when the book is next read alone (BookRecord::readIn).
+        struct stat own;
+        if (stat(BookRecord::path(basePath, recordName).c_str(), &own) == 0) continue;
 
         int64_t o0 = esp_timer_get_time();
         FILE *f = fopen(fullPath.c_str(), "r");
@@ -1115,24 +1105,12 @@ void BookHandler::saveBook(Book *book)
         }
     }
 
-    std::string filename = std::string(basePath) + "/" + book->fileName + ".json";
-    std::string jsonStr = book->toJSON();
+    // Its record (bookRecord.h); then its record as JSON, of the firmware before, if it has
+    // one still.
+    std::string filename = BookRecord::path(basePath, book->fileName);
     journal(book->fileName);
-
-    FILE *f = fopen(filename.c_str(), "w");
-    auto unwind_f = Memory::onUnwind([&] { if (f) fclose(f); });
-    if (!f) {
-        ESP_LOGE(TAG, "Failed to open %s for writing", filename.c_str());
-        return;
-    }
-
-    size_t written = fwrite(jsonStr.c_str(), 1, jsonStr.size(), f);
-    Memory::released(f, fclose);
-
-    if (written != jsonStr.size()) {
-        ESP_LOGE(TAG, "Short write when saving book metadata: %s", filename.c_str());
-        return;
-    }
+    if (!BookRecord::write(*book, filename)) return;
+    unlink(BookRecord::jsonPath(basePath, book->fileName).c_str());
 
     ESP_LOGI(
         TAG,
@@ -1148,10 +1126,12 @@ void BookHandler::deleteBook(const std::string &bookPath)
     bool deleteFromSD = Device::getInstance().deviceSettings.storeDataOnSD;
     const char *basePath = deleteFromSD ? "/sdcard/book_data" : "/littlefs/books";
 
-    std::string filename = std::string(basePath) + "/" + bookPath + ".json";
+    std::string filename = BookRecord::path(basePath, bookPath);
 
     journal(bookPath);
-    if (remove(filename.c_str()) != 0) {
+    // Its record, and its record as JSON if the firmware before left one.
+    bool removedJson = remove(BookRecord::jsonPath(basePath, bookPath).c_str()) == 0;
+    if (remove(filename.c_str()) != 0 && !removedJson) {
         ESP_LOGW(TAG, "Failed to delete book file: %s", filename.c_str());
     } else {
         ESP_LOGI(TAG, "Deleted book file: %s", filename.c_str());
@@ -1191,7 +1171,7 @@ void BookHandler::transferDataToSD()
         if (directoryEntry(flashPath, entry)) continue;
 
         std::string filename(entry->d_name);
-        if (!ends_with(filename.c_str(), ".json")) continue;
+        if (!BookRecord::isRecord(filename)) continue;
 
         std::string srcPath  = std::string(flashPath) + "/" + filename;
         std::string destPath = std::string(sdPath)    + "/" + filename;
@@ -1255,7 +1235,7 @@ void BookHandler::transferDataToFlash()
         if (directoryEntry(sdPath, entry)) continue;
 
         std::string filename(entry->d_name);
-        if (!ends_with(filename.c_str(), ".json")) continue;
+        if (!BookRecord::isRecord(filename)) continue;
 
         std::string srcPath  = std::string(sdPath)    + "/" + filename;
         std::string destPath = std::string(flashPath) + "/" + filename;
@@ -1647,11 +1627,11 @@ void BookHandler::listBooks(bool loaded, bool writeIndexNow)
 
             if (book->badParse)
             {
-                // Metadata is still keyed by filename
-                std::string metaFile =
-                    std::string(basePath) + "/" + book->fileName + ".json";
+                // Metadata is still keyed by filename: its record, and any JSON one left
+                std::string metaFile = BookRecord::path(basePath, book->fileName);
+                bool removedJson = unlink(BookRecord::jsonPath(basePath, book->fileName).c_str()) == 0;
 
-                if (unlink(metaFile.c_str()) == 0)
+                if (unlink(metaFile.c_str()) == 0 || removedJson)
                 {
                     ESP_LOGI(TAG, "Pruned stale bad-parse metadata: %s", metaFile.c_str());
                 }
@@ -1843,7 +1823,7 @@ bool BookHandler::catalogEntry(const std::string &path, uint64_t size, time_t mo
 {
     std::string fileName = path.substr(path.find_last_of('/') + 1);
     std::string file = fileFingerprint(size, modified);
-    Book *book = catalogReadsBooks ? nullptr : readRecord(recordPath(fileName));
+    Book *book = catalogReadsBooks ? nullptr : readRecord(fileName);
     auto unwind_book = Memory::onUnwind([&] { delete book; });
     // The record serves when it is this file's, and was not a failure of other firmware or of
     // another state of the file (parseFingerprint), which is tried again as listBooks would.
@@ -1881,7 +1861,7 @@ bool BookHandler::catalogEntry(const std::string &path, uint64_t size, time_t mo
     entry.title = book->title;
     entry.author = book->author;
     entry.path = path;
-    entry.record = fileName + ".json";
+    entry.record = fileName + ".book";   // bookRecord.h
     entry.progress = book->totalPageCount > 1 ? (uint16_t)std::min(1000, 1000 * book->currentPage / book->totalPageCount) : 0;
     entry.flags = (book->favorite ? Catalog::FAVORITE : 0) | (book->badParse ? Catalog::PARSE_ERROR : 0);
     entry.fileSize = (uint32_t)size;
@@ -1956,7 +1936,7 @@ Book *BookHandler::manualBook()
 {
     if (manual) return manual;
     std::string fingerprint = fileFingerprint(MANUAL_PATH);
-    Book *book = readRecord(recordPath(MANUAL_RECORD));
+    Book *book = readRecord(MANUAL_RECORD);
     if (book && (book->path != MANUAL_PATH || book->fileFingerprint != fingerprint || book->badParse)) {
         ESP_LOGI(TAG, "The manual has changed: its record is set aside");
         delete book;
