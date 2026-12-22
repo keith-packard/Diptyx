@@ -144,7 +144,7 @@ struct Compiler : xml::XMLVisitor {
     Slot slots[SLOTS];
     std::string check;
 
-    Compiler(EpubParser *epub, const std::string &path) : sheet(epub, path) {}
+    Compiler(EpubParser *epub, const std::string &path) : sheet(epub, path, false) {}
 
     void write(const char *s, size_t n)
     {
@@ -439,6 +439,8 @@ const StyleMap &Styles::at(const char *place)
         }
         if (k.used < slot->used) slot = &k;
     }
+    // Kept as the cascade's memo is, apart from the layout's blocks (Memory::kept).
+    Memory::Region::Use region(Memory::kept);
     slot->at = where;
     slot->used = ++uses;
     slot->declarations.clear();

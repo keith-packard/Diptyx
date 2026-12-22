@@ -28,6 +28,7 @@
 #include "xmlTree.h"
 #include <esp_log.h>
 #include <algorithm>
+#include <optional>
 #include <string.h>
 
 extern CacheStats::Counter styleSheetStats;
@@ -94,8 +95,9 @@ bool ChapterSheet::readLink(const xml::XMLElement &element)
     sheet = *kept;
   } else {
     // Kept for the book's later chapters, so made in the kept region, out of the pass's
-    // arena (Memory::kept).
-    Memory::Region::Use region(Memory::kept);
+    // arena (Memory::kept); a sheet of its own, in the current pool.
+    std::optional<Memory::Region::Use> region;
+    if (keeps) region.emplace(Memory::kept);
     // Read as it streams in, never held whole (none on the web).
     long size = cssPath.empty() ? -1 : epub->parseStyleSheet(cssPath, sheet, cssPath);
     if (size >= 0) {
