@@ -93,7 +93,6 @@ public:
     void parseStream(const std::function<size_t(char *, size_t)> &read, const std::string &base = "",
                      const std::string &card = "");
 private:
-    size_t parseStartFree = 0;   // the heap's free bytes as a streamed sheet's parse began
     struct CardSheet;
     struct Compiler;
     Compiler *compiling = nullptr;   // while a sheet is compiled for the card
@@ -205,7 +204,6 @@ private:
         };
         std::vector<Card> cards;
         bool defaults = false;   // this is the reader's defaults
-        bool full = false;   // its rules reached their budget (StyleSheet::addRule)
         std::vector<FontFace> fontFaces;
         std::deque<Rule> rules;   // in blocks of a few, not one that doubles as it grows
         std::deque<Compound> compounds;

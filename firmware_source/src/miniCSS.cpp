@@ -319,10 +319,13 @@ void StyleSheet::parseStream(const std::function<size_t(char *, size_t)> &read, 
         }
     } done{*this};
     // A piece ends where a block closes at the sheet's top level, outside comments and
-    // quoted strings, once it holds a kilobyte or more.
-    parseStartFree = compiling ? 0 : heap_caps_get_free_size(MALLOC_CAP_8BIT);
-    auto unset = [this] { parseStartFree = 0; };
-    struct Unset { decltype(unset) f; ~Unset() { f(); } } unsetAtEnd{unset};
+    // quoted strings, once it holds a kilobyte or more; or, at the most, at PIECE_MOST, so a
+    // block never closed (a malformed sheet) is not gathered whole, the rule it cuts left out
+    // as malformed. Parsed into memory, without PSRAM, a sheet is read only as far as
+    // IN_MEMORY_TEXT: its rules take about as much as their text.
+    static const size_t PIECE_MOST = 8 * 1024, IN_MEMORY_TEXT = 8 * 1024;
+    size_t parsedText = 0;
+    bool bounded = !BOARD_PSRAM && !compiling;
     std::string piece;
     char buffer[512];
     int depth = 0;
@@ -348,10 +351,24 @@ void StyleSheet::parseStream(const std::function<size_t(char *, size_t)> &read, 
             } else if (c == '{') {
                 depth++;
             } else if (c == '}' && depth > 0 && --depth == 0 && piece.size() >= 1024) {
+                parsedText += piece.size();
                 parse(piece, ORIGIN_BOOK, base);
                 piece.clear();
             }
+            if (piece.size() >= PIECE_MOST) {
+                parsedText += piece.size();
+                parse(piece, ORIGIN_BOOK, base);
+                piece.clear();
+                depth = 0;
+                comment = false;
+                quote = 0;
+            }
             previous = c;
+        }
+        if (bounded && parsedText >= IN_MEMORY_TEXT) {
+            ESP_LOGW("css", "a style sheet parsed into memory is read only to its first %u bytes", (unsigned)IN_MEMORY_TEXT);
+            piece.clear();
+            break;
         }
     }
     if (!piece.empty()) parse(piece, ORIGIN_BOOK, base);
@@ -389,12 +406,6 @@ void StyleSheet::parse(const std::string &rawCss, int origin, const std::string 
         pos = close + 1;
     }
 }
-
-// Without PSRAM, a book's sheet's rules stop once they hold this many bytes of the heap, and
-// the rest of it is left out: a long sheet of a publisher's (Penguin Random House's standard
-// sheet, 11 KB of text) held more than the whole heap. TEMPORARY, until rules are kept on the
-// card.
-static const size_t RULE_BUDGET = 4 * 1024;
 
 uint32_t StyleSheet::NamePool::add(const std::string &text)
 {
@@ -982,14 +993,6 @@ void StyleSheet::addRule(const std::string &selectors, const StyleMap &declarati
         uint32_t first = 0;
         for (int pass = 0; pass < 2; pass++) {
             if (!shared[pass]) continue;
-            if (!BOARD_PSRAM && parseStartFree && parseStartFree > heap_caps_get_free_size(MALLOC_CAP_8BIT) + RULE_BUDGET) {
-                Data &held = writable();
-                if (!held.full)
-                    ESP_LOGW("css", "a style sheet's rules past %u bytes are left out, %u kept", (unsigned)RULE_BUDGET,
-                             (unsigned)held.rules.size());
-                held.full = true;
-                return;
-            }
             Data &sheet = writable();
             if (!kept) {
                 kept = &sheet;
