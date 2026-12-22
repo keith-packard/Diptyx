@@ -96,6 +96,25 @@ static std::shared_ptr<ActionElement> leading(std::shared_ptr<ActionElement> ite
     return item;
 }
 
+// The VCOM settings' names, "-0.10V" to "-4.05V", made by the compiler into flash.
+static constexpr int VCOM_STEPS = 80;
+struct VcomNames {
+    char text[VCOM_STEPS][8] = {};
+    constexpr VcomNames()
+    {
+        for (int i = 0; i < VCOM_STEPS; i++) {
+            int hundredths = 10 + 5 * i;
+            char *s = text[i];
+            s[0] = '-';
+            s[1] = char('0' + hundredths / 100);
+            s[2] = '.';
+            s[3] = char('0' + hundredths / 10 % 10);
+            s[4] = char('0' + hundredths % 10);
+            s[5] = 'V';
+        }
+    }
+};
+static constexpr VcomNames VCOM_NAMES;
 
 MenuHandler::MenuHandler(Renderer *renderer)
 {
@@ -211,17 +230,17 @@ void MenuHandler::build()
 
 
     
-    //generate a list for the vcom voltages
-    std::vector<int> vcomValues = {}; 
-    std::vector<std::string> vcomNames = {};
-    for(int i=0;i<80;i++)
+    // The VCOM voltages, -0.10 V to -4.05 V in steps of 5 mV, named from a table made when
+    // the firmware is compiled (VCOM_NAMES): made as it ran, the two settings' 160 names were
+    // strings of their own.
+    std::vector<int> vcomValues;
+    std::vector<Label> vcomNames;
+    vcomValues.reserve(VCOM_STEPS);
+    vcomNames.reserve(VCOM_STEPS);
+    for(int i=0;i<VCOM_STEPS;i++)
     {
         vcomValues.push_back(i);
-        std::string valueName = std::to_string(10000 + i*5 + 10) + "V";
-        valueName[0] = 45;
-        valueName[1] = valueName[2];
-        valueName[2] = 46;
-        vcomNames.push_back(valueName);
+        vcomNames.push_back(Label::literal(VCOM_NAMES.text[i]));
     }
 
     auto vcomLeftBox = std::make_shared<ValueElement>(renderer, N_("Vcom voltage left"),N_("Don't edit, refer to the web-docs"),
@@ -416,11 +435,14 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
     deviceSettingsMenu->addChild(standbyTimeoutBox);
     deviceSettingsMenu->addChild(standbyScreenBox);
     deviceSettingsMenu->addChild(standbyShutdownBox);
+    // The zones' names where the table keeps them, in flash: copied, they were 3.6 KB.
     std::vector<int> zones;
-    std::vector<std::string> zoneNames;
+    std::vector<Label> zoneNames;
+    zones.reserve(TIME_ZONE_COUNT);
+    zoneNames.reserve(TIME_ZONE_COUNT);
     for (int i = 0; i < TIME_ZONE_COUNT; i++) {
         zones.push_back(i);
-        zoneNames.push_back(TIME_ZONES[i].name);
+        zoneNames.push_back(Label::literal(TIME_ZONES[i].name));
     }
     deviceSettingsMenu->addChild(std::make_shared<ValueElement>(renderer, N_("Time zone"), N_("For the clock"),
                                                                 zones, zoneNames, &(Device::getInstance().deviceSettings.timeZone)));
