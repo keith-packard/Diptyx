@@ -412,11 +412,7 @@ void Styles::close()
 {
     if (file) Memory::released(file, fclose);
     file = nullptr;
-    for (Block &b : blocks) b.at = -1;
-    for (Kept &k : kept) {
-        k.at = 0;
-        k.declarations.clear();
-    }
+    cache.reset();
     faces.clear();
 }
 
@@ -425,6 +421,7 @@ bool Styles::open(const std::string &bookPath, const std::string &path)
     close();
     file = fopen(chapterFile(bookPath, path, "sty").c_str(), "rb");
     if (!file) return false;
+    cache.reset(new Cache());
     uint8_t header[STYLES_HEADER];
     if (!read(0, header, sizeof header) || memcmp(header, STYLES_MAGIC, sizeof STYLES_MAGIC) != 0) {
         close();
@@ -459,8 +456,8 @@ const StyleMap &Styles::at(const char *place)
 {
     uint32_t where = place ? (uint32_t)strtoul(place, nullptr, 10) : 0;
     if (!where || !file) return none;
-    Kept *slot = &kept[0];
-    for (Kept &k : kept) {
+    Kept *slot = &cache->kept[0];
+    for (Kept &k : cache->kept) {
         if (k.at == where) {
             k.used = ++uses;
             return k.declarations;
@@ -499,9 +496,11 @@ bool Styles::read(uint32_t at, void *out, size_t length)
     uint8_t *to = static_cast<uint8_t *>(out);
     while (length) {
         int64_t blockAt = at / BLOCK * (int64_t)BLOCK;
+        if (!cache) return false;
+        Block *blocks = cache->blocks;
         Block *b = nullptr;
-        for (Block &c : blocks)
-            if (c.at == blockAt) b = &c;
+        for (int i = 0; i < 2; i++)
+            if (blocks[i].at == blockAt) b = &blocks[i];
         if (!b) {
             b = blocks[0].used <= blocks[1].used ? &blocks[0] : &blocks[1];
             b->at = -1;

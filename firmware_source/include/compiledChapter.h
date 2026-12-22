@@ -93,13 +93,19 @@ private:
         uint32_t used = 0;
         uint8_t bytes[BLOCK];
     };
-    Block blocks[2];
     struct Kept {
         uint32_t at = 0;   // 0 for none
         uint32_t used = 0;
         StyleMap declarations;
     };
-    Kept kept[KEPT];
+    // Its blocks and sets, made only once a table is open: a parser holds a Styles whether
+    // its chapter is compiled or not, and a parser on the main task's stack (as one once
+    // was) 1.2 KB larger overran it into the heap on the X3.
+    struct Cache {
+        Block blocks[2];
+        Kept kept[KEPT];
+    };
+    std::unique_ptr<Cache> cache;
     uint32_t uses = 0;
     StyleMap none;
     const StyleMap &at(const char *place);
