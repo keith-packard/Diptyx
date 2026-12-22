@@ -1345,12 +1345,10 @@ void ContentParser::parseBlockFloat(Image &image, Style &style, bool draw, const
     style.width = w;
     style.height = h;
     if (draw) {
-        if (!image.takeDithered(w, h, false)) {
-            image.decodeAndScale(w, h);
-            image.floydSteinbergDither();
-            image.keepDithered(w, h, false);
-        }
-        renderer->drawImage(image, imageLeft(style, w), y + style.marginTop);
+        // As any picture is drawn (Image::draw): without PSRAM, converted once to the card and
+        // drawn in bands, rather than decoded whole (a floor plan floated to the page's top
+        // asked the X3 for 330 KB).
+        image.draw(*renderer, imageLeft(style, w), y + style.marginTop, w, h, false);
     } else {
         image.imageWidth = w;
         image.imageHeight = h;
@@ -1968,12 +1966,7 @@ void ContentParser::parseFloatImage(Image &image, Style &style, bool draw)
     style.width = w;
     style.height = h;
     if (draw && w > 0 && h > 0) {
-        if (!image.takeDithered(w, h, false)) {
-            image.decodeAndScale(w, h);
-            image.floydSteinbergDither();
-            image.keepDithered(w, h, false);
-        }
-        renderer->drawImage(image, x + style.ownLeft + inset(), y + style.marginTop);
+        image.draw(*renderer, x + style.ownLeft + inset(), y + style.marginTop, w, h, false);   // as any picture is
     } else {
         image.imageWidth = w;
         image.imageHeight = h;
