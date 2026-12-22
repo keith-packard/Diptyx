@@ -198,6 +198,7 @@ bool Console::line(const char *line)
     if(strncmp(line, "chapter ", 8) == 0)
     {
         chapterRequested = atoi(line + 8);
+        device.consoleAsked = true;   // work in the background gives way to it, as to "open"
         return true;
     }
     if(strcmp(line, "catalog bench") == 0)

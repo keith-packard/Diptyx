@@ -176,7 +176,8 @@ static void stallMonitor(void *task) noexcept
         }
         // Two minutes: a book's first opening inflates its chapters onto the card, which took
         // Programming Rust past 15 s.
-        if (++still < 120) continue;
+        // Ten, while a chapter compiled ahead in one pass may take minutes (compiledChapter.h).
+        if (++still < 600) continue;
         uint32_t *sp = *(uint32_t **)task;   // the TCB's first word: its saved stack pointer
         stallCount = 0;
         for (int i = 0; i < 2000 && stallCount < 96; i++) {
@@ -670,8 +671,7 @@ static void mainTask(void *) noexcept
             device.menuHandler->drawMenu();
         }
         Console::mainLoopRunning = true;
-        xTaskCreate(stallMonitor, "stall", 2048, xTaskGetCurrentTaskHandle(), 10, nullptr);   // TEMPORARY
-        // A pass that throws is abandoned, as on the Diptyx (main.cpp's loop), and the loop
+        xTaskCreate(stallMonitor, "stall", 2048, xTaskGetCurrentTaskHandle(), 10, nullptr);   // TEMPORARY        // A pass that throws is abandoned, as on the Diptyx (main.cpp's loop), and the loop
         // goes on; a throw that ended the task left the X3 drawn but deaf.
         while (true) try {
             passes++;
