@@ -184,6 +184,8 @@ void allocate(File *f)
     f->allocated = true;
     call(cFstat, -1, 0, costs.stat);
     f->size = blockSize > 0 ? blockSize : 128;
+    // From the heap, as the C library's buffer is (malloc), never an arena's.
+    Memory::Arena::Pause pause;
     f->buf.resize(f->size);
 }
 

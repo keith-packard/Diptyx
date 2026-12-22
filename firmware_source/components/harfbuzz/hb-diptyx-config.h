@@ -24,11 +24,12 @@
 #pragma once
 
 /* Its allocations go through the firmware's Memory, so that when PSRAM runs short the open
- * book's caches give way before HarfBuzz's allocation fails (src/allocation.cpp). HarfBuzz
- * declares the four itself. */
-#define hb_malloc_impl memoryAllocate
-#define hb_calloc_impl memoryCallocate
-#define hb_realloc_impl memoryReallocate
+ * book's caches give way before HarfBuzz's allocation fails (src/allocation.cpp). Its faces,
+ * fonts, and the tables they load as text is shaped last as long as the fonts, so they come
+ * from the kept region, not a layout's arena. HarfBuzz declares the four itself. */
+#define hb_malloc_impl memoryKeptAllocate
+#define hb_calloc_impl memoryKeptCallocate
+#define hb_realloc_impl memoryKeptReallocate
 #define hb_free_impl memoryFree
 
 /* HB_LEAN's HB_NO_ERRNO stands a thread-local of HarfBuzz's own in for errno, which picolibc

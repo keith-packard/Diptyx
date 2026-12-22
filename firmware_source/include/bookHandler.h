@@ -1,7 +1,9 @@
 #pragma once
 #include <string>
+#include <string_view>
 #include <list>
 #include <vector>
+#include "allocation.h"
 #include <string.h>
 #include <dirent.h>
 #include "esp_log.h"
@@ -66,7 +68,7 @@ public:
         bool find(const std::string &path, int &width, int &height)
         {
             for (Entry &e : entries)
-                if (e.path == path) {
+                if (std::string_view(e.path) == path) {
                     width = e.width;
                     height = e.height;
                     e.used = ++clock;
@@ -84,16 +86,17 @@ public:
                     if (it->used < oldest->used) oldest = it;
                 entries.erase(oldest);
             }
-            entries.push_back({path, width, height, ++clock});
+            entries.push_back({Memory::LastingString(path.data(), path.size()), width, height, ++clock});
         }
-        void clear() { std::vector<Entry>().swap(entries); }
+        void clear() { decltype(entries)().swap(entries); }
     private:
         struct Entry {
-            std::string path;
+            Memory::LastingString path;
             int width, height;
             uint32_t used;
         };
-        std::vector<Entry> entries;
+        // As long as the book, though added to as its chapters are laid out (Memory::Lasting).
+        std::vector<Entry, Memory::Lasting<Entry>> entries;
         uint32_t clock = 0;
     };
 

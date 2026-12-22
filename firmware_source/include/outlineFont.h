@@ -29,6 +29,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "allocation.h"
 #include "fixedCache.h"
 
 struct FT_FaceRec_;
@@ -46,9 +47,15 @@ struct UsedGlyph {
     int key;
     uint64_t used = 0;   // when, in the order of the cache pool's uses (cachePool.h)
 };
+// Every font's rendered glyphs, most recently used first (Memory::Kept, as the glyphs are).
+using GlyphOrder = std::list<UsedGlyph, Memory::Kept<UsedGlyph>>;
 
 class OutlineFont {
 public:
+    // A font, its glyphs, and FreeType's face are kept from one layout pass to the next,
+    // though a pass opens it as its text asks: in the kept region (Memory::Kept).
+    static void *operator new(size_t size) { return Memory::keptAllocate(size); }
+    static void operator delete(void *p) { memoryFree(p); }
     struct Glyph {
         int16_t advance = 0;      // pixels, rounded from the unhinted advance
         int16_t left = 0;         // pixels from the origin to the bitmap's left column
@@ -59,7 +66,7 @@ public:
         uint8_t *bits = nullptr;  // rows of pitch bytes, leftmost pixel in the high bit(s)
         uint8_t depth = 1;        // bits a pixel: 1, inked or not, or 2, a level of ink
         bool failed = false;      // FreeType could not load or render it: drawn as nothing, not kept
-        std::list<UsedGlyph>::iterator used;  // its place in the order of use
+        GlyphOrder::iterator used;  // its place in the order of use
         bool pixel(int row, int col) const { return level(row, col) != 0; }
         // The pixel's ink, 0 (none) to 3 (black).
         int level(int row, int col) const
@@ -191,14 +198,14 @@ private:
     const uint8_t *data = nullptr; // the font data the face reads, wherever it is
     size_t dataSize = 0;
     std::shared_ptr<void> stream;  // the FreeType stream of a face opened by openStream
-    std::string streamPath;
-    std::string filePath;          // the file of a face opened by openFile
+    Memory::KeptString streamPath;
+    Memory::KeptString filePath;   // the file of a face opened by openFile
     const OutlineFont *openOn(const uint8_t *source, const std::string &path) const;
     int pixels = 0;
     hb_font_t *hbFont = nullptr;   // HarfBuzz's font over this face at hbPixels, made when first shaped
     int hbPixels = 0;
     uint32_t hbSerial = 0;         // a number no other HarfBuzz font made has had, for the shaped-word cache
-    std::unordered_map<int, Glyph> cache;
+    std::unordered_map<int, Glyph, std::hash<int>, std::equal_to<int>, Memory::Kept<std::pair<const int, Glyph>>> cache;
     // Each code point's glyph index (0 where the font has none) and, for code points not yet
     // rendered, its advance, kept in a fixed table while the face is open. The table is
     // allocated as the face opens, beside its other allocations: made at its first lookup,

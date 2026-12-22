@@ -460,7 +460,7 @@ void FontHandler::releaseUnusedSizes()
 {
     if (DisplayList::replaying()) return;
     bool any = false;
-    auto trim = [&any](std::map<std::pair<int, int>, std::unique_ptr<OutlineFont>> &sized) {
+    auto trim = [&any](SizedFaces &sized) {
         for (auto it = sized.begin(); it != sized.end();) {
             if (it->second && DisplayList::names(it->second.get())) ++it;
             else {
@@ -658,7 +658,7 @@ OutlineFont &FontHandler::bookFace(bool bold, bool italic, int size, bool &realB
 // Faces at the sizes text asks for, each a size added to the face it came from.
 static CacheStats::Counter sizedStats("sized faces");
 
-OutlineFont *FontHandler::sizedFace(OutlineFont &base, std::map<std::pair<int, int>, std::unique_ptr<OutlineFont>> &sized, int style, int pixels)
+OutlineFont *FontHandler::sizedFace(OutlineFont &base, SizedFaces &sized, int style, int pixels)
 {
     std::unique_ptr<OutlineFont> &face = sized[{style, pixels}];
     if (face) sizedStats.hit();
@@ -691,7 +691,7 @@ OutlineFont *FontHandler::setFace(Faces &faces, bool bold, bool italic, bool &re
             faces.styles[style] = std::make_unique<OutlineFont>();
             OutlineFont &face = *faces.styles[style];
             int pixels = currentFont.pixels;
-            if (openFontPath(face, faces.paths[style]) && !face.isScalable())
+            if (openFontPath(face, std::string(std::string_view(faces.paths[style]))) && !face.isScalable())
             {
                 int nearest = 0; // a bitmap font at its strike nearest the book's size
                 for (int strike : face.strikeSizes())
@@ -972,7 +972,7 @@ int FontHandler::scriptFamily(const std::vector<int> &text, int from, int to, in
     int key = bit * 4 + fontClass;
     auto known = scriptFamilies.find(key);
     if (known == scriptFamilies.end()) {
-        std::vector<int> order;
+        FamilyOrder order;
         for (int pass = 0; pass < 3; pass++)
             for (int i = 0; i < (int)families.size(); i++) {
                 const fontFamily &fam = families[i];
@@ -1210,7 +1210,7 @@ int FontHandler::langFamily(int language, const std::vector<int> &text, int from
             if (fam.langs[language / 32] & (1u << (language % 32))) ranked.push_back({rank(fam), i});
         }
         std::stable_sort(ranked.begin(), ranked.end(), [](auto a, auto b) { return a.first < b.first; });
-        std::vector<int> order;
+        FamilyOrder order;
         for (auto [r, i] : ranked) order.push_back(i);
         if (!order.empty())
             ESP_LOGI(TAG, "%s sets text in %s, %s class", families[order[0]].name.c_str(), tag,
@@ -1408,7 +1408,7 @@ static CacheStats::Counter familyStats("families by name");
 
 int FontHandler::findFamily(const std::string &name)
 {
-    std::string key = name;
+    Memory::KeptString key(name.data(), name.size());
     for (char &c : key) c = tolower((unsigned char)c);
     auto known = familyByName.find(key);
     if (known != familyByName.end()) {

@@ -220,7 +220,8 @@ int OutlineFont::faceCount(const std::string &path)
 const OutlineFont *OutlineFont::openOn(const uint8_t *source, const std::string &path) const
 {
     for (const OutlineFont *f = first; f; f = f->next)
-        if (f != this && f->face && ((source && f->data == source) || (!path.empty() && (f->streamPath == path || f->filePath == path))))
+        if (f != this && f->face && ((source && f->data == source) ||
+                                     (!path.empty() && (std::string_view(f->streamPath) == path || std::string_view(f->filePath) == path))))
             return f;
     return nullptr;
 }
@@ -258,7 +259,7 @@ bool OutlineFont::openFile(const std::string &path)
     std::string file = faceFile(path, index);
     if (FT_New_Face(library(), file.c_str(), index, &face) == 0) {
         size = face->size;
-        filePath = path;
+        filePath.assign(path.data(), path.size());
         reserveCodes();
         trimFace(face);
         return true;
@@ -471,7 +472,7 @@ bool OutlineFont::openStream(const std::string &path)
     }
     size = face->size;
     stream = std::shared_ptr<void>(source, [](void *p) { delete static_cast<StreamSource *>(p); });
-    streamPath = path;
+    streamPath.assign(path.data(), path.size());
     reserveCodes();
     trimFace(face);
     return true;
@@ -561,7 +562,7 @@ static CacheStats::Counter glyphStats("glyphs", BOARD_PSRAM ? 1024 * 1024 : BOAR
     indexStats("glyph indexes");
 static size_t glyphBytes, glyphCount;
 static const size_t GLYPH_ENTRY_BYTES = 96;
-static std::list<UsedGlyph> glyphsUsed;   // most recently used first
+static GlyphOrder glyphsUsed;   // most recently used first
 
 static size_t glyphsHeld() { return glyphBytes + glyphCount * GLYPH_ENTRY_BYTES; }
 
@@ -826,9 +827,6 @@ const OutlineFont::Glyph &OutlineFont::glyphById(uint32_t index, bool gray)
 const OutlineFont::Glyph &OutlineFont::render(int key, uint32_t index, bool gray, int scaled, int codepoint)
 {
     trim(this, key);
-    // The entry, its place in the order of use, and its bitmap are kept apart from the
-    // layout's blocks (Memory::kept).
-    Memory::Region::Use region(Memory::kept);
     Glyph &glyph = cache[key];
     glyphsUsed.push_front({this, key, CachePool::tick()});
     glyph.used = glyphsUsed.begin();
@@ -918,7 +916,7 @@ static hb_blob_t *referenceTable(hb_face_t *, hb_tag_t tag, void *data)
     FT_Face face = static_cast<FT_Face>(data);
     FT_ULong length = 0;
     if (FT_Load_Sfnt_Table(face, tag, 0, nullptr, &length) != 0 || !length) return nullptr;
-    void *bytes = memoryAllocate(length);
+    void *bytes = memoryKeptAllocate(length);   // HarfBuzz keeps the table as long as the face
     if (!bytes) return nullptr;
     if (FT_Load_Sfnt_Table(face, tag, 0, static_cast<FT_Byte *>(bytes), &length) != 0) {
         memoryFree(bytes);

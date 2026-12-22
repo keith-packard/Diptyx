@@ -945,6 +945,9 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
                   styleSheet = *kept;
                   registerFontFaces();
               } else {
+                  // Kept for the book's later chapters, so made in the kept region, out of
+                  // the pass's arena (Memory::kept).
+                  Memory::Region::Use region(Memory::kept);
                   // Read as it streams in, never held whole (none on the web).
                   long css_size = css_path.empty() ? -1 : this->epub->parseStyleSheet(css_path, styleSheet, css_path);
                   if (css_size >= 0) {

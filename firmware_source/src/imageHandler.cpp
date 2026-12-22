@@ -1532,14 +1532,18 @@ const size_t PICTURE_HEADER = sizeof PICTURE_MAGIC + 8;
 
 // The pictures a layout left out to be converted (Image::Deferring); those a conversion
 // failed for, which are left out of this book's later layouts rather than tried at each; and
-// those the cache could not keep, which are decoded where they are drawn, as before it.
+// those the cache could not keep, which are decoded where they are drawn, as before it. Each
+// is added to as a spread is laid out and kept after it (Memory::Lasting).
+using PictureName = Memory::LastingString;
 struct Owed {
-    std::string imagePath, basePath, file;
+    PictureName imagePath, basePath, file;
     ZipFile *zip;   // the book's, while it is laid out; null for the picture's own
     int w, h;
 };
-std::vector<Owed> owedPictures;
-std::vector<std::string> unconvertible, uncached;
+using PictureNames = std::vector<PictureName, Memory::Lasting<PictureName>>;
+std::vector<Owed, Memory::Lasting<Owed>> owedPictures;
+PictureNames unconvertible, uncached;
+static PictureName pictureName(const std::string &s) { return PictureName(s.data(), s.size()); }
 bool deferringPictures = false;
 
 // Writes each resized row to the cache's file.
@@ -1597,26 +1601,26 @@ Image::Deferring::Deferring() : was(deferringPictures) { deferringPictures = tru
 Image::Deferring::~Deferring()
 {
     deferringPictures = was;
-    if (!was) std::vector<Owed>().swap(owedPictures);
+    if (!was) decltype(owedPictures)().swap(owedPictures);
 }
 
 bool Image::owing() { return !owedPictures.empty(); }
 
 void Image::convertOwed()
 {
-    std::vector<Owed> owed;
+    decltype(owedPictures) owed;
     owed.swap(owedPictures);
     for (const Owed &o : owed) {
-        Image image(o.imagePath, o.basePath);
+        Image image(std::string(o.imagePath), std::string(o.basePath));
         image.zip = o.zip;
         Converted result = Converted::UNDECODED;
         try {
             image.prepare();
-            if (image.imageWidth > 0) result = image.convert(o.file, o.w, o.h);
+            if (image.imageWidth > 0) result = image.convert(std::string(o.file), o.w, o.h);
         } catch (const std::bad_alloc &) {
             Memory::report(o.imagePath.c_str(), "out of memory converting it; the picture is left out");
         }
-        std::vector<std::string> &failed = result == Converted::UNWRITTEN ? uncached : unconvertible;
+        PictureNames &failed = result == Converted::UNWRITTEN ? uncached : unconvertible;
         if (result != Converted::WRITTEN && failed.size() < 64) failed.push_back(o.file);
     }
 }
@@ -1746,15 +1750,17 @@ void Image::drawInBands(Renderer &renderer, int startX, int startY, int width, i
     const int left = margins ? (width - w) / 2 : 0, top = margins ? (height - h) / 2 : 0;
     const int areaW = margins ? width : w, areaH = margins ? height : h;
     std::string file = cachePath(w, h);
-    auto listed = [&](const std::vector<std::string> &list) { return std::find(list.begin(), list.end(), file) != list.end(); };
+    auto listed = [&](const PictureNames &list) {
+        return std::any_of(list.begin(), list.end(), [&](const PictureName &n) { return std::string_view(n) == file; });
+    };
     if (!file.empty() && !listed(uncached)) {
         struct stat st;
         bool have = stat(file.c_str(), &st) == 0;
         if (!have && listed(unconvertible)) return;
         if (!have && deferringPictures) {
             // Left blank, to be converted once the layout is done, and the spread laid out again.
-            if (std::none_of(owedPictures.begin(), owedPictures.end(), [&](const Owed &o) { return o.file == file; }))
-                owedPictures.push_back({imagePath, basePath, file, zipOwned ? nullptr : zip, w, h});
+            if (std::none_of(owedPictures.begin(), owedPictures.end(), [&](const Owed &o) { return std::string_view(o.file) == file; }))
+                owedPictures.push_back({pictureName(imagePath), pictureName(basePath), pictureName(file), zipOwned ? nullptr : zip, w, h});
             return;
         }
         try {
@@ -1894,8 +1900,8 @@ void Image::keepDithered(int width, int height, bool page)
 
 bool Image::forgetDithered()
 {
-    std::vector<std::string>().swap(unconvertible);   // another book's
-    std::vector<std::string>().swap(uncached);
+    PictureNames().swap(unconvertible);   // another book's
+    PictureNames().swap(uncached);
     bool held = !ditheredPictures.empty();
     std::vector<DitheredPicture>().swap(ditheredPictures);
     CachePool::removed(ditheredMember, ditheredMember.held);

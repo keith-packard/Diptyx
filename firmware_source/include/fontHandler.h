@@ -195,13 +195,21 @@ public:
     int findFamily(const std::string &name);
     // findFamily's answers, by the name in lowercase: it is asked for every element whose
     // style names a family, at every layout, and searching the families by name is slow
-    // with a card of fonts. Forgotten whenever the families change.
-    std::unordered_map<std::string, int> familyByName;
+    // with a card of fonts. Forgotten whenever the families change. Each of these is added to
+    // as text is laid out and kept after it (Memory::Kept).
+    struct KeptStringHash {
+        size_t operator()(const Memory::KeptString &s) const { return std::hash<std::string_view>{}(s); }
+    };
+    std::unordered_map<Memory::KeptString, int, KeptStringHash, std::equal_to<Memory::KeptString>,
+                       Memory::Kept<std::pair<const Memory::KeptString, int>>> familyByName;
+    template <typename V>
+    using KeptIntMap = std::unordered_map<int, V, std::hash<int>, std::equal_to<int>, Memory::Kept<std::pair<const int, V>>>;
+    using FamilyOrder = std::vector<int, Memory::Kept<int>>;
     // scriptFamily's candidates in order, and partialFamily's choices, by Unicode range bit
     // and font class.
-    std::unordered_map<int, std::vector<int>> scriptFamilies;
-    std::unordered_map<int, int> partialFamilies;
-    std::unordered_map<int, std::vector<int>> langFamilies;
+    KeptIntMap<FamilyOrder> scriptFamilies;
+    KeptIntMap<int> partialFamilies;
+    KeptIntMap<FamilyOrder> langFamilies;
     // characterFamily's choices, by character and class. They depend only on the card's
     // families, so they are kept from book to book, and on the card (fonts.chars) from start
     // to start while its fonts are the same: a search asks every family whose Unicode ranges
@@ -308,6 +316,12 @@ private:
     void addBuiltinFamily();
     void addBuiltinSerif();  // Vera Serif, unless the card has it
     void addBuiltinTitle();  // Twin Sans SemiBold, unless the card has it
+    // The faces opened, and what holds them, are kept from one layout pass to the next,
+    // though a pass opens them as its text asks (Memory::Kept; OutlineFont is allocated so
+    // itself).
+    template <typename K, typename V>
+    using KeptMap = std::map<K, V, std::less<K>, Memory::Kept<std::pair<const K, V>>>;
+    using SizedFaces = KeptMap<std::pair<int, int>, std::unique_ptr<OutlineFont>>;
     struct UiFont {
         const char *fileName;
         const uint8_t *start;
@@ -315,7 +329,7 @@ private:
         std::string overridePath;                           // the same file name in /sdcard/fonts
         std::string familyPath;                             // a face of the chosen family, if any
         std::unique_ptr<OutlineFont> base;                  // that file or override, read once
-        std::map<int, std::unique_ptr<OutlineFont>> sizes;  // opened at each pixel size used
+        KeptMap<int, std::unique_ptr<OutlineFont>> sizes;   // opened at each pixel size used
     };
     static UiFont uiFonts[3];  // text, bold text, icons
     bool uiBoldSynthetic = false; // the chosen family has no bold face: bold is overstruck
@@ -356,13 +370,13 @@ private:
     std::vector<Preview> previews;
     uint32_t previewUse = 0;
     std::unique_ptr<OutlineFont> outlineStyles[4]; // bold, italic, and bold italic faces, opened when first used
-    std::map<std::pair<int, int>, std::unique_ptr<OutlineFont>> scaledFaces; // by style and pixel size
+    SizedFaces scaledFaces; // by style and pixel size
     // Faces holds a family's faces other than the book font's, by style. They are opened at
     // the book's size when first used, and at other sizes as text asks for them.
     struct Faces {
-        std::string paths[4];
+        Memory::KeptString paths[4];
         std::unique_ptr<OutlineFont> styles[4];
-        std::map<std::pair<int, int>, std::unique_ptr<OutlineFont>> scaled;
+        SizedFaces scaled;
         uint32_t used = 0;        // faceUse when last asked for, the least recent closed first
         uint32_t handedOut = 0;   // the pass (facePass) in which textFace last gave one out
         int asking = 0;           // being opened or asked now
@@ -374,7 +388,7 @@ private:
     // of opening them again from the card. At most FAMILIES_KEPT, the least recently used closed first, and all they can
     // give up closed when memory runs short (releaseFaces); never those textFace gave out in
     // this pass of the main loop, whose callers may still hold them, nor those being asked.
-    std::map<int, Faces> familyFaces;
+    KeptMap<int, Faces> familyFaces;
     static const size_t FAMILIES_KEPT = 8;
     uint32_t faceUse = 0, facePass = 1;
     // A family's entry, its use stamped and its paths filled, other families closed to keep
@@ -391,8 +405,8 @@ private:
     void findMonoFonts(const std::vector<std::string> &fileNames);
     // This returns base at another pixel size, from sized, keyed by style and size. It
     // returns nullptr when base has no such size.
-    OutlineFont *sizedFace(OutlineFont &base, std::map<std::pair<int, int>, std::unique_ptr<OutlineFont>> &sized, int style, int pixels);
-    std::vector<std::unique_ptr<OutlineFont>> fallbacks; // tried in order
+    OutlineFont *sizedFace(OutlineFont &base, SizedFaces &sized, int style, int pixels);
+    std::vector<std::unique_ptr<OutlineFont>, Memory::Kept<std::unique_ptr<OutlineFont>>> fallbacks; // tried in order
     size_t embeddedFallbacks = 0; // the built-in subsets, last in the chain
     // The card's Unifont files, opened only when a character is in no font opened yet: they
     // took 0.3 s of every start, for characters few books have.

@@ -11,6 +11,7 @@
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
 #include <map>
+#include <optional>
 #include <strings.h>
 #include "xmlTree.h"
 #include "ZipFile.h"
@@ -1180,6 +1181,9 @@ bool EpubParser::renderChapterPages(int pageNumber, unsigned char *leftScreenBuf
   } parsed{text};
   if(text.ok())
     {
+        // Without PSRAM, laid out in an arena, as a chapter is counted (countChapter).
+        std::optional<Memory::Arena> pass;
+        if(!BOARD_PSRAM) pass.emplace();
         if(!single)
         {
             Device::getInstance().renderer->clearScreenBuffer(leftScreenBuffer);
@@ -1233,6 +1237,7 @@ bool EpubParser::renderChapterPages(int pageNumber, unsigned char *leftScreenBuf
             parser->resumeGap = std::max(1, (pages + (int)Book::RESUMES_PER_CHAPTER - 1) / (int)Book::RESUMES_PER_CHAPTER);
         }
         parser->parse();
+        Memory::Arena::Pause keeping;
         if(parser->abandoned)
         {
             delete parser; parser = nullptr;
@@ -1246,7 +1251,9 @@ bool EpubParser::renderChapterPages(int pageNumber, unsigned char *leftScreenBuf
             continue;
         }
         if(resume) resumesTaken++;
-        if(!found.empty()) activeBook->addResumes(currentChapter, std::move(found), getCurrentChapter(activeBook->currentPage));
+        if(!found.empty())
+            activeBook->addResumes(currentChapter, BOARD_PSRAM ? std::move(found) : std::vector<Book::Resume>(found),
+                                   getCurrentChapter(activeBook->currentPage));
         pageImagePixels[pageCacheIndex] = Device::getInstance().renderer->imagePixels;
         pageElementIndex[pageCacheIndex] = parser->currentElementIndex;
         pageChapterIndex[pageCacheIndex] = currentChapter;
@@ -1392,6 +1399,11 @@ bool EpubParser::countChapter(int chapter, bool abandonOnInput)
     ChapterReader text(this, path);
     if(text.ok())
     {
+        // Without PSRAM, the chapter is laid out in an arena, given back whole once it is
+        // counted, so the pass's blocks leave no holes among what lasts; what it found is
+        // copied out of it under a Pause.
+        std::optional<Memory::Arena> pass;
+        if(!BOARD_PSRAM) pass.emplace();
         Style::bookLanguage = m_language;
         HtmlParser *parser = new HtmlParser(ChapterReader::read, &text, text.size(), path, -2, this, nullptr, nullptr);
         auto unwindParser = Memory::onUnwind([&] { delete parser; });
@@ -1419,6 +1431,9 @@ bool EpubParser::countChapter(int chapter, bool abandonOnInput)
         parser->resumes = &resumePoints;
         if(!anchors.empty()) parser->tocAnchors = &anchors;
         parser->parse();
+        Memory::Arena::Pause keeping;
+        if(pass) ESP_LOGI(TAG, "chapter %d: its arena's chunks %u at most, its blocks %u", chapter,   // TEMPORARY
+                          (unsigned)pass->peakChunks(), (unsigned)pass->peakUse());
         if(parser->abandoned)
         {
             ESP_LOGI(TAG, "chapter %d: set aside after %d ms for a press", chapter, (int)((esp_timer_get_time() - began) / 1000));
@@ -1463,7 +1478,8 @@ bool EpubParser::countChapter(int chapter, bool abandonOnInput)
         // Without PSRAM, only the chapters beside the reading position keep their pages'
         // starts, as the resume points are kept: twenty bytes a page, a whole book's ran the
         // X3 out of memory as it was counted. The others are laid out from their starts.
-        if(BOARD_PSRAM || std::abs(chapter - positionChapter) <= 1) book->pageStarts[chapter] = std::move(starts);
+        if(BOARD_PSRAM) book->pageStarts[chapter] = std::move(starts);
+        else if(std::abs(chapter - positionChapter) <= 1) book->pageStarts[chapter] = starts;   // out of the arena
         else decltype(book->pageStarts)::value_type().swap(book->pageStarts[chapter]);
         if(!BOARD_PSRAM)
             for(int c = 0; c < (int)book->pageStarts.size(); c++)
@@ -1472,7 +1488,8 @@ bool EpubParser::countChapter(int chapter, bool abandonOnInput)
         // A few of the places reading may resume, evenly through the chapter, in place of any
         // found before.
         if(chapter < (int)book->resumes.size()) decltype(book->resumes)::value_type().swap(book->resumes[chapter]);
-        book->addResumes(chapter, std::move(resumePoints), getCurrentChapter(book->currentPage));
+        book->addResumes(chapter, BOARD_PSRAM ? std::move(resumePoints) : std::vector<Book::Resume>(resumePoints),
+                         getCurrentChapter(book->currentPage));
         // The entries' pages: the first place each was found, else not found.
         parser->placeTocEntries();
         if(book->tocPages.size() != m_toc.size()) book->tocPages.assign(m_toc.size(), -1);

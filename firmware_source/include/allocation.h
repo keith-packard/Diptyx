@@ -25,6 +25,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <string>
 
 // Allocation failures. The firmware is built with C++ exceptions, so a failed new, or a
 // container or string that cannot grow, throws std::bad_alloc, which the main loop and each
@@ -41,6 +42,12 @@ extern "C" void *memoryAllocate(size_t bytes);
 extern "C" void *memoryReallocate(void *p, size_t bytes);
 extern "C" void *memoryCallocate(size_t count, size_t bytes);
 extern "C" void memoryFree(void *p);
+// The same from the kept region (Memory::kept), else the heap, whatever scope is current:
+// for C libraries whose every block lasts as long as what made it (HarfBuzz's faces and
+// fonts). Null when there is no room, after the caches give way.
+extern "C" void *memoryKeptAllocate(size_t bytes);
+extern "C" void *memoryKeptReallocate(void *p, size_t bytes);
+extern "C" void *memoryKeptCallocate(size_t count, size_t bytes);
 
 namespace Memory {
     // Something that frees memory held only to save time, for operator new to call when an
@@ -75,8 +82,9 @@ namespace Memory {
     // the newest chunk. A chunk that cannot be had leaves the block to the heap.
     // Memory::allocate, whose callers free with plain free, never takes from it. What a job
     // keeps is made under a Pause, from the heap. reset gives every chunk back, once every
-    // block has been freed. Should blocks outlive the arena, its chunks are kept until the
-    // last of them is freed, which is logged.
+    // block has been freed. Should blocks outlive the arena, which is logged, the chunks
+    // holding them are kept, each until the last of its blocks is freed, and the rest given
+    // back.
     class Arena {
     public:
         explicit Arena(size_t chunk = 8 * 1024);
@@ -111,12 +119,12 @@ namespace Memory {
         size_t chunkBytes;
         size_t chunkTotal = 0, use = 0, highestChunks = 0, highestUse = 0;
         int held = 0;
-        Arena *previous = nullptr;
+        Arena *previous = nullptr;     // the arena made before it, not yet ended
+        Arena *wasCurrent = nullptr;   // the arena current when it was made
         Chunk *owner(const void *block) const;
         void *allocate(size_t bytes, void *caller);
         void release(void *block, Chunk *chunk);
         void giveChunksBack();
-        friend struct ArenaKept;
     };
 
     // A heap of its own for allocations of one lifetime, so their blocks are never set among
@@ -175,6 +183,42 @@ namespace Memory {
     // room, and the caches give way to the faces when it is full: as two, each had to have
     // room for its worst, and either overflowed into the heap while the other had room.
     extern Region kept;
+
+    // Where a long-lived container's blocks come from, named in its type, so it takes them
+    // from there whatever scope it is changed in: a book's list of picture sizes, added to
+    // as a chapter is laid out, took its entries from the layout's arena and kept the arena's
+    // chunks. Lasting is the heap, never an arena or a region (what lasts as long as a book
+    // or the program); Kept is the kept region, else the heap (what a cache keeps from one
+    // layout pass to the next). What is left unmarked takes from the current scope (an
+    // arena, a region's Use), as the short-lived blocks of a layout pass do. Freed through
+    // memoryFree, which finds each block's owner. Both throw std::bad_alloc when there is no
+    // room, after the caches give way, as operator new does.
+    void *lastingAllocate(size_t bytes);
+    void *keptAllocate(size_t bytes);
+    template <typename T>
+    struct Lasting {
+        using value_type = T;
+        Lasting() = default;
+        template <typename U>
+        Lasting(const Lasting<U> &) {}
+        T *allocate(size_t n) { return static_cast<T *>(lastingAllocate(n * sizeof(T))); }
+        void deallocate(T *p, size_t) { memoryFree(p); }
+        template <typename U>
+        bool operator==(const Lasting<U> &) const { return true; }
+    };
+    template <typename T>
+    struct Kept {
+        using value_type = T;
+        Kept() = default;
+        template <typename U>
+        Kept(const Kept<U> &) {}
+        T *allocate(size_t n) { return static_cast<T *>(keptAllocate(n * sizeof(T))); }
+        void deallocate(T *p, size_t) { memoryFree(p); }
+        template <typename U>
+        bool operator==(const Kept<U> &) const { return true; }
+    };
+    using LastingString = std::basic_string<char, std::char_traits<char>, Lasting<char>>;
+    using KeptString = std::basic_string<char, std::char_traits<char>, Kept<char>>;
 
     // Held while a cache's containers are being changed, so a failed allocation in the middle
     // of it does not free them underneath.
