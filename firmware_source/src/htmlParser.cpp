@@ -22,7 +22,6 @@ extern CacheStats::Counter styleSheetStats;
 static CacheStats::Counter inlineStyleStats("chapter style sheets");
 // Pictures' own sizes, kept for a book while it is open (Book::ImageSizes); Image::prepare
 // counts every reading of a picture's header.
-static CacheStats::Counter imageSizeStats("picture sizes");
 // Text nodes before a preview's page: skipped whole without decoding (hits), or decoded (misses).
 static CacheStats::Counter skippedTextStats("text skipped undecoded");
 static const char *TAG = "HTML Parser";
@@ -522,34 +521,9 @@ void HtmlParser::layoutImage(const std::string &imagePath, Style style)
   image.zip = this->zip;
   image.cover = imagePath == epub->getCoverImagePath();
   bool drawPage = drawingPage();
-  bool known = false;
-  // A picture's own size is the same however the page is laid out, so the table serves
-  // counting and drawing too: drawing a spread read the header of each picture on it again.
-  if(imageSizes)
-  {
-    int width, height;
-    if(imageSizes->find(imagePath, width, height))
-    {
-      imageSizeStats.hit();
-      image.cached=true;
-      image.imageHeight = height;
-      image.imageWidth = width;
-      known = true;
-    }
-  }
-  // The cache holds pictures' own sizes, read here before layout, which leaves the size the
-  // picture was laid out at in it. It held that laid-out size, shrunk to a page's room or
-  // limited while a figure was measured, so a layout that read the cache set the picture
-  // smaller than the counting that wrote it, and the pages' starts no longer matched.
-  if(!image.cached)
-  {
-    if(imageSizes) imageSizeStats.miss();
-    image.prepare();
-    image.cached = true;   // parseImage need not read its size again
-  }
-  int ownWidth = image.imageWidth, ownHeight = image.imageHeight;
-  // A size not read (the header could not be) is not kept, so the next layout reads it again.
-  if (ownWidth <= 0 || ownHeight <= 0) known = true;
+  // Its own size, from the book's table (pictureSizes.h), read before layout changes it.
+  image.prepare();
+  image.cached = true;   // parseImage need not read its size again
 
   if (style.floatSide == FLOAT_SNAP_INLINE)
     style.floatSide = contentParser->snapInlineSide(image, style, style.display != DISPLAY_BLOCK && contentParser->lineHasWords());
@@ -559,7 +533,6 @@ void HtmlParser::layoutImage(const std::string &imagePath, Style style)
   if (style.display != DISPLAY_BLOCK && style.floatSide == FLOAT_NONE && !image.cover &&
       contentParser->setInlinePicture(image, style))
   {
-    if(!known && imageSizes) imageSizes->add(imagePath,ownWidth,ownHeight);
     struct SettingPicture {
       HtmlParser *parser;
       SettingPicture(HtmlParser *p) : parser(p) { parser->settingInlinePicture = true; }
@@ -589,7 +562,6 @@ void HtmlParser::layoutImage(const std::string &imagePath, Style style)
       contentParser->parseOverflowedImage(styleHierarchy.back(), drawPage);
   }
 
-  if(!known && imageSizes) imageSizes->add(imagePath,ownWidth,ownHeight);
   this->styleHierarchy.pop_back();
 }
 

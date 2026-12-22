@@ -21,6 +21,8 @@
 #include "device.h"
 #include "frame.h"
 #include "hyphenator.h"
+#include "imageHandler.h"
+#include "pictureSizes.h"
 #include "styleHandler.h"
 
 static const char *TAG = "EPUB";
@@ -303,6 +305,7 @@ struct OpfStream : xml::XMLVisitor {
   std::string toc;           // the spine's toc attribute
   std::string cover, nav, ncxByMediaType;
   std::vector<std::string> styleSheets;   // its CSS files, for a board without PSRAM to cache
+  bool pictures = false;     // whether its pictures go to the book's table to be measured
 
   bool VisitEnter(const xml::XMLElement &element, const xml::XMLAttribute *) override
   {
@@ -326,6 +329,7 @@ struct OpfStream : xml::XMLVisitor {
       const char *mediaType = element.Attribute("media-type");
       if (mediaType && strcmp(mediaType, "application/x-dtbncx+xml") == 0 && ncxByMediaType.empty()) ncxByMediaType = href;
       if (!BOARD_PSRAM && mediaType && strcmp(mediaType, "text/css") == 0) styleSheets.push_back(href);
+      if (pictures) PictureSizes::shared().add(href);
       // The properties attribute is a space-separated list, such as "nav scripted".
       if (const char *value = element.Attribute("properties")) {
         std::string properties = std::string(" ") + value + " ";
@@ -646,6 +650,8 @@ while (cover)
   OpfStream opf;
   opf.base = m_base_path;
   opf.coverId = cover_item;
+  // Its pictures' sizes, from the card when this file of the book was opened before.
+  opf.pictures = !PictureSizes::shared().open(m_path);
   if (!stream->seek(0))
   {
     ESP_LOGE(TAG, "Could not read %s again", content_opf_file.c_str());
@@ -1041,6 +1047,23 @@ bool EpubParser::load(Book *activeBook)
   activeBook->seriesRead = true;
   activeBook->metadataVersion = Book::METADATA_VERSION;
   activeBook->path = get_path();
+  // Each picture of the manifest measured once, while nothing is drawn and the frame is lent
+  // for the inflating, so no layout reads a header (pictureSizes.h).
+  if (!metadataOnly)
+  {
+    PictureSizes::shared().measure([this](const std::string &path, int &width, int &height) {
+      Image image(path, m_path);
+      image.zip = &zip;
+      try {
+        image.readSize();
+      } catch (const std::bad_alloc &) {
+        return false;
+      }
+      width = image.imageWidth;
+      height = image.imageHeight;
+      return true;
+    });
+  }
   // Without PSRAM, the chapters and style sheets are inflated onto the card now, while the
   // frame is lent for the window, so laying them out later reads them as files
   // (ZipFile::cache_item). Once a book's are there, this only finds them.
@@ -1285,7 +1308,6 @@ bool EpubParser::renderChapterPages(int pageNumber, unsigned char *leftScreenBuf
             parser->previewParagraph = start->paragraph;
             if(startPage != currentPageInChapter) parser->previewPage = startPage;
         }
-        parser->imageSizes = &activeBook->imageSizes;
         parser->zip = &(this->zip);
         Device::getInstance().renderer->imagePixels = 0;
         parser->abandonOnInput = giveWayToInput;
@@ -1356,7 +1378,6 @@ bool EpubParser::renderPreview(int chapter, int element, int offset, bool forced
   parser.previewForcedBreak = forced;
   parser.previewBidi = bidi;
   parser.previewParagraph = paragraph;
-  parser.imageSizes = &activeBook->imageSizes;
   parser.parse();
   return parser.previewStarted;
 }
@@ -1428,7 +1449,6 @@ void EpubParser::beginIndexing()
     activeBook->pageStarts.clear();
     activeBook->resumes.clear();
     activeBook->tocPages.assign(m_index.tocCount(), -1);
-    activeBook->imageSizes.clear();
     activeBook->totalPageCount = 0;
     activeBook->chapterCount = get_spine_items_count();
     const std::vector<size_t> &sizes = chapterSizes();
@@ -1500,7 +1520,6 @@ bool EpubParser::countChapter(int chapter, bool abandonOnInput)
         parser->startSide = chapterStartSide(chapter);
         parser->contentParser->lastPage = chapterLastPage(chapter);
         parser->bookMarks = book->bookMarks;
-        parser->imageSizes = &book->imageSizes;
         // The reading position, found by its element when this is its chapter.
         parser->bookMarks.push_back(Book::BookMark(book->currentPage, book->currentPageChapterIndex, book->currentPageElementIndex));
         std::vector<Book::PageStart> starts(1);
@@ -1652,7 +1671,6 @@ void EpubParser::locatePosition(int chapter)
         parser.currentChapterStartPageIndex = start;
         parser.startSide = chapterStartSide(chapter);
         parser.contentParser->lastPage = chapterLastPage(chapter);
-        parser.imageSizes = &book->imageSizes;
         parser.bookMarks.push_back(Book::BookMark(0, chapter, book->currentPageElementIndex));
         parser.stopAtElement = book->currentPageElementIndex;
         // The starts of the pages up to the position: the position's page is drawn from its

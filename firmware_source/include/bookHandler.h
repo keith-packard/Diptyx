@@ -58,50 +58,6 @@ public:
         int elementIndex = 0;
     };
 
-    // Pictures' own sizes, by path, read as the book is counted, so laying out the pages
-    // before the one drawn need not read each picture's header again. The most recently
-    // used LIMIT are kept, as the list grew with the book and was copied into every layout;
-    // a picture missing from it has its header read again.
-    class ImageSizes {
-    public:
-        static constexpr size_t LIMIT = 256;
-        bool find(const std::string &path, int &width, int &height)
-        {
-            for (Entry &e : entries)
-                if (std::string_view(e.path) == path) {
-                    width = e.width;
-                    height = e.height;
-                    e.used = ++clock;
-                    return true;
-                }
-            return false;
-        }
-        void add(const std::string &path, int width, int height)
-        {
-            int w, h;
-            if (find(path, w, h)) return;
-            if (entries.size() >= LIMIT) {
-                auto oldest = entries.begin();
-                for (auto it = entries.begin(); it != entries.end(); ++it)
-                    if (it->used < oldest->used) oldest = it;
-                entries.erase(oldest);
-            }
-            entries.push_back({Memory::LastingString(path.data(), path.size()), width, height, ++clock});
-        }
-        void clear() { decltype(entries)().swap(entries); }
-    private:
-        struct Entry {
-            Memory::LastingString path;
-            int width, height;
-            uint32_t used;
-        };
-        // As long as the book, though added to as its chapters are laid out (Memory::Lasting).
-        std::vector<Entry, Memory::Lasting<Entry>> entries;
-        uint32_t clock = 0;
-    };
-
-
-
     std::string path;
     std::string fileName;
     std::string title;
@@ -199,9 +155,6 @@ public:
     // number of a page in it is.
     bool pagesKnownBefore(int chapter) const;
     std::vector<BookMark> bookMarks;
-    // The sizes of the book's pictures, found while it is open; not saved, as reading a
-    // picture's size takes only its header.
-    ImageSizes imageSizes;
     // Read from the library index, which keeps only what the library shows: the page counts
     // and bookmarks are left out, to be read from the book's own record when they are needed
     // (BookHandler::complete).

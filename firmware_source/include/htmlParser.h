@@ -326,6 +326,5 @@ public:
     int progressFrom = 0, progressSpan = 100;
     std::vector<Book::BookMark> bookMarks; //list of bookmarks for bookmark retention
     std::vector<Style> styleHierarchy; //the hierarchical list of styles
-    Book::ImageSizes *imageSizes = nullptr;   // the book's, shared by its layouts
     ZipFile* zip = nullptr;
 };

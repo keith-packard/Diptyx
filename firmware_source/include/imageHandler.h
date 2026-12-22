@@ -53,7 +53,10 @@ public:
     Image (std::string imagePath,std::string basePath);
     ~Image();
     ImageFormat format = ImageFormat::UNKNOWN;
+    // Its own size, from the open book's table, or else its header.
     void prepare();
+    // Its own size from its header.
+    void readSize();
     // Draw the picture into the renderer's frame at x, y (drawImage's coordinates), resized to
     // width by height, or, for page, fitting a page that size, centered in its edges' gray.
     // Kept dithered for drawing again where there is PSRAM; without, decoded in bands of rows,

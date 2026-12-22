@@ -814,7 +814,6 @@ void BookHandler::summarize(Book *book)
     decltype(book->pageStarts)().swap(book->pageStarts);
     decltype(book->resumes)().swap(book->resumes);
     decltype(book->tocPages)().swap(book->tocPages);
-    book->imageSizes.clear();
     book->locatedPage = -1;
     book->partial = true;
 }

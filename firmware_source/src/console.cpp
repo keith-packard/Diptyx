@@ -521,7 +521,6 @@ bool Console::serve(bool &noticeShown)
             found->chapterEstimated.clear();
             found->pageStarts.clear();
             found->tocPages.clear();
-            found->imageSizes.clear();
             found->locatedPage = -1;
             found->totalPageCount = 0;
             found->currentPage = 0;

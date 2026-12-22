@@ -11,6 +11,7 @@
 #include "esp_timer.h"
 #include "ZipFile.h"
 #include "cardFolder.h"
+#include "pictureSizes.h"
 #include <array>
 #include <sys/stat.h>
 
@@ -751,12 +752,37 @@ static CacheStats::Counter headerStats("picture headers");
 
 void Image::prepare()
 {
-    headerStats.miss();
     format = detectFormat(imagePath);
     if (format != ImageFormat::JPEG && format != ImageFormat::PNG) {
         ESP_LOGE(TAG, "Unsupported image format: %s", imagePath.c_str());
         return;
     }
+    // A picture of the book being read has its size from the book's table (pictureSizes.h).
+    if (!basePath.empty()) {
+        int width, height;
+        switch (PictureSizes::shared().find(basePath, imagePath, width, height)) {
+        case PictureSizes::FOUND:
+            headerStats.hit();
+            if (width > 0 && height > 0) {
+                imageWidth = width;
+                imageHeight = height;
+            }
+            return;
+        case PictureSizes::MISSING:
+            ESP_LOGW(TAG, "%s is not in the book's manifest, so it is left out", imagePath.c_str());
+            return;
+        case PictureSizes::NO_TABLE:
+            break;
+        }
+    }
+    readSize();
+}
+
+void Image::readSize()
+{
+    headerStats.miss();
+    format = detectFormat(imagePath);
+    if (format != ImageFormat::JPEG && format != ImageFormat::PNG) return;
     ProfileSpan span(PROFILE_IMAGE_SIZE);
     ImageGeometry geometry(format);
     if (basePath.empty()) {
