@@ -44,8 +44,10 @@ enum Picture : uint8_t {
     STANDBY_LEFT, STANDBY_RIGHT, STANDBY_X3,     // the dormouse asleep on its book above the name, the moon and stars
     OFF_LEFT, OFF_RIGHT, OFF_X3,                 // powered off: night, fir trees, the dormouse asleep under the moon
     ERROR_LEFT, ERROR_RIGHT, ERROR_X3,           // the hedgehog, sheets blown off the line
-    // The insets, 160 by 216, on the Diptyx's empty right pages
-    MENU_INSET, LIBRARY_INSET, SETTINGS_INSET, NOTICE_INSET,
+    // The insets, 160 by 216, on the Diptyx's empty right pages: the squirrel reading, the
+    // rabbit librarian, the badger at its press, the wren with a letter, the hedgehog reading
+    // at its stump, the mole at its type case
+    MENU_INSET, LIBRARY_INSET, SETTINGS_INSET, NOTICE_INSET, HEDGEHOG_INSET, MOLE_INSET,
     // The menus' titles' creatures, this board's (title): each creature, facing the word
     // before it, then mirrored, facing the word after it, each small, at the default menu
     // text, then large; their bottom rows are their feet, on the title's baseline.

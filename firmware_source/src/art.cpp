@@ -44,6 +44,8 @@ EMBEDDED_ART(menuInset, "vignette_menu")
 EMBEDDED_ART(libraryInset, "vignette_library")
 EMBEDDED_ART(settingsInset, "vignette_settings")
 EMBEDDED_ART(noticeInset, "vignette_notice")
+EMBEDDED_ART(hedgehogInset, "vignette_hedgehog")
+EMBEDDED_ART(moleInset, "vignette_mole")
 // The titles' creatures, both boards' embedded as the dog-ears are, this board's listed.
 #if BOARD_PAGES == 1
 #define TITLE_BOARD "x3"
@@ -82,6 +84,8 @@ const Embedded pictures[PICTURES] = {
     {libraryInset_start, libraryInset_end},
     {settingsInset_start, settingsInset_end},
     {noticeInset_start, noticeInset_end},
+    {hedgehogInset_start, hedgehogInset_end},
+    {moleInset_start, moleInset_end},
 #define TITLE(name) {name##Small_start, name##Small_end}, {name##Large_start, name##Large_end}, \
     {name##MirroredSmall_start, name##MirroredSmall_end}, {name##MirroredLarge_start, name##MirroredLarge_end}
     TITLE(squirrel), TITLE(hedgehog), TITLE(badger), TITLE(mole), TITLE(rabbit), TITLE(wren),

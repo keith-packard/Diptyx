@@ -958,6 +958,44 @@ settings(cairo_t cr, palette_t p)
     creature(cr, p, "badger", 0, 124, .62, true);
 }
 
+/*
+ * The hedgehog's, beside book settings: in its spectacles, reading a big book open on a
+ * stump, tilted toward it as on a lectern, on a crate so it looks down at the page.
+ */
+void
+hedgehog(cairo_t cr, palette_t p)
+{
+    ground(cr, p, 0, 120, 150);
+    trunk(cr, p, 0, 34, 150, 118, false);
+    reading_book(cr, p, 22, 116, 40, -.5);
+    crate(cr, p, 34, 120, 150, 14);
+    real h = 1.0;
+    creature(cr, p, "hedgehog", 32, 136, h, false);
+    point_t eyes = on(32, 136, h, 22, 67);
+    spectacles(cr, p, eyes.x, eyes.y, 3.4 * h);
+}
+
+/*
+ * The mole's, beside the e-ink settings and the catalogs: in its spectacles at the type
+ * case, setting a line into its stick, on a crate so the case comes to its chest.
+ */
+void
+mole(cairo_t cr, palette_t p)
+{
+    /* The indexing spread's case, crate, and mole, drawn as there and scaled to the inset. */
+    real k = .64;
+    save(cr);
+    translate(cr, 2 - 22 * k, 150 - 150 * k);
+    scale(cr, k, k);
+    ground(cr, p, 22, 206, 150);
+    type_case(cr, p, 30, 132, 88, 150);
+    crate(cr, p, 128, 204, 150, 22);
+    creature(cr, p, "mole", 128, 128, 1.0, false);
+    point_t stick = on(128, 128, 1.0, 26, 67);
+    composing_stick(cr, p, stick.x, stick.y, 24, -.25);
+    restore(cr);
+}
+
 /* A notice's: the wren bringing a letter. */
 void
 notice(cairo_t cr, palette_t p)
@@ -1087,6 +1125,10 @@ vignette_t[*] vignettes = {
       width = 120, height = 162, draw = settings },
     { name = "notice", replaces = "apprentice", format = "inset",
       width = 120, height = 162, draw = notice },
+    { name = "hedgehog", replaces = "", format = "inset",
+      width = 120, height = 162, draw = hedgehog },
+    { name = "mole", replaces = "", format = "inset",
+      width = 120, height = 162, draw = mole },
 };
 
 /*

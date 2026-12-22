@@ -150,7 +150,7 @@ endforeach()
 foreach(vignette transfer-left transfer-right transfer-x3 opening-left opening-right opening-x3
         indexing-left indexing-right indexing-x3 standby-left standby-right standby-x3
         off-left off-right off-x3 error-left error-right error-x3
-        menu library settings notice)
+        menu library settings notice hedgehog mole)
     list(APPEND LOGOS "${CMAKE_CURRENT_BINARY_DIR}/generated/vignette-${vignette}.art")
 endforeach()
 # The menus' titles' creatures, both boards' (art.cpp takes the board's)

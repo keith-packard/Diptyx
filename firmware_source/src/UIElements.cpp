@@ -112,6 +112,22 @@ static int titleCreature(const char *title)
     return -1;
 }
 
+// The picture on a menu's otherwise empty right page: for a menu with a creature by its
+// title, that creature at its business, so the page shows the one beside the title; else the
+// menu's own.
+static const Engraving *menuInset(const char *title, const Engraving *own)
+{
+    switch (titleCreature(title)) {
+    case Art::SQUIRREL: return &menu_inset;      // reading
+    case Art::HEDGEHOG: return &hedgehog_inset;  // reading at its stump
+    case Art::BADGER: return &settings_inset;    // at its press
+    case Art::MOLE: return &mole_inset;          // at its type case
+    case Art::RABBIT: return &library_inset;     // the librarian
+    case Art::WREN: return &notice_inset;        // bringing a letter
+    default: return own;
+    }
+}
+
 int MenuElement::titleBand(const MenuMetrics &m) const
 {
     return m.statusTop + m.titleHeight + (subtitle.empty() ? 0 : m.line);
@@ -217,7 +233,7 @@ void MenuElement::renderElement(unsigned char *rightPage)
         // on the right page.
         if (rightPage) {
             renderer->framebuffer = secondPage;
-            renderer->drawInset(inset);
+            renderer->drawInset(menuInset(title, inset));
         }
         renderer->framebuffer = leftPage;
         return;
@@ -272,7 +288,7 @@ void MenuElement::renderElement(unsigned char *rightPage)
         }
         // When the items all fit on the left page, the right page shows a small engraving,
         // centered.
-        if (breaks[1] == breaks[2]) renderer->drawInset(inset);
+        if (breaks[1] == breaks[2]) renderer->drawInset(menuInset(title, inset));
         renderer->framebuffer = firstPage;
     }
 

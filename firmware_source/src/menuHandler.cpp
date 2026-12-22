@@ -130,10 +130,9 @@ void MenuHandler::build()
     deviceSettingsMenu->title = N_("device settings");
     readSettingsMenu->title = N_("book settings");
     einkSettingsMenu->title = N_("e-ink settings");
-    // A menu short enough for the left page shows an inset on the right: beside the main
-    // menu, the library, and the settings.
-    libraryMenu->inset = ENGRAVING_LIBRARY_INSET;
-    for (auto menu : {settingsMenu, deviceSettingsMenu, einkSettingsMenu}) menu->inset = ENGRAVING_SETTINGS_INSET;
+    // A menu short enough for the left page shows an inset on the right: beside a titled
+    // menu, the creature by its title (MenuElement's menuInset), and beside the others,
+    // their own.
 
 
     auto horizontalMarginBox = std::make_shared<ValueElement>(renderer, N_("Horizontal margin"),N_("Distance between text & display edge"),

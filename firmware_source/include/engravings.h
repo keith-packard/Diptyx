@@ -56,6 +56,8 @@ PICTURE(menu_inset, MENU_INSET)
 PICTURE(library_inset, LIBRARY_INSET)
 PICTURE(settings_inset, SETTINGS_INSET)
 PICTURE(notice_inset, NOTICE_INSET)
+PICTURE(hedgehog_inset, HEDGEHOG_INSET)
+PICTURE(mole_inset, MOLE_INSET)
 #undef PICTURE
 // The insets on otherwise empty right pages, a third of the page each way.
 static const int INSET_WIDTH = 160, INSET_HEIGHT = 216;
