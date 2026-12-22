@@ -611,17 +611,17 @@ while (cover)
   {
     m_toc_ncx_item = opf.ncxByMediaType;
   }
-  // The spine, its files found in the manifest.
+  // The spine, its files found in the manifest: written to the book's index (on the card
+  // without PSRAM, unless the book is only being listed), the table of contents after it.
+  int items = 0;
+  for (char c : opf.spine) items += c == 0;
+  m_index.begin(m_path, items, metadataOnly);
   size_t side = 0;
   for (size_t at = 0; at < opf.spine.size(); side++)
   {
     const char *id = opf.spine.c_str() + at;
     at += strlen(id) + 1;
-    if (const char *href = opf.find(id))
-    {
-      m_spine.push_back(std::make_pair(std::string(id), std::string(href)));
-      m_spineSides.push_back(opf.sides[side]);
-    }
+    if (const char *href = opf.find(id)) m_index.addSpine(href, opf.sides[side]);
   }
   if (opf.spine.empty())
   {
@@ -834,7 +834,7 @@ bool EpubParser::content_encrypted()
   // document of the spine does not begin as XML does, with "<" (after a byte order mark
   // or white space).
   if (zip.has_file("META-INF/rights.xml")) return true;
-  if (zip.has_file("rights.xml") && !m_spine.empty()) {
+  if (zip.has_file("rights.xml") && m_index.spineCount() > 0) {
     size_t length = 0;
     char *rights = (char *)zip.read_file_to_memory("rights.xml", &length);
     auto unwindRights = Memory::onUnwind([&] { memoryFree(rights); });
@@ -847,7 +847,7 @@ bool EpubParser::content_encrypted()
     }
     if (kobo) {
       size_t length = 0;
-      std::string first = normalise_path(m_spine.front().second);
+      std::string first = normalise_path(m_index.href(0));
       char *text = (char *)zip.read_file_to_memory(first.c_str(), &length);
       auto unwindText = Memory::onUnwind([&] { memoryFree(text); });
       size_t i = 0;
@@ -877,8 +877,8 @@ bool EpubParser::content_encrypted()
           strcmp(algorithm, "http://ns.adobe.com/pdf/enc#RC") == 0)
         continue;
       std::string path = normalise_path(decodePercent20(uri));
-      for (const auto &item : m_spine)
-        if (normalise_path(item.second) == path) encrypted = true;
+      for (int i = 0; i < m_index.spineCount() && !encrypted; i++)
+        if (normalise_path(m_index.href(i)) == path) encrypted = true;
     }
   memoryFree(xml); xml = nullptr;
   return encrypted;
@@ -918,7 +918,7 @@ bool EpubParser::load(Book *activeBook)
   {
     return false;
   }
-  if (m_spine.empty() && !metadataOnly)   // not read for the listing
+  if (m_index.spineCount() == 0 && !metadataOnly)   // not read for the listing
   {
     ESP_LOGE(TAG, "Empty spine");
     return false;
@@ -932,7 +932,7 @@ bool EpubParser::load(Book *activeBook)
   // The table of contents is only used for navigation, so a book without a usable one
   // still opens, with an empty chapter list.
   bool tocParsed = metadataOnly;   // not wanted for the library's listing
-  m_toc.clear();
+  m_index.clearToc();
   m_tocTitlesFirst = -1;
   m_tocTitles.clear();
   m_tocSource = TocSource::None;
@@ -947,7 +947,7 @@ bool EpubParser::load(Book *activeBook)
       record.depth = (uint8_t)std::min(depth, 255);
       record.anchored = !anchor.empty();
       record.anchorHash = anchor.empty() ? 0 : TocAnchors::hash(anchor);
-      book.m_toc.push_back(record);
+      book.m_index.addToc(record);
     }
   } records(*this);
   if (!tocParsed && !m_toc_ncx_item.empty())
@@ -957,16 +957,16 @@ bool EpubParser::load(Book *activeBook)
   }
   if (!tocParsed && !m_nav_item.empty())
   {
-    m_toc.clear();
+    m_index.clearToc();
     tocParsed = parse_nav_file(records);
     if (tocParsed) m_tocSource = TocSource::Nav;
   }
   if (!tocParsed)
   {
-    m_toc.clear();
+    m_index.clearToc();
     ESP_LOGW(TAG, "No usable table of contents in %s", m_path.c_str());
   }
-  m_toc.shrink_to_fit();
+  m_index.finish();
   activeBook->author = get_author();
   activeBook->title = get_title();
   activeBook->sortTitle = m_sortTitle;
@@ -984,7 +984,7 @@ bool EpubParser::load(Book *activeBook)
   {
     int64_t from = esp_timer_get_time();
     int cached = 0;
-    for (const auto &item : m_spine) cached += zip.cache_item(item.second.c_str());
+    for (int i = 0; i < m_index.spineCount(); i++) cached += zip.cache_item(m_index.href(i).c_str());
     for (const auto &sheet : m_styleSheetItems) cached += zip.cache_item(sheet.c_str());
     std::vector<std::string>().swap(m_styleSheetItems);
     ESP_LOGI(TAG, "%d chapters inflated on the card, in %lld ms", cached, (long long)((esp_timer_get_time() - from) / 1000));
@@ -1363,7 +1363,7 @@ void EpubParser::beginIndexing()
     activeBook->chapterSides.clear();
     activeBook->pageStarts.clear();
     activeBook->resumes.clear();
-    activeBook->tocPages.assign(m_toc.size(), -1);
+    activeBook->tocPages.assign(m_index.tocCount(), -1);
     activeBook->imageSizes.clear();
     activeBook->totalPageCount = 0;
     activeBook->chapterCount = get_spine_items_count();
@@ -1492,7 +1492,7 @@ bool EpubParser::countChapter(int chapter, bool abandonOnInput)
                          getCurrentChapter(book->currentPage));
         // The entries' pages: the first place each was found, else not found.
         parser->placeTocEntries();
-        if(book->tocPages.size() != m_toc.size()) book->tocPages.assign(m_toc.size(), -1);
+        if(book->tocPages.size() != (size_t)m_index.tocCount()) book->tocPages.assign(m_index.tocCount(), -1);
         for(const auto &anchor : anchors.entries) book->tocPages[anchor.second] = -2;
         for(auto it = parser->tocFound.rbegin(); it != parser->tocFound.rend(); ++it) book->tocPages[it->first] = it->second;
         delete parser; parser = nullptr;
@@ -1693,20 +1693,25 @@ int EpubParser::getChapterIndexFromTOCindex(int TOCitemIndex)
 
 int EpubParser::pageSpread(const std::string &path) const
 {
-  for (size_t i = 0; i < m_spine.size() && i < m_spineSides.size(); i++)
-    if (m_spine[i].second == path) return m_spineSides[i];
-  return 0;
+  return m_index.side(m_index.indexOf(path));
 }
 
 TocAnchors EpubParser::tocAnchors(int chapter)
 {
   TocAnchors anchors;
-  if (chapter < 0 || chapter >= (int)m_spine.size()) return anchors;
+  if (chapter < 0 || chapter >= m_index.spineCount()) return anchors;
   size_t count = 0;
-  for (const TocRecord &record : m_toc) count += record.anchored && record.chapter == chapter;
+  for (int i = 0; i < m_index.tocCount(); i++)
+  {
+    TocRecord record = m_index.toc(i);
+    count += record.anchored && record.chapter == chapter;
+  }
   anchors.entries.reserve(count);   // one block, the chapter's entries' size
-  for (int i = 0; i < (int)m_toc.size(); i++)
-    if (m_toc[i].anchored && m_toc[i].chapter == chapter) anchors.entries.emplace_back(m_toc[i].anchorHash, i);
+  for (int i = 0; i < m_index.tocCount(); i++)
+  {
+    TocRecord record = m_index.toc(i);
+    if (record.anchored && record.chapter == chapter) anchors.entries.emplace_back(record.anchorHash, i);
+  }
   // By hash, the first entry of each first, as a map kept the first.
   std::stable_sort(anchors.entries.begin(), anchors.entries.end(),
                    [](const std::pair<uint32_t, int> &a, const std::pair<uint32_t, int> &b) { return a.first < b.first; });
@@ -1715,20 +1720,23 @@ TocAnchors EpubParser::tocAnchors(int chapter)
 
 bool EpubParser::tocUnplaced(int chapter)
 {
-  if (chapter < 0 || chapter >= (int)m_spine.size()) return false;
-  for (int i = 0; i < (int)m_toc.size(); i++)
-    if (m_toc[i].anchored && m_toc[i].chapter == chapter &&
+  if (chapter < 0 || chapter >= m_index.spineCount()) return false;
+  for (int i = 0; i < m_index.tocCount(); i++)
+  {
+    TocRecord record = m_index.toc(i);
+    if (record.anchored && record.chapter == chapter &&
         (i >= (int)activeBook->tocPages.size() || activeBook->tocPages[i] == -1))
       return true;
+  }
   return false;
 }
 
 int EpubParser::tocEntryPage(int tocIndex, bool count)
 {
-  if (tocIndex < 0 || tocIndex >= (int)m_toc.size()) return -1;
+  if (tocIndex < 0 || tocIndex >= m_index.tocCount()) return -1;
   int chapter = get_spine_index_for_toc_index(tocIndex);
   if (chapter < 0) return -1;
-  if (!m_toc[tocIndex].anchored) return getCurrentPageAbsolute(chapter, 0);
+  if (!m_index.toc(tocIndex).anchored) return getCurrentPageAbsolute(chapter, 0);
   if (count && tocUnplaced(chapter)) countChapter(chapter, false);
   int page = tocIndex < (int)activeBook->tocPages.size() ? activeBook->tocPages[tocIndex] : -1;
   return getCurrentPageAbsolute(chapter, page >= 0 ? page : 0);
@@ -1745,7 +1753,7 @@ int EpubParser::getTocIndexFromChapterindex(int chapterIndex)
 // asks for those it shows, a page at a time.
 std::string EpubParser::getTOCItemTitle(int TOCitemIndex)
 {
-  if (TOCitemIndex < 0 || TOCitemIndex >= (int)m_toc.size()) return "";
+  if (TOCitemIndex < 0 || TOCitemIndex >= m_index.tocCount()) return "";
   if (m_tocTitlesFirst < 0 || TOCitemIndex < m_tocTitlesFirst || TOCitemIndex >= m_tocTitlesFirst + TOC_TITLE_WINDOW) {
     m_tocTitlesFirst = std::max(0, TOCitemIndex - TOC_TITLE_WINDOW / 4);
     m_tocTitles.assign(TOC_TITLE_WINDOW, std::string());
@@ -1776,9 +1784,7 @@ bool EpubParser::readToc(TocSink &sink)
 
 int EpubParser::spineIndexOf(const std::string &href) const
 {
-  for (int i = 0; i < (int)m_spine.size(); i++)
-    if (m_spine[i].second == href) return i;
-  return -1;
+  return m_index.indexOf(href);
 }
 
 const std::string &EpubParser::get_title()
@@ -2223,29 +2229,29 @@ long EpubParser::parseStyleSheet(const std::string &item_href, StyleSheet &sheet
 
 int EpubParser::get_spine_items_count()
 {
-  return m_spine.size();
+  return m_index.spineCount();
 }
 
-std::string &EpubParser::get_spine_item(int spine_index)
+std::string EpubParser::get_spine_item(int spine_index)
 {
-  if (spine_index < 0 || spine_index >= static_cast<int>(m_spine.size())) {
+  if (spine_index < 0 || spine_index >= m_index.spineCount()) {
       ESP_LOGI(TAG, "get_spine_item index:%d is out_of_range", spine_index);
       spine_index = 0;
   }
-  return m_spine[spine_index].second;
+  return m_index.href(spine_index);
 }
 
 int EpubParser::get_toc_items_count()
 {
-  return m_toc.size();
+  return m_index.tocCount();
 }
 
 // The spine item a table of contents entry names (found as it was read), or the start of the
 // book for one naming nothing in the spine.
 int EpubParser::get_spine_index_for_toc_index(int toc_index)
 {
-  if (toc_index < 0 || toc_index >= (int)m_toc.size()) return 0;
-  int chapter = m_toc[toc_index].chapter;
+  if (toc_index < 0 || toc_index >= m_index.tocCount()) return 0;
+  int chapter = m_index.toc(toc_index).chapter;
   if (chapter >= 0) return chapter;
   ESP_LOGI(TAG, "Section not found");
   return 0;
@@ -2254,8 +2260,8 @@ int EpubParser::get_spine_index_for_toc_index(int toc_index)
 // The first table of contents entry naming a spine item, or -1.
 int EpubParser::get_toc_index_for_spine_index(int spine_index)
 {
-  for (int i = 0; i < (int)m_toc.size(); i++)
-    if (m_toc[i].chapter == spine_index) return i;
+  for (int i = 0; i < m_index.tocCount(); i++)
+    if (m_index.toc(i).chapter == spine_index) return i;
   ESP_LOGI(TAG, "Section not found");
   return -1;
 }

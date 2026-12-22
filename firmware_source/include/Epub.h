@@ -10,6 +10,7 @@
 #include "fileParser.h"
 #include "byteSource.h"
 #include "allocation.h"
+#include "bookIndex.h"
 #include "cachePool.h"
 #include "miniCSS.h"
 #include "tocAnchors.h"
@@ -52,25 +53,16 @@ private:
   std::string m_nav_item;
   // where is the EPUBfile?
   std::string m_path;
-  // the spine of the EPUB file
-  std::vector<std::pair<std::string, std::string>> m_spine;
-  // The page each spine item asks to begin on, from its itemref's properties
-  // (page-spread-left or -right, or rendition:page-spread-*): 0 any, 1 left, 2 right.
-  std::vector<int> m_spineSides;
-  std::vector<std::string> m_styleSheetItems;   // without PSRAM, the CSS files to cache as it loads
-  // The table of contents, an entry a record of a few bytes: its chapter (spine item, or -1),
-  // its depth, and whether it names an element there, by a hash of the id (TocAnchors). The
-  // records are in a deque, whose blocks are small, so that no block grows with the book: held
-  // whole, a long table of contents (Programming Rust's) asked a board without PSRAM for more
-  // than it has. Titles are kept for a window of the entries alone, read from the book again
+  // The spine (each item's path, and the page it asks to begin on, from its itemref's
+  // properties, page-spread-left or -right or rendition:page-spread-*: 0 any, 1 left, 2
+  // right) and the table of contents, an entry a record of a few bytes: its chapter (spine
+  // item, or -1), its depth, and whether it names an element there, by a hash of the id
+  // (TocAnchors). Both grow with the book, so without PSRAM they are kept on the card
+  // (bookIndex.h). Titles are kept for a window of the entries alone, read from the book again
   // as the window moves (getTOCItemTitle).
-  struct TocRecord {
-    int16_t chapter;
-    uint8_t depth;
-    uint8_t anchored;
-    uint32_t anchorHash;
-  };
-  std::deque<TocRecord> m_toc;
+  mutable BookIndex m_index;   // read through its cache, which changes as it reads
+  using TocRecord = BookIndex::TocRecord;
+  std::vector<std::string> m_styleSheetItems;   // without PSRAM, the CSS files to cache as it loads
   enum class TocSource : uint8_t { None, Ncx, Nav } m_tocSource = TocSource::None;
   static const int TOC_TITLE_WINDOW = 32;
   int m_tocTitlesFirst = -1;               // the first entry the window's titles are for, or -1
@@ -239,7 +231,7 @@ public:
   // size, or -1 when it cannot be read.
   long parseStyleSheet(const std::string &item_href, StyleSheet &sheet, const std::string &base);
 
-  std::string &get_spine_item(int spine_index);
+  std::string get_spine_item(int spine_index);
   int get_spine_item_id(std::string spine_key);
   int get_spine_items_count();
 
