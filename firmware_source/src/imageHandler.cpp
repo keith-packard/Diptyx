@@ -2051,13 +2051,13 @@ static PictureName pictureName(const std::string &s) { return PictureName(s.data
 bool deferringPictures = false;
 
 // Writes each resized row to the cache's file.
+// In whole sectors, as a master is (SectorWriter).
 struct PictureWriter : RowOutput {
-    FILE *file = nullptr;
+    SectorWriter *file = nullptr;
     int rows = 0;
-    bool ok = true;
     void row(int, const uint8_t *pixels, int width) override
     {
-        ok = ok && fwrite(pixels, 1, width, file) == (size_t)width;
+        file->put(pixels, width);
         rows++;
     }
 };
@@ -2172,7 +2172,31 @@ Image::Converted Image::convert(const std::string &file, int w, int h)
     } clear{*this, sourceW, sourceH};
     int64_t from = esp_timer_get_time();
     uint8_t header[PICTURE_HEADER];
-    {
+    // A compiled book's picture is resized from its master (decodeAndScale reads it), with
+    // what the survey found kept there: the picture itself is not decoded.
+    MasterHeader master;
+    bool mastered = false;
+    if (std::string path = masterPath(); !path.empty()) {
+        if (zip == nullptr) {
+            zipOwned = true;
+            zip = new ZipFile(basePath.c_str());
+        }
+        MasterReader reader;
+        if (openMaster(*this, path, master, reader)) {
+            if (master.kind == MASTER_LEFT_OUT) return Converted::UNDECODED;
+            mastered = masterLevel(master, w, h) >= 0;
+        }
+    }
+    if (mastered) {
+        memcpy(header, PICTURE_MAGIC, sizeof PICTURE_MAGIC);
+        uint8_t *q = header + sizeof PICTURE_MAGIC;
+        q[0] = (uint8_t)w;
+        q[1] = (uint8_t)(w >> 8);
+        q[2] = (uint8_t)h;
+        q[3] = (uint8_t)(h >> 8);
+        q[4] = master.flat;
+        memcpy(q + 5, master.margins, 3);
+    } else {
         auto survey = std::make_unique<Survey>();
         rowOutput = survey.get();
         decodeAndScaleUnguarded(1, 1);   // the least size the decoder gives
@@ -2196,24 +2220,25 @@ Image::Converted Image::convert(const std::string &file, int w, int h)
     mkdir("/sdcard/book_data", 0777);
     mkdir(PICTURE_DIR, 0777);
     std::string part = file + ".part";
-    FILE *f = fopen(part.c_str(), "wb");
-    if (!f) {
+    auto f = std::make_unique<SectorWriter>();
+    if (!f->open(part)) {
         ESP_LOGW(TAG, "%s could not be kept in the picture cache", imagePath.c_str());
         return Converted::UNWRITTEN;
     }
     auto discard = Memory::onUnwind([&] {
-        fclose(f);
+        f.reset();
         remove(part.c_str());
     });
     auto writer = std::make_unique<PictureWriter>();
-    writer->file = f;
-    writer->ok = fwrite(header, 1, sizeof header, f) == sizeof header;
+    writer->file = f.get();
+    f->put(header, sizeof header);
     rowOutput = writer.get();
     decodeAndScaleUnguarded(w, h);
     // Fewer rows than the picture's: a decoder that stopped (out of memory, which throws, or
-    // a damaged file, finished in black by the resampler), so all of them come.
-    bool ok = writer->ok && writer->rows == h;
-    ok = fclose(f) == 0 && ok;
+    // a damaged file, finished in black by the resampler), so all of them come. The header
+    // is written again at the start as the file closes, as a master's is.
+    bool ok = writer->rows == h && f->close(header, sizeof header);
+    f.reset();
     if (ok) {
         remove(file.c_str());
         ok = rename(part.c_str(), file.c_str()) == 0;
@@ -2272,7 +2297,11 @@ void Image::drawInBands(Renderer &renderer, int startX, int startY, int width, i
             mastered = masterLevel(master, w, h) >= 0;
         }
     }
-    std::string file = mastered ? std::string() : cachePath(w, h);
+    // Drawn from the picture cache all the same, a row at a time, its file made from the
+    // master between layouts (the deferral below): resized as it reads the master, a
+    // picture across the page holds about 25 KB of the resampler's, which a layout on the X3
+    // may not have. Drawn from the master directly only where the cache cannot keep it.
+    std::string file = cachePath(w, h);
     auto listed = [&](const PictureNames &list) {
         return std::any_of(list.begin(), list.end(), [&](const PictureName &n) { return std::string_view(n) == file; });
     };
