@@ -432,6 +432,7 @@ struct PNGContext {
     int paletteSize;      // entries of paletteGray made, from the first row, or 0
     uint8_t paletteGray[256]; // each palette entry's pixel as pngPixel gives it
     bool alphaOnly = false;   // each pixel's alpha rather than its gray over white
+    bool failed = false;      // a row ran out of memory; the rest are refused (pngLineCallback)
 };
 
 static PNGContext* s_pngCtx = nullptr;
@@ -522,10 +523,18 @@ void pngLineCallbackBody(PNGDRAW* pDraw);
 // row is taken, unless something failed (the resampler could not be made), when it stops.
 int pngLineCallback(PNGDRAW* pDraw) noexcept
 {
-    return Memory::guarded("pngLineCallback", 0, [&] {
+    // Once a row has failed, the rest are refused at once: PNGdec, told to stop, still gives
+    // the rows it has inflated, and each tried again (the resampler made anew, failing anew,
+    // unwound at about 90 ms on the C3) until the task watchdog fired, 1,339 rows on the X3.
+    if (s_pngCtx && s_pngCtx->failed) return 0;
+    bool stop = false;   // asked to stop (a press, while a master is made)
+    int go = Memory::guarded("pngLineCallback", 0, [&] {
         pngLineCallbackBody(pDraw);
-        return s_pngCtx && s_pngCtx->resampler && s_pngCtx->resampler->stopped() ? 0 : 1;
+        stop = s_pngCtx && s_pngCtx->resampler && s_pngCtx->resampler->stopped();
+        return 1;
     });
+    if (!go && s_pngCtx) s_pngCtx->failed = true;   // it threw: out of memory
+    return go && !stop;
 }
 
 void pngLineCallbackBody(PNGDRAW* pDraw)
@@ -1250,7 +1259,7 @@ void Image::decodePNGAndScale(int targetW, int targetH)
     s_pngCtx = nullptr;
     // Out of memory part way, or for the resampler: left out (by the callers' guards), not
     // finished in black as a damaged file is.
-    if (png.getLastError() == PNG_MEM_ERROR || !ctx.resampler) throw std::bad_alloc();
+    if (png.getLastError() == PNG_MEM_ERROR || !ctx.resampler || ctx.failed) throw std::bad_alloc();
     ctx.resampler->finish();
 
     ESP_LOGI(TAG, "PNG decoded %dx%d (final target %dx%d)", imageWidth, imageHeight, targetW, targetH);
