@@ -608,11 +608,13 @@ static void pass()
     }
     // A page shown with no menu over it: the interface fonts' faces, opened for a menu or the
     // status line, are closed until next drawn with (about 16 KB that a chapter's layout ran
-    // out of after the in-book menu had opened them).
+    // out of after the in-book menu had opened them), and the menus' items let go, made
+    // again when a menu is next shown (about 12 KB of what lasts).
     if (device.state == Device::State::Reading && device.reader && device.reader->state != Reader::State::BookMarkMenu &&
         !device.drawOwed && !device.pressWaiting()) {
         device.renderer->fontHandler.releaseUiFonts();
         device.renderer->fontHandler.releaseUnusedSizes();
+        device.menuHandler->release();
     }
     if (esp_timer_get_time() - epd.DisplayPowerTimer > epd.holdUs() && epd.displaysPoweredOn && !device.inputPending() &&
         !device.pressWaiting())

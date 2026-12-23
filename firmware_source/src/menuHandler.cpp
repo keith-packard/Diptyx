@@ -132,6 +132,42 @@ MenuHandler::MenuHandler(Renderer *renderer)
     if (BOARD_PSRAM) build();
 }
 
+void MenuHandler::release()
+{
+    if (BOARD_PSRAM || !built) return;
+    currentElement.reset();
+    mainMenu.reset();
+    settingsMenu.reset();
+    deviceSettingsMenu.reset();
+    readSettingsMenu.reset();
+    einkSettingsMenu.reset();
+    libraryMenu.reset();
+    librarySubMenuElement.reset();
+    fontSelectBox.reset();
+    fontSizeBox.reset();
+    menuFontBox.reset();
+    languageBox.reset();
+    menuSizeBox.reset();
+    favoriteBooksFolder.reset();
+    wifiMenu.reset();
+    bluetoothMenu.reset();
+    librariesMenu.reset();
+    notesMenu.reset();
+    calibreLibrary.reset();
+    catalogMenu.reset();
+    decltype(retiredCatalogItems)().swap(retiredCatalogItems);
+    wifiShortcut.reset();
+    webTransferItem.reset();
+    calibreItem.reset();
+    cardCheckItem.reset();
+    elementBeforeBookSettings.reset();
+    fontPicker.reset();
+    sentMenu = nullptr;
+    menuSent = ~0u;
+    owed = Owed::None;
+    built = false;
+}
+
 void MenuHandler::build()
 {
     if (built) return;

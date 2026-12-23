@@ -27,6 +27,10 @@ class MenuHandler
         // Make the menus' items, once: at once on a board with PSRAM, else when first used.
         void build();
         bool built = false;
+        // Without PSRAM, let the menus' items go while a book is read with no menu shown
+        // (about 12 KB of what lasts on the X3); every way into the menus builds them again,
+        // as after starting. Where each menu's selection stood is not kept.
+        void release();
 
         void middleButtonAction();
         void rightButtonAction();
