@@ -89,6 +89,19 @@ static Origin *find(const void *p)
     return nullptr;
 }
 
+// Where each allocation is written while tracing (tlsfHeapTrace), or null.
+static FILE *traceFile = nullptr;
+
+// A call stack as the dump writes it: each frame past the allocator's own as module+offset.
+static void writeFrames(FILE *f, void *const *frames, int depth)
+{
+    for (int k = 2; k < depth; k++) {
+        Dl_info info;
+        if (dladdr(frames[k], &info) && info.dli_fname)
+            fprintf(f, "\t%s+%#lx", info.dli_fname, (long)((char *)frames[k] - (char *)info.dli_fbase));
+    }
+}
+
 static void remember(void *p, size_t size)
 {
     if ((count + 1) * 2 > slots) grow();
@@ -101,6 +114,20 @@ static void remember(void *p, size_t size)
     count++;
     recording = true;
     o.depth = backtrace(o.frames, 12);
+    if (traceFile) {
+        fprintf(traceFile, "%zu", size);
+        writeFrames(traceFile, o.frames, o.depth);
+        fputc('\n', traceFile);
+    }
+    recording = false;
+}
+
+void tlsfHeapTrace(const char *path)
+{
+    std::lock_guard<std::recursive_mutex> guard(lock);
+    recording = true;   // the file's buffer is glibc's
+    if (traceFile) fclose(traceFile);
+    traceFile = path && *path ? fopen(path, "w") : nullptr;
     recording = false;
 }
 
@@ -272,11 +299,7 @@ void tlsfHeapDump(const char *path)
             fprintf(f, "%ld\t%zu\t%s", (long)((char *)ptr - start), size, used ? "used" : "free");
             if (const Origin *o = used ? find(ptr) : nullptr) {
                 fprintf(f, "\t%d", o->mark);
-                for (int k = 2; k < o->depth; k++) {
-                    Dl_info info;
-                    if (dladdr(o->frames[k], &info) && info.dli_fname)
-                        fprintf(f, "\t%s+%#lx", info.dli_fname, (long)((char *)o->frames[k] - (char *)info.dli_fbase));
-                }
+                writeFrames(f, o->frames, o->depth);
             }
             fputc('\n', f);
             return true;

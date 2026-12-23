@@ -355,6 +355,11 @@ static void run(const std::string &command)
     } else if (command == "faces") {   // TEMPORARY
         OutlineFont::report();
         fflush(stdout);
+    } else if (command == "heap trace" || command.rfind("heap trace ", 0) == 0) {
+        // Each allocation from now on, with its call stack, to the file named; none stops.
+        tlsfHeapTrace(command.size() > 11 ? command.c_str() + 11 : nullptr);
+        printf("heap trace %s\n", command.size() > 11 ? command.c_str() + 11 : "stopped");
+        fflush(stdout);
     } else if (command.rfind("heap dump ", 0) == 0) {
         Sim::HostMemory host;
         tlsfHeapDump(command.c_str() + 10);
