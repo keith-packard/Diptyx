@@ -27,6 +27,7 @@
 #include "systemFonts.h"
 #include "cardModel.h"
 #include "clock.h"
+#include "sim.h"
 
 #include <dirent.h>
 #include <set>
@@ -45,7 +46,14 @@ bool SDCard::readDirectory(const std::string &path, uint32_t &cluster, std::vect
     // The card's own folder, then the installed collections' (Paths::sharedFolder), each name
     // the first one's.
     auto list = [&](const std::string &folder) {
-        DIR *dir = folder.empty() || hostStat(folder.c_str(), &st) != 0 ? nullptr : __real_opendir(folder.c_str());
+        if (folder.empty() || hostStat(folder.c_str(), &st) != 0) return;
+        // The C library's own 32 KB buffer for a folder is the host's; FatFS reads a folder
+        // through a buffer the device already holds.
+        DIR *dir;
+        {
+            Sim::HostMemory host;
+            dir = __real_opendir(folder.c_str());
+        }
         if (!dir) return;
         if (!any) cluster = (uint32_t)st.st_ino;
         any = true;

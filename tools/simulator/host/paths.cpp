@@ -25,6 +25,7 @@
 #include "paths.h"
 #include "cardModel.h"
 #include "systemFonts.h"
+#include "sim.h"
 
 #include <cstdarg>
 #include <cstdio>
@@ -304,7 +305,11 @@ int __wrap_open(const char *path, int flags, ...)
 DIR *__wrap_opendir(const char *path)
 {
     if (Paths::onCard(path)) CardModel::folder(0);
-    return __real_opendir(map(path).c_str());
+    std::string mapped = map(path);
+    // The C library's 32 KB buffer for a folder is the host's; the device's FatFS handle is
+    // a few hundred bytes.
+    Sim::HostMemory host;
+    return __real_opendir(mapped.c_str());
 }
 #ifndef _WIN32
 int __wrap_stat(const char *path, struct stat *st)
