@@ -42,8 +42,7 @@
  * height (two bytes each, least significant first), then runs of pixels, rows from the top
  * and each row from its left, a byte a run: its ink in the top two bits (0 white, which the
  * firmware leaves as the page has it, to 3 black) and its length less one in the other six.
- * Each logo's size is a whole multiple of a quarter of its drawing's, so its strokes are
- * whole pixels. Each spread vignette is drawn as the Diptyx's two pages, 480 by 648 pixels
+ * Each logo's size is a whole multiple of a quarter of its drawing's. Each spread vignette is drawn as the Diptyx's two pages, 480 by 648 pixels
  * (NAME-left, NAME-right), and as the X3's one page, at 528 pixels across, above its band
  * (NAME-x3): the scene drawn for one page where it has one (single_page), else its band's
  * page; each inset at 160 by 216.

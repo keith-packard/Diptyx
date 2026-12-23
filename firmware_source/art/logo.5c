@@ -37,8 +37,8 @@
  *      nickle logo.5c [DIRECTORY]
  *
  * Writes DIRECTORY/logo and DIRECTORY/icons (here, by default): each logo as SVGs in color
- * (NAME.svg), four grays (-gray), and black (-mono), and as PNGs at the sizes where the
- * letters' strokes are whole pixels; and each icon as an SVG, PNGs, and a Windows .ico.
+ * (NAME.svg), four grays (-gray), and black (-mono), and as PNGs at a quarter of its size and
+ * its multiples; and each icon as an SVG, PNGs, and a Windows .ico.
  * DIRECTORY/standby gets the pair of pictures for the reader's standby screen, which
  * ImageMagick makes JPEGs of.
  *
@@ -334,92 +334,47 @@ dormouse_at(cairo_t cr, palette_t p, real x, real y, real s, bool mirrored)
 }
 
 /*
- * ---- The name: Twin Sans (gcode-text) on a grid of 4 units, with a round pen of 8. Every
- * stroke is whole pixels at 1/4, 1/2, 3/4, and full size. The letters' ink is from 0 to 52.
+ * ---- The name, set in Didymus Bold, the menus' titles' face: the firmware's own copy
+ * (../src/fonts, through fonts.conf, so no font installed on the computer is used). Its ink is
+ * NAME long from x 0, its foot at 52, as the name drawn in Twin Sans's strokes was; it stands
+ * about 51 tall.
  */
 
-const real PEN = 8, ASCENDER = 4, X_HEIGHT = 20, BAR = 32, BASE = 48;
-const real NAME = 348; /* how long it is */
+const real   NAME = 348; /* how long it is */
+const real   FOOT = 52;  /* the ink's lowest point */
+const string NAME_TEXT = "duodecimo";
+
+/*
+ * Fontconfig reads its configuration when first asked for a font, and FreeType its properties
+ * when it starts: the v35 TrueType interpreter, which the firmware uses, so the name is hinted
+ * by the face's own instructions, at each picture's pixels, as the firmware's text is.
+ */
+Environ::set("FONTCONFIG_PATH", ".");
+Environ::set("FONTCONFIG_FILE", "fonts.conf");
+Environ::set("FREETYPE_PROPERTIES", "truetype:interpreter-version=35");
+
+/* The face, fully hinted by its instructions, never the autohinter. */
+const string NAME_FONT = "Didymus:bold:hinting=true:hintstyle=hintfull:autohint=false";
 
 void
 name(cairo_t cr, palette_t p)
 {
-    const real MIDDLE = (X_HEIGHT + BASE) / 2;
+    set_font(cr, NAME_FONT);
 
-    void
-    stem(real x, real top)
-    {
-        move_to(cr, x, top);
-        line_to(cr, x, BASE);
-    }
-
-    void
-    bowl(real left, real right)
-    {
-        real reach = (BASE - MIDDLE) / .75; /* for the curve to touch both lines */
-
-        move_to(cr, right, MIDDLE);
-        curve_to(cr, right, MIDDLE - reach, left, MIDDLE - reach, left, MIDDLE);
-        curve_to(cr, left, MIDDLE + reach, right, MIDDLE + reach, right, MIDDLE);
-        close_path(cr);
-    }
-
-    /* From a stem over to the next: an n's shoulder. */
-    void
-    arch(real left, real right)
-    {
-        move_to(cr, left, 32);
-        curve_to(cr, left + (right - left) / 6, 17.8, right, 14.8, right, 32);
-        line_to(cr, right, BASE);
-    }
-
-    void
-    d(real x)
-    {
-        bowl(x, x + 24);
-        stem(x + 24, ASCENDER);
-    }
-
-    void
-    u(real x)
-    {
-        stem(x + 24, X_HEIGHT);
-        move_to(cr, x + 24, 36);
-        curve_to(cr, x + 20, 50.2, x, 53.2, x, 36);
-        line_to(cr, x, X_HEIGHT);
-    }
-
-    void
-    e(real x)
-    {
-        move_to(cr, x, BAR);
-        line_to(cr, x + 24, BAR);
-        curve_to(cr, x + 24, 16, x, 16, x, BAR);
-        curve_to(cr, x, 49, x + 14, 50, x + 24, 46);
-    }
-
-    void
-    c(real x)
-    {
-        move_to(cr, x + 19, 21.5);
-        curve_to(cr, x + 13, 19, x, 18, x, MIDDLE);
-        curve_to(cr, x, 50, x + 13, 49, x + 19, 46.5);
-    }
-
+    /*
+     * Sized so the ink is NAME long, from its extent at a size of 1000; then again from the
+     * extent hinted at this size, as hinting moves the advances by parts of a pixel.
+     */
+    set_font_size(cr, 1000);
+    real size = 1000 * NAME / text_extents(cr, NAME_TEXT).width;
+    set_font_size(cr, size);
+    size *= NAME / text_extents(cr, NAME_TEXT).width;
+    set_font_size(cr, size);
+    text_extents_t e = text_extents(cr, NAME_TEXT);
     new_path(cr);
-    d(4);
-    u(48);
-    bowl(88, 112);
-    d(128);
-    e(168);
-    c(208);
-    stem(244, X_HEIGHT);
-    stem(264, X_HEIGHT);
-    arch(264, 284);
-    arch(284, 304);
-    bowl(320, 344);
-    pen(cr, p.ink, PEN);
-    disc(cr, 244, ASCENDER, PEN / 2, p.ink); /* the i's dot */
+    move_to(cr, -e.x_bearing, FOOT - (e.y_bearing + e.height));
+    text_path(cr, NAME_TEXT);
+    ink(cr, p.ink);
 }
 
 /* ---- The logos */

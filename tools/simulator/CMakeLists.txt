@@ -168,6 +168,7 @@ add_custom_command(OUTPUT ${LOGOS}
     COMMAND ${NICKLE} logos.5c "${CMAKE_CURRENT_BINARY_DIR}/generated"
     WORKING_DIRECTORY "${FW}/art"
     DEPENDS "${FW}/art/logos.5c" "${FW}/art/vignettes.5c" "${FW}/art/cast.5c" "${FW}/art/logo.5c"
+            "${FW}/art/fonts.conf" "${FW}/src/fonts/Didymus-Bold.ttf"
     COMMENT "Drawing the logo's pictures and the vignettes" VERBATIM)
 list(APPEND GENERATED ${LOGOS})
 set(EMBEDDED_ASM "")
@@ -234,7 +235,7 @@ endforeach()
 add_custom_command(OUTPUT ${ICONS}
     COMMAND ${NICKLE} logo.5c "${CMAKE_CURRENT_BINARY_DIR}/logo"
     WORKING_DIRECTORY "${FW}/art"
-    DEPENDS "${FW}/art/logo.5c"
+    DEPENDS "${FW}/art/logo.5c" "${FW}/art/fonts.conf" "${FW}/src/fonts/Didymus-Bold.ttf"
     COMMENT "Drawing the simulator's icon" VERBATIM)
 add_custom_target(icons ALL DEPENDS ${ICONS})
 if(WIN32)

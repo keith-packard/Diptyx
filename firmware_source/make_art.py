@@ -75,5 +75,7 @@ LOGOS += ["title-%s%s-%s-%s" % (creature, mirrored, board, size)
           for creature in ("squirrel", "hedgehog", "badger", "mole", "rabbit", "wren")
           for mirrored in ("", "-mirrored") for board in ("diptyx", "x3") for size in ("small", "large")]
 programs = [os.path.join(art, name) for name in ("logos.5c", "vignettes.5c", "cast.5c", "logo.5c")]
-if any(stale(os.path.join(generated, name + ".art"), *programs) for name in LOGOS):
+# The logo's name is set in the titles' face, which fonts.conf finds among the built-in fonts.
+inputs = programs + [os.path.join(art, "fonts.conf"), os.path.join(art, "..", "src", "fonts", "Didymus-Bold.ttf")]
+if any(stale(os.path.join(generated, name + ".art"), *inputs) for name in LOGOS):
     draw(programs[0], [generated], os.path.join(generated, LOGOS[0] + ".art"))
