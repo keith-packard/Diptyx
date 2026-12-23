@@ -266,6 +266,8 @@ public:
     // Complete the picture should its source have ended early.
     void finish();
     int rows() const { return in; }
+    // Whether its output asks the decoder to stop (RowOutput::stopped).
+    bool stopped() const { return output && output->stopped(); }
 private:
     // Output row i's pixels, made: written to the target, or given to the output.
     void made(int i, uint8_t *pixels);
@@ -520,7 +522,7 @@ int pngLineCallback(PNGDRAW* pDraw) noexcept
 {
     return Memory::guarded("pngLineCallback", 0, [&] {
         pngLineCallbackBody(pDraw);
-        return 1;
+        return s_pngCtx && s_pngCtx->resampler && s_pngCtx->resampler->stopped() ? 0 : 1;
     });
 }
 
@@ -623,7 +625,7 @@ static int jpegDrawCallbackBody(JPEGDRAW* pDraw)
     }
     for (int y = 0; y < rows && pDraw->y + y < ctx->height; ++y)
         if (pDraw->y + y >= ctx->resampler->rows()) ctx->resampler->add(ctx->strip[y].data());
-    return 1; // Continue decoding
+    return ctx->resampler->stopped() ? 0 : 1; // Continue decoding, unless asked to stop
 }
 
 Image::Image(std::string imagePath, std::string basePath)
@@ -839,9 +841,9 @@ void Image::decodeAndScale(int targetW, int targetH)
 void Image::decodeAndScaleUnguarded(int targetW, int targetH)
 {
     format = detectFormat(imagePath);
-    // A compiled book's picture from its master, but for a survey (whose rows are the
-    // decoder's own) and a shape's alpha, which the master does not keep.
-    if (forcedShift < 0 && !alphaOnly && !(rowOutput && rowOutput->survey()) && fromMaster(targetW, targetH)) return;
+    // A compiled book's picture (or a shape's alpha) from its master, but for a survey, whose
+    // rows are the decoder's own.
+    if (forcedShift < 0 && !(rowOutput && rowOutput->survey()) && fromMaster(targetW, targetH)) return;
     switch (format) {
         case ImageFormat::JPEG:
             decodeJPEGAndScale(targetW, targetH);
@@ -911,8 +913,9 @@ static const stbi_diptyx_rows stbIo = {
         return 1;
     },
     [](void *user, const unsigned char *gray, int) -> int {
-        static_cast<StbRows *>(user)->resampler->add(gray);
-        return 1;
+        RowResampler &resampler = *static_cast<StbRows *>(user)->resampler;
+        resampler.add(gray);
+        return resampler.stopped() ? 0 : 1;
     },
 };
 
@@ -1187,7 +1190,7 @@ void Image::decodePNGAndScale(int targetW, int targetH)
         // Composited a row at a time into the resampler.
         RowResampler resampler(width, height, targetW, targetH, rowTarget(targetW, targetH), rowOutput);
         std::unique_ptr<uint8_t[]> gray(new uint8_t[width]);
-        for (int y = 0; y < height; y++) {
+        for (int y = 0; y < height && !resampler.stopped(); y++) {
             const stbi_uc *p = pixels + (size_t)y * width * 2;
             for (int x = 0; x < width; x++) {
                 unsigned v = p[2 * x], a = p[2 * x + 1];
@@ -1660,8 +1663,22 @@ struct MasterWriter : RowOutput {
     std::unique_ptr<uint32_t[]> sums;   // a band of rows' linear light, by output pixel
     std::unique_ptr<uint8_t[]> out;
     int inBand = 0;
-    MasterWriter(FILE *file, int factor, Survey *surveying) : file(file), factor(factor), surveying(surveying) {}
+    bool giveWay = false, gaveWay = false;   // to a press; and whether it did, which it keeps
+    MasterWriter(FILE *file, int factor, Survey *surveying, bool giveWay)
+        : file(file), factor(factor), surveying(surveying), giveWay(giveWay) {}
     bool survey() const override { return true; }
+    // For tests, DUODECIMO_PICTURE_YIELD=N gives way after N rows of each picture once, as if
+    // pressed, the next try at it going on to the end.
+    static inline bool yieldedLast = false;
+    bool stopped() override
+    {
+        static const int yieldAfter = getenv("DUODECIMO_PICTURE_YIELD") ? atoi(getenv("DUODECIMO_PICTURE_YIELD")) : 0;
+        if (giveWay && !gaveWay) {
+            gaveWay = Device::getInstance().inputPending() || Device::getInstance().consoleAsked;
+            if (!gaveWay && yieldAfter > 0 && written >= yieldAfter && !yieldedLast) gaveWay = yieldedLast = true;
+        }
+        return gaveWay;
+    }
     void source(int y, int h, const uint8_t *row, int w) override
     {
         if (surveying) surveying->source(y, h, row, w);
@@ -1710,7 +1727,7 @@ struct MasterWriter : RowOutput {
 std::string Image::masterPath() const
 {
     if (basePath.empty() || !Compiled::enabled()) return std::string();
-    return Compiled::pictureFile(basePath, imagePath);
+    return Compiled::pictureFile(basePath, imagePath, alphaOnly);
 }
 
 bool Image::fromMaster(int targetW, int targetH)
@@ -1747,7 +1764,7 @@ bool Image::fromMaster(int targetW, int targetH)
     return true;
 }
 
-Image::Mastered Image::writeMaster(const std::string &file)
+Image::Mastered Image::writeMaster(const std::string &file, bool giveWay)
 {
     ProfileSpan span(PROFILE_IMAGE);
     int64_t from = esp_timer_get_time();
@@ -1773,6 +1790,7 @@ Image::Mastered Image::writeMaster(const std::string &file)
     });
     uint8_t header[MASTER_HEADER] = {};
     bool ok = fwrite(header, 1, sizeof header, f) == sizeof header;
+    bool gaveWay = false;
     // One decoding at a JPEG's shift, its rows (averaged factor by factor) written and given to
     // the survey; false if it decoded nothing. Called with a target of -1 by -1, which only a
     // decoder that finishes sets as the picture's size.
@@ -1788,7 +1806,7 @@ Image::Mastered Image::writeMaster(const std::string &file)
         }
     } restore{*this, sourceW, sourceH};
     auto pass = [&](int shift, int factor, Survey *survey, MasterHeader::Level &level) {
-        auto writer = std::make_unique<MasterWriter>(f, factor, survey);
+        auto writer = std::make_unique<MasterWriter>(f, factor, survey, giveWay);
         level.at = (uint32_t)ftell(f);
         rowOutput = writer.get();
         forcedShift = shift;
@@ -1800,7 +1818,8 @@ Image::Mastered Image::writeMaster(const std::string &file)
         forcedShift = -1;
         imageWidth = sourceW;
         imageHeight = sourceH;
-        if (!finished || !writer->outWidth) return false;
+        gaveWay = writer->gaveWay;
+        if (gaveWay || !finished || !writer->outWidth) return false;
         writer->finish();
         ok = ok && writer->ok;
         level.width = writer->outWidth;
@@ -1831,6 +1850,13 @@ Image::Mastered Image::writeMaster(const std::string &file)
         master.count = 1;
         decoded = pass(0, 1 << halvings, survey.get(), master.levels[0]);
     }
+    if (gaveWay) {
+        Memory::released(f, fclose);
+        remove(part.c_str());
+        ESP_LOGI(TAG, "%s: its master gave way to a press, in %lld ms", imagePath.c_str(),
+                 (long long)((esp_timer_get_time() - from) / 1000));
+        return Mastered::GAVE_WAY;
+    }
     if (decoded && survey->pixels) {
         master.flat = flatPicture(survey->histogram, survey->pixels);
         master.margins[0] = survey->margin(true, false);
@@ -1858,6 +1884,7 @@ Image::Mastered Image::writeMaster(const std::string &file)
         ESP_LOGW(TAG, "%s: its master could not be written", imagePath.c_str());
         return Mastered::UNWRITTEN;
     }
+    MasterWriter::yieldedLast = false;   // the next picture may give way in a test
     if (!decoded) {
         ESP_LOGW(TAG, "%s: nothing decoded; its master draws nothing", imagePath.c_str());
         return Mastered::LEFT_OUT;

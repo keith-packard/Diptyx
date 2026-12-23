@@ -143,7 +143,8 @@ private:
 // The folder of the book at bookPath's compiled chapters, and a chapter's files there.
 std::string folder(const std::string &bookPath);
 std::string chapterFile(const std::string &bookPath, const std::string &path, const char *extension);
-// The master of the picture at imagePath (normalised) in the book at bookPath.
-std::string pictureFile(const std::string &bookPath, const std::string &imagePath);
+// The master of the picture at imagePath (normalised) in the book at bookPath, or with alpha,
+// of its alpha (a shape-outside's, Image::alphaOnly).
+std::string pictureFile(const std::string &bookPath, const std::string &imagePath, bool alpha = false);
 
 } // namespace Compiled

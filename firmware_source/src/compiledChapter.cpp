@@ -75,9 +75,9 @@ std::string chapterFile(const std::string &bookPath, const std::string &path, co
     return folder(bookPath) + name;
 }
 
-std::string pictureFile(const std::string &bookPath, const std::string &imagePath)
+std::string pictureFile(const std::string &bookPath, const std::string &imagePath, bool alpha)
 {
-    return chapterFile(bookPath, imagePath, "pic");
+    return chapterFile(bookPath, imagePath, alpha ? "alp" : "pic");
 }
 
 static void put32(uint8_t *p, uint32_t v)
@@ -92,6 +92,9 @@ static uint32_t get32(const uint8_t *p)
 
 // The book whose folder ready() last checked.
 static std::string checked;
+// Whether that book's cover has its master, made before its first chapter is compiled: a
+// cover is drawn outside any chapter (the standby screen) as well as in one.
+static bool coverChecked = false;
 
 // The chapters of that book whose compiling failed with its view closed, read from the book
 // instead (their paths' hashes; a fixed few, the oldest forgotten first).
@@ -127,6 +130,7 @@ static bool ready(const std::string &bookPath)
 {
     if (checked == bookPath) return true;
     refusalCount = 0;   // another book's
+    coverChecked = false;
     struct stat st;
     if (stat(bookPath.c_str(), &st) != 0) return false;
     std::string dir = folder(bookPath);
@@ -197,9 +201,11 @@ struct Compiler : xml::XMLVisitor {
     // before, which gave way to a press there, and nothing is written until it is reached.
     uint32_t entered = 0, skipUntil = 0;
     bool skipping = false;
-    // The chapter's pictures, each path written once to the list (CHAPTER.pix.part) as it is
-    // found, resumed or not, as the whole chapter is read each time. Paths are told apart by
-    // their hashes in a fixed table; past it, a path may be written again, which does no harm.
+    // The chapter's pictures, each path written once to the list (CHAPTER.pix.part) as its
+    // element is written, a shape's (alpha) marked by a tab before it; a compile that gave way
+    // left the list of the elements it wrote, which a resumed one adds to. Paths are told
+    // apart by their hashes in a fixed table; past it (or once resumed), a path may be written
+    // again, which does no harm.
     EpubParser *epub;
     std::string path;
     FILE *pictures = nullptr;
@@ -222,9 +228,35 @@ struct Compiler : xml::XMLVisitor {
         if (!src) return;
         std::string relative = attributePath(src);
         if (!(endsWith(relative, ".jpg") || endsWith(relative, ".jpeg") || (img && endsWith(relative, ".png")))) return;
-        std::string picture = resolve_relative_path(path, relative, epub->get_base_path());
-        if (picture.empty()) return;
-        uint32_t hash = fnv(picture) | 1;
+        list(resolve_relative_path(path, relative, epub->get_base_path()), false);
+    }
+    // A shape-outside's picture, resolved as HtmlParser::resolveShapeUrl resolves it: only a
+    // PNG's alpha is read for its shape (ContentParser::pictureShape).
+    void noteShape(const StyleMap &declarations)
+    {
+        for (const char *property : {"shape-outside", "-webkit-shape-outside"}) {
+            auto found = declarations.find(property);
+            if (found == declarations.end()) continue;
+            const std::string &value = found->second;
+            size_t url = value.find("url(");
+            size_t end = url == std::string::npos ? url : value.find(')', url);
+            if (end == std::string::npos) continue;
+            std::string picture = value.substr(url + 4, end - url - 4);
+            // Marked by the style sheet as within the book already; else relative to the chapter.
+            if (!picture.empty() && picture[0] == '\x1f') picture = normalise_path(picture.substr(1));
+            else {
+                picture = trim(picture);
+                if (picture.size() >= 2 && (picture[0] == '"' || picture[0] == '\'') && picture.back() == picture[0])
+                    picture = picture.substr(1, picture.size() - 2);
+                picture = resolve_relative_path(path, picture, epub->get_base_path());
+            }
+            if (picture.size() >= 4 && strcasecmp(picture.c_str() + picture.size() - 4, ".png") == 0) list(picture, true);
+        }
+    }
+    void list(const std::string &picture, bool alpha)
+    {
+        if (!pictures || picture.empty()) return;
+        uint32_t hash = fnv(picture, alpha ? 0x9e3779b9u : 2166136261u) | 1;
         for (uint32_t i = 0, s = hash % 256; i < 8; i++, s = (s + 1) % 256) {
             if (pictureHashes[s] == hash) return;
             if (pictureHashes[s] == 0) {
@@ -232,7 +264,9 @@ struct Compiler : xml::XMLVisitor {
                 break;
             }
         }
-        if (fwrite(picture.data(), 1, picture.size(), pictures) != picture.size() || fputc('\n', pictures) == EOF) ok = false;
+        if ((alpha && fputc('\t', pictures) == EOF) || fwrite(picture.data(), 1, picture.size(), pictures) != picture.size() ||
+            fputc('\n', pictures) == EOF)
+            ok = false;
     }
 
     void write(const char *s, size_t n)
@@ -317,9 +351,9 @@ struct Compiler : xml::XMLVisitor {
         // The sheet is built again as the chapter is read again, written or not.
         if (style) sheet.readStyle(element);
         else if (link) sheet.readLink(element);
-        notePicture(element, name);
         skipping = entered++ < skipUntil;
         if (skipping) return !style;
+        notePicture(element, name);
         endCdata();
         if (element.hasPrecedingWhitespace) write(" ");
         write("<");
@@ -337,7 +371,9 @@ struct Compiler : xml::XMLVisitor {
             write("\"");
         }
         char number[16];
-        if (uint32_t at = place(sheet.sheet.computed(element))) {
+        const StyleMap &declarations = sheet.sheet.computed(element);
+        noteShape(declarations);
+        if (uint32_t at = place(declarations)) {
             snprintf(number, sizeof number, "%lu", (unsigned long)at);
             write(" diptyx-style=\"");
             write(number);
@@ -449,8 +485,8 @@ Outcome compile(EpubParser &epub, const std::string &path, const std::string &xh
         compiler->out = fopen(xhtmlPart.c_str(), "wb");
         compiler->styles = fopen(tablePart.c_str(), "w+b");
     }
-    // Written afresh, resumed or not, as the whole chapter is read again.
-    compiler->pictures = fopen(picturesPart.c_str(), "wb");
+    // Added to when resumed, as it lists the pictures of the elements written before.
+    compiler->pictures = fopen(picturesPart.c_str(), resumed ? "ab" : "wb");
     auto closeFiles = [&] {
         if (compiler->out) Memory::released(compiler->out, fclose);
         if (compiler->styles) Memory::released(compiler->styles, fclose);
@@ -546,11 +582,33 @@ Outcome compile(EpubParser &epub, const std::string &path, const std::string &xh
     return COMPILED;
 }
 
+bool pressed()
+{
+    return Device::getInstance().inputPending() || Device::getInstance().consoleAsked;
+}
+
+// A picture's master made into the file master. A picture that cannot be decoded is given
+// a master that draws nothing, as it drew nothing before; one that runs out of memory is
+// given none, and is decoded where it is drawn, as before compiling.
+Image::Mastered makeMaster(EpubParser &epub, const std::string &picture, bool alpha, const std::string &master,
+                           bool abandonOnInput)
+{
+    // Its decoding in pages of its own, given back once it is made.
+    Memory::Arena work("picture");
+    Image image(picture, epub.get_path());
+    image.zip = epub.zipFile();
+    image.alphaOnly = alpha;
+    try {
+        return image.writeMaster(master, abandonOnInput);
+    } catch (const std::bad_alloc &) {
+        Memory::report(picture.c_str(), "out of memory making its master; decoded where it is drawn");
+        return Image::Mastered::NO_MEMORY;
+    }
+}
+
 // The masters of the chapter's pictures made, each that is not there yet, in the list the
 // compile wrote, which is renamed once all are. Giving way to a press between pictures,
-// those made are kept. A picture that cannot be decoded is given a master that draws nothing,
-// as it drew nothing before; one that runs out of memory is given none, and is decoded where
-// it is drawn, as before compiling. Failing to write one fails the chapter.
+// those made are kept. Failing to write one fails the chapter.
 Outcome convertPictures(EpubParser &epub, const std::string &path, bool abandonOnInput)
 {
     const std::string &book = epub.get_path();
@@ -567,27 +625,18 @@ Outcome convertPictures(EpubParser &epub, const std::string &path, bool abandonO
             continue;
         }
         if (picture.empty()) continue;
-        std::string master = pictureFile(book, picture);
+        bool alpha = picture[0] == '\t';   // a shape's
+        if (alpha) picture.erase(0, 1);
+        std::string master = pictureFile(book, picture, alpha);
         struct stat st;
         if (stat(master.c_str(), &st) != 0) {
-            if (abandonOnInput && (Device::getInstance().inputPending() || Device::getInstance().consoleAsked)) {
+            Image::Mastered result = abandonOnInput && pressed() ? Image::Mastered::GAVE_WAY
+                                                                 : makeMaster(epub, picture, alpha, master, abandonOnInput);
+            if (result == Image::Mastered::GAVE_WAY) {
                 Memory::released(f, fclose);
                 ESP_LOGI(TAG, "%s: gave way after %d pictures, %lld ms", path.c_str(), made,
                          (long long)((esp_timer_get_time() - from) / 1000));
                 return GAVE_WAY;
-            }
-            Image::Mastered result;
-            {
-                // Each picture's decoding in pages of its own, given back once it is made.
-                Memory::Arena work("picture");
-                Image image(picture, book);
-                image.zip = epub.zipFile();
-                try {
-                    result = image.writeMaster(master);
-                } catch (const std::bad_alloc &) {
-                    Memory::report(picture.c_str(), "out of memory making its master; decoded where it is drawn");
-                    result = Image::Mastered::NO_MEMORY;
-                }
             }
             if (result == Image::Mastered::UNWRITTEN) {
                 Memory::released(f, fclose);
@@ -623,6 +672,18 @@ Stage stage(const std::string &book, const std::string &path)
 Outcome compileStages(EpubParser &epub, const std::string &path, bool abandonOnInput)
 {
     const std::string &book = epub.get_path();
+    if (!coverChecked) {
+        std::string cover = epub.getCoverImagePath();
+        std::string master = cover.empty() ? std::string() : pictureFile(book, cover);
+        struct stat st;
+        if (!master.empty() && stat(master.c_str(), &st) != 0) {
+            // One not written is drawn as it was before compiling.
+            if (abandonOnInput && (pressed() || makeMaster(epub, cover, false, master, true) == Image::Mastered::GAVE_WAY))
+                return GAVE_WAY;
+            if (!abandonOnInput) makeMaster(epub, cover, false, master, false);
+        }
+        coverChecked = true;
+    }
     Stage at = stage(book, path);
     if (at == Stage::NONE) {
         // A chapter whose list was lost is written again, and FatFS renames onto no file.

@@ -45,6 +45,8 @@ struct RowOutput {
     virtual void source(int /*y*/, int /*height*/, const uint8_t * /*row*/, int /*width*/) {}
     // The resized picture's row y, width bytes of sRGB gray.
     virtual void row(int /*y*/, const uint8_t * /*pixels*/, int /*width*/) {}
+    // Asked after each row: true stops the decoder (a master's making giving way to a press).
+    virtual bool stopped() { return false; }
 };
 
 class Image {
@@ -128,9 +130,13 @@ public:
     // reduction for any such size finds its rows there); a PNG as decoded, unless it is
     // larger than the panel at half its size, when it is averaged down, in linear light, to
     // within twice the panel. The master also holds what the bands' survey finds (flat, and
-    // the margins' grays). A picture that cannot be decoded gets one that draws nothing.
-    enum class Mastered { WRITTEN, LEFT_OUT, NO_MEMORY, UNWRITTEN };
-    Mastered writeMaster(const std::string &file);
+    // the margins' grays). A picture that cannot be decoded gets one that draws nothing. With
+    // alphaOnly, the master is of a PNG's alpha, for a shape-outside, read for its shape as the
+    // picture's rows are.
+    // With giveWay, a press stops the decoding at the row it comes, and the master is not
+    // kept (GAVE_WAY): the picture is begun again later.
+    enum class Mastered { WRITTEN, LEFT_OUT, NO_MEMORY, UNWRITTEN, GAVE_WAY };
+    Mastered writeMaster(const std::string &file, bool giveWay = false);
 private:
     // Decode from the master into imageData or the rowOutput, resized to targetW by
     // targetH, as decodeAndScaleUnguarded would from the picture; false if there is no master
