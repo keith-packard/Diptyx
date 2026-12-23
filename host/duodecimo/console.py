@@ -117,6 +117,20 @@ def find_files_port():
     return _port_for(FILES_INTERFACE)
 
 
+# The ESP32-C3's own USB-Serial/JTAG port, which the X3's firmware has as its only port.
+SERIAL_JTAG = 0x1001
+
+
+def find_x3_port():
+    """The X3's console port, whose "9p" command lends it to a 9P session, or None: an
+    Espressif USB-Serial/JTAG port ($DUODECIMO_X3_PORT names one outside /dev). A Diptyx in
+    its ROM bootloader has such a port too, but then also no files port, and does not answer."""
+    if env.get("X3_PORT"):
+        return env.get("X3_PORT")
+    ports = [info for info in list_ports.comports() if info.vid == VENDOR and info.pid == SERIAL_JTAG]
+    return sorted(ports, key=lambda info: info.device)[0].device if ports else None
+
+
 def require_port(port=None):
     """The port given, else the one found, else exit saying no Diptyx is attached."""
     port = port or find_port()

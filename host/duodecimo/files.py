@@ -88,6 +88,9 @@ def device_for(args, host):
         port = console.find_files_port()
         if port:
             return ninep.UsbDevice(port)
+        port = console.find_x3_port()
+        if port:
+            return ninep.UsbDevice(port, console=True)
     return web.Device(args)
 
 

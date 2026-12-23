@@ -37,6 +37,7 @@
 #include <fcntl.h>
 #include <getopt.h>
 #include <grp.h>
+#include <poll.h>
 #include <pwd.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -47,8 +48,10 @@
 #include <time.h>
 #include <unistd.h>
 
-// The largest 9P message the firmware takes (its ninep.cpp offers this in Rversion)
+// The largest 9P message the firmware takes (its ninep.cpp offers this in Rversion), and the
+// X3's, which has no PSRAM
 #define MSIZE 16384
+#define CONSOLE_MSIZE 8192
 
 static const char *program;
 
@@ -56,6 +59,38 @@ static _Noreturn void fail(const char *what, const char *why)
 {
     fprintf(stderr, "%s: %s: %s\n", program, what, why);
     exit(EXIT_FAILURE);
+}
+
+// The X3's console lends its port to 9P when asked ("9p"), once its main loop has closed the
+// book's view, which a chapter compiling can delay: wait for its answer, skipping the log's
+// lines before it. The session it then serves ends when the mount lets its last file go
+// (the kernel clunks every fid as it unmounts) and 30 s pass.
+static void begin_console_session(int fd, const char *port)
+{
+    static const char ask[] = "\n9p\n";
+    if (write(fd, ask, sizeof ask - 1) != (ssize_t)(sizeof ask - 1))
+        fail(port, strerror(errno));
+    char line[160];
+    size_t at = 0;
+    time_t until = time(NULL) + 120;
+    while (time(NULL) < until) {
+        struct pollfd p = {fd, POLLIN, 0};
+        if (poll(&p, 1, 1000) <= 0)
+            continue;
+        char c;
+        if (read(fd, &c, 1) != 1)
+            fail(port, strerror(errno));
+        if (c != '\n') {
+            if (at < sizeof line - 1)
+                line[at++] = c;
+            continue;
+        }
+        line[at] = 0;
+        at = 0;
+        if (!strncmp(line, "9p: serving", 11))
+            return;
+    }
+    fail(port, "the X3 did not answer its console's 9p command");
 }
 
 // A number, or NULL when the text is not one
@@ -199,6 +234,8 @@ int main(int argc, char **argv)
     // attaching as themselves). Without them the user is attached alone, as above.
     const char *uid_text = NULL, *gid_text = NULL, *umask_text = NULL, *dmask_text = NULL, *fmask_text = NULL;
     bool access = false, aname_given = false;
+    // console: the port is an Xteink X3's only one, its console, which serves 9P once asked.
+    bool console = false;
     size_t count = 0;
     char **kept = calloc(argc + strlen(given ? given : "") + 3, sizeof *kept);
     if (!kept)
@@ -214,6 +251,8 @@ int main(int argc, char **argv)
             dmask_text = option + 6;
         else if (!strncmp(option, "fmask=", 6))
             fmask_text = option + 6;
+        else if (!strcmp(option, "console"))
+            console = true;
         else {
             aname_given |= !strncmp(option, "aname=", 6);
             if (!strncmp(option, "access=", 7) || !strncmp(option, "uname=", 6))
@@ -303,6 +342,8 @@ int main(int argc, char **argv)
     struct timespec settle = {0, 100 * 1000 * 1000};
     nanosleep(&settle, NULL);
     tcflush(fd, TCIFLUSH);
+    if (console)
+        begin_console_session(fd, port);
     // Any later open of the port fails (EBUSY), so no other program can take the kernel's
     // replies; duodecimo cp, ls, and rm use the mount instead.
     if (ioctl(fd, TIOCEXCL) < 0)
@@ -313,7 +354,7 @@ int main(int argc, char **argv)
     // IDs is mounted when it is plugged in, so no file on the card may be set-user-ID, a
     // device node, or run: the card holds books and fonts, nothing to execute.
     if (asprintf(&options, "trans=fd,rfdno=%d,wfdno=%d,version=9p2000.L,msize=%d,nosuid,nodev,noexec%s",
-                 fd, fd, MSIZE, read_write ? ",rw" : "") < 0)
+                 fd, fd, console ? CONSOLE_MSIZE : MSIZE, read_write ? ",rw" : "") < 0)
         fail(port, strerror(errno));
     for (char **option = kept; *option; option++) {
         char *longer;

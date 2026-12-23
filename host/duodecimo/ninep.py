@@ -81,24 +81,62 @@ class Reader:
 class Client:
     """A session with the file server; use as a context manager."""
 
-    def __init__(self, port, msize=16384, timeout=30):
+    def __init__(self, port, msize=16384, timeout=30, console=False):
         self.port = serial.Serial()
         self.port.port = port
         self.port.baudrate = 115200
         self.port.timeout = timeout
+        # DTR set and RTS clear before opening: on the X3's USB-Serial/JTAG port, the lines
+        # the kernel raises on open would otherwise reset the chip.
         self.port.dtr, self.port.rts = True, False
         self.port.open()
         # A reply the device was sending when the last session's port closed comes as soon
         # as the port is open again: let it arrive, and drop it.
         time.sleep(0.1)
         self.port.reset_input_buffer()
+        self.console = console
+        if console:
+            self._begin_console_session()
         self.tag = 0
         self.next_fid = 1
         self.msize = self.version(msize)
         self.root = 0
         self.attach(self.root)
 
+    # The X3 has one port, its console, which a session borrows: its "9p" command lends it
+    # once the main loop has closed the book's view ("9p: serving"), and END in place of a
+    # message gives it back ("9p: ended").
+    END = b"~9p end\n"
+
+    def _console_line(self, prefix, timeout):
+        """The next console line beginning with prefix, skipping the log's lines."""
+        end = time.time() + timeout
+        line = b""
+        while time.time() < end:
+            c = self.port.read(1)
+            if not c:
+                continue
+            if c != b"\n":
+                line += c
+                continue
+            text = line.decode("utf-8", "replace").strip()
+            line = b""
+            if text.startswith(prefix):
+                return text
+        raise TimeoutError(f"the device did not answer {prefix!r}")
+
+    def _begin_console_session(self):
+        self.port.write(b"\n9p\n")
+        # The main loop takes it between passes, which a chapter compiling can make long.
+        self._console_line("9p: serving", 120)
+
     def close(self):
+        if self.console and self.port.is_open:
+            try:
+                self.port.write(self.END)
+                self.ended = self._console_line("9p:", 10)   # how the device says it ended
+            except (OSError, TimeoutError):
+                pass
         self.port.close()
 
     def __enter__(self):
@@ -278,8 +316,13 @@ class Client:
 class UsbDevice:
     """The file commands' device (as web.Device offers it) over the USB file server."""
 
-    def __init__(self, port):
-        self.client = Client(port)
+    def __init__(self, port, console=False):
+        self.client = Client(port, msize=8192 if console else 16384, console=console)
+        if console:
+            # The port is given back as the command ends, rather than after the X3's 30 s
+            # of silence.
+            import atexit
+            atexit.register(self.client.close)
 
     def list(self, path):
         """The folder's entries ({name, dir, size}), or None when it is not a folder."""
