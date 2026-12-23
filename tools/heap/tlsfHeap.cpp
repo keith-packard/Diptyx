@@ -122,6 +122,18 @@ static void remember(void *p, size_t size)
     recording = false;
 }
 
+void tlsfHeapTraceNote(size_t size, void *const *frames, int depth)
+{
+    std::lock_guard<std::recursive_mutex> guard(lock);
+    if (!traceFile) return;
+    bool was = recording;
+    recording = true;   // the file's writes are glibc's
+    fprintf(traceFile, "%zu", size);
+    writeFrames(traceFile, frames, depth);
+    fputc('\n', traceFile);
+    recording = was;
+}
+
 void tlsfHeapTrace(const char *path)
 {
     std::lock_guard<std::recursive_mutex> guard(lock);

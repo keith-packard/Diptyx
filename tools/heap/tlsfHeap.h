@@ -64,6 +64,9 @@ void tlsfHeapDump(const char *path);
 // Write each allocation from now on to path, a line each: its size, then its call stack as a
 // dump gives it; null or empty stops.
 void tlsfHeapTrace(const char *path);
+// While tracing, an allocation made elsewhere (a pool's block within its pages, which the heap
+// sees only as the page), written as the heap's own are, from the stack its caller took.
+void tlsfHeapTraceNote(size_t size, void *const *frames, int depth);
 // Dump the heap to path at each new peak of use (4 KB past the last dumped), so the file left
 // shows what was held at the highest; null stops it.
 void tlsfHeapPeakDump(const char *path);

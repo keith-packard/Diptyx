@@ -201,6 +201,9 @@ extern "C" char __executable_start;
 // TEMPORARY: in the simulator, each block's call stack and pool, in a table of its own (it may
 // not allocate), for reportHeld: a block's caller is mostly the C++ library's.
 #include <execinfo.h>
+#ifdef HAVE_TLSF
+#include "tlsfHeap.h"
+#endif
 namespace {
 struct BlockStack {
     const void *block;
@@ -224,6 +227,9 @@ void recordStack(const void *block, int slot)
     s.block = block;
     s.slot = slot;
     s.depth = backtrace(s.frames, 24);
+#ifdef HAVE_TLSF
+    tlsfHeapTraceNote(tlsf_block_size(const_cast<void *>(block)), s.frames, s.depth);   // the allocation fence's trace
+#endif
 }
 void forgetStack(const void *block)
 {
