@@ -373,16 +373,30 @@ struct Compiler : xml::XMLVisitor {
             write("\"");
         }
         char number[16];
-        const StyleMap &declarations = sheet.sheet.computed(element);
-        noteShape(declarations);
-        if (uint32_t at = place(declarations)) {
-            snprintf(number, sizeof number, "%lu", (unsigned long)at);
+        // The cascade's answers are its memo's, and what is written with them allocates: the
+        // caches are held (Memory::Busy) while they are used, as an allocation failing meanwhile
+        // would have them give way and free the very declarations being written (the X3
+        // asserted in a freed StyleMap's shared pointer).
+        uint32_t styleAt, letterAt;
+        {
+            const StyleMap &declarations = sheet.sheet.computed(element);
+            Memory::Busy holding;
+            noteShape(declarations);
+            styleAt = place(declarations);
+        }
+        {
+            const StyleMap &declarations = sheet.sheet.firstLetter(element);
+            Memory::Busy holding;
+            letterAt = place(declarations);
+        }
+        if (styleAt) {
+            snprintf(number, sizeof number, "%lu", (unsigned long)styleAt);
             write(" diptyx-style=\"");
             write(number);
             write("\"");
         }
-        if (uint32_t at = place(sheet.sheet.firstLetter(element))) {
-            snprintf(number, sizeof number, "%lu", (unsigned long)at);
+        if (letterAt) {
+            snprintf(number, sizeof number, "%lu", (unsigned long)letterAt);
             write(" diptyx-letter=\"");
             write(number);
             write("\"");

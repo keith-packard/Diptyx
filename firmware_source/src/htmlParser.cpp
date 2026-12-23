@@ -186,6 +186,10 @@ Style HtmlParser::elementStyle(const xml::XMLElement &element, bool &block, bool
   startStyleStats.miss();
   Style style(styleHierarchy.empty() ? nullptr : &styleHierarchy.back());
   const StyleMap &declarations = declarationsOf(element);
+  // The declarations are a cache's (the cascade's memo, or the compiled table's kept sets):
+  // held while they are read, as an allocation failing meanwhile would have the caches give
+  // way and free them underneath (compiledChapter.cpp's Compiler does the same).
+  Memory::Busy holding;
   std::string tag = element.Name();
   for (char &c : tag) c = tolower((unsigned char)c);
   block = matches(tag, BLOCK_TAGS);
@@ -810,7 +814,11 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
         this->styleHierarchy.back().direction = htmlDirection(dir, DIRECTION_LTR);
         break;
       }
-    this->styleHierarchy.back().apply(declarationsOf(element), false);
+    {
+      const StyleMap &declarations = declarationsOf(element);
+      Memory::Busy holding;   // the cache's, held while read (elementStyle)
+      this->styleHierarchy.back().apply(declarations, false);
+    }
     this->styleHierarchy.back().paragraphDirection = this->styleHierarchy.back().direction;
     this->styleHierarchy.back().bodyClass = this->styleHierarchy.back().fontClass;
     // The chapter's language, for hyphenation: the body's, else the html element's, else the
@@ -973,6 +981,7 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
         const StyleMap &letter = firstLetterOf(element);
         if (!letter.empty())
         {
+          Memory::Busy holding;   // the cache's, held while read (elementStyle)
           firstLetterBlock = &element;
           firstLetterStyle = Style(&style);
           bool floats = false;
