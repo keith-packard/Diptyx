@@ -324,6 +324,9 @@ public:
     // single press, rather than a double press.
     volatile bool pageKey = false;
     volatile int64_t latchTimeOut = 0; // microseconds since boot
+    // The code that last set it (a return address), for the trace and status line: presses
+    // held back for a minute after a wake from deep sleep.
+    volatile uintptr_t latchSetBy = 0;
     static constexpr int BUTTON_EVENTS = 64;
     ButtonEvent buttonEvents[BUTTON_EVENTS];
     int buttonEventHead = 0, buttonEventCount = 0;

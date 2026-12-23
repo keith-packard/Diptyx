@@ -80,7 +80,7 @@ static const char *name(uint8_t code)
 {
     static const char *const names[] = {"?", "boot", "main loop", "queued", "latched", "acted", "draw owed", "drawn",
                                         "update begun", "update ended", "resting", "standby", "light standby",
-                                        "resumed", "deep sleep", "usb", "stuck", "note"};
+                                        "resumed", "deep sleep", "usb", "stuck", "note", "held by"};
     return code < sizeof names / sizeof names[0] ? names[code] : "?";
 }
 

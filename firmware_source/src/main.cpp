@@ -440,6 +440,8 @@ constexpr uint32_t BUSY_SETTLING = 1, BUSY_QUEUED = 2, BUSY_LATCHED = 4, BUSY_BU
                    BUSY_UPDATING = 32, BUSY_HELD_BACK = 64;
 static uint32_t busyNow = 0, busyDuring = 0;
 static bool heldBack = false;   // this pass, presses waited and the latch timeout held them back
+static uintptr_t heldBy = 0;    // then, the code that had set it (Device::latchSetBy)
+static int64_t heldAhead = 0;   // and how far ahead it was
 static int64_t busySince = 0, busyReported = 0, drawOwedSince = 0;
 
 // How long idle before resting (the radios off, the page left up); 0 never.
@@ -1049,6 +1051,7 @@ void main_task(void *param) {
                 if(at - busyReported > 10000000) {
                     busyReported = at;
                     Trace::note(Trace::STUCK, busyDuring | busyNow << 8, (uint32_t)((at - busySince) / 1000000));
+                    if(busyDuring & BUSY_HELD_BACK) Trace::note(Trace::HELD_BY, (uint32_t)heldBy, (uint32_t)(heldAhead / 1000));
                     ESP_LOGW(TAG, "input busy %lld s: now %02x, during %02x; queued %d, latch timeout %+lld ms",
                              (long long)((at - busySince) / 1000000), (unsigned)busyNow, (unsigned)busyDuring,
                              device.buttonEventCount, (long long)((device.latchTimeOut - at) / 1000));
@@ -1108,6 +1111,7 @@ void main_task(void *param) {
         device.deferDraws = true;   // keys typed into a note change it; it is drawn above
         latchesTaken = false;
         heldBack = device.inputPending() && esp_timer_get_time() <= device.latchTimeOut;
+        if(heldBack) heldBy = device.latchSetBy, heldAhead = device.latchTimeOut - esp_timer_get_time();
         device.latchQueued();
         device.deferDraws = false;
         // A press with the panels powered down starts them up now, while it is acted on.
@@ -1876,10 +1880,11 @@ static void printStatusBody(void *param)
         }
         printf("input: busy %lld ms, now %02x, during %02x (1 settling, 2 queued, 4 latched, 8 down, 10 draw owed, "
                "20 updating, 40 held back); queued %d, latched %02x, down %02x, pins high %02x, latch timeout %+lld ms, "
-               "draw owed %lld ms\n",
+               "draw owed %lld ms; latch timeout set by %08x, last held back by %08x %lld ms ahead\n",
                busySince ? (long long)((now - busySince) / 1000) : 0LL, (unsigned)busyNow, (unsigned)busyDuring,
                device.buttonEventCount, latched, down, levels, (long long)((device.latchTimeOut - now) / 1000),
-               drawOwedSince ? (long long)((now - drawOwedSince) / 1000) : 0LL);
+               drawOwedSince ? (long long)((now - drawOwedSince) / 1000) : 0LL, (unsigned)device.latchSetBy,
+               (unsigned)heldBy, (long long)(heldAhead / 1000));
         auto rtcMuxed = [](gpio_num_t pin) {
             int n = rtc_io_number_get(pin);
             return n >= 0 && (REG_READ(rtc_io_desc[n].reg) & rtc_io_desc[n].mux) != 0;

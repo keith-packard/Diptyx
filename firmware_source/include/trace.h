@@ -48,6 +48,8 @@ enum Code : uint8_t {
     USB,              // a: 1 power came, 0 it went
     STUCK,            // a: what held the loop awake (Device::busyReasons), b: for how many seconds
     NOTE,             // a, b: any, for a test
+    HELD_BY,          // with STUCK, presses held back: a: the code that set the latch timeout,
+                      // b: how far ahead it was, in milliseconds
 };
 
 void note(Code code, uint32_t a = 0, uint32_t b = 0);

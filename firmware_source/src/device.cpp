@@ -979,11 +979,15 @@ bool Device::finishButtonActions()
 void Device::setLatchTimeOut(int duration)
 {
     int64_t until = esp_timer_get_time() + duration;
-    if (until > latchTimeOut) latchTimeOut = until;
+    if (until > latchTimeOut) {
+        latchTimeOut = until;
+        latchSetBy = (uintptr_t)__builtin_return_address(0);
+    }
 }
 
 void Device::resetLatchTimeOut(int duration)
 {
+    latchSetBy = (uintptr_t)__builtin_return_address(0);
     latchTimeOut = esp_timer_get_time() + duration;
 }
 
