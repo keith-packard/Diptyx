@@ -292,6 +292,8 @@ public:
     // font the logo's name is drawn in, Twin Sans, as TrueType). A family of its own here, as
     // the card's Didymus, if installed, is another.
     static constexpr const char *TITLE_FAMILY = "Didymus Bold";
+    // Didymus in its four styles, built in for books.
+    static constexpr const char *DIDYMUS_FAMILY = "Didymus";
 
     font currentFont;
 
@@ -317,6 +319,7 @@ private:
                            const std::map<std::string, std::pair<long, long long>> &listed = {});
     void addBuiltinFamily();
     void addBuiltinSerif();  // Vera Serif, unless the card has it
+    void addBuiltinDidymus();  // Didymus, unless the card has it
     void addBuiltinTitle();  // Didymus Bold, unless the card has a family of that name
     // The faces opened, and what holds them, are kept from one layout pass to the next,
     // though a pass opens them as its text asks (Memory::Kept; OutlineFont is allocated so

@@ -64,8 +64,14 @@ extern const uint8_t ui_icons_ttf_start[] asm("_binary_ui_icons_ttf_start");
 extern const uint8_t ui_icons_ttf_end[] asm("_binary_ui_icons_ttf_end");
 extern const uint8_t unifont_ui_otb_start[] asm("_binary_unifont_ui_otb_start");
 extern const uint8_t unifont_ui_otb_end[] asm("_binary_unifont_ui_otb_end");
+extern const uint8_t didymus_regular_ttf_start[] asm("_binary_Didymus_Regular_ttf_start");
+extern const uint8_t didymus_regular_ttf_end[] asm("_binary_Didymus_Regular_ttf_end");
 extern const uint8_t didymus_bold_ttf_start[] asm("_binary_Didymus_Bold_ttf_start");
 extern const uint8_t didymus_bold_ttf_end[] asm("_binary_Didymus_Bold_ttf_end");
+extern const uint8_t didymus_italic_ttf_start[] asm("_binary_Didymus_Italic_ttf_start");
+extern const uint8_t didymus_italic_ttf_end[] asm("_binary_Didymus_Italic_ttf_end");
+extern const uint8_t didymus_bolditalic_ttf_start[] asm("_binary_Didymus_BoldItalic_ttf_start");
+extern const uint8_t didymus_bolditalic_ttf_end[] asm("_binary_Didymus_BoldItalic_ttf_end");
 }
 
 FontHandler::UiFont FontHandler::uiFonts[3] = {
@@ -181,7 +187,10 @@ static const struct { const char *fileName; const uint8_t *start, *end; } builti
     {"DejaVuSeIt.ttf", dejavuseit_ttf_start, dejavuseit_ttf_end}, // its italics, from DejaVu Serif
     {"DejaVuSeBI.ttf", dejavusebi_ttf_start, dejavusebi_ttf_end},
     {"unifont-ui.otb", unifont_ui_otb_start, unifont_ui_otb_end}, // UniFont as an interface font
-    {"Didymus-Bold.ttf", didymus_bold_ttf_start, didymus_bold_ttf_end}, // the menus' titles
+    {"Didymus-Regular.ttf", didymus_regular_ttf_start, didymus_regular_ttf_end}, // Didymus, for books
+    {"Didymus-Bold.ttf", didymus_bold_ttf_start, didymus_bold_ttf_end},          // and the menus' titles
+    {"Didymus-Italic.ttf", didymus_italic_ttf_start, didymus_italic_ttf_end},
+    {"Didymus-BoldItalic.ttf", didymus_bolditalic_ttf_start, didymus_bolditalic_ttf_end},
 };
 
 // Open a book font: a font on the card, or one of the book's own fonts in the cache, read
@@ -419,8 +428,22 @@ void FontHandler::addBuiltinSerif()
     families.push_back(fam);
 }
 
-// Its OS/2 weight, 700, would index it as a bold face of a family with no regular one, so it
-// is a family of its own, by path, its one face its regular.
+// Didymus in its four styles, for books, unless the card has a family of that name.
+void FontHandler::addBuiltinDidymus()
+{
+    if (std::any_of(families.begin(), families.end(), [](const fontFamily &f) { return f.name == DIDYMUS_FAMILY; })) return;
+    fontFamily fam;
+    fam.name = DIDYMUS_FAMILY;
+    fam.fontClass = OutlineFont::SANS_SERIF;
+    fam.stylePaths[0] = std::string(BUILTIN) + "Didymus-Regular.ttf";
+    fam.stylePaths[1] = std::string(BUILTIN) + "Didymus-Bold.ttf";
+    fam.stylePaths[2] = std::string(BUILTIN) + "Didymus-Italic.ttf";
+    fam.stylePaths[3] = std::string(BUILTIN) + "Didymus-BoldItalic.ttf";
+    families.push_back(fam);
+}
+
+// The titles' face, Didymus's Bold: its OS/2 weight, 700, would index it as a bold face of a
+// family with no regular one, so it is a family of its own, by path, its one face its regular.
 void FontHandler::addBuiltinTitle()
 {
     if (std::any_of(families.begin(), families.end(), [](const fontFamily &f) { return f.name == TITLE_FAMILY; })) return;
@@ -1627,6 +1650,7 @@ void FontHandler::indexFonts() {
     int64_t t2 = esp_timer_get_time();
     addBuiltinFamily();
     addBuiltinSerif();
+    addBuiltinDidymus();
     addBuiltinTitle();
     findMonoFonts(outlineFiles);
     applyClassFiles(fontsDir, classFiles);
