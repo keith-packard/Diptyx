@@ -610,6 +610,12 @@ void main_task(void *param) {
     gpio_config(&powerButton);
     gpio_hold_en(GPIO_NUM_42);
 
+    // Deep sleep's wake (configure_buttons_deep_sleep) gives this pin to the RTC block, where
+    // it stays through every reset short of a power on: gpio_config gives the buttons back,
+    // but this pin was only given a direction, and light sleep's wake on it is the digital
+    // GPIO's. Left so after a button's wake, light sleep was woken by a GPIO 185 times in a
+    // minute on battery.
+    rtc_gpio_deinit(USB_POWER_TRIGGER);
     gpio_pullup_dis(USB_POWER_TRIGGER);
     gpio_pulldown_dis(USB_POWER_TRIGGER);
     gpio_set_direction(USB_POWER_TRIGGER, GPIO_MODE_INPUT);
