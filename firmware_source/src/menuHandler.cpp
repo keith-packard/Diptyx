@@ -1135,10 +1135,12 @@ void MenuHandler::openBook(Book *book)
         return;
     }
     Device::getInstance().bookHandler->complete(book); // its page counts, from its record
-    // A book with no page counts was paginated while its chapters could not be read;
+    // A book with no page counts, or none but empty chapters, was paginated while its
+    // chapters could not be read (on the X3, card reads once failed for want of memory);
     // paginate it again in case they can be read now. That takes a while, so its notice
     // has its engravings; otherwise only its band is drawn over the library.
-    bool paginate = !book->matchesRenderSettings(book->getCurrentRenderSettings()) || book->chapterPageCounts.empty();
+    bool paginate = !book->matchesRenderSettings(book->getCurrentRenderSettings()) || book->chapterPageCounts.empty() ||
+                    (book->totalPageCount <= 0 && !book->pagesEstimated());
     int64_t noticeFrom = esp_timer_get_time();
     ESP_LOGI("menu", "timing: opening %s, %s", book->path.c_str(), paginate ? "to be paginated" : "its pages counted");
     profileReport("before opening");
