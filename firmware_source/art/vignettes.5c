@@ -1064,7 +1064,8 @@ head_of(string creature)
     raise invalid_argument("no head for", 0, creature);
 }
 
-/* Twin Sans SemiBold's cap height, a fraction of its em (1520 of 2048 units). */
+/* The titles' face's cap height, a fraction of its em (1520 of 2048 units, Didymus Bold's as
+ * Twin Sans SemiBold's before it). */
 const real TITLE_CAP = 1520 / 2048;
 
 /*

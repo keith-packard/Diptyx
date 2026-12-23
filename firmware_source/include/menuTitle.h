@@ -27,7 +27,7 @@
 
 class Renderer;
 
-// A titled menu's heading (MenuElement::title), set in the titles' face (Twin Sans SemiBold,
+// A titled menu's heading (MenuElement::title), set in the titles' face (Didymus Bold,
 // FontHandler::TITLE_FAMILY) once and kept on the card as a picture of four levels of ink,
 // so that drawing a menu again opens no face: the face's tables and glyphs took the X3's heap
 // that a chapter's layout needed. A picture is made when one is missing, for its text (as

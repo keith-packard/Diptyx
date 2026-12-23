@@ -306,8 +306,10 @@ public:
     // The family built in, Vera Sans, which the settings start with.
     static constexpr const char *BUILTIN_FAMILY = "Bitstream Vera Sans";
     static constexpr const char *BUILTIN_SERIF = "Bitstream Vera Serif";
-    // The menus' titles' face, built in (make_twin_sans.py), at the logo's weight.
-    static constexpr const char *TITLE_FAMILY = "Twin Sans SemiBold";
+    // The menus' titles' face, built in: Didymus Bold, from its own repository (the stroke
+    // font the logo's name is drawn in, Twin Sans, as TrueType). A family of its own here, as
+    // the card's Didymus, if installed, is another.
+    static constexpr const char *TITLE_FAMILY = "Didymus Bold";
 
     font currentFont;
 
@@ -333,7 +335,7 @@ private:
                            const std::map<std::string, std::pair<long, long long>> &listed = {});
     void addBuiltinFamily();
     void addBuiltinSerif();  // Vera Serif, unless the card has it
-    void addBuiltinTitle();  // Twin Sans SemiBold, unless the card has it
+    void addBuiltinTitle();  // Didymus Bold, unless the card has a family of that name
     // The faces opened, and what holds them, are kept from one layout pass to the next,
     // though a pass opens them as its text asks (Memory::Kept; OutlineFont is allocated so
     // itself).
