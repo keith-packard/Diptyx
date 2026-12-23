@@ -631,8 +631,12 @@ static void IRAM_ATTR wakeInterrupt(void *)
 
 void Device::waitForInput(int64_t microseconds)
 {
-    TickType_t ticks = microseconds < 0 ? portMAX_DELAY : pdMS_TO_TICKS(microseconds / 1000);
-    xSemaphoreTake(inputArrived(), ticks ? ticks : 1);
+    // Rounded up, and a tick more, as a wait of N ticks ends at the Nth tick's start, which
+    // may come almost a tick early: a wait cut short can end a pass just before the latch
+    // timeout it waited for, so the press waiting is not latched, and the next pass the same.
+    const int64_t tickUs = 1000000 / configTICK_RATE_HZ;
+    TickType_t ticks = microseconds < 0 ? portMAX_DELAY : (TickType_t)((microseconds + tickUs - 1) / tickUs + 1);
+    xSemaphoreTake(inputArrived(), ticks);
 }
 
 void Device::wake()

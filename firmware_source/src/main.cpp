@@ -940,7 +940,12 @@ void main_task(void *param) {
         // awake or in light sleep, unless input comes first.
         int64_t due = INT64_MAX;
         auto dueBy = [&due](int64_t at) { if(at < due) due = at; };
-        if(renderer->epd.displaysPoweredOn) dueBy(renderer->epd.DisplayPowerTimer + renderer->epd.holdUs() + 100000);
+        // The panels' power down, only when it can be done (no press waits, as below): due and
+        // put off by a press waiting, it kept every wait at nothing.
+        if(renderer->epd.displaysPoweredOn && !device.inputPending() && !device.pressWaiting())
+            dueBy(renderer->epd.DisplayPowerTimer + renderer->epd.holdUs() + 100000);
+        // A press held back by the latch timeout is latched once it has passed.
+        if(device.inputPending() && device.latchTimeOut > esp_timer_get_time()) dueBy(device.latchTimeOut + 1000);
         // The menus list the libraries and networks found as their searches answer.
         if(device.state==Device::State::Menu)
         {
