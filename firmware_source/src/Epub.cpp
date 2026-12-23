@@ -2131,6 +2131,19 @@ bool EpubParser::compileAhead(int chapter)
   return false;
 }
 
+void EpubParser::closeView()
+{
+  releaseCaches();
+  std::unordered_map<std::string, StyleSheet>().swap(m_styleSheets);
+  std::vector<std::string>().swap(m_tocTitles);
+  m_tocTitlesFirst = -1;
+}
+
+bool EpubParser::compileNeeded(const std::string &path)
+{
+  return Compiled::compileChapter(*this, path, false) == Compiled::COMPILED;
+}
+
 std::unique_ptr<ByteSource> EpubParser::openItem(const std::string &path)
 {
   return zip.open_stream(path.c_str());

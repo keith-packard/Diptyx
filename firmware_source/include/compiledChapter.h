@@ -60,15 +60,33 @@ constexpr int VERSION = 1;
 // layout from them is checked against the original's, page for page).
 bool enabled();
 void enable(bool on);
+// The open book's compiled chapters forgotten, so the book is compiled afresh once it is
+// opened again (the console's "compile again", for testing the compiler on the device).
+void forget();
 
-// The compiled copy of the chapter at path (normalised) in the book epub reads, compiled now
-// if it is not on the card yet; null to read the original instead (the card refused it).
+// Thrown by chapter() without PSRAM for a chapter not compiled yet: there the compiler runs
+// only with the book's view closed (Reader::closeView), never under a layout, so the reader
+// catches it where the layout began, compiles the chapter with the view closed, and lays the
+// page out again (Reader::compileNeeded).
+struct Needed {
+    std::string path;
+};
+
+// The compiled copy of the chapter at path (normalised) in the book epub reads; null to read
+// the original instead (a chapter the compiler could not compile). Not on the card yet, it is
+// compiled now with PSRAM, else Needed is thrown.
 std::unique_ptr<ByteSource> chapter(EpubParser &epub, const std::string &path);
+// Whether a compile of the chapter at path failed with the view closed, so it is read from the
+// book: the compiler's bounds are wrong for it, which tests count as a failure.
+bool refused(const std::string &path);
+void refuse(const std::string &path);
 // Whether the chapter at path is compiled on the card; and compile it, giving way to a press
 // with abandonOnInput, as idle time compiles ahead: what it wrote is kept, with where it
 // stopped, and the next compiling of the chapter goes on from there.
 enum Outcome { FAILED, COMPILED, GAVE_WAY };
 bool isCompiled(EpubParser &epub, const std::string &path);
+// A chapter that fails without abandonOnInput is refused (refused()) while its book stays the
+// one compiled for.
 Outcome compileChapter(EpubParser &epub, const std::string &path, bool abandonOnInput);
 
 // A compiled chapter's table of styles, read through a fixed cache of two blocks and the

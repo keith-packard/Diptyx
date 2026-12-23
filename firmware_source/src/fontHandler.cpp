@@ -1336,6 +1336,22 @@ void FontHandler::useBook(const std::string &book)
 
 // Kept until the next book opened, a book's faces held memory the library and its catalog
 // then had to work without: on the X3, about 10 KB a face.
+void FontHandler::closeBookFaces()
+{
+    // The display list names faces: nothing replays it after this.
+    DisplayList::clear();
+    forgetTextFace();
+    for (auto &style : outlineStyles) style.reset();
+    for (auto &style : mono.styles) style.reset();
+    fallbacks.clear();
+    embeddedFallbacks = 0;
+    closeCardFallbacks();
+    previews.clear();
+    familyFaces.clear();
+    scaledFaces.clear();
+    mono.scaled.clear();
+}
+
 void FontHandler::closeBook()
 {
     useBook(std::string());

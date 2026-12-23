@@ -84,12 +84,43 @@ static uint32_t get32(const uint8_t *p)
     return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
+// The book whose folder ready() last checked.
+static std::string checked;
+
+// The chapters of that book whose compiling failed with its view closed, read from the book
+// instead (their paths' hashes; a fixed few, the oldest forgotten first).
+static constexpr int REFUSED = 16;
+static uint32_t refusals[REFUSED];
+static int refusalCount = 0;
+
+bool refused(const std::string &path)
+{
+    uint32_t h = fnv(path);
+    for (int i = 0; i < std::min(refusalCount, REFUSED); i++)
+        if (refusals[i] == h) return true;
+    return false;
+}
+
+void refuse(const std::string &path)
+{
+    if (refused(path)) return;
+    refusals[refusalCount++ % REFUSED] = fnv(path);
+}
+
+void forget()
+{
+    if (checked.empty()) return;
+    ESP_LOGI(TAG, "%s: its compiled chapters forgotten", checked.c_str());
+    remove((folder(checked) + "/book.id").c_str());
+    checked.clear();
+}
+
 // The book's folder made, and emptied if what it holds was compiled from another file of the
 // book or by another version of the compiler. Checked once for each book while it is open.
 static bool ready(const std::string &bookPath)
 {
-    static std::string checked;
     if (checked == bookPath) return true;
+    refusalCount = 0;   // another book's
     struct stat st;
     if (stat(bookPath.c_str(), &st) != 0) return false;
     std::string dir = folder(bookPath);
@@ -399,10 +430,20 @@ Outcome compile(EpubParser &epub, const std::string &path, const std::string &xh
         compiler->write("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     }
     xml::XMLDocument doc(false, xml::PEDANTIC_WHITESPACE);
+    uint32_t failuresBefore = Memory::failures();
     xml::XMLError result = doc.ParseVisiting(readSource, source.get(), compiler.get(),
                                              [](const xml::XMLElement &e) { return strcasecmp(e.Name(), "style") == 0; });
     compiler->endCdata();
     compiler->flush();
+    // An allocation that failed during the parse (Expat's, or a step that gave up on what
+    // it could not hold) may have left something out, and a copy missing it would be kept as
+    // the chapter for good: nothing is kept, and the chapter is read from the book until a
+    // later compile has the memory.
+    if (Memory::failures() != failuresBefore) {
+        ESP_LOGW(TAG, "%s: not compiled (memory ran out); read from the book", path.c_str());
+        discard();
+        return FAILED;
+    }
     if (compiler->abandoned) {
         // Kept to go on from, given way to before any element past those written before.
         uint32_t written = std::max(compiler->entered, compiler->skipUntil);
@@ -470,8 +511,13 @@ bool isCompiled(EpubParser &epub, const std::string &path)
 Outcome compileChapter(EpubParser &epub, const std::string &path, bool abandonOnInput)
 {
     if (!on || !ready(epub.get_path())) return FAILED;
-    return compile(epub, path, chapterFile(epub.get_path(), path, "xhtml"), chapterFile(epub.get_path(), path, "sty"),
-                   abandonOnInput);
+    Outcome outcome = compile(epub, path, chapterFile(epub.get_path(), path, "xhtml"),
+                              chapterFile(epub.get_path(), path, "sty"), abandonOnInput);
+    if (outcome == FAILED && !abandonOnInput) {
+        ESP_LOGE(TAG, "%s: refused; read from the book", path.c_str());
+        refuse(path);
+    }
+    return outcome;
 }
 
 std::unique_ptr<ByteSource> chapter(EpubParser &epub, const std::string &path)
@@ -480,7 +526,18 @@ std::unique_ptr<ByteSource> chapter(EpubParser &epub, const std::string &path)
     std::string xhtml = chapterFile(epub.get_path(), path, "xhtml"), table = chapterFile(epub.get_path(), path, "sty");
     struct stat st;
     if (stat(xhtml.c_str(), &st) != 0 || stat(table.c_str(), &st) != 0) {
-        if (compile(epub, path, xhtml, table) != COMPILED) return nullptr;
+        if (refused(path)) return nullptr;
+        // Without PSRAM never under the layout asking for it: compiled with the view closed.
+        if (!BOARD_PSRAM) throw Needed{path};
+        // Compiled as it opens, on top of the layout asking for it: memory running out there
+        // leaves the chapter read from the book, as it was before compiling, rather than
+        // closing the book. What the compile wrote is removed as it unwinds.
+        try {
+            if (compile(epub, path, xhtml, table) != COMPILED) return nullptr;
+        } catch (const std::bad_alloc &) {
+            Memory::report("compiling", "out of memory; the chapter is read from the book");
+            return nullptr;
+        }
     }
     FILE *file = fopen(xhtml.c_str(), "rb");
     if (!file) return nullptr;

@@ -213,13 +213,15 @@ bool Console::line(const char *line)
     }
     // "compile on|off": whether chapters are laid out from their compiled copies
     // (compiledChapter.h), for checking them; reopen the book after, as chapters read
-    // already are kept as they were read.
+    // already are kept as they were read. "compile again" forgets the open book's compiled
+    // chapters, so reopening it compiles them afresh.
     if(strncmp(line, "compile", 7) == 0 && (line[7] == 0 || line[7] == ' '))
     {
         const char *which = line + 7;
         while(*which == ' ') which++;
         if(strcmp(which, "on") == 0) Compiled::enable(true);
         else if(strcmp(which, "off") == 0) Compiled::enable(false);
+        else if(strcmp(which, "again") == 0) Compiled::forget();
         printf("compile: %s\n", Compiled::enabled() ? "on" : "off");
         return true;
     }
@@ -347,6 +349,7 @@ static void printScreen()
     if(device.state == Device::State::Menu) json = device.menuHandler->screenJson();
     else if(device.state == Device::State::Reading && device.reader->book)
     {
+        device.reader->openView();
         Book *book = device.reader->book;
         cJSON *root = cJSON_CreateObject();
         bool inMenu = device.reader->state == Reader::State::BookMarkMenu && device.reader->bookMarkMenuHandler;
@@ -552,6 +555,7 @@ bool Console::serve(bool &noticeShown)
         chapterRequested = -1;
         noticeShown = false;
         bool reading = device.state==Device::State::Reading && reader->book;
+        if(reading) reader->openView();   // the page data, let go while the view was closed
         int chapters = reading ? (int)reader->book->chapterPageCounts.size() : 0;
         if(!reading) ESP_LOGI(TAG, "chapter %d: no book is open", chapter);
         else if(chapter < 0 || chapter >= chapters) ESP_LOGI(TAG, "chapter %d: no such chapter; the book has %d, from 0", chapter, chapters);
@@ -569,6 +573,7 @@ bool Console::serve(bool &noticeShown)
     if(tocRequested)
     {
         tocRequested = false;
+        if(device.state==Device::State::Reading && reader->book) reader->openView();
         FileParser *parser = device.state==Device::State::Reading && reader->book ? reader->fileParser.get() : nullptr;
         int entries = parser ? parser->getTOCLength() : 0;
         for(int i = 0; i < entries; i++)
@@ -581,6 +586,7 @@ bool Console::serve(bool &noticeShown)
         int which = resumeCheckRequested;
         resumeCheckRequested = -2;
         bool reading = device.state==Device::State::Reading && reader->book && reader->fileParser;
+        if(reading) reader->openView();
         if(!reading) ESP_LOGI(TAG, "resume check: no book is open");
         else {
             Book *book = reader->book;

@@ -57,6 +57,13 @@ public:
 
     // Free what is kept only to save time, as memory runs short.
     virtual bool releaseCaches() { return false; }
+    // Free everything kept for laying pages out, which is read again as it is needed, while
+    // the book's view is closed (Reader::closeView): what stays is only the book's archive
+    // and package.
+    virtual void closeView() { releaseCaches(); }
+    // Compile the chapter at path (a normalised path, Compiled::Needed's) with the view
+    // closed; false if it could not be, and it is read from the book.
+    virtual bool compileNeeded(const std::string &path) { return false; }
     virtual int getTOCLength() = 0;
     virtual int getChapterIndexFromTOCindex(int TOCitemIndex) = 0;
     virtual int getTocIndexFromChapterindex(int chapterIndex) = 0;

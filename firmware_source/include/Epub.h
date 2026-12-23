@@ -130,6 +130,8 @@ public:
   bool countChapter(int chapter, bool abandonOnInput) override;
   bool compileAhead(int chapter) override;
   bool m_compiledAll = false;   // compileAhead has nothing more to do for the book
+  void closeView() override;
+  bool compileNeeded(const std::string &path) override;
   bool recordsPageStarts() const override { return true; }
   // Whether spreads are drawn from their pages' starts (Book::pageStarts); off, for testing.
   static bool drawFromPageStarts;

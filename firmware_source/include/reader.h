@@ -39,8 +39,22 @@ public:
     bool paginateInBackground();
     bool paginateStep();
     // Compile the open book's next chapter not yet compiled, the reading position's first,
-    // giving way to a press; returns whether any remain.
+    // giving way to a press, with the book's view closed (closeView), which it leaves so;
+    // returns whether any remain.
     bool compileAhead();
+    // The book's view: what laying its pages out holds (its page data, the parser's caches,
+    // its faces, its pictures), let go while the compiler runs, which then has the memory to
+    // itself, and taken up again (openView) before anything reads the book's pages. What is
+    // shown stays shown, and the reading position in memory. Its record is written only if
+    // its pages or bookmarks changed since it was read. openView does nothing when the view
+    // is open; every way into the reader's book opens it.
+    void closeView();
+    void openView();
+    bool viewClosed() const { return closed; }
+    // Run work that lays pages out, and a chapter it finds not yet compiled (Compiled::Needed)
+    // compiled with the view closed, and the work run again; without PSRAM, so the compiler
+    // never runs on top of a layout.
+    template <typename F> auto withCompiled(F &&work) -> decltype(work());
     // Draw the spread offset pages from the reading position. Without PSRAM, its pictures not
     // yet in the picture cache are left out of its layout, converted once it is done, and the
     // spread laid out again (Image::Deferring).
@@ -118,6 +132,12 @@ public:
 
     void doWhileListening(std::function<void()> func);
 private:
+    bool closed = false;
+    uint32_t recordHash = 0;     // the page data as last read or written (hashRecord)
+    bool compiledAll = false;    // compileAhead found nothing more to compile in the book
+    int compileFrom = 0;         // the chapter it starts from: the reading position's
+    static uint32_t hashRecord(const Book &book);
+    void compileNeeded(const std::string &path);
     void owe(Owed what);
     void showPage();
     void showNext();

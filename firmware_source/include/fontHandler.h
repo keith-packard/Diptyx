@@ -249,6 +249,10 @@ public:
     // too, leaving the book font's regular face and the interface's. Each opens again as
     // text next asks for it.
     void closeBook();
+    // Every face opened for the book's text closed, its fallbacks and sizes too, while its
+    // view is closed (Reader::closeView), the book's own families still known: each opens
+    // again as text next asks for it. Clears the display list, which names them.
+    void closeBookFaces();
     // Add a face of the book's, named family in its CSS, from the font at path in the book.
     // A different book replaces the last one's fonts. The font is written out to the card
     // (BookFontCache) only when it is first needed: when a style first names its family,
