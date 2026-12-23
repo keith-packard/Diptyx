@@ -64,8 +64,8 @@ extern const uint8_t ui_icons_ttf_start[] asm("_binary_ui_icons_ttf_start");
 extern const uint8_t ui_icons_ttf_end[] asm("_binary_ui_icons_ttf_end");
 extern const uint8_t unifont_ui_otb_start[] asm("_binary_unifont_ui_otb_start");
 extern const uint8_t unifont_ui_otb_end[] asm("_binary_unifont_ui_otb_end");
-extern const uint8_t twinsans_semibold_ttf_start[] asm("_binary_TwinSans_SemiBold_ttf_start");
-extern const uint8_t twinsans_semibold_ttf_end[] asm("_binary_TwinSans_SemiBold_ttf_end");
+extern const uint8_t didymus_bold_ttf_start[] asm("_binary_Didymus_Bold_ttf_start");
+extern const uint8_t didymus_bold_ttf_end[] asm("_binary_Didymus_Bold_ttf_end");
 }
 
 FontHandler::UiFont FontHandler::uiFonts[3] = {
@@ -181,7 +181,7 @@ static const struct { const char *fileName; const uint8_t *start, *end; } builti
     {"DejaVuSeIt.ttf", dejavuseit_ttf_start, dejavuseit_ttf_end}, // its italics, from DejaVu Serif
     {"DejaVuSeBI.ttf", dejavusebi_ttf_start, dejavusebi_ttf_end},
     {"unifont-ui.otb", unifont_ui_otb_start, unifont_ui_otb_end}, // UniFont as an interface font
-    {"TwinSans-SemiBold.ttf", twinsans_semibold_ttf_start, twinsans_semibold_ttf_end}, // the menus' titles
+    {"Didymus-Bold.ttf", didymus_bold_ttf_start, didymus_bold_ttf_end}, // the menus' titles
 };
 
 // Open a book font: a font on the card, or one of the book's own fonts in the cache, read
@@ -419,7 +419,7 @@ void FontHandler::addBuiltinSerif()
     families.push_back(fam);
 }
 
-// Its OS/2 weight, 600, would index it as a bold face of a family with no regular one, so it
+// Its OS/2 weight, 700, would index it as a bold face of a family with no regular one, so it
 // is a family of its own, by path, its one face its regular.
 void FontHandler::addBuiltinTitle()
 {
@@ -427,7 +427,7 @@ void FontHandler::addBuiltinTitle()
     fontFamily fam;
     fam.name = TITLE_FAMILY;
     fam.fontClass = OutlineFont::SANS_SERIF;
-    fam.stylePaths[0] = std::string(BUILTIN) + "TwinSans-SemiBold.ttf";
+    fam.stylePaths[0] = std::string(BUILTIN) + "Didymus-Bold.ttf";
     families.push_back(fam);
 }
 

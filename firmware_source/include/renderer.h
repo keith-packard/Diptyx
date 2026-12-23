@@ -82,7 +82,7 @@ public:
     // bidirectional algorithm's order and returns where it ended.
     FontHandler::TextStyle uiStyle(int pixels, bool bold);
     FontHandler::TextStyle bookTextStyle(bool bold);
-    // The menus' titles: Twin Sans SemiBold (FontHandler::TITLE_FAMILY), its missing
+    // The menus' titles: Didymus Bold (FontHandler::TITLE_FAMILY), its missing
     // characters from the interface's fonts, as any text's.
     FontHandler::TextStyle titleStyle(int pixels);
     TextContext interfaceContext(const FontHandler::TextStyle &style);

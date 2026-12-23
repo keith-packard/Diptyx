@@ -43,14 +43,16 @@ static const size_t TITLE_MOST = 32 * 1024;
 
 static uint16_t word(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
 
-// The file for the heading's text, sizes, and room. The face is built in, so its version is
-// the firmware's: a new face would change this name.
+// The file for the heading's text, sizes, and room, in the titles' face, named in the key: the
+// face is built in, and a firmware with another (Twin Sans SemiBold's, before Didymus Bold)
+// would otherwise draw the last one's pictures.
 static std::string titlePath(const std::string &text, int pixels, int smaller, int room)
 {
     uint32_t hash = 2166136261u;   // FNV-1a
     auto add = [&](const void *data, size_t n) {
         for (size_t i = 0; i < n; i++) hash = (hash ^ static_cast<const uint8_t *>(data)[i]) * 16777619u;
     };
+    add(FontHandler::TITLE_FAMILY, strlen(FontHandler::TITLE_FAMILY));
     add(text.data(), text.size());
     int sizes[] = {pixels, smaller, room};
     add(sizes, sizeof sizes);
