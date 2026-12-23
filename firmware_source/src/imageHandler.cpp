@@ -1492,17 +1492,16 @@ void Image::draw(Renderer &renderer, int x, int y, int width, int height, bool p
         drawInBands(renderer, x, y, width, height, page);
         return;
     }
-    if (!takeDithered(width, height, page)) {
-        if (page) {
-            decodeToPage(width, height);
-        } else {
-            prepare();   // the decoders scale from the picture's own size
-            decodeAndScale(width, height);
-        }
-        floydSteinbergDither();
-        keepDithered(width, height, page);
+    if (drawDithered(renderer, x, y, width, height, page)) return;
+    if (page) {
+        decodeToPage(width, height);
+    } else {
+        prepare();   // the decoders scale from the picture's own size
+        decodeAndScale(width, height);
     }
+    floydSteinbergDither();
     renderer.drawImage(*this, x, y);
+    keepDithered(width, height, page);
 }
 
 namespace {
@@ -1899,24 +1898,22 @@ std::string ditheredKey(const std::string &book, const std::string &picture, int
 }
 } // namespace
 
-bool Image::takeDithered(int width, int height, bool page)
+bool Image::drawDithered(Renderer &renderer, int x, int y, int width, int height, bool page)
 {
-    Memory::Busy changing;   // the cache is not freed underneath a lookup
+    Memory::Busy changing;   // the cache is not freed underneath a lookup, nor the drawing
     std::string key = ditheredKey(basePath, imagePath, width, height, page);
     for (auto &picture : ditheredPictures)
         if (picture.key == key) {
-            // A copy that cannot be had (no block that large, even once the other caches have
-            // given way) leaves the picture to be decoded again.
-            try {
-                imageData = picture.data;
-            } catch (const std::bad_alloc &) {
-                ditheredStats.miss();
-                return false;
-            }
             ditheredStats.hit();
+            picture.used = CachePool::tick();
+            imageData.swap(picture.data);
             imageWidth = picture.width;
             imageHeight = picture.height;
-            picture.used = CachePool::tick();
+            struct Return {
+                std::vector<uint8_t> &lent, &cached;
+                ~Return() { lent.swap(cached); }
+            } giveBack{imageData, picture.data};
+            renderer.drawImage(*this, x, y);
             return true;
         }
     ditheredStats.miss();
@@ -1930,10 +1927,10 @@ void Image::keepDithered(int width, int height, bool page)
     // The least recently used pictures past the cap, and of the pool's caches past its budget,
     // give way.
     if (!bytes || !CachePool::makeRoom(ditheredMember, bytes)) return;
-    // A copy that cannot be had (PSRAM can have room in all but no block that large after a
-    // chapter of pictures) is not kept; the picture was drawn all the same.
+    // Only the entry and its key are allocated, the pixels moved in; one that cannot be had
+    // leaves the picture unkept, drawn all the same.
     try {
-        ditheredPictures.push_back({ditheredKey(basePath, imagePath, width, height, page), imageData, imageWidth, imageHeight, CachePool::tick()});
+        ditheredPictures.push_back({ditheredKey(basePath, imagePath, width, height, page), std::move(imageData), imageWidth, imageHeight, CachePool::tick()});
     } catch (const std::bad_alloc &) {
         return;
     }

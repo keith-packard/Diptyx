@@ -93,9 +93,11 @@ public:
     // Pictures dithered lately, kept in PSRAM by book, picture, size, and the panel's picture
     // settings: a spread laid out again (the one before, or one a press stopped) found its
     // pictures decoded, resized, and dithered again, 0.3 to 0.6 s each on the device.
-    // takeDithered fills imageData from the cache if it holds this picture at this size;
-    // keepDithered adds it once it is dithered.
-    bool takeDithered(int width, int height, bool page);
+    // drawDithered draws the cache's copy if it holds this picture at this size, lent to
+    // imageData for the drawing; keepDithered moves imageData into the cache once it is
+    // drawn. Neither copies: a copy of a cover (300 KB) failed overnight on the Diptyx with
+    // over a megabyte free but no block that large.
+    bool drawDithered(Renderer &renderer, int x, int y, int width, int height, bool page);
     void keepDithered(int width, int height, bool page);
     // Empties that cache, when another book opens.
     static bool forgetDithered();
