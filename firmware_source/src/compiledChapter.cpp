@@ -28,9 +28,11 @@
 #include "device.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "frame.h"
 #include "imageHandler.h"
 #include "xmlTree.h"
 #include <dirent.h>
+#include <optional>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -522,7 +524,7 @@ Outcome compile(EpubParser &epub, const std::string &path, const std::string &xh
     // it could not hold) may have left something out, and a copy missing it would be kept as
     // the chapter for good: nothing is kept, and the chapter is read from the book until a
     // later compile has the memory.
-    if (Memory::failures() != failuresBefore) {
+    if (Memory::failures() != failuresBefore || result == xml::XML_ERROR_NO_MEMORY) {
         ESP_LOGW(TAG, "%s: not compiled (memory ran out); read from the book", path.c_str());
         discard();
         return FAILED;
@@ -593,7 +595,13 @@ bool pressed()
 Image::Mastered makeMaster(EpubParser &epub, const std::string &picture, bool alpha, const std::string &master,
                            bool abandonOnInput)
 {
-    // Its decoding in pages of its own, given back once it is made.
+    // Its decoding in pages of its own, given back once it is made; and, compiling a chapter
+    // to be laid out next (not ahead, under a page shown, whose frame a menu is drawn over),
+    // the frame lent: stb_image's state (21 KB for What If?'s cover) and the inflaters'
+    // windows take from it, which the heap alone, broken up, could not give (frame.h; on the
+    // X3 alone). The layout after draws the page anew.
+    std::optional<FrameLoan> loan;
+    if (!abandonOnInput) loan.emplace();
     Memory::Arena work("picture");
     Image image(picture, epub.get_path());
     image.zip = epub.zipFile();
@@ -637,6 +645,12 @@ Outcome convertPictures(EpubParser &epub, const std::string &path, bool abandonO
                 ESP_LOGI(TAG, "%s: gave way after %d pictures, %lld ms", path.c_str(), made,
                          (long long)((esp_timer_get_time() - from) / 1000));
                 return GAVE_WAY;
+            }
+            // Ahead, without the frame: left with the rest for the chapter's compile before it
+            // is laid out, which lends it.
+            if (result == Image::Mastered::NO_MEMORY && abandonOnInput) {
+                Memory::released(f, fclose);
+                return FAILED;
             }
             if (result == Image::Mastered::UNWRITTEN) {
                 Memory::released(f, fclose);

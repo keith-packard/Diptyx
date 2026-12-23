@@ -696,8 +696,8 @@ XMLError Reader::run(Source source, void *context)
     // Read again, the element's text has no declaration, so it is read in the document's.
     parser = XML_ParserCreate_MM(within && !doc.encoding.empty() ? doc.encoding.c_str() : nullptr, &memory, nullptr);
     if (!parser) {
-        if (within) return XML_ERROR_PARSING;
-        doc.error = XML_ERROR_PARSING;
+        if (within) return XML_ERROR_NO_MEMORY;
+        doc.error = XML_ERROR_NO_MEMORY;
         doc.errorText = "out of memory";
         return doc.error;
     }
@@ -752,7 +752,7 @@ XMLError Reader::run(Source source, void *context)
     for (;;) {
         void *buffer = XML_GetBuffer(parser, PIECE);
         if (!buffer) {
-            doc.error = XML_ERROR_PARSING;
+            doc.error = XML_ERROR_NO_MEMORY;
             doc.errorText = "out of memory";
             break;
         }
@@ -783,7 +783,7 @@ XMLError Reader::run(Source source, void *context)
         }
         if (XML_ParseBuffer(parser, (int)n, n == 0) == XML_STATUS_ERROR) {
             if (done || failure) break;   // the visitor ended the walk, or a handler failed
-            doc.error = XML_ERROR_PARSING;
+            doc.error = XML_GetErrorCode(parser) == ::XML_ERROR_NO_MEMORY ? XML_ERROR_NO_MEMORY : XML_ERROR_PARSING;
             doc.errorText = XML_ErrorString(XML_GetErrorCode(parser));
             doc.errorLine = (int)XML_GetCurrentLineNumber64(parser);
             break;

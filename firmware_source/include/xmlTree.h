@@ -50,7 +50,10 @@ enum Whitespace {
     PEDANTIC_WHITESPACE,
 };
 
-enum XMLError { XML_SUCCESS = 0, XML_ERROR_PARSING = 1, XML_ERROR_EMPTY_DOCUMENT = 2, XML_ERROR_STOPPED = 3 };
+// XML_ERROR_NO_MEMORY: Expat, or its buffer, could not be had, which says nothing of the
+// document.
+enum XMLError { XML_SUCCESS = 0, XML_ERROR_PARSING = 1, XML_ERROR_EMPTY_DOCUMENT = 2, XML_ERROR_STOPPED = 3,
+                XML_ERROR_NO_MEMORY = 4 };
 
 // The tree's nodes, attributes, and their text live as long as the document is read, in the
 // xml pool (Memory::xml), apart from what the reading makes and keeps.

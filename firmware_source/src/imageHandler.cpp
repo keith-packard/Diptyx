@@ -14,7 +14,9 @@
 #include "cardFolder.h"
 #include "pictureSizes.h"
 #include <array>
+#include <fcntl.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 // The light and dark grays' reflectance, in thousandths of white's, as dithering takes them:
 // measured on the panels against black-and-white dither (the console's "graytest"), light
@@ -1569,6 +1571,8 @@ struct BandDrawer : RowOutput {
 // bits, the rest 32 or 8. Then the rows, sRGB gray, each level's in turn.
 const char MASTER_MAGIC[8] = {'D', 'X', 'M', 'S', 'T', ' ', '1', '\n'};
 constexpr size_t MASTER_HEADER = 60;
+constexpr long MASTER_SECTOR = 512;      // each level begins a sector (Image::writeMaster)
+constexpr size_t MASTER_BUFFER = 4096;   // written through this much, word-aligned
 constexpr int MASTER_LEVELS = 4;   // JPEG reductions 1, 1/2, 1/4, and 1/8
 enum MasterKind { MASTER_LEFT_OUT = 0, MASTER_JPEG = 1, MASTER_AVERAGED = 2 };
 struct MasterHeader {
@@ -1623,17 +1627,55 @@ bool decodeMaster(const uint8_t *b, MasterHeader &m)
 }
 
 // The master at file, opened, if it is this picture's (its entry in the book unchanged).
-bool openMaster(Image &image, const std::string &file, MasterHeader &m, FILE *&f)
+// A master's rows, read a sector at a time into a word-aligned buffer from a level's start (a
+// sector's), so the card's reads are whole, aligned sectors (writeMaster).
+struct MasterReader {
+    int fd = -1;
+    std::unique_ptr<uint8_t, void (*)(void *)> buffer{nullptr, heap_caps_free};
+    int have = 0, at = 0;
+    ~MasterReader()
+    {
+        if (fd >= 0) close(fd);
+    }
+    bool seek(uint32_t to)
+    {
+        // DMA-capable where there is such memory to spare; any heap block is word-aligned.
+        if (!buffer) buffer.reset((uint8_t *)heap_caps_malloc(MASTER_SECTOR, MALLOC_CAP_DMA | MALLOC_CAP_8BIT));
+        if (!buffer) buffer.reset((uint8_t *)heap_caps_malloc(MASTER_SECTOR, MALLOC_CAP_8BIT));
+        have = at = 0;
+        return buffer && lseek(fd, to, SEEK_SET) == (off_t)to;
+    }
+    bool read(uint8_t *out, size_t n)
+    {
+        while (n) {
+            if (at == have) {
+                have = (int)::read(fd, buffer.get(), MASTER_SECTOR);
+                at = 0;
+                if (have <= 0) return false;
+            }
+            size_t take = std::min(n, (size_t)(have - at));
+            memcpy(out, buffer.get() + at, take);
+            out += take;
+            at += take;
+            n -= take;
+        }
+        return true;
+    }
+};
+
+// The master at file, opened, if it is this picture's (its entry in the book unchanged).
+bool openMaster(Image &image, const std::string &file, MasterHeader &m, MasterReader &reader)
 {
-    f = fopen(file.c_str(), "rb");
-    if (!f) return false;
+    reader.fd = open(file.c_str(), O_RDONLY);
+    if (reader.fd < 0) return false;
     uint8_t b[MASTER_HEADER];
     uint32_t crc;
     size_t size;
-    if (fread(b, 1, sizeof b, f) == sizeof b && decodeMaster(b, m) && image.zip &&
+    if (::read(reader.fd, b, sizeof b) == (ssize_t)sizeof b && decodeMaster(b, m) && image.zip &&
         image.zip->file_info(image.path().c_str(), crc, size) && crc == m.crc && size == m.size)
         return true;
-    Memory::released(f, fclose);
+    close(reader.fd);
+    reader.fd = -1;
     return false;
 }
 
@@ -1653,8 +1695,65 @@ int masterLevel(const MasterHeader &m, int width, int height)
 // Writes the decoder's rows to a master as they come, averaged factor by factor pixels (in
 // linear light, an edge's fewer pixels by their number) where factor is above 1, and gives
 // them to a survey as they are decoded.
+// A master written in whole sectors, from a word-aligned buffer of MASTER_BUFFER bytes, by
+// write(2): FatFS writes whole sectors straight from the caller's memory, and the X3's SPI
+// card driver copies an unaligned transfer through a DMA buffer of its own as large (written
+// a row at a time, its 3.5 KB ones were refused, and each picture took seconds). Not through
+// stdio, whose buffering differs between the boards' C libraries and the simulator's.
+struct SectorWriter {
+    int fd = -1;
+    std::unique_ptr<uint8_t, void (*)(void *)> buffer{nullptr, heap_caps_free};
+    size_t have = 0;      // bytes in the buffer
+    uint32_t done = 0;    // bytes written before them
+    bool ok = true;
+    bool open(const std::string &path)
+    {
+        buffer.reset((uint8_t *)heap_caps_malloc(MASTER_BUFFER, MALLOC_CAP_DMA | MALLOC_CAP_8BIT));
+        if (!buffer) buffer.reset((uint8_t *)heap_caps_malloc(MASTER_BUFFER, MALLOC_CAP_8BIT));
+        fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
+        return buffer && fd >= 0;
+    }
+    uint32_t tell() const { return done + (uint32_t)have; }
+    void put(const uint8_t *p, size_t n)
+    {
+        while (ok && n) {
+            size_t take = std::min(n, MASTER_BUFFER - have);
+            memcpy(buffer.get() + have, p, take);
+            have += take;
+            p += take;
+            n -= take;
+            if (have == MASTER_BUFFER) flush();
+        }
+    }
+    void flush()
+    {
+        if (ok && have) ok = ::write(fd, buffer.get(), have) == (ssize_t)have;
+        done += (uint32_t)have;
+        have = 0;
+    }
+    // Zeros to the next sector's start.
+    void pad()
+    {
+        static const uint8_t zeros[MASTER_SECTOR] = {};
+        put(zeros, (MASTER_SECTOR - tell() % MASTER_SECTOR) % MASTER_SECTOR);
+    }
+    // Written out and closed, the header put at the start; false if any of it failed.
+    bool close(const uint8_t *header, size_t n)
+    {
+        flush();
+        ok = ok && lseek(fd, 0, SEEK_SET) == 0 && ::write(fd, header, n) == (ssize_t)n;
+        ok = ::close(fd) == 0 && ok;
+        fd = -1;
+        return ok;
+    }
+    ~SectorWriter()
+    {
+        if (fd >= 0) ::close(fd);
+    }
+};
+
 struct MasterWriter : RowOutput {
-    FILE *file;
+    SectorWriter *file;
     int factor;
     Survey *surveying;
     bool ok = true;
@@ -1664,7 +1763,7 @@ struct MasterWriter : RowOutput {
     std::unique_ptr<uint8_t[]> out;
     int inBand = 0;
     bool giveWay = false, gaveWay = false;   // to a press; and whether it did, which it keeps
-    MasterWriter(FILE *file, int factor, Survey *surveying, bool giveWay)
+    MasterWriter(SectorWriter *file, int factor, Survey *surveying, bool giveWay)
         : file(file), factor(factor), surveying(surveying), giveWay(giveWay) {}
     bool survey() const override { return true; }
     // For tests, DUODECIMO_PICTURE_YIELD=N gives way after N rows of each picture once, as if
@@ -1709,7 +1808,8 @@ struct MasterWriter : RowOutput {
     void put(const uint8_t *pixels)
     {
         if (written >= outHeight) return;
-        ok = ok && fwrite(pixels, 1, outWidth, file) == (size_t)outWidth;
+        file->put(pixels, outWidth);
+        ok = ok && file->ok;
         written++;
     }
     // A decoder that ended early (a damaged file) leaves the rest black, as the resampler's
@@ -1739,26 +1839,20 @@ bool Image::fromMaster(int targetW, int targetH)
         zip = new ZipFile(basePath.c_str());
     }
     MasterHeader m;
-    FILE *f = nullptr;
-    if (!openMaster(*this, file, m, f)) return false;
-    auto closeFile = Memory::onUnwind([&] { if (f) fclose(f); });
+    MasterReader reader;
+    if (!openMaster(*this, file, m, reader)) return false;
     if (m.kind == MASTER_LEFT_OUT) {
         // Nothing decoded, as a picture its decoder failed on.
-        Memory::released(f, fclose);
         std::vector<uint8_t>().swap(imageData);
         return true;
     }
     int level = masterLevel(m, targetW, targetH);
-    if (level < 0 || fseek(f, (long)m.levels[level].at, SEEK_SET) != 0) {
-        Memory::released(f, fclose);
-        return false;
-    }
+    if (level < 0 || !reader.seek(m.levels[level].at)) return false;
     const int w = m.levels[level].width, h = m.levels[level].height;
     RowResampler resampler(w, h, targetW, targetH, rowTarget(targetW, targetH), rowOutput);
     std::unique_ptr<uint8_t[]> row(new uint8_t[w]);
-    for (int y = 0; y < h && fread(row.get(), 1, w, f) == (size_t)w; y++) resampler.add(row.get());
+    for (int y = 0; y < h && reader.read(row.get(), w); y++) resampler.add(row.get());
     resampler.finish();   // a master cut short is black below, as a damaged picture is
-    Memory::released(f, fclose);
     imageWidth = targetW;
     imageHeight = targetH;
     return true;
@@ -1768,6 +1862,10 @@ Image::Mastered Image::writeMaster(const std::string &file, bool giveWay)
 {
     ProfileSpan span(PROFILE_IMAGE);
     int64_t from = esp_timer_get_time();
+    // A decoder that gives up for memory says only that it failed (stb_image's "outofmem"):
+    // an allocation that failed meanwhile makes it memory, not a damaged picture, and no
+    // master is kept, since one that draws nothing would be kept for good.
+    const uint32_t failuresBefore = Memory::failures();
     MasterHeader master;
     if (basePath.empty()) return Mastered::LEFT_OUT;   // only a book's pictures have masters
     if (zip == nullptr) {
@@ -1782,14 +1880,23 @@ Image::Mastered Image::writeMaster(const std::string &file, bool giveWay)
     master.width = sourceW;
     master.height = sourceH;
     std::string part = file + ".part";
-    FILE *f = fopen(part.c_str(), "wb");
-    if (!f) return Mastered::UNWRITTEN;
+    // In whole sectors, each level beginning one (SectorWriter, MasterReader), the header
+    // written last at the start.
+    auto f = std::make_unique<SectorWriter>();
+    if (!f->open(part)) return Mastered::UNWRITTEN;
     auto discard = Memory::onUnwind([&] {
-        if (f) fclose(f);
+        f.reset();
         remove(part.c_str());
     });
     uint8_t header[MASTER_HEADER] = {};
-    bool ok = fwrite(header, 1, sizeof header, f) == sizeof header;
+    f->put(header, sizeof header);
+    bool ok = true;
+    auto pad = [&] { f->pad(); };
+    // Discarded: the file closed and removed.
+    auto drop = [&] {
+        f.reset();
+        remove(part.c_str());
+    };
     bool gaveWay = false;
     // One decoding at a JPEG's shift, its rows (averaged factor by factor) written and given to
     // the survey; false if it decoded nothing. Called with a target of -1 by -1, which only a
@@ -1806,8 +1913,9 @@ Image::Mastered Image::writeMaster(const std::string &file, bool giveWay)
         }
     } restore{*this, sourceW, sourceH};
     auto pass = [&](int shift, int factor, Survey *survey, MasterHeader::Level &level) {
-        auto writer = std::make_unique<MasterWriter>(f, factor, survey, giveWay);
-        level.at = (uint32_t)ftell(f);
+        auto writer = std::make_unique<MasterWriter>(f.get(), factor, survey, giveWay);
+        pad();
+        level.at = f->tell();
         rowOutput = writer.get();
         forcedShift = shift;
         imageWidth = sourceW;
@@ -1832,17 +1940,31 @@ Image::Mastered Image::writeMaster(const std::string &file, bool giveWay)
     const int most = std::max(EPD_WIDTH, EPD_HEIGHT);
     auto survey = std::make_unique<Survey>();
     if (decoded && format == ImageFormat::JPEG) {
-        // From the least reduction the survey decodes at (decodeAndScale(1, 1)) to the
-        // greatest whose picture is still as large as the panel.
+        // From the least reduction the survey decodes at (decodeAndScale(1, 1)) to the one
+        // the largest size it is drawn at chooses: fitted to the page, in proportion, as a
+        // cover fills it and the layout shrinks a picture to its column and page. A size
+        // that is not in proportion and larger (a book's CSS stretching it) finds no level
+        // and is decoded where it is drawn.
         int last = 0;
         while (last < 3 && (sourceW >> (last + 1)) >= 1 && (sourceH >> (last + 1)) >= 1) last++;
-        int first = last;
-        while (first > 0 && !((sourceW >> first) >= most && (sourceH >> first) >= most)) first--;
+        double fit = std::min(1.0, std::min((double)EPD_HEIGHT / sourceW, (double)EPD_WIDTH / sourceH));
+        int largestW = std::max(1, (int)lround(sourceW * fit)), largestH = std::max(1, (int)lround(sourceH * fit));
+        int first = 0;
+        while (first < last && (sourceW >> (first + 1)) >= largestW && (sourceH >> (first + 1)) >= largestH) first++;
         master.kind = MASTER_JPEG;
         master.first = first;
         master.count = last - first + 1;
-        for (int shift = last; decoded && shift >= first; shift--)
-            decoded = pass(shift, 1, shift == last ? survey.get() : nullptr, master.levels[shift - first]);
+        for (int shift = last; decoded && shift >= first; shift--) {
+            MasterHeader::Level &level = master.levels[shift - first];
+            decoded = pass(shift, 1, shift == last ? survey.get() : nullptr, level);
+            // A decoder that raised the reduction (stb_image, within its budget) gave the
+            // level above's rows again, and gives them for every larger one: shared.
+            if (decoded && shift < last && level.width == master.levels[shift - first + 1].width &&
+                level.height == master.levels[shift - first + 1].height) {
+                for (int s = shift; s >= first; s--) master.levels[s - first] = master.levels[shift - first + 1];
+                break;
+            }
+        }
     } else if (decoded) {
         int halvings = 0;
         while ((sourceW >> (halvings + 1)) >= most && (sourceH >> (halvings + 1)) >= most) halvings++;
@@ -1850,9 +1972,13 @@ Image::Mastered Image::writeMaster(const std::string &file, bool giveWay)
         master.count = 1;
         decoded = pass(0, 1 << halvings, survey.get(), master.levels[0]);
     }
+    if (!(decoded && survey->pixels) && Memory::failures() != failuresBefore) {
+        drop();
+        Memory::report(imagePath.c_str(), "out of memory making its master; decoded where it is drawn");
+        return Mastered::NO_MEMORY;
+    }
     if (gaveWay) {
-        Memory::released(f, fclose);
-        remove(part.c_str());
+        drop();
         ESP_LOGI(TAG, "%s: its master gave way to a press, in %lld ms", imagePath.c_str(),
                  (long long)((esp_timer_get_time() - from) / 1000));
         return Mastered::GAVE_WAY;
@@ -1871,13 +1997,12 @@ Image::Mastered Image::writeMaster(const std::string &file, bool giveWay)
         none.width = sourceW;
         none.height = sourceH;
         master = none;
-        ok = Memory::released(f, fclose) == 0;
-        f = fopen(part.c_str(), "wb");
-        if (!f) return Mastered::UNWRITTEN;
+        f = std::make_unique<SectorWriter>();
+        if (!f->open(part)) return Mastered::UNWRITTEN;
     }
     encodeMaster(master, header);
-    ok = ok && fseek(f, 0, SEEK_SET) == 0 && fwrite(header, 1, sizeof header, f) == sizeof header;
-    ok = Memory::released(f, fclose) == 0 && ok;
+    ok = f->close(header, sizeof header) && ok;
+    f.reset();
     remove(file.c_str());
     if (!ok || rename(part.c_str(), file.c_str()) != 0) {
         remove(part.c_str());
@@ -2141,9 +2266,8 @@ void Image::drawInBands(Renderer &renderer, int startX, int startY, int width, i
             zipOwned = true;
             zip = new ZipFile(basePath.c_str());
         }
-        FILE *f = nullptr;
-        if (openMaster(*this, path, master, f)) {
-            Memory::released(f, fclose);
+        MasterReader reader;
+        if (openMaster(*this, path, master, reader)) {
             if (master.kind == MASTER_LEFT_OUT) return;
             mastered = masterLevel(master, w, h) >= 0;
         }
