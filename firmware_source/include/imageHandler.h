@@ -119,7 +119,27 @@ public:
     // Convert each owed picture into the cache, forgetting them; a picture that cannot be
     // converted is left out of later layouts of this book.
     static void convertOwed();
+
+    // A picture of a compiled book is decoded once, by the compiler, into a master on the card
+    // (Compiled::pictureFile), from which it is drawn at any size: the decoder's rows, sRGB
+    // gray over white, which the drawing resizes as it reads them, as it resized them as they
+    // were decoded, so pictures draw as they did. A JPEG is kept at each reduction its
+    // decoder offers that a size up to the panel's could be decoded at (today's choice of
+    // reduction for any such size finds its rows there); a PNG as decoded, unless it is
+    // larger than the panel at half its size, when it is averaged down, in linear light, to
+    // within twice the panel. The master also holds what the bands' survey finds (flat, and
+    // the margins' grays). A picture that cannot be decoded gets one that draws nothing.
+    enum class Mastered { WRITTEN, LEFT_OUT, NO_MEMORY, UNWRITTEN };
+    Mastered writeMaster(const std::string &file);
 private:
+    // Decode from the master into imageData or the rowOutput, resized to targetW by
+    // targetH, as decodeAndScaleUnguarded would from the picture; false if there is no master
+    // for this picture, or none at a reduction this size needs.
+    bool fromMaster(int targetW, int targetH);
+    // The master's file, if the book is compiled; empty otherwise.
+    std::string masterPath() const;
+    // Set while a master is made: the decoder's reduction (a JPEG's shift) to decode at.
+    int forcedShift = -1;
     void drawInBands(Renderer &renderer, int x, int y, int width, int height, bool page);
     // The picture cache's file for this picture at w by h, or empty if the picture cannot be
     // named (it is not in the book, or not on the card).

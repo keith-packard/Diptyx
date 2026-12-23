@@ -38,6 +38,12 @@
 // ending in nulls, the set ending in an empty name; then the faces, each its family, URL,
 // and base ending in nulls and its weights and style (two 16-bit numbers and a byte).
 //
+// The chapter's pictures (CHAPTER.pix, their paths in the book, one a line) are each decoded
+// once into a master (BOOK/PICTURE.pic, Image::writeMaster), which every drawing of the
+// picture at any size resizes as it reads, so presentation never decodes a picture. The list
+// is written as CHAPTER.pix.part with the chapter and renamed once every master is made: a
+// chapter is compiled when its .xhtml, .sty, and .pix are all there.
+//
 // A book's compiled chapters are kept until the book's file changes (its size and time, in
 // BOOK/book.id, with VERSION, which a change to the compiler or to what it writes raises).
 #pragma once
@@ -54,7 +60,7 @@ namespace xml { class XMLElement; }
 
 namespace Compiled {
 
-constexpr int VERSION = 1;
+constexpr int VERSION = 2;
 
 // Whether chapters are compiled and laid out from their compiled copies (off until the
 // layout from them is checked against the original's, page for page).
@@ -137,5 +143,7 @@ private:
 // The folder of the book at bookPath's compiled chapters, and a chapter's files there.
 std::string folder(const std::string &bookPath);
 std::string chapterFile(const std::string &bookPath, const std::string &path, const char *extension);
+// The master of the picture at imagePath (normalised) in the book at bookPath.
+std::string pictureFile(const std::string &bookPath, const std::string &imagePath);
 
 } // namespace Compiled

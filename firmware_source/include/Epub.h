@@ -108,6 +108,8 @@ public:
   EpubParser(const std::string& m_path);
   ~EpubParser();
   std::string &get_base_path() { return m_base_path; }
+  // The book's archive, which its pictures are read from (the compiler's, compiledChapter.cpp).
+  ZipFile *zipFile() { return &zip; }
   int getCurrentPageInChapter(int currentPage) override;
   int getCurrentChapter(int currentPage) override;
   // The side a chapter's first page is on: 0 left, 1 right. Chapters begin on the next page,

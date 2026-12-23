@@ -28,6 +28,7 @@
 #include "device.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "imageHandler.h"
 #include "xmlTree.h"
 #include <dirent.h>
 #include <stdlib.h>
@@ -72,6 +73,11 @@ std::string chapterFile(const std::string &bookPath, const std::string &path, co
     char name[24];
     snprintf(name, sizeof name, "/%08lx.%s", (unsigned long)fnv(path), extension);
     return folder(bookPath) + name;
+}
+
+std::string pictureFile(const std::string &bookPath, const std::string &imagePath)
+{
+    return chapterFile(bookPath, imagePath, "pic");
 }
 
 static void put32(uint8_t *p, uint32_t v)
@@ -191,8 +197,43 @@ struct Compiler : xml::XMLVisitor {
     // before, which gave way to a press there, and nothing is written until it is reached.
     uint32_t entered = 0, skipUntil = 0;
     bool skipping = false;
+    // The chapter's pictures, each path written once to the list (CHAPTER.pix.part) as it is
+    // found, resumed or not, as the whole chapter is read each time. Paths are told apart by
+    // their hashes in a fixed table; past it, a path may be written again, which does no harm.
+    EpubParser *epub;
+    std::string path;
+    FILE *pictures = nullptr;
+    uint32_t pictureHashes[256] = {};
 
-    Compiler(EpubParser *epub, const std::string &path) : sheet(epub, path, false) {}
+    Compiler(EpubParser *epub, const std::string &path) : sheet(epub, path, false), epub(epub), path(path) {}
+
+    static bool endsWith(const std::string &s, const char *end)
+    {
+        size_t n = strlen(end);
+        return s.size() >= n && s.compare(s.size() - n, n, end) == 0;
+    }
+    // The pictures the layout draws, found as it finds them (HtmlParser::VisitEnter): an
+    // <img>'s PNG or JPEG, and an SVG <image>'s JPEG.
+    void notePicture(const xml::XMLElement &element, const char *name)
+    {
+        bool img = strcmp(name, "img") == 0;
+        if (!pictures || (!img && strcmp(name, "image") != 0)) return;
+        const char *src = element.Attribute(img ? "src" : "xlink:href");
+        if (!src) return;
+        std::string relative = attributePath(src);
+        if (!(endsWith(relative, ".jpg") || endsWith(relative, ".jpeg") || (img && endsWith(relative, ".png")))) return;
+        std::string picture = resolve_relative_path(path, relative, epub->get_base_path());
+        if (picture.empty()) return;
+        uint32_t hash = fnv(picture) | 1;
+        for (uint32_t i = 0, s = hash % 256; i < 8; i++, s = (s + 1) % 256) {
+            if (pictureHashes[s] == hash) return;
+            if (pictureHashes[s] == 0) {
+                pictureHashes[s] = hash;
+                break;
+            }
+        }
+        if (fwrite(picture.data(), 1, picture.size(), pictures) != picture.size() || fputc('\n', pictures) == EOF) ok = false;
+    }
 
     void write(const char *s, size_t n)
     {
@@ -276,6 +317,7 @@ struct Compiler : xml::XMLVisitor {
         // The sheet is built again as the chapter is read again, written or not.
         if (style) sheet.readStyle(element);
         else if (link) sheet.readLink(element);
+        notePicture(element, name);
         skipping = entered++ < skipUntil;
         if (skipping) return !style;
         endCdata();
@@ -367,6 +409,7 @@ Outcome compile(EpubParser &epub, const std::string &path, const std::string &xh
     size_t bytes = source->size();
     ESP_LOGI(TAG, "%s: compiling, %u bytes%s", path.c_str(), (unsigned)bytes, abandonOnInput ? ", ahead" : "");
     std::string xhtmlPart = xhtml + ".part", tablePart = table + ".part", checkpoint = xhtml + ".ckpt";
+    std::string picturesPart = chapterFile(epub.get_path(), path, "pix") + ".part";
     // Its parse in an arena of its own, given back at the end (allocation.h).
     Memory::Arena work("compile");
     StyleSheet::LentBlocks lent(24 * 1024);
@@ -406,19 +449,23 @@ Outcome compile(EpubParser &epub, const std::string &path, const std::string &xh
         compiler->out = fopen(xhtmlPart.c_str(), "wb");
         compiler->styles = fopen(tablePart.c_str(), "w+b");
     }
+    // Written afresh, resumed or not, as the whole chapter is read again.
+    compiler->pictures = fopen(picturesPart.c_str(), "wb");
     auto closeFiles = [&] {
         if (compiler->out) Memory::released(compiler->out, fclose);
         if (compiler->styles) Memory::released(compiler->styles, fclose);
-        compiler->out = compiler->styles = nullptr;
+        if (compiler->pictures) Memory::released(compiler->pictures, fclose);
+        compiler->out = compiler->styles = compiler->pictures = nullptr;
     };
     auto discard = [&] {
         closeFiles();
         remove(xhtmlPart.c_str());
         remove(tablePart.c_str());
+        remove(picturesPart.c_str());
         remove(checkpoint.c_str());
     };
     auto unwind = Memory::onUnwind(discard);
-    if (!compiler->out || !compiler->styles) {
+    if (!compiler->out || !compiler->styles || !compiler->pictures) {
         discard();
         return FAILED;
     }
@@ -486,6 +533,7 @@ Outcome compile(EpubParser &epub, const std::string &path, const std::string &xh
     put32(header + 8, (uint32_t)faces.size());
     put32(header + 12, facesAt);
     ok = ok && fseek(compiler->styles, 0, SEEK_SET) == 0 && fwrite(header, 1, sizeof header, compiler->styles) == sizeof header;
+    ok = Memory::released(compiler->pictures, fclose) == 0 && ok;
     closeFiles();
     if (!ok || rename(xhtmlPart.c_str(), xhtml.c_str()) != 0 || rename(tablePart.c_str(), table.c_str()) != 0) {
         ESP_LOGW(TAG, "%s: not compiled (%s); read from the book", path.c_str(), strerror(errno));
@@ -498,21 +546,106 @@ Outcome compile(EpubParser &epub, const std::string &path, const std::string &xh
     return COMPILED;
 }
 
+// The masters of the chapter's pictures made, each that is not there yet, in the list the
+// compile wrote, which is renamed once all are. Giving way to a press between pictures,
+// those made are kept. A picture that cannot be decoded is given a master that draws nothing,
+// as it drew nothing before; one that runs out of memory is given none, and is decoded where
+// it is drawn, as before compiling. Failing to write one fails the chapter.
+Outcome convertPictures(EpubParser &epub, const std::string &path, bool abandonOnInput)
+{
+    const std::string &book = epub.get_path();
+    std::string list = chapterFile(book, path, "pix"), pending = list + ".part";
+    FILE *f = fopen(pending.c_str(), "rb");
+    if (!f) return FAILED;
+    auto closeList = Memory::onUnwind([&] { if (f) fclose(f); });
+    int64_t from = esp_timer_get_time();
+    int made = 0;
+    std::string picture;
+    for (int c; (c = fgetc(f)) != EOF || !picture.empty();) {
+        if (c != '\n' && c != EOF) {
+            picture.push_back((char)c);
+            continue;
+        }
+        if (picture.empty()) continue;
+        std::string master = pictureFile(book, picture);
+        struct stat st;
+        if (stat(master.c_str(), &st) != 0) {
+            if (abandonOnInput && (Device::getInstance().inputPending() || Device::getInstance().consoleAsked)) {
+                Memory::released(f, fclose);
+                ESP_LOGI(TAG, "%s: gave way after %d pictures, %lld ms", path.c_str(), made,
+                         (long long)((esp_timer_get_time() - from) / 1000));
+                return GAVE_WAY;
+            }
+            Image::Mastered result;
+            {
+                // Each picture's decoding in pages of its own, given back once it is made.
+                Memory::Arena work("picture");
+                Image image(picture, book);
+                image.zip = epub.zipFile();
+                try {
+                    result = image.writeMaster(master);
+                } catch (const std::bad_alloc &) {
+                    Memory::report(picture.c_str(), "out of memory making its master; decoded where it is drawn");
+                    result = Image::Mastered::NO_MEMORY;
+                }
+            }
+            if (result == Image::Mastered::UNWRITTEN) {
+                Memory::released(f, fclose);
+                ESP_LOGW(TAG, "%s: a picture's master could not be written (%s)", path.c_str(), picture.c_str());
+                return FAILED;
+            }
+            made++;
+        }
+        picture.clear();
+        if (c == EOF) break;
+    }
+    Memory::released(f, fclose);
+    if (rename(pending.c_str(), list.c_str()) != 0) return FAILED;
+    if (made)
+        ESP_LOGI(TAG, "%s: %d pictures made in %lld ms", path.c_str(), made, (long long)((esp_timer_get_time() - from) / 1000));
+    return COMPILED;
+}
+
+// Which of a chapter's compiled files are there.
+enum class Stage { NONE, PICTURES, DONE };
+Stage stage(const std::string &book, const std::string &path)
+{
+    struct stat st;
+    if (stat(chapterFile(book, path, "xhtml").c_str(), &st) != 0 || stat(chapterFile(book, path, "sty").c_str(), &st) != 0)
+        return Stage::NONE;
+    std::string list = chapterFile(book, path, "pix");
+    if (stat(list.c_str(), &st) == 0) return Stage::DONE;
+    if (stat((list + ".part").c_str(), &st) == 0) return Stage::PICTURES;
+    return Stage::NONE;   // its list lost: compiled again
+}
+
+// Compile what is not there of the chapter: its text and styles, then its pictures.
+Outcome compileStages(EpubParser &epub, const std::string &path, bool abandonOnInput)
+{
+    const std::string &book = epub.get_path();
+    Stage at = stage(book, path);
+    if (at == Stage::NONE) {
+        // A chapter whose list was lost is written again, and FatFS renames onto no file.
+        remove(chapterFile(book, path, "xhtml").c_str());
+        remove(chapterFile(book, path, "sty").c_str());
+        Outcome outcome = compile(epub, path, chapterFile(book, path, "xhtml"), chapterFile(book, path, "sty"), abandonOnInput);
+        if (outcome != COMPILED) return outcome;
+    }
+    return at == Stage::DONE ? COMPILED : convertPictures(epub, path, abandonOnInput);
+}
+
 } // namespace
 
 bool isCompiled(EpubParser &epub, const std::string &path)
 {
     if (!on || !ready(epub.get_path())) return false;
-    struct stat st;
-    return stat(chapterFile(epub.get_path(), path, "xhtml").c_str(), &st) == 0 &&
-           stat(chapterFile(epub.get_path(), path, "sty").c_str(), &st) == 0;
+    return stage(epub.get_path(), path) == Stage::DONE;
 }
 
 Outcome compileChapter(EpubParser &epub, const std::string &path, bool abandonOnInput)
 {
     if (!on || !ready(epub.get_path())) return FAILED;
-    Outcome outcome = compile(epub, path, chapterFile(epub.get_path(), path, "xhtml"),
-                              chapterFile(epub.get_path(), path, "sty"), abandonOnInput);
+    Outcome outcome = compileStages(epub, path, abandonOnInput);
     if (outcome == FAILED && !abandonOnInput) {
         ESP_LOGE(TAG, "%s: refused; read from the book", path.c_str());
         refuse(path);
@@ -523,9 +656,8 @@ Outcome compileChapter(EpubParser &epub, const std::string &path, bool abandonOn
 std::unique_ptr<ByteSource> chapter(EpubParser &epub, const std::string &path)
 {
     if (!on || !ready(epub.get_path())) return nullptr;
-    std::string xhtml = chapterFile(epub.get_path(), path, "xhtml"), table = chapterFile(epub.get_path(), path, "sty");
-    struct stat st;
-    if (stat(xhtml.c_str(), &st) != 0 || stat(table.c_str(), &st) != 0) {
+    std::string xhtml = chapterFile(epub.get_path(), path, "xhtml");
+    if (stage(epub.get_path(), path) != Stage::DONE) {
         if (refused(path)) return nullptr;
         // Without PSRAM never under the layout asking for it: compiled with the view closed.
         if (!BOARD_PSRAM) throw Needed{path};
@@ -533,7 +665,7 @@ std::unique_ptr<ByteSource> chapter(EpubParser &epub, const std::string &path)
         // leaves the chapter read from the book, as it was before compiling, rather than
         // closing the book. What the compile wrote is removed as it unwinds.
         try {
-            if (compile(epub, path, xhtml, table) != COMPILED) return nullptr;
+            if (compileStages(epub, path, false) != COMPILED) return nullptr;
         } catch (const std::bad_alloc &) {
             Memory::report("compiling", "out of memory; the chapter is read from the book");
             return nullptr;

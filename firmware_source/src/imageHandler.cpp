@@ -3,6 +3,7 @@
 #include "cachePool.h"
 #include "allocation.h"
 #include "byteSource.h"
+#include "compiledChapter.h"
 #include "profile.h"
 #include "imageHandler.h"
 #include "renderer.h"
@@ -838,6 +839,9 @@ void Image::decodeAndScale(int targetW, int targetH)
 void Image::decodeAndScaleUnguarded(int targetW, int targetH)
 {
     format = detectFormat(imagePath);
+    // A compiled book's picture from its master, but for a survey (whose rows are the
+    // decoder's own) and a shape's alpha, which the master does not keep.
+    if (forcedShift < 0 && !alphaOnly && !(rowOutput && rowOutput->survey()) && fromMaster(targetW, targetH)) return;
     switch (format) {
         case ImageFormat::JPEG:
             decodeJPEGAndScale(targetW, targetH);
@@ -960,6 +964,7 @@ void Image::decodeJPEGAndScale(int targetW, int targetH)
                       std::all_of(info.v + 1, info.v + info.components, [](int v) { return v == 1; }));
     int stbShift = 0;
     while (stbShift < 3 && (info.width >> (stbShift + 1)) >= targetW && (info.height >> (stbShift + 1)) >= targetH) stbShift++;
+    if (forcedShift >= 0) stbShift = forcedShift;   // a master's level (writeMaster)
     if (info.progressive || !luminance) {
         decodeWithStb(*source, stbShift, targetW, targetH);
         return;
@@ -995,6 +1000,7 @@ void Image::decodeJPEGAndScale(int targetW, int targetH)
            (srcH >> (scale + 1)) >= targetH) {
         scale++;
     }
+    if (forcedShift >= 0) scale = forcedShift;   // a master's level (writeMaster)
 
     const int divisor = 1 << scale;
     const int decodeOptions = (scale == 0) ? 0 : divisor;
@@ -1552,7 +1558,315 @@ struct BandDrawer : RowOutput {
     }
 };
 
+// A picture's master (Image::writeMaster): the magic; the picture's entry in the book (its
+// CRC-32 and size), so a master of another file is not used; its own width and height; its
+// kind; the first JPEG reduction kept (a shift) and how many levels follow; whether it is
+// flat and the margins' grays beside, above and below, and both (Survey); then each level's
+// width, height, and where its rows begin. Numbers are little-endian, widths and heights 16
+// bits, the rest 32 or 8. Then the rows, sRGB gray, each level's in turn.
+const char MASTER_MAGIC[8] = {'D', 'X', 'M', 'S', 'T', ' ', '1', '\n'};
+constexpr size_t MASTER_HEADER = 60;
+constexpr int MASTER_LEVELS = 4;   // JPEG reductions 1, 1/2, 1/4, and 1/8
+enum MasterKind { MASTER_LEFT_OUT = 0, MASTER_JPEG = 1, MASTER_AVERAGED = 2 };
+struct MasterHeader {
+    uint32_t crc = 0, size = 0;
+    int width = 0, height = 0, kind = MASTER_LEFT_OUT, first = 0, count = 0;
+    bool flat = false;
+    uint8_t margins[3] = {255, 255, 255};
+    struct Level {
+        int width = 0, height = 0;
+        uint32_t at = 0;
+    } levels[MASTER_LEVELS];
+};
+
+void encodeMaster(const MasterHeader &m, uint8_t *b)
+{
+    auto put16 = [&](size_t at, int v) { b[at] = (uint8_t)v; b[at + 1] = (uint8_t)(v >> 8); };
+    auto put32 = [&](size_t at, uint32_t v) { for (int i = 0; i < 4; i++) b[at + i] = (uint8_t)(v >> (8 * i)); };
+    memset(b, 0, MASTER_HEADER);
+    memcpy(b, MASTER_MAGIC, sizeof MASTER_MAGIC);
+    put32(8, m.crc);
+    put32(12, m.size);
+    put16(16, m.width);
+    put16(18, m.height);
+    b[20] = (uint8_t)m.kind;
+    b[21] = (uint8_t)m.first;
+    b[22] = (uint8_t)m.count;
+    b[23] = m.flat;
+    memcpy(b + 24, m.margins, 3);
+    for (int i = 0; i < MASTER_LEVELS; i++) {
+        put16(28 + 8 * i, m.levels[i].width);
+        put16(30 + 8 * i, m.levels[i].height);
+        put32(32 + 8 * i, m.levels[i].at);
+    }
+}
+
+bool decodeMaster(const uint8_t *b, MasterHeader &m)
+{
+    auto get16 = [&](size_t at) { return b[at] | b[at + 1] << 8; };
+    auto get32 = [&](size_t at) { return b[at] | (uint32_t)b[at + 1] << 8 | (uint32_t)b[at + 2] << 16 | (uint32_t)b[at + 3] << 24; };
+    if (memcmp(b, MASTER_MAGIC, sizeof MASTER_MAGIC) != 0) return false;
+    m.crc = get32(8);
+    m.size = get32(12);
+    m.width = get16(16);
+    m.height = get16(18);
+    m.kind = b[20];
+    m.first = b[21];
+    m.count = b[22];
+    m.flat = b[23] != 0;
+    memcpy(m.margins, b + 24, 3);
+    for (int i = 0; i < MASTER_LEVELS; i++) m.levels[i] = {get16(28 + 8 * i), get16(30 + 8 * i), get32(32 + 8 * i)};
+    return m.count <= MASTER_LEVELS && m.first + m.count <= MASTER_LEVELS;
+}
+
+// The master at file, opened, if it is this picture's (its entry in the book unchanged).
+bool openMaster(Image &image, const std::string &file, MasterHeader &m, FILE *&f)
+{
+    f = fopen(file.c_str(), "rb");
+    if (!f) return false;
+    uint8_t b[MASTER_HEADER];
+    uint32_t crc;
+    size_t size;
+    if (fread(b, 1, sizeof b, f) == sizeof b && decodeMaster(b, m) && image.zip &&
+        image.zip->file_info(image.path().c_str(), crc, size) && crc == m.crc && size == m.size)
+        return true;
+    Memory::released(f, fclose);
+    return false;
+}
+
+// The level a picture drawn at width by height is resized from: the reduction its decoder
+// would choose (Image::decodeJPEGAndScale), or the one level of an averaged PNG; -1 if the
+// master does not keep it.
+int masterLevel(const MasterHeader &m, int width, int height)
+{
+    if (m.kind == MASTER_AVERAGED) return m.count == 1 ? 0 : -1;
+    if (m.kind != MASTER_JPEG) return -1;
+    int shift = 0;
+    while (shift < 3 && (m.width >> (shift + 1)) >= width && (m.height >> (shift + 1)) >= height) shift++;
+    int level = shift - m.first;
+    return level >= 0 && level < m.count ? level : -1;
+}
+
+// Writes the decoder's rows to a master as they come, averaged factor by factor pixels (in
+// linear light, an edge's fewer pixels by their number) where factor is above 1, and gives
+// them to a survey as they are decoded.
+struct MasterWriter : RowOutput {
+    FILE *file;
+    int factor;
+    Survey *surveying;
+    bool ok = true;
+    int width = 0, height = 0;          // the decoded rows'
+    int outWidth = 0, outHeight = 0, written = 0;
+    std::unique_ptr<uint32_t[]> sums;   // a band of rows' linear light, by output pixel
+    std::unique_ptr<uint8_t[]> out;
+    int inBand = 0;
+    MasterWriter(FILE *file, int factor, Survey *surveying) : file(file), factor(factor), surveying(surveying) {}
+    bool survey() const override { return true; }
+    void source(int y, int h, const uint8_t *row, int w) override
+    {
+        if (surveying) surveying->source(y, h, row, w);
+        if (!width) {
+            width = w;
+            height = h;
+            outWidth = (w + factor - 1) / factor;
+            outHeight = (h + factor - 1) / factor;
+            out.reset(new uint8_t[outWidth]());
+            if (factor > 1) sums.reset(new uint32_t[outWidth]());
+        }
+        if (factor == 1) {
+            put(row);
+            return;
+        }
+        const uint16_t *linear = toLinear();
+        for (int x = 0; x < w; x++) sums[x / factor] += linear[row[x]];
+        if (++inBand == factor || y == h - 1) {
+            for (int o = 0; o < outWidth; o++) {
+                uint32_t n = (uint32_t)std::min(factor, w - o * factor) * inBand;
+                out[o] = toSRGB((int)((sums[o] + n / 2) / n));
+            }
+            put(out.get());
+            memset(sums.get(), 0, outWidth * sizeof(uint32_t));
+            inBand = 0;
+        }
+    }
+    void put(const uint8_t *pixels)
+    {
+        if (written >= outHeight) return;
+        ok = ok && fwrite(pixels, 1, outWidth, file) == (size_t)outWidth;
+        written++;
+    }
+    // A decoder that ended early (a damaged file) leaves the rest black, as the resampler's
+    // finish does.
+    void finish()
+    {
+        if (!outWidth) return;
+        memset(out.get(), 0, outWidth);
+        while (written < outHeight) put(out.get());
+    }
+};
+
 } // namespace
+
+std::string Image::masterPath() const
+{
+    if (basePath.empty() || !Compiled::enabled()) return std::string();
+    return Compiled::pictureFile(basePath, imagePath);
+}
+
+bool Image::fromMaster(int targetW, int targetH)
+{
+    std::string file = masterPath();
+    if (file.empty()) return false;
+    if (!basePath.empty() && zip == nullptr) {
+        zipOwned = true;
+        zip = new ZipFile(basePath.c_str());
+    }
+    MasterHeader m;
+    FILE *f = nullptr;
+    if (!openMaster(*this, file, m, f)) return false;
+    auto closeFile = Memory::onUnwind([&] { if (f) fclose(f); });
+    if (m.kind == MASTER_LEFT_OUT) {
+        // Nothing decoded, as a picture its decoder failed on.
+        Memory::released(f, fclose);
+        std::vector<uint8_t>().swap(imageData);
+        return true;
+    }
+    int level = masterLevel(m, targetW, targetH);
+    if (level < 0 || fseek(f, (long)m.levels[level].at, SEEK_SET) != 0) {
+        Memory::released(f, fclose);
+        return false;
+    }
+    const int w = m.levels[level].width, h = m.levels[level].height;
+    RowResampler resampler(w, h, targetW, targetH, rowTarget(targetW, targetH), rowOutput);
+    std::unique_ptr<uint8_t[]> row(new uint8_t[w]);
+    for (int y = 0; y < h && fread(row.get(), 1, w, f) == (size_t)w; y++) resampler.add(row.get());
+    resampler.finish();   // a master cut short is black below, as a damaged picture is
+    Memory::released(f, fclose);
+    imageWidth = targetW;
+    imageHeight = targetH;
+    return true;
+}
+
+Image::Mastered Image::writeMaster(const std::string &file)
+{
+    ProfileSpan span(PROFILE_IMAGE);
+    int64_t from = esp_timer_get_time();
+    MasterHeader master;
+    if (basePath.empty()) return Mastered::LEFT_OUT;   // only a book's pictures have masters
+    if (zip == nullptr) {
+        zipOwned = true;
+        zip = new ZipFile(basePath.c_str());
+    }
+    size_t entrySize;
+    if (!zip->file_info(imagePath.c_str(), master.crc, entrySize)) return Mastered::LEFT_OUT;
+    master.size = (uint32_t)entrySize;
+    prepare();
+    const int sourceW = imageWidth, sourceH = imageHeight;
+    master.width = sourceW;
+    master.height = sourceH;
+    std::string part = file + ".part";
+    FILE *f = fopen(part.c_str(), "wb");
+    if (!f) return Mastered::UNWRITTEN;
+    auto discard = Memory::onUnwind([&] {
+        if (f) fclose(f);
+        remove(part.c_str());
+    });
+    uint8_t header[MASTER_HEADER] = {};
+    bool ok = fwrite(header, 1, sizeof header, f) == sizeof header;
+    // One decoding at a JPEG's shift, its rows (averaged factor by factor) written and given to
+    // the survey; false if it decoded nothing. Called with a target of -1 by -1, which only a
+    // decoder that finishes sets as the picture's size.
+    struct Restore {
+        Image &image;
+        int w, h;
+        ~Restore()
+        {
+            image.rowOutput = nullptr;
+            image.forcedShift = -1;
+            image.imageWidth = w;
+            image.imageHeight = h;
+        }
+    } restore{*this, sourceW, sourceH};
+    auto pass = [&](int shift, int factor, Survey *survey, MasterHeader::Level &level) {
+        auto writer = std::make_unique<MasterWriter>(f, factor, survey);
+        level.at = (uint32_t)ftell(f);
+        rowOutput = writer.get();
+        forcedShift = shift;
+        imageWidth = sourceW;
+        imageHeight = sourceH;
+        decodeAndScaleUnguarded(-1, -1);
+        bool finished = imageWidth == -1;
+        rowOutput = nullptr;
+        forcedShift = -1;
+        imageWidth = sourceW;
+        imageHeight = sourceH;
+        if (!finished || !writer->outWidth) return false;
+        writer->finish();
+        ok = ok && writer->ok;
+        level.width = writer->outWidth;
+        level.height = writer->outHeight;
+        return true;
+    };
+    bool decoded = sourceW > 0 && sourceH > 0 && (format == ImageFormat::JPEG || format == ImageFormat::PNG);
+    // Sizes are drawn up to the panel's (a page, a cover), so a level as large as the panel
+    // on both sides serves them all.
+    const int most = std::max(EPD_WIDTH, EPD_HEIGHT);
+    auto survey = std::make_unique<Survey>();
+    if (decoded && format == ImageFormat::JPEG) {
+        // From the least reduction the survey decodes at (decodeAndScale(1, 1)) to the
+        // greatest whose picture is still as large as the panel.
+        int last = 0;
+        while (last < 3 && (sourceW >> (last + 1)) >= 1 && (sourceH >> (last + 1)) >= 1) last++;
+        int first = last;
+        while (first > 0 && !((sourceW >> first) >= most && (sourceH >> first) >= most)) first--;
+        master.kind = MASTER_JPEG;
+        master.first = first;
+        master.count = last - first + 1;
+        for (int shift = last; decoded && shift >= first; shift--)
+            decoded = pass(shift, 1, shift == last ? survey.get() : nullptr, master.levels[shift - first]);
+    } else if (decoded) {
+        int halvings = 0;
+        while ((sourceW >> (halvings + 1)) >= most && (sourceH >> (halvings + 1)) >= most) halvings++;
+        master.kind = MASTER_AVERAGED;
+        master.count = 1;
+        decoded = pass(0, 1 << halvings, survey.get(), master.levels[0]);
+    }
+    if (decoded && survey->pixels) {
+        master.flat = flatPicture(survey->histogram, survey->pixels);
+        master.margins[0] = survey->margin(true, false);
+        master.margins[1] = survey->margin(false, true);
+        master.margins[2] = survey->margin(true, true);
+    } else {
+        // Left out: the header alone.
+        decoded = false;
+        MasterHeader none;
+        none.crc = master.crc;
+        none.size = master.size;
+        none.width = sourceW;
+        none.height = sourceH;
+        master = none;
+        ok = Memory::released(f, fclose) == 0;
+        f = fopen(part.c_str(), "wb");
+        if (!f) return Mastered::UNWRITTEN;
+    }
+    encodeMaster(master, header);
+    ok = ok && fseek(f, 0, SEEK_SET) == 0 && fwrite(header, 1, sizeof header, f) == sizeof header;
+    ok = Memory::released(f, fclose) == 0 && ok;
+    remove(file.c_str());
+    if (!ok || rename(part.c_str(), file.c_str()) != 0) {
+        remove(part.c_str());
+        ESP_LOGW(TAG, "%s: its master could not be written", imagePath.c_str());
+        return Mastered::UNWRITTEN;
+    }
+    if (!decoded) {
+        ESP_LOGW(TAG, "%s: nothing decoded; its master draws nothing", imagePath.c_str());
+        return Mastered::LEFT_OUT;
+    }
+    ESP_LOGI(TAG, "%s: master of %dx%d made, %d level%s from %dx%d, in %lld ms", imagePath.c_str(), sourceW, sourceH,
+             master.count, master.count == 1 ? "" : "s", master.levels[0].width, master.levels[0].height,
+             (long long)((esp_timer_get_time() - from) / 1000));
+    return Mastered::WRITTEN;
+}
 
 namespace {
 
@@ -1791,7 +2105,23 @@ void Image::drawInBands(Renderer &renderer, int startX, int startY, int width, i
     const bool margins = page && (w < width || h < height);
     const int left = margins ? (width - w) / 2 : 0, top = margins ? (height - h) / 2 : 0;
     const int areaW = margins ? width : w, areaH = margins ? height : h;
-    std::string file = cachePath(w, h);
+    // A compiled book's picture is drawn from its master, as it reads it (decodeAndScale),
+    // with what the survey found kept there: never decoded in the layout, nor held whole.
+    MasterHeader master;
+    bool mastered = false;
+    if (std::string path = masterPath(); !path.empty()) {
+        if (zip == nullptr) {
+            zipOwned = true;
+            zip = new ZipFile(basePath.c_str());
+        }
+        FILE *f = nullptr;
+        if (openMaster(*this, path, master, f)) {
+            Memory::released(f, fclose);
+            if (master.kind == MASTER_LEFT_OUT) return;
+            mastered = masterLevel(master, w, h) >= 0;
+        }
+    }
+    std::string file = mastered ? std::string() : cachePath(w, h);
     auto listed = [&](const PictureNames &list) {
         return std::any_of(list.begin(), list.end(), [&](const PictureName &n) { return std::string_view(n) == file; });
     };
@@ -1826,31 +2156,38 @@ void Image::drawInBands(Renderer &renderer, int startX, int startY, int width, i
         ~Clear() { image.rowOutput = nullptr; }
     } clear{*this};
     try {
-        // The survey and the drawer in the heap, as the decoders' state: this runs in a
-        // chapter's layout.
-        auto survey = std::make_unique<Survey>();
-        rowOutput = survey.get();
-        decodeAndScaleUnguarded(1, 1);   // the least size the decoder gives
-        imageWidth = sourceW;
-        imageHeight = sourceH;
-        if (!survey->pixels) {
-            ESP_LOGE(TAG, "Nothing decoded of %s; the picture is left out", imagePath.c_str());
-            return;
+        bool flat = master.flat;
+        uint8_t marginGray = margins ? master.margins[((w < width) | (h < height) << 1) - 1] : 255;
+        if (!mastered) {
+            // The survey and the drawer in the heap, as the decoders' state: this runs in a
+            // chapter's layout.
+            auto survey = std::make_unique<Survey>();
+            rowOutput = survey.get();
+            decodeAndScaleUnguarded(1, 1);   // the least size the decoder gives
+            rowOutput = nullptr;
+            imageWidth = sourceW;
+            imageHeight = sourceH;
+            if (!survey->pixels) {
+                ESP_LOGE(TAG, "Nothing decoded of %s; the picture is left out", imagePath.c_str());
+                return;
+            }
+            flat = flatPicture(survey->histogram, survey->pixels);
+            if (margins) marginGray = survey->margin(w < width, h < height);
         }
-        Ditherer ditherer(w, flatPicture(survey->histogram, survey->pixels));
+        Ditherer ditherer(w, flat);
         renderer.beginPicture(startX, startY, areaW, areaH);
         if (margins) {
-            uint8_t level = ditherer.solid(survey->margin(w < width, h < height));
+            uint8_t level = ditherer.solid(marginGray);
             renderer.fillPicture(startX, startY, width, top, level);
             renderer.fillPicture(startX, startY + top + h, width, height - top - h, level);
             renderer.fillPicture(startX, startY + top, left, h, level);
             renderer.fillPicture(startX + left + w, startY + top, width - left - w, h, level);
         }
-        survey.reset();
         auto drawer = std::make_unique<BandDrawer>(renderer, startX + left, startY + top, top, std::move(ditherer), w);
         rowOutput = drawer.get();
         decodeAndScaleUnguarded(w, h);
-        ESP_LOGI(TAG, "%s drawn in bands, %dx%d into %dx%d", imagePath.c_str(), sourceW, sourceH, w, h);
+        ESP_LOGI(TAG, "%s drawn in bands%s, %dx%d into %dx%d", imagePath.c_str(), mastered ? " from its master" : "",
+                 sourceW, sourceH, w, h);
     } catch (const std::bad_alloc &) {
         Memory::report(imagePath.c_str(), "out of memory; the picture is left out");
         renderer.fillPicture(startX, startY, areaW, areaH, 255);
