@@ -594,8 +594,20 @@ void main_task(void *param) {
     gpio_set_direction(GPIO_NUM_16, GPIO_MODE_INPUT); //configure the usb detect pin power button pin
     gpio_pulldown_en(GPIO_NUM_16); 
     gpio_hold_en(GPIO_NUM_16);
-    gpio_set_direction(GPIO_NUM_42, GPIO_MODE_INPUT);
-    gpio_pulldown_en(GPIO_NUM_42);
+    // The power button's pin configured whole (gpio_config: its GPIO function, its pull-up
+    // off): the ROM's download mode routes the USB controller's external PHY signals to GPIO38
+    // to 42, and a reset short of a power on keeps that pad's setup, which setting the
+    // direction and the pull-down alone left. After a flash, unplugging USB read as a tap of
+    // the power button (standby, its light sleep for the hour, not the idle deep sleep).
+    gpio_hold_dis(GPIO_NUM_42);
+    gpio_config_t powerButton = {
+        .pin_bit_mask = 1ULL << GPIO_NUM_42,
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_ENABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    gpio_config(&powerButton);
     gpio_hold_en(GPIO_NUM_42);
 
     gpio_pullup_dis(USB_POWER_TRIGGER);
@@ -1309,7 +1321,18 @@ void main_task(void *param) {
         // A tap of the power button enters standby, as a phone's or e-reader's does; held
         // 3 s, it powers off.
         static bool tapStandby = false, standbyDrawn = false;
-        if(gpio_get_level(GPIO_NUM_42))
+        // Down for three readings a tick apart (20 to 30 ms), as a tap is far longer: a single
+        // reading high was taken for one, and unplugging USB, which pulses the line, entered
+        // standby by the power button's path (light sleep for the hour, not the deep sleep an
+        // idle device on battery goes to).
+        bool powerDown = gpio_get_level(GPIO_NUM_42);
+        for(int i = 0; powerDown && i < 2; i++)
+        {
+            vTaskDelay(1);
+            powerDown = gpio_get_level(GPIO_NUM_42);
+            if(!powerDown) Trace::note(Trace::NOTE, 42, i + 1);   // a pulse, not a press
+        }
+        if(powerDown)
         {
             // The standby screen at once, as the button goes down; let go while the LED
             // flashes and the device goes to sleep, hold on until it goes dark and the
