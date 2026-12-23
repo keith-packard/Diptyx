@@ -49,6 +49,9 @@
 #include "mtp.h"
 #include "cardFs.h"
 #include "cardDisk.h"
+#include "trace.h"
+#include "driver/rtc_io.h"
+#include "hal/rtc_io_periph.h"
 #include "response.h"
 #include "ff.h"
 
@@ -419,8 +422,37 @@ static bool radiosRunning()
     return Wifi::running() || Wifi::connected() || Bluetooth::running();
 }
 
+// The console's "standby after REST SLEEP", for testing: idle times in place of the settings',
+// 0 for theirs.
+static int64_t testRestUs = 0, testSleepUs = 0;
+
+// Why this boot began (esp_sleep_get_wakeup_cause), and after a deep sleep's ext1 wake, the
+// pins that woke it, for the status line.
+static esp_sleep_wakeup_cause_t bootWakeCause = ESP_SLEEP_WAKEUP_UNDEFINED;
+static uint64_t bootWakePins = 0;
+
+// What has held the main loop awake for input (inputBusy), by reason, as the status line and
+// the trace tell them: a change settling, presses or keys queued, a press latched and not yet
+// acted on, a button down, a screen owed, the panels updating, and presses held back past
+// the latch timeout. busySince is when the stretch began (0 none), busyDuring every reason
+// seen in it.
+constexpr uint32_t BUSY_SETTLING = 1, BUSY_QUEUED = 2, BUSY_LATCHED = 4, BUSY_BUTTON_DOWN = 8, BUSY_DRAW_OWED = 16,
+                   BUSY_UPDATING = 32, BUSY_HELD_BACK = 64;
+static uint32_t busyNow = 0, busyDuring = 0;
+static bool heldBack = false;   // this pass, presses waited and the latch timeout held them back
+static int64_t busySince = 0, busyReported = 0, drawOwedSince = 0;
+
+// How long idle before resting (the radios off, the page left up); 0 never.
+static int64_t restAfterUs(const Device &device)
+{
+    if (testRestUs) return testRestUs;
+    if (device.deviceSettings.standbyTimeout <= 0) return 0;
+    return device.deviceSettings.standbyTimeout * 60000000LL;
+}
+
 static int64_t standbyAfterUs(const Device &device)
 {
+    if (testSleepUs) return testSleepUs;
     if (device.deviceSettings.standbyTimeout <= 0) return 0;
     return device.deviceSettings.standbyTimeout * 60000000LL + (radiosRunning() ? 0 : LIGHT_STANDBY_US);
 }
@@ -470,6 +502,7 @@ static bool lightStandby(Renderer *renderer)
             vTaskDelay(pdMS_TO_TICKS(10));
     }
     ESP_LOGI(TAG, "Standby: light sleep for up to %lld minutes", (long long)(LIGHT_STANDBY_US / 60000000));
+    Trace::note(Trace::LIGHT_STANDBY);
     esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
     for (int i = 0; i < NUM_BUTTONS; i++) gpio_wakeup_enable(button_pins[i], GPIO_INTR_LOW_LEVEL);
     gpio_wakeup_enable(USB_POWER_TRIGGER, GPIO_INTR_LOW_LEVEL);   // the power button, or USB plugged in
@@ -551,6 +584,9 @@ void main_task(void *param) {
     cJSON_InitHooks(&hooks);
     memoryCheckpoint("main task");
     esp_sleep_wakeup_cause_t wakeupReason = esp_sleep_get_wakeup_cause();
+    bootWakeCause = wakeupReason;
+    bootWakePins = wakeupReason == ESP_SLEEP_WAKEUP_EXT1 ? esp_sleep_get_ext1_wakeup_status() : 0;
+    Trace::note(Trace::BOOT, (uint32_t)esp_reset_reason(), (uint32_t)wakeupReason | (uint32_t)(bootWakePins << 8));
     bool debugStandbyWake = wakeupReason==ESP_SLEEP_WAKEUP_TIMER && debugStandbyMagic==DEBUG_STANDBY_MAGIC;
     debugStandbyMagic = 0;
     gpio_set_direction(GPIO_NUM_16, GPIO_MODE_INPUT); //configure the usb detect pin power button pin
@@ -844,6 +880,7 @@ void main_task(void *param) {
     EpdIf::skipHook = []() { return Device::getInstance().drawOwed; };
     Bluetooth::setWakeHook(Device::wake);
     pauseStartupDeadline();
+    Trace::note(Trace::MAIN_LOOP, (uint32_t)Device::getInstance().state);
     while(1) try //this is the main interaction loop; a pass that throws is abandoned (recoverFromShortage)
     {
         // Record when the last actions finished, for key repeat. Once an action has finished
@@ -858,6 +895,9 @@ void main_task(void *param) {
         // idle spell was.
         if(latchesTaken)
         {
+            uint32_t latchedPins = 0;
+            for(int i=0;i<NUM_BUTTONS;i++) if(device.buttonLatchedStates[button_pins[i]]) latchedPins |= 1u << button_pins[i];
+            if(latchedPins) Trace::note(Trace::ACTED, latchedPins, device.lastPress);
             readyOwed |= device.finishButtonActions();
             readyOwed |= device.lastPress != readiedPress;
             if(device.lastPress != readiedPress) noticeShown = false;   // the press draws the screen
@@ -990,12 +1030,37 @@ void main_task(void *param) {
         // so a held button would not repeat.
         // The display task keeps the chip awake while it draws, with its own lock.
         bool inputBusy = Device::inputSettlingNow() || device.inputPending() || anyButtonDown || device.drawOwed;
+        {
+            // Why, kept for the status line, and a stretch of it longer than 10 s traced (every
+            // 10 s), so a loop that will not rest says why after the fact.
+            int64_t at = esp_timer_get_time();
+            bool latched = false;
+            for(int i=0;i<NUM_BUTTONS;i++) latched |= device.buttonLatchedStates[button_pins[i]] != 0;
+            busyNow = (Device::inputSettlingNow() ? BUSY_SETTLING : 0) | (device.buttonEventCount > 0 ? BUSY_QUEUED : 0) |
+                      (latched ? BUSY_LATCHED : 0) | (anyButtonDown ? BUSY_BUTTON_DOWN : 0) |
+                      (device.drawOwed ? BUSY_DRAW_OWED : 0) | (renderer->epd.updating() ? BUSY_UPDATING : 0) |
+                      (heldBack ? BUSY_HELD_BACK : 0);
+            if(device.drawOwed && !drawOwedSince) { drawOwedSince = at; Trace::note(Trace::DRAW_OWED, (uint32_t)device.state); }
+            else if(!device.drawOwed && drawOwedSince) { drawOwedSince = 0; Trace::note(Trace::DRAWN, (uint32_t)device.state); }
+            if(!inputBusy) busySince = busyReported = 0, busyDuring = 0;
+            else {
+                if(!busySince) busySince = busyReported = at;
+                busyDuring |= busyNow;
+                if(at - busyReported > 10000000) {
+                    busyReported = at;
+                    Trace::note(Trace::STUCK, busyDuring | busyNow << 8, (uint32_t)((at - busySince) / 1000000));
+                    ESP_LOGW(TAG, "input busy %lld s: now %02x, during %02x; queued %d, latch timeout %+lld ms",
+                             (long long)((at - busySince) / 1000000), (unsigned)busyNow, (unsigned)busyDuring,
+                             device.buttonEventCount, (long long)((device.latchTimeOut - at) / 1000));
+                }
+            }
+        }
         // The rest of what is due: standby after the chosen idle minutes, a note's save after
         // a pause in typing, and Bluetooth's stop after its idle minutes.
         if(int64_t after = standbyAfterUs(device))   // 0 is Never
             dueBy(last_interaction_time + after + 100000);
-        if(!device.resting && device.deviceSettings.standbyTimeout > 0 && !radiosRunning())
-            dueBy(last_interaction_time + device.deviceSettings.standbyTimeout*60000000LL + 100000);
+        if(int64_t restAfter = restAfterUs(device); !device.resting && restAfter > 0 && !radiosRunning())
+            dueBy(last_interaction_time + restAfter + 100000);
         dueBy(NoteEditor::instance().saveDue());
         dueBy(NoteEditor::instance().finishDue());
         if(device.state != Device::State::Notes) dueBy(renderer->epd.draftsFinishDue());
@@ -1042,6 +1107,7 @@ void main_task(void *param) {
         // latched here, if it has not been already.
         device.deferDraws = true;   // keys typed into a note change it; it is drawn above
         latchesTaken = false;
+        heldBack = device.inputPending() && esp_timer_get_time() <= device.latchTimeOut;
         device.latchQueued();
         device.deferDraws = false;
         // A press with the panels powered down starts them up now, while it is acted on.
@@ -1275,6 +1341,7 @@ void main_task(void *param) {
                 tud_connect();
             }
             device.usb_state=Device::usbState::Charging;
+            Trace::note(Trace::USB, 1);
             gpio_wakeup_disable(USB_POWER_TRIGGER);
             gpio_wakeup_enable(USB_POWER_TRIGGER,GPIO_INTR_HIGH_LEVEL);
             esp_sleep_enable_gpio_wakeup();
@@ -1285,6 +1352,7 @@ void main_task(void *param) {
         if(!gpio_get_level(GPIO_NUM_16) && device.usb_state!=Device::usbState::Unconnected) //check if the usb cable is now disconnected
         {
             device.usb_state=Device::usbState::Unconnected;
+            Trace::note(Trace::USB, 0);
             gpio_wakeup_disable(USB_POWER_TRIGGER);
             gpio_wakeup_enable(USB_POWER_TRIGGER,GPIO_INTR_LOW_LEVEL);
             esp_sleep_enable_gpio_wakeup();
@@ -1438,10 +1506,10 @@ void main_task(void *param) {
         // a menu shows "Standby" where its clock goes, which stops. A press or a computer's
         // request ends it: the menu is drawn again whole, its clock back (a move would draw
         // only the rows it changes).
-        bool rest = device.deviceSettings.standbyTimeout > 0 && !radiosRunning() &&
-                    now - last_interaction_time > device.deviceSettings.standbyTimeout*60000000LL;
+        bool rest = restAfterUs(device) > 0 && !radiosRunning() && now - last_interaction_time > restAfterUs(device);
         if(rest != device.resting)
         {
+            Trace::note(Trace::RESTING, rest);
             ESP_LOGI(TAG, "%s", rest ? "Resting: the radios off, the page stays up until deep sleep" : "Resting no longer");
             device.resting = rest;
             if(device.state==Device::State::Menu)
@@ -1465,6 +1533,7 @@ void main_task(void *param) {
             bool lightDone = !debugStandbyRequested && !tapStandby && !consoleStandbyRequested && !radiosRunning();
             ESP_LOGI(TAG, "Entering standby: %s", tapStandby ? "the power button" : consoleStandbyRequested ? "the console" :
                      lightDone ? "inactivity, the radios off: deep sleep" : "inactivity");
+            Trace::note(Trace::STANDBY, tapStandby ? 1 : consoleStandbyRequested ? 2 : debugStandbyRequested ? 3 : 0, lightDone);
             consoleStandbyRequested = false;
             bookHandler->saveOwed();
             if(!standbyDrawn)   // the power button drew it already
@@ -1498,6 +1567,7 @@ void main_task(void *param) {
             if(!debugStandbyRequested && (!lightDone || gpio_get_level(GPIO_NUM_16)) && lightStandby(renderer))
             {
                 ESP_LOGI(TAG, "Standby: resumed");
+                Trace::note(Trace::RESUMED);
                 device.rearmButtons();   // standby set the buttons' wakeups
                 tapStandby = standbyDrawn = false;
                 device.clearButtonLatches();
@@ -1527,6 +1597,7 @@ void main_task(void *param) {
                 debugStandbyMagic = DEBUG_STANDBY_MAGIC;
                 esp_sleep_enable_timer_wakeup(3 * 1000000ULL);
             }
+            Trace::note(Trace::DEEP_SLEEP, 0, debugStandbyRequested ? 0 : device.deviceSettings.standbyShutdown * 24 * 60);
             esp_deep_sleep_start();
         }
 
@@ -1752,6 +1823,12 @@ static uint64_t appMainAt;
 // a host learns why the main loop does not answer other commands.
 static void printStatusBody(void *param);
 // A task, so nothing may be thrown back into FreeRTOS, nor may it return.
+static void printTrace(void *) noexcept
+{
+    Trace::print();
+    vTaskDelete(nullptr);
+}
+
 static void printStatus(void *param) noexcept
 {
     Memory::guarded("printStatus", [&] { printStatusBody(param); });
@@ -1786,6 +1863,31 @@ static void printStatusBody(void *param)
         printf("battery: %.3f V %lld s ago; on battery %.3f V %lld s ago\n", device.lastVolts, (long long)((up - device.lastVoltsAt) / 1000000),
                device.lastBatteryVolts, device.lastBatteryVoltsAt ? (long long)((up - device.lastBatteryVoltsAt) / 1000000) : -1LL);
     printf("sleep: other wakes' causes %08x\n", (unsigned)sleepRecord.otherCauses);
+    {
+        // What holds the main loop awake for input (BusyReason), the buttons as the firmware
+        // takes them and as their pins read, and how this boot began.
+        int64_t now = esp_timer_get_time();
+        unsigned latched = 0, down = 0, levels = 0;
+        for (int i = 0; i < NUM_BUTTONS; i++) {
+            gpio_num_t pin = button_pins[i];
+            if (device.buttonLatchedStates[pin]) latched |= 1u << pin;
+            if (device.buttonStates[pin]) down |= 1u << pin;
+            if (gpio_get_level(pin)) levels |= 1u << pin;
+        }
+        printf("input: busy %lld ms, now %02x, during %02x (1 settling, 2 queued, 4 latched, 8 down, 10 draw owed, "
+               "20 updating, 40 held back); queued %d, latched %02x, down %02x, pins high %02x, latch timeout %+lld ms, "
+               "draw owed %lld ms\n",
+               busySince ? (long long)((now - busySince) / 1000) : 0LL, (unsigned)busyNow, (unsigned)busyDuring,
+               device.buttonEventCount, latched, down, levels, (long long)((device.latchTimeOut - now) / 1000),
+               drawOwedSince ? (long long)((now - drawOwedSince) / 1000) : 0LL);
+        auto rtcMuxed = [](gpio_num_t pin) {
+            int n = rtc_io_number_get(pin);
+            return n >= 0 && (REG_READ(rtc_io_desc[n].reg) & rtc_io_desc[n].mux) != 0;
+        };
+        printf("wake: cause %d, ext1 pins %llx; gpio15 %s, level %d; gpio16 level %d, gpio42 level %d\n", (int)bootWakeCause,
+               (unsigned long long)bootWakePins, rtcMuxed(USB_POWER_TRIGGER) ? "rtc" : "digital", gpio_get_level(USB_POWER_TRIGGER),
+               gpio_get_level(GPIO_NUM_16), gpio_get_level(GPIO_NUM_42));
+    }
     printf("sleep: up %lld s, asleep %lld ms (%d%%), %u light sleeps (woken by timer %u, gpio %u, other %u, "
            "%u tries that did not sleep; pins at the last gpio wake %08x %08x), "
            "passes kept awake by usb %u, repeat %u, wifi %u, paginating %u, input %u\n",
@@ -2171,6 +2273,30 @@ static void cdcReceivedBody(int itf, cdcacm_event_t *event)
             if(strcmp(line, "standby") == 0)
             {
                 consoleStandbyRequested = true;
+                continue;
+            }
+            // "standby after REST SLEEP": for testing what follows standby without the wait,
+            // idle times in seconds in place of the settings' (until a restart): the radios
+            // off and the page left up after REST, the standby screen and deep sleep after
+            // SLEEP, as after the standby timeout and the hour of rest. "standby after 0 0"
+            // goes back to the settings'.
+            if(strncmp(line, "standby after ", 14) == 0)
+            {
+                int rest = 0, sleep = 0;
+                if(sscanf(line + 14, "%d %d", &rest, &sleep) == 2 && rest >= 0 && sleep >= rest)
+                {
+                    testRestUs = rest * 1000000LL;
+                    testSleepUs = sleep * 1000000LL;
+                    printf("standby after: rest %d s, deep sleep %d s%s\n", rest, sleep, rest ? "" : " (the settings')");
+                }
+                else printf("standby after: REST SLEEP, in seconds, SLEEP at least REST\n");
+                continue;
+            }
+            if(strcmp(line, "trace") == 0)
+            {
+                // From a task of its own, as status is: printed from this one, everything after
+                // the first few events was lost.
+                xTaskCreate(printTrace, "printTrace", 4096, NULL, 5, NULL);
                 continue;
             }
             if(strcmp(line, "wifi status") == 0)

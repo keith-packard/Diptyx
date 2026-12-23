@@ -71,6 +71,7 @@ std::string Device::clockText()
 #include "esp_timer.h"
 #include "esp_pm.h"
 #include "esp_littlefs.h"
+#include "trace.h"
 
 static const char *TAG = "DEVICE_SETTINGS";
 
@@ -742,6 +743,7 @@ uint32_t Device::queueButton(gpio_num_t pin, bool down, bool jump, int64_t time)
         {number, time ? time : esp_timer_get_time(), (uint8_t)pin, down, jump, false, 0, 0, 0};
     buttonEventCount++;
     taskEXIT_CRITICAL(&buttonEventLock);
+    Trace::note(Trace::QUEUED, pin, down);
     if (dropped) ESP_LOGW("Device", "button events full: the oldest dropped");
     wake();
     return number;
@@ -893,6 +895,7 @@ int Device::DeviceSettings::doubleTapWindow(int pin) const
 
 void Device::latchPress(gpio_num_t pin, bool jump, uint32_t number, int64_t time)
 {
+    Trace::note(Trace::LATCHED, pin, number);
     if (jump) {
         doubleTapDetected = true;
         pageKey = true;
