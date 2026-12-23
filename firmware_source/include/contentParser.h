@@ -80,6 +80,9 @@ public:
     // Without PSRAM, the characters a line has room for as the parser is made: a line of
     // monospace code at the X3's smallest size, with room to spare.
     static const size_t LINE_RESERVED = 128;
+    // Without PSRAM, whether its text buffers are the ones lent to every layout's parser
+    // (contentParser.cpp), given back as it ends.
+    bool borrowed = false;
     int lineBufferWidth=0;
     int maxLines = 0;
     int fontHeight = 0;

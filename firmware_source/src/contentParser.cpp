@@ -15,17 +15,45 @@
 
 static const char *TAG = "contentParser";
 
+namespace {
+// Without PSRAM, a layout's text buffers, made once, in what lasts, and lent to each layout's
+// parser: made for each, a line's characters alone took 5.6 KB in one piece, which on the X3,
+// once the heap had broken up, a layout could fail to have before it set a word. A buffer
+// that grew in a layout moved into its arena, and is let go rather than kept; the next layout
+// makes it again, in what lasts. A parser made while the buffers are lent (one within
+// another's layout) makes its own.
+struct TextBuffers {
+    std::vector<uint32_t> paragraphText;
+    std::vector<int> textOverflowBuffer;
+    std::vector<TextCharacter> line, word;
+    bool lent = false;
+} spare;
+} // namespace
+
 ContentParser::ContentParser(Renderer* renderer)
 {
     this->renderer = renderer;
     this->currentLine = 0;
     this->currentTextBlockIndex = 0;
-    if (!BOARD_PSRAM) {
+    if (!BOARD_PSRAM && !spare.lent) {
+        {
+            Memory::Region::Use region(Memory::lasting);
+            spare.paragraphText.reserve(BIDI_PARAGRAPH_LIMIT + 256);
+            spare.textOverflowBuffer.reserve(1024);
+            // A line's and a word's characters, which grew by doubling as longer ones came,
+            // until a line of Programming Rust's code needed 5.6 KB in one piece late in a
+            // chapter, where none was left.
+            spare.line.reserve(LINE_RESERVED);
+            spare.word.reserve(LINE_RESERVED / 2);
+        }
+        paragraphText.swap(spare.paragraphText);
+        textOverflowBuffer.swap(spare.textOverflowBuffer);
+        line.swap(spare.line);
+        word.swap(spare.word);
+        spare.lent = borrowed = true;
+    } else if (!BOARD_PSRAM) {
         paragraphText.reserve(BIDI_PARAGRAPH_LIMIT + 256);
-        textOverflowBuffer.reserve(1024);   // as paragraphText, before the heap breaks apart
-        // And a line's and a word's characters, which grew by doubling as longer ones came,
-        // until a line of Programming Rust's code needed 5.6 KB in one piece late in a
-        // chapter, where none was left.
+        textOverflowBuffer.reserve(1024);
         line.reserve(LINE_RESERVED);
         word.reserve(LINE_RESERVED / 2);
     }
@@ -33,6 +61,19 @@ ContentParser::ContentParser(Renderer* renderer)
 
 ContentParser::~ContentParser()
 {
+    if (!borrowed) return;
+    // Given back emptied, each only if it did not grow, so it is still the block made in what
+    // lasts; one that grew is freed with the parser.
+    auto giveBack = [](auto &mine, auto &theirs, size_t reserved) {
+        if (mine.capacity() != reserved) return;
+        mine.clear();
+        theirs.swap(mine);
+    };
+    giveBack(paragraphText, spare.paragraphText, BIDI_PARAGRAPH_LIMIT + 256);
+    giveBack(textOverflowBuffer, spare.textOverflowBuffer, 1024);
+    giveBack(line, spare.line, LINE_RESERVED);
+    giveBack(word, spare.word, LINE_RESERVED / 2);
+    spare.lent = false;
 }
 
 // Return the lines used on this page, counting block spacing and the extra height of the
