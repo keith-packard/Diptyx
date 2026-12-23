@@ -48,6 +48,12 @@ namespace Ninep {
     // until the connection resets (gen is no longer Mtp::generation()) or an MTP command
     // comes, whose bytes are copied into rest (at most restSize) and their count returned.
     uint32_t serveSession(const uint8_t *first, uint32_t n, uint32_t gen, uint8_t *rest, uint32_t restSize);
+    // The X3 (no USB OTG, so no second port): serve one session on the console's own port,
+    // lent by the console's "9p" command, until the host sends "~9p end\n" in place of a
+    // message, leaves the bus, or is silent for 30 s holding no files (a kernel mount holds
+    // its root until unmounted). Messages are at most 8 KB. Returns how it ended, for the
+    // console: "ended" when the host ended it.
+    const char *serveConsole();
     // The USB connection was reset, pulled, or configured again, or the host closed the
     // port: the session is over (connectionReset, from the USB task), and endSession, from
     // the MTP task, closes its files.

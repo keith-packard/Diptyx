@@ -36,6 +36,7 @@
 #include "device.h"
 #include "menuHandler.h"
 #include "miniCSS.h"
+#include "ninep.h"
 #include "notificationHandler.h"
 #include "reader.h"
 #include "renderer.h"
@@ -50,6 +51,7 @@
 #include "esp_sleep.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "nvs_flash.h"
 #include <dirent.h>
@@ -169,7 +171,9 @@ static void stallMonitor(void *task) noexcept
     uint32_t last = passes, still = 0;
     while (true) {
         vTaskDelay(pdMS_TO_TICKS(1000));
-        if (passes != last) {
+        // A 9P session holds the main task for as long as a host copies; a request within the
+        // last minute is progress.
+        if (passes != last || esp_timer_get_time() - Ninep::lastRequest() < 60 * 1000000LL) {
             last = passes;
             still = 0;
             continue;
@@ -287,6 +291,40 @@ static std::atomic<bool> dumpOwed{false};
 static std::atomic<bool> facesOwed{false};
 // TEMPORARY: the console asked how many books and folders the card holds ("books").
 static std::atomic<bool> booksOwed{false};
+// The console asked for a 9P session ("9p"): the main task serves it on the console's port,
+// and the console task, waiting on ninepDone, reads nothing of it.
+static std::atomic<bool> ninepOwed{false};
+static SemaphoreHandle_t ninepDone;
+// While a session holds the port, nothing else may write to it.
+static std::atomic<bool> consoleLent{false};
+
+static int silentLog(const char *, va_list) { return 0; }
+
+// Serve the session with the book's view closed (the server's 25 KB, with the reader's pages
+// and caches let go), and the log silent, as anything written to the port would be read as
+// 9P. Books the host adds or removes are found when the library is next built (it brings the
+// catalog up to date); a book open on the device may be read but not replaced or deleted.
+static void serveNinep()
+{
+    Device &device = Device::getInstance();
+    Reader *reader = device.reader;
+    bool reopen = device.state == Device::State::Reading && reader && reader->book && !reader->viewClosed();
+    if (reopen) reader->closeView();
+    Ninep::protect(device.state == Device::State::Reading ? device.activeBookPath : std::string());
+    printf("9p: serving\n");
+    fflush(stdout);
+    vprintf_like_t was = esp_log_set_vprintf(silentLog);
+    consoleLent = true;
+    const char *ended = Ninep::serveConsole();
+    consoleLent = false;
+    esp_log_set_vprintf(was);
+    size_t changes = Ninep::takeChanges().size();
+    Ninep::takeFontsChanged();
+    if (reopen) reader->openView();
+    printf("9p: %s, %u changes\n", ended, (unsigned)changes);
+    fflush(stdout);
+    xSemaphoreGive(ninepDone);
+}
 
 static void countBooks()
 {
@@ -327,6 +365,11 @@ static void consoleTask(void *) noexcept
                 // The shown frame, as FBDUMP lines (debugDump.h), for a host to draw.
                 // The main loop dumps it: the frame's other planes are drawn for it.
                 if (strcmp(line, "fbdump") == 0) dumpOwed = true;
+                else if (strcmp(line, "9p") == 0) {
+                    ninepOwed = true;
+                    Device::wake();
+                    xSemaphoreTake(ninepDone, portMAX_DELAY);   // the port is the session's
+                }
                 else if (strcmp(line, "faces") == 0) facesOwed = true;   // TEMPORARY
                 else if (strcmp(line, "books") == 0) booksOwed = true;   // TEMPORARY
                 // TEMPORARY: one of the X3's keys pressed and let go, as its button would be.
@@ -552,6 +595,7 @@ static void pass()
     if (dumpOwed.exchange(false)) dumpDisplayedScreens();
     if (facesOwed.exchange(false)) OutlineFont::report();
     if (booksOwed.exchange(false)) countBooks();
+    if (ninepOwed.exchange(false)) serveNinep();
     if (!device.drawOwed && esp_timer_get_time() >= epd.draftsFinishDue() && !device.pressWaiting()) epd.finishDrafts();
     if (readyOwed && !device.inputPending() && !device.pressWaiting() && !device.drawOwed && !epd.draftsPending()) {
         ESP_LOGI("EPD_MAIN", "ready %u", (unsigned)device.lastPress);
@@ -650,7 +694,7 @@ static void mainTask(void *) noexcept
         // The first allocation that fails takes a census of what holds the memory.
         heap_caps_register_failed_alloc_callback([](size_t size, uint32_t caps, const char *function) {
             static int taken = 0;
-            if (taken++ >= 12) return;
+            if (consoleLent || taken++ >= 12) return;
             printf("census: an allocation of %u bytes failed (caps 0x%x, %s)\n", (unsigned)size, (unsigned)caps,
                    function ? function : "?");
             heapCensus("at the failure");
@@ -699,6 +743,7 @@ extern "C" void app_main()
     usb_serial_jtag_driver_config_t console = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
     usb_serial_jtag_driver_install(&console);
     usb_serial_jtag_vfs_use_driver();
+    ninepDone = xSemaphoreCreateBinary();
     xTaskCreate(consoleTask, "console", 4096, nullptr, 5, nullptr);
     // Layout recurses with the book's elements: the Diptyx's main task has 54 KB; here, as
     // much as the C3 can spare, its use logged as the book opens (24 KB overflowed laying out

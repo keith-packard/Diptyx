@@ -127,7 +127,6 @@ Response getText(const std::string &, std::string &text, size_t, const Progress 
 }
 
 bool Mtp::inUse() { return false; }
-bool Ninep::inUse() { return false; }
 
 // Startup's progress is the Diptyx's main.cpp's, for its startup deadline.
 void Device::startupProgress(const char *) {}

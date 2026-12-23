@@ -33,7 +33,9 @@
 #include "cardFs.h"
 #include "device.h"
 #include "ninep.h"
+#if !defined(DIPTYX_BOARD_X3)
 #include "mtp.h"
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -57,13 +59,22 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#if defined(DIPTYX_BOARD_X3)
+#include "driver/usb_serial_jtag.h"
+#else
 #include "tusb.h"
 #include "device/usbd_pvt.h"
+#endif
 
 static void readAname(const std::string &aname);
 static const char *TAG = "9P";
 static const char *ROOT = "/sdcard";
-static const uint32_t MAX_MSIZE = 16384;
+// The X3 serves a session only while it asks for nothing else (Ninep::serveConsole), and its
+// three buffers come from its 252 KB.
+static const uint32_t MAX_MSIZE = BOARD_PSRAM ? 16384 : 8192;
+// Whether card reads and writes are handed to a task of their own, overlapping the USB
+// transfers: on the Diptyx, whose second core runs it. The X3's one core gains nothing.
+static const bool CARD_WORKER = BOARD_PSRAM;
 static const uint32_t NOFID = 0xffffffff;
 
 // 9P2000.L message types
@@ -367,6 +378,7 @@ static CardJob job;
 static uint8_t *jobBuf;
 static SemaphoreHandle_t jobStart, jobDone;
 
+#if !defined(DIPTYX_BOARD_X3)
 static void cardWorkerBody(void * a0);
 // A task, so nothing may be thrown back into FreeRTOS, nor may it return.
 static void cardWorker(void * a0) noexcept
@@ -389,6 +401,7 @@ static void cardWorkerBody(void * a0)
         xSemaphoreGive(jobDone);
     }
 }
+#endif
 
 // Wait for the card work in progress, if any, and return it (busy cleared).
 static CardJob finishCardWork()
@@ -421,6 +434,7 @@ static void startCardWork(bool write, uint32_t fid, int fd, uint64_t offset, uin
 
 static bool roomToDefer(uint32_t count)
 {
+    if (!CARD_WORKER) return false;
     uint64_t total = 0, free = 0;
     return esp_vfs_fat_info(CardFs::UNDER, &total, &free) == ESP_OK && free > LOW_SPACE + count;
 }
@@ -467,6 +481,32 @@ void Ninep::connectionReset()
     Device::wake();         // the main loop looks at USB power
 }
 
+#if defined(DIPTYX_BOARD_X3)
+// The X3's console port, lent to a session (Ninep::serveConsole): a byte stream, so bytes
+// past a message's end are simply the next message's. A session ends at END in place of a
+// message; when the host goes off the bus; or after IDLE_MS of silence holding no files (a
+// host gone, or a kernel mount unmounted, which clunks every fid): a mount sends nothing
+// while it is idle, but holds its root.
+static const char END[] = "~9p end\n";
+static const uint32_t IDLE_MS = 30000;
+
+static bool receive(uint32_t want, uint32_t)
+{
+    for (uint32_t silent = 0;; silent += 1000) {
+        int n = usb_serial_jtag_read_bytes(inBuf + inHave, want, pdMS_TO_TICKS(1000));
+        if (n > 0) {
+            inHave += n;
+            return true;
+        }
+        if (!usb_serial_jtag_is_connected() || (fids.empty() && silent >= IDLE_MS)) return false;
+    }
+}
+
+static bool mtpCommandWaiting()
+{
+    return inHave >= 6 && memcmp(inBuf, END, 6) == 0;
+}
+#else
 // Receive up to want bytes (a multiple of PACKET, at most CHUNK) into inBuf after what it
 // holds. False when the connection was reset, so the caller starts over.
 static bool receive(uint32_t want, uint32_t gen)
@@ -483,6 +523,7 @@ static bool mtpCommandWaiting()
 {
     return inHave >= 6 && inBuf[4] == 1 && inBuf[5] == 0;
 }
+#endif
 
 // Read one whole message into inBuf, returning its size (0 when the connection was reset or
 // an MTP command came). Bytes past it (a host may send the next message in the same
@@ -509,6 +550,21 @@ static void consumeMessage(uint32_t size)
     inHave -= size;
 }
 
+#if defined(DIPTYX_BOARD_X3)
+// The reply written to the port, waiting up to a second at a time for the host to take it,
+// in pieces of half the driver's buffer (256 bytes, x3Main.cpp): it queues each write whole,
+// and refuses one larger than its buffer.
+static const uint32_t PIECE = 128;
+static bool send(const uint8_t *buf, uint32_t n, uint32_t)
+{
+    for (uint32_t sent = 0; sent < n;) {
+        int len = usb_serial_jtag_write_bytes(buf + sent, std::min(n - sent, PIECE), pdMS_TO_TICKS(1000));
+        if (len <= 0) return false;
+        sent += len;
+    }
+    return true;
+}
+#else
 static bool send(const uint8_t *buf, uint32_t n, uint32_t gen)
 {
     for (uint32_t sent = 0; sent < n; ) {
@@ -518,6 +574,7 @@ static bool send(const uint8_t *buf, uint32_t n, uint32_t gen)
     }
     return n % PACKET != 0 || Mtp::send(buf, 0, gen);
 }
+#endif
 
 // --- Requests ---
 
@@ -795,6 +852,15 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
             done.count == count && done.result >= 0) {
             n = done.result;                        // read ahead while the last reply went out
             memcpy(o.buf + o.pos, jobBuf, n);
+        } else if (!CARD_WORKER) {
+            // Read to a word boundary (the reply's data begins at its 11th byte), then moved
+            // into place: the X3's card driver copies an unaligned transfer through a buffer
+            // of its own as large, which its heap may not have.
+            count = std::min(count, msize - 12);
+            if (lseek(f->fd, offset, SEEK_SET) < 0) return fail(linuxErrno(errno));
+            n = read(f->fd, o.buf + o.pos + 1, count);
+            if (n < 0) return fail(linuxErrno(errno));
+            memmove(o.buf + o.pos, o.buf + o.pos + 1, n);
         } else {
             if (lseek(f->fd, offset, SEEK_SET) < 0) return fail(linuxErrno(errno));
             n = read(f->fd, o.buf + o.pos, count);
@@ -804,7 +870,7 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
         bytesRead += n;
         uint8_t *c = o.buf + at;
         c[0] = n; c[1] = n >> 8; c[2] = n >> 16; c[3] = n >> 24;
-        if (n == (ssize_t)count && count) startCardWork(false, id, f->fd, offset + n, count);
+        if (CARD_WORKER && n == (ssize_t)count && count) startCardWork(false, id, f->fd, offset + n, count);
         return;
     }
     case Twrite: {
@@ -828,6 +894,13 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
             begin(o, type + 1, tag);
             o.u32(count);
             return;
+        }
+        // Written from a word boundary (the message's data begins at its 23rd byte): through
+        // the reply's buffer, not yet used, as the X3's card driver would copy it through one
+        // of its own (Tread).
+        if (!CARD_WORKER && count && ((uintptr_t)data & 3)) {
+            memcpy(o.buf, data, count);
+            data = o.buf;
         }
         if (lseek(f->fd, offset, SEEK_SET) < 0) return fail(linuxErrno(errno));
         ssize_t n = write(f->fd, data, count);
@@ -1036,6 +1109,87 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
     }
 }
 
+// Answer the message of size bytes at inBuf's start, and consume it; false if the reply
+// could not be sent.
+static bool answer(uint32_t size, uint32_t gen)
+{
+    lastRequestTime = esp_timer_get_time();
+    In in{inBuf + 7, inBuf + size};
+    uint8_t type = inBuf[4];
+    uint16_t tag = inBuf[5] | inBuf[6] << 8;
+    Out out{outBuf, 0, MAX_MSIZE};
+    try {
+        handle(in, out, type, tag);
+    } catch (const std::bad_alloc &) {
+        Memory::report("9p request", "out of memory");
+        error(out, tag, L_ENOMEM);
+    }
+    if (holdsFiles != !fids.empty()) {
+        holdsFiles = !fids.empty();
+        Device::wake();   // the status line's USB mark changes
+    }
+    consumeMessage(size);
+    if (!out.ok) error(out, tag, L_EIO);
+    uint32_t len = out.pos;
+    outBuf[0] = len; outBuf[1] = len >> 8; outBuf[2] = len >> 16; outBuf[3] = len >> 24;
+    return send(outBuf, len, gen);
+}
+
+#if defined(DIPTYX_BOARD_X3)
+const char *Ninep::serveConsole()
+{
+    // Plain heap blocks, given back at the session's end: the X3's pools' pages are no larger
+    // than a buffer.
+    inBuf = (uint8_t *)heap_caps_malloc(MAX_MSIZE + PACKET, MALLOC_CAP_8BIT);
+    outBuf = (uint8_t *)heap_caps_malloc(MAX_MSIZE, MALLOC_CAP_8BIT);
+    auto freeBuffers = [] {
+        heap_caps_free(inBuf);
+        heap_caps_free(outBuf);
+        inBuf = outBuf = nullptr;
+    };
+    if (!inBuf || !outBuf) {
+        freeBuffers();
+        return "no memory for its buffers";
+    }
+    sessionGeneration = 1;
+    inHave = 0;
+    resetSession();
+    const char *ended;
+    static char bad[48];
+    for (;;) {
+        uint32_t size = readMessage(0);
+        // END, silence, or bytes that are no 9P message (a host speaking something else) end it.
+        if (!size) {
+            ended = mtpCommandWaiting() ? "ended" : "ended by silence";
+            break;
+        }
+        if (size == UINT32_MAX) {
+            snprintf(bad, sizeof bad, "ended: no message (%02x %02x %02x %02x %02x)", inBuf[0], inBuf[1], inBuf[2], inBuf[3],
+                     inBuf[4]);
+            ended = bad;
+            break;
+        }
+        if (!answer(size, 0)) {
+            ended = "ended: a reply could not be sent";
+            break;
+        }
+    }
+    if (mtpCommandWaiting()) {
+        // END's last bytes, if they have not come yet, so the console does not read them.
+        while (inHave < sizeof END - 1) {
+            int n = usb_serial_jtag_read_bytes(inBuf + inHave, sizeof END - 1 - inHave, pdMS_TO_TICKS(200));
+            if (n <= 0) break;
+            inHave += n;
+        }
+        ESP_LOGI(TAG, "session ended by the host");
+    }
+    resetSession();
+    sessionGeneration = 0;
+    inHave = 0;
+    freeBuffers();
+    return ended;
+}
+#else
 // Serve 9P on the MTP interface (mtp.cpp hands it over at a message that is not an MTP
 // command) until the connection resets or an MTP command comes, whose bytes go back.
 uint32_t Ninep::serveSession(const uint8_t *first, uint32_t n, uint32_t gen, uint8_t *rest, uint32_t restSize)
@@ -1067,30 +1221,13 @@ uint32_t Ninep::serveSession(const uint8_t *first, uint32_t n, uint32_t gen, uin
             resetSession();
             return 0;
         }
-        lastRequestTime = esp_timer_get_time();
-        In in{inBuf + 7, inBuf + size};
-        uint8_t type = inBuf[4];
-        uint16_t tag = inBuf[5] | inBuf[6] << 8;
-        Out out{outBuf, 0, MAX_MSIZE};
-        try {
-            handle(in, out, type, tag);
-        } catch (const std::bad_alloc &) {
-            Memory::report("9p request", "out of memory");
-            error(out, tag, L_ENOMEM);
-        }
-        if (holdsFiles != !fids.empty()) {
-            holdsFiles = !fids.empty();
-            Device::wake();   // the status line's USB mark changes
-        }
-        consumeMessage(size);
-        if (!out.ok) error(out, tag, L_EIO);
-        uint32_t len = out.pos;
-        outBuf[0] = len; outBuf[1] = len >> 8; outBuf[2] = len >> 16; outBuf[3] = len >> 24;
-        if (!send(outBuf, len, gen)) return 0;
+        if (!answer(size, gen)) return 0;
         if (!inHave) return 0;   // nothing more arrived: the MTP task waits for the next
     }
 }
+#endif
 
+#if !defined(DIPTYX_BOARD_X3)
 void Ninep::start()
 {
     inBuf = (uint8_t *)Memory::allocate(MAX_MSIZE + PACKET, MALLOC_CAP_SPIRAM);
@@ -1106,6 +1243,7 @@ void Ninep::start()
     xTaskCreatePinnedToCore(cardWorker, "9p-card", 3072, nullptr, 4, nullptr, 1);
     ESP_LOGI(TAG, "serving the card over 9P on the MTP interface");
 }
+#endif
 
 bool Ninep::attached() { return isAttached; }
 
