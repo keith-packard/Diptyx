@@ -180,7 +180,7 @@ uint32_t Reader::hashRecord(const Book &book)
     auto mix = [&h](long long v) {
         for (int i = 0; i < 8; i++) h = (h ^ (uint8_t)(v >> (8 * i))) * 16777619u;
     };
-    auto ints = [&mix](const std::vector<int> &v) {
+    auto ints = [&mix](const ViewArray<int> &v) {
         mix((long long)v.size());
         for (int x : v) mix(x);
     };

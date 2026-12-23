@@ -1523,7 +1523,7 @@ bool EpubParser::countChapter(int chapter, bool abandonOnInput)
         parser->currentChapterStartPageIndex = start;
         parser->startSide = chapterStartSide(chapter);
         parser->contentParser->lastPage = chapterLastPage(chapter);
-        parser->bookMarks = book->bookMarks;
+        parser->bookMarks.assign(book->bookMarks.begin(), book->bookMarks.end());
         // The reading position, found by its element when this is its chapter.
         parser->bookMarks.push_back(Book::BookMark(book->currentPage, book->currentPageChapterIndex, book->currentPageElementIndex));
         std::vector<Book::PageStart> starts(1);
@@ -1553,7 +1553,7 @@ bool EpubParser::countChapter(int chapter, bool abandonOnInput)
         }
         if(book->currentPageChapterIndex == chapter) position = parser->bookMarks.back().pageIndex;
         parser->bookMarks.pop_back();
-        book->bookMarks = parser->bookMarks;
+        book->bookMarks.assign(parser->bookMarks.begin(), parser->bookMarks.end());
         pages = parser->pageReturn + 1;
         // A chapter ends its spread when each begins one.
         if(BOARD_PAGES > 1 && pages % 2 && Device::getInstance().renderSettings.chapterStart == CHAPTERS_NEW_SPREAD) pages++;
@@ -1581,8 +1581,8 @@ bool EpubParser::countChapter(int chapter, bool abandonOnInput)
         // Without PSRAM, only the chapters beside the reading position keep their pages'
         // starts, as the resume points are kept: twenty bytes a page, a whole book's ran the
         // X3 out of memory as it was counted. The others are laid out from their starts.
-        if(BOARD_PSRAM) book->pageStarts[chapter] = std::move(starts);
-        else if(std::abs(chapter - positionChapter) <= 1) book->pageStarts[chapter] = starts;   // out of the arena
+        // Copied out of the layout's arena into the view's pool.
+        if(BOARD_PSRAM || std::abs(chapter - positionChapter) <= 1) book->pageStarts[chapter].assign(starts.begin(), starts.end());
         else decltype(book->pageStarts)::value_type().swap(book->pageStarts[chapter]);
         if(!BOARD_PSRAM)
             for(int c = 0; c < (int)book->pageStarts.size(); c++)
@@ -1687,7 +1687,7 @@ void EpubParser::locatePosition(int chapter)
         parser.pageStarts = &starts;
         parser.parse();
         if((int)book->pageStarts.size() < (int)book->chapterPageCounts.size()) book->pageStarts.resize(book->chapterPageCounts.size());
-        book->pageStarts[chapter] = std::move(starts);
+        book->pageStarts[chapter].assign(starts.begin(), starts.end());
         // Not reached, the element is gone (a changed file): the chapter's start.
         if(parser.reachedStop) page = std::max(0, parser.bookMarks.back().pageIndex - start);
         ESP_LOGI(TAG, "chapter %d: position on page %d, found in %d ms", chapter, page,

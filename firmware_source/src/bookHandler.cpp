@@ -135,7 +135,7 @@ Book::Book(std::string path,
     this->author = std::move(author);
     this->totalPageCount = totalPageCount;
     this->chapterCount = chapterCount;
-    this->chapterPageCounts = chapterPageCounts;
+    this->chapterPageCounts.assign(chapterPageCounts.begin(), chapterPageCounts.end());
     this->currentPage = 0;
     this->renderSettings = renderSettings;
 }
@@ -448,7 +448,7 @@ Book *Book::fromJSON(const std::string &json) {
                 starts.push_back(s);
                 item = item->next->next->next->next;
             }
-            book->pageStarts.push_back(std::move(starts));
+            book->pageStarts.emplace_back(starts.begin(), starts.end());
         }
     }
 

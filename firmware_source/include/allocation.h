@@ -143,6 +143,11 @@ namespace Memory {
         void reportHeld(const char *where) const;
         // The pages, and each pool's, to the log.
         static void report();
+#if defined(DIPTYX_SIMULATOR) && defined(__linux__)
+        // In the simulator, each pool's blocks with their call stacks, to DIR/NAME.tsv in the
+        // heap dumps' form (the console's "pools dump DIR").
+        static void dumpAll(const char *dir);
+#endif
         const char *const name;
     protected:
         // Where it takes pages: from the top of memory (what lasts), or the bottom (a job's),
@@ -168,6 +173,8 @@ namespace Memory {
     extern Pool json;
     // An XML document's tree and Expat's parser, as long as the document is read (xmlTree.h).
     extern Pool xml;
+    // An open book's view (View, below).
+    extern Pool view;
     using Region = Pool;
 
     // A bounded job's pool, current from when it is made until it ends (a chapter's layout,
@@ -220,6 +227,11 @@ namespace Memory {
     using Lasting = In<T, lasting>;
     template <typename T>
     using Kept = In<T, kept>;
+    // What an open book's view holds (its pages' counts and starts, its bookmarks, read from
+    // its record as the view opens, BookHandler::complete), apart from what lasts: let go as
+    // the view closes, its pages are then free whole, for the compiler.
+    template <typename T>
+    using View = In<T, view>;
     using LastingString = std::basic_string<char, std::char_traits<char>, Lasting<char>>;
     using KeptString = std::basic_string<char, std::char_traits<char>, Kept<char>>;
     using XmlString = std::basic_string<char, std::char_traits<char>, In<char, xml>>;

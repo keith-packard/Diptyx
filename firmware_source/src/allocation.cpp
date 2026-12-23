@@ -168,8 +168,9 @@ static int pageOf(const void *block)
 }
 
 // Each pool's TLSF heap, in a slot of its own, so that when a pool ends with blocks held, the
-// heap that holds them stays until they are freed (draining).
-static const int SLOTS = 6;
+// heap that holds them stays until they are freed (draining): the five that last (lasting,
+// kept, json, xml, view), and two for arenas, which nest (a picture's within a compile).
+static const int SLOTS = 7;
 static const size_t MOST_SEGMENT = 128 * 1024;   // the most a block of a pool may hold
 struct Slot {
     alignas(8) uint8_t control[256 * sizeof(void *)];   // TLSF's control: 920 bytes, or 1,788 with 64-bit pointers
@@ -190,6 +191,7 @@ Memory::Pool Memory::lasting("lasting");
 Memory::Pool Memory::kept("kept");
 Memory::Pool Memory::json("json");
 Memory::Pool Memory::xml("xml");
+Memory::Pool Memory::view("view");
 
 #if defined(__linux__)
 // On a computer (the simulator), an address in the program counted from its start, as
@@ -266,18 +268,21 @@ void peakDump(const char *name, int slot, size_t use)
     dumpPool(slot, path);
     dumping = false;
 }
-// OOM_POOLS=DIR: each pool dumped to DIR/NAME.tsv at the first allocation that fails, so the
-// files show what the pools held then.
-void failDump()
+// Each pool in use dumped to DIR/NAME.tsv.
+void dumpEachPool(const char *dir)
 {
-    const char *dir = getenv("OOM_POOLS");
-    if (!dir) return;
     for (int i = 0; i < SLOTS; i++) {
         if (!slots[i].inUse) continue;
         char path[512];
         snprintf(path, sizeof path, "%s/%s.tsv", dir, slots[i].pool ? slots[i].pool->name : "draining");
         dumpPool(i, path);
     }
+}
+// OOM_POOLS=DIR: each pool dumped at the first allocation that fails, so the files show what
+// the pools held then.
+void failDump()
+{
+    if (const char *dir = getenv("OOM_POOLS")) dumpEachPool(dir);
 }
 void printHeld(const char *where, int slot)
 {
@@ -292,6 +297,7 @@ void printHeld(const char *where, int slot)
     }
 }
 }
+void Memory::Pool::dumpAll(const char *dir) { dumpEachPool(dir); }
 #else
 static void recordStack(const void *, int) {}
 static void forgetStack(const void *) {}

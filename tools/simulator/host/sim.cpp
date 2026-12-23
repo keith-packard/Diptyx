@@ -360,6 +360,12 @@ static void run(const std::string &command)
         tlsfHeapTrace(command.size() > 11 ? command.c_str() + 11 : nullptr);
         printf("heap trace %s\n", command.size() > 11 ? command.c_str() + 11 : "stopped");
         fflush(stdout);
+    } else if (command.rfind("pools dump ", 0) == 0) {
+        // Each pool's blocks, with their call stacks, to DIR/NAME.tsv: what is held now.
+        Sim::HostMemory host;
+        Memory::Pool::dumpAll(command.c_str() + 11);
+        printf("pools dumped %s\n", command.c_str() + 11);
+        fflush(stdout);
     } else if (command.rfind("heap dump ", 0) == 0) {
         Sim::HostMemory host;
         tlsfHeapDump(command.c_str() + 10);

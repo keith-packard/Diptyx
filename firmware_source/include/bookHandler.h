@@ -27,6 +27,13 @@ enum class BookSortingMethod {
     Alphabetical,
 };
 
+// An open book's per-book arrays, held only while its view is open (BookHandler::complete
+// and summarize), in a pool of their own (Memory::View): set among what lasts, each read
+// in again as the view opened landed where the last had left holes, and a few hundred bytes
+// of them held each of five pages of the X3's eighteen.
+template <typename T>
+using ViewArray = std::vector<T, Memory::View<T>>;
+
 class Book {
 public:
     struct RenderSettings {
@@ -90,21 +97,21 @@ public:
     std::string fileFingerprint;
     bool favorite = false;
     int wordCount = 0;
-    std::vector<int> chapterPageCounts;
+    ViewArray<int> chapterPageCounts;
     // Which chapters' page counts are estimates, made from their sizes when the book is
     // paginated, until each is laid out in the background (EpubParser::countChapter); empty
     // once every count is real. A record stores an estimate negated.
-    std::vector<bool> chapterEstimated;
+    ViewArray<bool> chapterEstimated;
     bool pagesEstimated() const { return !chapterEstimated.empty(); }
     // The side each counted chapter began on when its layout depended on its pages' sides
     // (break-before: left or right, a page float for one side, its spine's page-spread): 0
     // left, 1 right; -1 when it did not, or is not counted. A chapter whose side changes as
     // the counts before it change is counted again. Empty when none did.
-    std::vector<int> chapterSides;
+    ViewArray<int> chapterSides;
     // The last page of each counted chapter whose layout deferred a page float from its last
     // page (float-defer: last), which laying it out needs before it ends; -1 otherwise. Empty
     // when none did.
-    std::vector<int> chapterLastPages;
+    ViewArray<int> chapterLastPages;
     // Where each page of each counted chapter begins: its first text node, the characters of
     // it on the page before, and whether a forced break began it. A page is drawn from its
     // start, rather than by laying out its chapter from the beginning. Saved with the book's
@@ -121,7 +128,7 @@ public:
         int bidi = 0;               // the bidirectional paragraph's state (ContentParser::bidiState)
         int paragraph = -1;         // the text node its paragraph began in (ContentParser::paragraphStart)
     };
-    std::vector<std::vector<PageStart>> pageStarts;
+    ViewArray<ViewArray<PageStart>> pageStarts;
     // Where reading a chapter may resume partway through, rather than from its start, to lay
     // out a page from its start (HtmlParser::resuming): a block's start tag at offset in the
     // chapter's text, open at the start of page within the chapter (and so before every page
@@ -147,14 +154,14 @@ public:
     // The page within its chapter of each entry of the table of contents, found while the
     // chapter is counted: -1 not yet looked for, -2 its element not found (its chapter's
     // start stands for it). Saved with the page starts, and made again with them.
-    std::vector<int> tocPages;
+    ViewArray<int> tocPages;
     // A spread known to exist in a chapter not yet counted: where opening found the reading
     // position, laying out its chapter only that far. -1 when none. Not saved.
     int locatedPage = -1;
     // Whether the counts of the chapters before this one are all real, so the book-wide
     // number of a page in it is.
     bool pagesKnownBefore(int chapter) const;
-    std::vector<BookMark> bookMarks;
+    ViewArray<BookMark> bookMarks;
     // Read from the library index, which keeps only what the library shows: the page counts
     // and bookmarks are left out, to be read from the book's own record when they are needed
     // (BookHandler::complete).

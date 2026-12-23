@@ -271,7 +271,7 @@ public:
     // Skipping to a page from its start: the chapter's pages' starts, those passed recorded as
     // places reading may resume (with resumes), where none is within resumeGap pages before,
     // among those found here and resumesHave, the chapter's already.
-    const std::vector<Book::PageStart> *knownStarts = nullptr;
+    const ViewArray<Book::PageStart> *knownStarts = nullptr;
     const std::vector<Book::Resume> *resumesHave = nullptr;
     int resumeGap = 1;
     // Reading resumes partway through the chapter (Book::Resume): its source gives the
