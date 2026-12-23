@@ -43,15 +43,21 @@
  * unmounting drop a volume's indexes. Nothing else writes folders while FatFs has the
  * volume mounted (drive mode unmounts it, and the card check writes only the FAT).
  *
- * Each volume keeps at most DI_BUDGET keys (12 bytes each), the least recently used
- * folders giving way; a folder too large for it is left to the scan. Everything runs
- * under the volume's lock, as the functions calling it do.
+ * Each volume keeps at most DI_BUDGET bytes of indexes, each folder's header and the room
+ * its keys take (12 bytes each), the least recently used folders giving way, those left to
+ * the scan too; a folder larger than half of it is left to the scan. A finished index is
+ * trimmed to its keys, as most folders hold a few. Everything runs under the volume's lock,
+ * as the functions calling it do.
  */
 
 #include <stdlib.h>
 
 #ifndef DI_BUDGET				/* tools/fatfs-check sets a small one */
-#define DI_BUDGET	16384		/* keys a volume keeps */
+#if CONFIG_SPIRAM
+#define DI_BUDGET	196608		/* bytes a volume keeps: the fonts folder's 860 names fit */
+#else
+#define DI_BUDGET	4096		/* without PSRAM, the whole heap is a quarter megabyte */
+#endif
 #endif
 #define DI_UNKNOWN	(-1)		/* di_find: the scan must answer */
 #define DI_CANDIDATES	16		/* more candidates than this: left to the scan */
@@ -77,9 +83,14 @@ typedef struct DIDir {
 
 typedef struct {
 	DIDir *dirs;
-	UINT keys;		/* keys held, against DI_BUDGET */
+	size_t bytes;	/* held, against DI_BUDGET */
 	DWORD clock;
 } DIVol;
+
+static size_t di_held (const DIDir *d)
+{
+	return sizeof *d + d->room * sizeof(DIKey);
+}
 
 static DWORD di_lfn_hash (const WCHAR *name)
 {
@@ -104,7 +115,7 @@ static DWORD di_sfn_hash (const BYTE *sfn)
 
 static void di_free_dir (DIVol *v, DIDir *d)
 {
-	v->keys -= d->count;
+	v->bytes -= di_held(d);
 	free(d->keys);
 	free(d);
 }
@@ -153,13 +164,13 @@ static void di_forget (FATFS *fs, DWORD sclust)
 	}
 }
 
-/* Make room for want more keys, dropping the least recently used folders but keep. */
-static int di_room (DIVol *v, UINT want, const DIDir *keep)
+/* Make room for want more bytes, dropping the least recently used folders but keep. */
+static int di_room (DIVol *v, size_t want, const DIDir *keep)
 {
-	while (v->keys + want > DI_BUDGET) {
+	while (v->bytes + want > DI_BUDGET) {
 		DIDir **p, **oldest = 0;
 		for (p = &v->dirs; *p; p = &(*p)->next) {
-			if (*p != keep && (*p)->count && (!oldest || (*p)->used < (*oldest)->used)) oldest = p;
+			if (*p != keep && (!oldest || (*p)->used < (*oldest)->used)) oldest = p;
 		}
 		if (!oldest) return 0;
 		{
@@ -174,9 +185,10 @@ static int di_room (DIVol *v, UINT want, const DIDir *keep)
 static int di_add (DIVol *v, DIDir *d, DWORD hash, DWORD sfn, DWORD start)
 {
 	if (d->count == d->room) {
-		UINT room = d->room ? d->room * 2 : 32;
+		UINT room = d->room ? d->room * 2 : 8;
 		DIKey *keys = (DIKey *)realloc(d->keys, room * sizeof *keys);
 		if (!keys) return 0;
+		v->bytes += (room - d->room) * sizeof *keys;
 		d->keys = keys;
 		d->room = room;
 	}
@@ -184,8 +196,15 @@ static int di_add (DIVol *v, DIDir *d, DWORD hash, DWORD sfn, DWORD start)
 	d->keys[d->count].sfn = sfn;
 	d->keys[d->count].start = start;
 	d->count++;
-	v->keys++;
 	return 1;
+}
+
+/* The bytes adding n keys to d would take. */
+static size_t di_growth (const DIDir *d, UINT n)
+{
+	UINT room = d->room;
+	while (d->count + n > room) room = room ? room * 2 : 8;
+	return (room - d->room) * sizeof(DIKey);
 }
 
 /* Read the folder dp names, from its start, into a new index. Null on a disk error or
@@ -200,6 +219,7 @@ static DIDir *di_build (FF_DIR *dp, DIVol *v)
 	FRESULT res;
 	int ok = d && name;
 
+	if (d) v->bytes += sizeof *d;
 	if (ok) {
 		d->sclust = dp->obj.sclust;
 		d->end = 0xFFFFFFFF;
@@ -240,7 +260,7 @@ static DIDir *di_build (FF_DIR *dp, DIVol *v)
 				ord = 0xFF;
 			}
 			if (!ok || d->scan) break;
-			if (d->count > DI_BUDGET / 2) {	/* too large to keep */
+			if (di_held(d) > DI_BUDGET / 2) {	/* too large to keep */
 				d->scan = 1;
 				break;
 			}
@@ -250,13 +270,25 @@ static DIDir *di_build (FF_DIR *dp, DIVol *v)
 	}
 	free(name);
 	if (d && (!ok || d->scan)) {			/* keep only the mark */
-		v->keys -= d->count;
+		v->bytes -= d->room * sizeof(DIKey);
 		free(d->keys);
 		d->keys = 0;
 		d->count = d->room = 0;
+	} else if (d && !d->count) {			/* no names: no keys */
+		v->bytes -= d->room * sizeof(DIKey);
+		free(d->keys);
+		d->keys = 0;
+		d->room = 0;
+	} else if (d && d->count < d->room) {	/* trimmed to its keys */
+		DIKey *keys = (DIKey *)realloc(d->keys, d->count * sizeof *keys);
+		if (keys) {
+			v->bytes -= (d->room - d->count) * sizeof *keys;
+			d->keys = keys;
+			d->room = d->count;
+		}
 	}
 	if (!ok) {
-		free(d);
+		if (d) di_free_dir(v, d);
 		return 0;
 	}
 	return d;
@@ -397,7 +429,7 @@ static void di_added (FF_DIR *dp)
 			return;
 		}
 	}
-	if (!di_room(v, 2, d)
+	if (!di_room(v, di_growth(d, 2), d)
 		|| !di_add(v, d, di_sfn_hash(dp->fn), dp->dptr, start)
 		|| (nlfn && !di_add(v, d, di_lfn_hash(fs->lfnbuf), dp->dptr, start))) {
 		di_forget(fs, d->sclust);			/* incomplete: read the folder again when next needed */
@@ -424,7 +456,6 @@ static void di_removed (FF_DIR *dp)
 	for (i = 0; i < d->count; ) {
 		if (d->keys[i].sfn == dp->dptr) {
 			d->keys[i] = d->keys[--d->count];
-			v->keys--;
 		} else {
 			i++;
 		}
