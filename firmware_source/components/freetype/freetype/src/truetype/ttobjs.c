@@ -1281,12 +1281,16 @@
 #ifdef TT_USE_BYTECODE_INTERPRETER
 #if TT_SHARED_STACK
     {
-      /* Diptyx: no longer the size hinted last. */
+      /* Diptyx: no longer among the sizes hinted last. */
       TT_Driver  driver = (TT_Driver)ttsize->face->driver;
+      int        i, j;
 
 
-      if ( driver->hinted == (TT_Size)ttsize )
-        driver->hinted = NULL;
+      for ( i = 0, j = 0; i < TT_HINTED_KEPT; i++ )
+        if ( driver->hinted[i] != (TT_Size)ttsize )
+          driver->hinted[j++] = driver->hinted[i];
+      for ( ; j < TT_HINTED_KEPT; j++ )
+        driver->hinted[j] = NULL;
     }
 #endif
     tt_size_done_bytecode( (TT_Size)ttsize );

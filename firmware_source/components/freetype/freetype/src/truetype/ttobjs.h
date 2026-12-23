@@ -256,6 +256,11 @@ FT_BEGIN_HEADER
 #define TT_SHARED_STACK  0
 #endif
 #endif
+  /* Diptyx: how many sizes keep their bytecode state at once, about   */
+  /* 3 KB each: with one, a page's text and its status line took turns */
+  /* releasing it, and the font program and CVT program ran again at   */
+  /* every switch, about 120 times a page turn.                        */
+#define TT_HINTED_KEPT  4
 
   typedef struct  TT_DriverRec_
   {
@@ -268,9 +273,10 @@ FT_BEGIN_HEADER
 #if TT_SHARED_STACK
     FT_Long*  stack;           /* Diptyx: the stack every size borrows */
     FT_Long   stackSize;       /* Diptyx: its size, in elements        */
-    /* Diptyx: the one size whose bytecode state is kept; another's is */
-    /* released when this one is hinted (tt_size_release_bytecode).    */
-    struct TT_SizeRec_*  hinted;
+    /* Diptyx: the sizes whose bytecode state is kept, the one hinted  */
+    /* last first; hinting another releases the last's               */
+    /* (tt_size_release_bytecode).                                     */
+    struct TT_SizeRec_*  hinted[TT_HINTED_KEPT];
 #endif
 
   } TT_DriverRec;

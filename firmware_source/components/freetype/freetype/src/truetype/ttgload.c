@@ -2229,20 +2229,29 @@
 #endif
 
 
-      if ( size->bytecode_ready > 0 )
-        return size->bytecode_ready;
 #if TT_SHARED_STACK
       {
-        /* Diptyx: only the size hinted last keeps its bytecode state */
-        /* (ttobjs.h).                                                */
+        /* Diptyx: only the sizes hinted last keep their bytecode state */
+        /* (ttobjs.h): this one first, the least recent let go of.      */
         TT_Driver  ttdriver = (TT_Driver)FT_FACE_DRIVER( face );
+        int        i;
 
 
-        if ( ttdriver->hinted && ttdriver->hinted != size )
-          tt_size_release_bytecode( ttdriver->hinted );
-        ttdriver->hinted = size;
+        for ( i = 0; i < TT_HINTED_KEPT && ttdriver->hinted[i] != size; i++ )
+          ;
+        if ( i == TT_HINTED_KEPT )
+        {
+          i = TT_HINTED_KEPT - 1;
+          if ( ttdriver->hinted[i] )
+            tt_size_release_bytecode( ttdriver->hinted[i] );
+        }
+        for ( ; i > 0; i-- )
+          ttdriver->hinted[i] = ttdriver->hinted[i - 1];
+        ttdriver->hinted[0] = size;
       }
 #endif
+      if ( size->bytecode_ready > 0 )
+        return size->bytecode_ready;
       if ( size->bytecode_ready < 0 )
       {
         FT_Bool  pedantic = FT_BOOL( load_flags & FT_LOAD_PEDANTIC );
