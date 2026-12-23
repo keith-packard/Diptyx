@@ -53,6 +53,14 @@ uint32_t fatStart, dataStart;
 std::atomic<uint32_t> reads, readSectors, fatSectors, nonDmaReads, nonDmaSectors, writes, writeSectors, errors;
 std::atomic<int64_t> readUs, writeUs;
 std::atomic<bool> faultNext;   // the console's "card fault": the next read fails, as a test
+// A sector of DMA-capable memory, made as the card is attached and kept: a transfer whose
+// buffer the host cannot reach is bounced by the driver through a buffer it allocates, as
+// large as the transfer and down to a sector, and when even a sector was refused the read
+// failed. The X3 then loaded Ghostroots without its table of contents and counted every
+// chapter as empty, which its record kept. Such a transfer goes a sector at a time through
+// this one instead (under FatFS's volume lock, so one at a time).
+const size_t SECTOR = 512;
+uint8_t *spareSector;
 
 // A card that failed a transfer at 40 MHz is kept at 20 from then on: its CID's maker and
 // serial number, in NVS, so a card put in later starts at 40 again.
@@ -101,13 +109,40 @@ bool slowDown()
 DSTATUS init(BYTE) { return 0; }
 DSTATUS status(BYTE) { return 0; }
 
+// A transfer the driver could not bounce for want of memory, made a sector at a time
+// through the spare sector.
+esp_err_t transferIn(BYTE *buff, DWORD sector, UINT count)
+{
+    esp_err_t err = sdmmc_read_sectors(card, buff, sector, count);
+    for (UINT i = 0; err == ESP_ERR_NO_MEM && spareSector && i < count; i++) {
+        esp_err_t one = sdmmc_read_sectors(card, spareSector, sector + i, 1);
+        if (one != ESP_OK) return one;
+        memcpy(buff + i * SECTOR, spareSector, SECTOR);
+        if (i + 1 == count) err = ESP_OK;
+    }
+    return err;
+}
+
+esp_err_t transferOut(const BYTE *buff, DWORD sector, UINT count)
+{
+    esp_err_t err = sdmmc_write_sectors(card, buff, sector, count);
+    for (UINT i = 0; err == ESP_ERR_NO_MEM && spareSector && i < count; i++) {
+        memcpy(spareSector, buff + i * SECTOR, SECTOR);
+        esp_err_t one = sdmmc_write_sectors(card, spareSector, sector + i, 1);
+        if (one != ESP_OK) return one;
+        if (i + 1 == count) err = ESP_OK;
+    }
+    return err;
+}
+
 DRESULT read(BYTE, BYTE *buff, DWORD sector, UINT count)
 {
     int64_t from = esp_timer_get_time();
-    esp_err_t err = faultNext.exchange(false) ? ESP_ERR_INVALID_CRC : sdmmc_read_sectors(card, buff, sector, count);
-    if (err != ESP_OK) {
+    esp_err_t err = faultNext.exchange(false) ? ESP_ERR_INVALID_CRC : transferIn(buff, sector, count);
+    // Memory refused is no fault of the card's, and slows nothing.
+    if (err != ESP_OK && err != ESP_ERR_NO_MEM) {
         errors++;
-        if (slowDown()) err = sdmmc_read_sectors(card, buff, sector, count);
+        if (slowDown()) err = transferIn(buff, sector, count);
     }
     readUs += esp_timer_get_time() - from;
     reads++;
@@ -128,10 +163,10 @@ DRESULT read(BYTE, BYTE *buff, DWORD sector, UINT count)
 DRESULT write(BYTE, const BYTE *buff, DWORD sector, UINT count)
 {
     int64_t from = esp_timer_get_time();
-    esp_err_t err = sdmmc_write_sectors(card, buff, sector, count);
-    if (err != ESP_OK) {
+    esp_err_t err = transferOut(buff, sector, count);
+    if (err != ESP_OK && err != ESP_ERR_NO_MEM) {   // as in read
         errors++;
-        if (slowDown()) err = sdmmc_write_sectors(card, buff, sector, count);
+        if (slowDown()) err = transferOut(buff, sector, count);
     }
     writeUs += esp_timer_get_time() - from;
     writes++;
@@ -169,7 +204,7 @@ uint32_t le32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32
 // folder's entries.
 void findFat()
 {
-    uint8_t *s = (uint8_t *)heap_caps_malloc(512, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    uint8_t *s = spareSector;
     if (!s) return;
     uint32_t base = 0;
     bool ok = sdmmc_read_sectors(card, s, 0, 1) == ESP_OK;
@@ -183,13 +218,13 @@ void findFat()
         fatStart = base + reserved;
         dataStart = fatStart + tables * size + (rootEntries * 32 + 511) / 512;
     }
-    heap_caps_free(s);
 }
 }
 
 void CardDisk::attach(int drive, sdmmc_card_t *sd)
 {
     card = sd;
+    if (!spareSector) spareSector = (uint8_t *)heap_caps_malloc(SECTOR, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     if (card->real_freq_khz > SDMMC_FREQ_DEFAULT && knownSlow()) setClock(SDMMC_FREQ_DEFAULT);
     findFat();
     ff_diskio_register(drive, &layer);
