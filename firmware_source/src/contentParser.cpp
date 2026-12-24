@@ -28,6 +28,20 @@ struct TextBuffers {
     std::vector<TextCharacter> line, word;
     bool lent = false;
 } spare;
+
+// While no layout has them, they give way as the caches do: kept in what lasts between books,
+// their 16 KB were two of the X3's pages that a book's opening then lacked.
+bool releaseSpare()
+{
+    if (spare.lent || (!spare.line.capacity() && !spare.word.capacity() && !spare.paragraphText.capacity() &&
+                       !spare.textOverflowBuffer.capacity()))
+        return false;
+    std::vector<uint32_t>().swap(spare.paragraphText);
+    std::vector<int>().swap(spare.textOverflowBuffer);
+    std::vector<TextCharacter>().swap(spare.line);
+    std::vector<TextCharacter>().swap(spare.word);
+    return true;
+}
 } // namespace
 
 ContentParser::ContentParser(Renderer* renderer)
@@ -36,6 +50,9 @@ ContentParser::ContentParser(Renderer* renderer)
     this->currentLine = 0;
     this->currentTextBlockIndex = 0;
     if (!BOARD_PSRAM && !spare.lent) {
+        static bool registered = false;
+        if (!registered) Memory::onShortage(releaseSpare);
+        registered = true;
         {
             Memory::Region::Use region(Memory::lasting);
             spare.paragraphText.reserve(BIDI_PARAGRAPH_LIMIT + 256);
