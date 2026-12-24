@@ -1323,7 +1323,9 @@ void FontHandler::useBook(const std::string &book)
     closeCardFallbacks();
     scaledFaces.clear();
     mono.scaled.clear();
-    embeddedFamilies.clear();
+    // Swapped with an empty list rather than cleared, so its storage goes too: kept, it held
+    // the most families any book had (1.9 KB of the lasting pool) from book to book.
+    decltype(embeddedFamilies)().swap(embeddedFamilies);
     familyByName.clear();
     // The choices name the last book's own families by number, which this book reuses.
     faceChoices.clear();
