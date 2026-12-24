@@ -186,6 +186,17 @@ static long readByteSource(void *source, char *buffer, size_t size)
   return (long)static_cast<ByteSource *>(source)->read(reinterpret_cast<uint8_t *>(buffer), size);
 }
 
+// A book's package or table of contents that Expat could not read for want of memory is not
+// a broken book: the shortage is thrown, as an allocation's is, so the book is closed and
+// opened again later. Reported as a parse error, the X3 called Programming Rust unreadable,
+// and a table of contents dropped so was saved with the book's record.
+static void throwIfShort(const xml::XMLDocument &doc, xml::XMLError result, const char *what)
+{
+  if (result != xml::XML_ERROR_NO_MEMORY) return;
+  ESP_LOGE(TAG, "%s: out of memory reading it (%s)", what, doc.ErrorStr());
+  throw std::bad_alloc();
+}
+
 // Read a file of the book's zip into doc as it inflates, rather than inflating it whole
 // first (MacKay's content.opf is 436 KB), leaving out what is within the elements prune
 // chooses. False when the file is not in the zip.
@@ -479,6 +490,7 @@ bool EpubParser::parse_content_opf(std::string &content_opf_file)
   xml::XMLError result = doc.Parse(readByteSource, stream.get(), pruneOutsideMetadata);
   if (result != xml::XML_SUCCESS)
   {
+    throwIfShort(doc, result, "content.opf");
     ESP_LOGE(TAG, "Error parsing content.opf - %s", doc.ErrorIDToName(result));
     return false;
   }
@@ -663,6 +675,7 @@ while (cover)
   stream.reset();
   if (result != xml::XML_SUCCESS)
   {
+    throwIfShort(streamed, result, "content.opf's manifest");
     ESP_LOGE(TAG, "Error reading content.opf's manifest - %s", streamed.ErrorIDToName(result));
     return false;
   }
@@ -725,6 +738,7 @@ bool EpubParser::parse_toc_ncx_file(TocSink &sink)
     xml::XMLError result = doc.ParseVisiting(readByteSource, stream.get(), &ncx);
     if (result != xml::XML_SUCCESS)
     {
+        throwIfShort(doc, result, "the table of contents");
         ESP_LOGE(TAG, "Error parsing toc %s", doc.ErrorIDToName(result));
         return false;   // what it gave is dropped (load)
     }
@@ -762,6 +776,7 @@ bool EpubParser::parse_nav_file(TocSink &sink)
 
     if (result != xml::XML_SUCCESS)
     {
+        throwIfShort(doc, result, "the table of contents");
         ESP_LOGE(TAG, "Error parsing toc %s", doc.ErrorIDToName(result));
         return false;
     }

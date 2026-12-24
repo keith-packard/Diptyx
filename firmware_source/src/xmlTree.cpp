@@ -158,6 +158,7 @@ const char *XMLDocument::ErrorIDToName(XMLError error)
     case XML_SUCCESS: return "XML_SUCCESS";
     case XML_ERROR_EMPTY_DOCUMENT: return "XML_ERROR_EMPTY_DOCUMENT";
     case XML_ERROR_STOPPED: return "XML_ERROR_STOPPED";
+    case XML_ERROR_NO_MEMORY: return "XML_ERROR_NO_MEMORY";
     default: return "XML_ERROR_PARSING";
     }
 }
