@@ -254,6 +254,13 @@ if(NOT WIN32 AND NOT SANITIZE AND EXISTS "${IDF_HEAP}/tlsf/tlsf.c")
     target_include_directories(duodecimo-simulator PRIVATE "${IDF_HEAP}/tlsf" "${IDF_HEAP}/tlsf/include"
         "${CMAKE_CURRENT_SOURCE_DIR}/../heap")
     target_link_libraries(duodecimo-simulator PRIVATE ${CMAKE_DL_LIBS})
+else()
+    # The pools' own TLSF (components/tlsf) finds its header there, without ESP-IDF's.
+    target_include_directories(duodecimo-simulator PRIVATE "${FW}/components/tlsf/include")
+endif()
+if(SANITIZE)
+    # The pools poison their free blocks (allocation.cpp), inside which TLSF keeps its lists.
+    set_source_files_properties("${FW}/components/tlsf/tlsf.c" PROPERTIES COMPILE_OPTIONS "-fno-sanitize=address")
 endif()
 if(WIN32)
     # Everything but SDL3 linked in, so SDL3.dll is the only file beside the program.

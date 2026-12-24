@@ -23,6 +23,7 @@
 // /littlefs and NVS are kept in the simulator's state folder, and /assets is the firmware's
 // data/ folder. Every call that takes a path goes through here (the linker's --wrap).
 #include "paths.h"
+#include "allocation.h"
 #include "cardModel.h"
 #include "systemFonts.h"
 #include "sim.h"
@@ -211,6 +212,7 @@ long cardLookups = 0;
 
 std::string mapWrite(const char *path)
 {
+    Memory::Unfailing unfailing;   // called inside the C library's calls, which cannot throw
     if (!path) return "";
     if (const char *rest = onCard(path)) {
         cardLookups++;
@@ -221,6 +223,7 @@ std::string mapWrite(const char *path)
 
 std::string map(const char *path)
 {
+    Memory::Unfailing unfailing;   // as mapWrite's
     if (!path) return "";
     if (onCard(path)) cardLookups++;
     if (const char *rest = onCard(path); rest && *rest && !collections.empty()) {

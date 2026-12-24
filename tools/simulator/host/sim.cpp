@@ -361,9 +361,11 @@ static void run(const std::string &command)
         printf("heap trace %s\n", command.size() > 11 ? command.c_str() + 11 : "stopped");
         fflush(stdout);
     } else if (command.rfind("pools dump ", 0) == 0) {
-        // Each pool's blocks, with their call stacks, to DIR/NAME.tsv: what is held now.
+        // Each pool's blocks, with their call stacks, to DIR/NAME.tsv: what is held now; and
+        // the pages each holds, logged.
         Sim::HostMemory host;
         Memory::Pool::dumpAll(command.c_str() + 11);
+        Memory::Pool::report();
         printf("pools dumped %s\n", command.c_str() + 11);
         fflush(stdout);
     } else if (command.rfind("heap dump ", 0) == 0) {
@@ -450,6 +452,22 @@ static void run(const std::string &command)
         // "scenario NAME": a scenario starts, in the log (for the accounts) and the card's trace.
         ESP_LOGI("sim", "=== scenario %s", command.c_str() + 9);
         CardModel::mark(command.substr(9));
+    } else if (command == "release") {
+        // The caches give way, as a failed allocation would have them, until none frees more:
+        // then "pools dump" shows what they cannot give back.
+        int passes = 0;
+        while (passes < 64 && Memory::release()) passes++;
+        printf("released in %d passes\n", passes);
+        fflush(stdout);
+    } else if (command.rfind("fail every ", 0) == 0) {
+        // "fail every N [SIZE]": every Nth allocation on the main task from now fails, or
+        // every Nth of SIZE bytes (allocation.h); 0 stops it.
+        char *end;
+        long every = strtol(command.c_str() + 11, &end, 10);
+        size_t size = strtoul(end, nullptr, 10);
+        Memory::failEvery(every, size);
+        printf("fail every %ld, size %zu\n", every, size);
+        fflush(stdout);
     } else if (command.rfind("wait ", 0) == 0) {
         // "wait MS": as long passes with nothing pressed, the main loop running (with --model,
         // in the device's time: the book's pages counted meanwhile, the panels powered down).

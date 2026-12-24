@@ -34,6 +34,9 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "../components/tlsf/include/tlsf.h"   // the firmware's copy, under its own names
+#if defined(__SANITIZE_ADDRESS__)
+#include <sanitizer/asan_interface.h>
+#endif
 
 static const char *TAG = "memory";
 
@@ -408,6 +411,17 @@ bool Memory::Pool::bind()
     return false;
 }
 
+// Under AddressSanitizer (the simulator's sanitized build), a pool's freed blocks are
+// poisoned, so a block used after it is freed is caught there, as one of the heap's is; TLSF,
+// which keeps its lists inside free blocks, is built without the sanitizer.
+#if defined(__SANITIZE_ADDRESS__)
+static void poison(void *block, size_t bytes) { ASAN_POISON_MEMORY_REGION(block, bytes); }
+static void unpoison(void *block, size_t bytes) { ASAN_UNPOISON_MEMORY_REGION(block, bytes); }
+#else
+static void poison(void *, size_t) {}
+static void unpoison(void *, size_t) {}
+#endif
+
 void *Memory::Pool::allocate(size_t bytes)
 {
     if (!pageTotal || xTaskGetCurrentTaskHandle() != mainTask) return nullptr;
@@ -443,6 +457,7 @@ void *Memory::Pool::allocate(size_t bytes)
         PoolAccess::spill(*this, bytes);
         return nullptr;
     }
+    unpoison(block, tlsf_block_size(block));
     int first = pageInfo[pageOf(block)].first;
     pageInfo[first].blocks++;
     if (s.spare == first) s.spare = -1;
@@ -471,6 +486,7 @@ bool Memory::Pool::give(void *block)
     Slot &s = slots[pageInfo[page].slot];
     forgetStack(block);
     s.use -= tlsf_block_size(block);
+    poison(block, tlsf_block_size(block));
     tlsf_free(s.tlsf, block);
     s.blocks--;
     // An empty page goes back at once: kept for its pool's next block, the pools' spares held
@@ -621,9 +637,35 @@ void Memory::report(const char *where, const char *what) noexcept
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
 }
 
-// Whether this allocation is the one a test asked to fail.
-static bool injected()
+#ifdef DIPTYX_SIMULATOR
+static thread_local int unfailing = 0;
+Memory::Unfailing::Unfailing() { unfailing++; }
+Memory::Unfailing::~Unfailing() { unfailing--; }
+// Every Nth allocation on the main task fails, of any size or of size bytes alone, from when
+// it is asked (the simulator's "fail every N [SIZE]", once startup, which has no paths for
+// running out, is done).
+static std::atomic<long> failEvery{0};
+static std::atomic<size_t> failSize{0};
+void Memory::failEvery(long every, size_t size)
 {
+    ::failSize = size;
+    ::failEvery = every;
+}
+#endif
+
+// Whether this allocation, of size bytes, is the one a test asked to fail.
+static bool injected(size_t size)
+{
+#ifdef DIPTYX_SIMULATOR
+    static long count = 0;
+    long every = ::failEvery.load(std::memory_order_relaxed);
+    size_t only = ::failSize.load(std::memory_order_relaxed);
+    if (every > 0 && !unfailing && (!only || size == only) && xTaskGetCurrentTaskHandle() == mainTask &&
+        ++count % every == 0)
+        return true;
+#else
+    (void)size;
+#endif
     if (!countdown.load(std::memory_order_relaxed)) return false;
     if (mainOnly && xTaskGetCurrentTaskHandle() != mainTask) return false;
     return countdown.fetch_sub(1) == 1;
@@ -635,12 +677,30 @@ static bool injected()
 // throwing one inside a try, so it needs no replacing, but is replaced anyway so that
 // nothing depends on that.
 static void *fromHeap(std::size_t size, void *caller, bool test);
+#ifdef DIPTYX_SIMULATOR
+// In the simulator, every Nth allocation on the main task first has the caches give way
+// ($DUODECIMO_RELEASE_EVERY), as one that finds no room would: under AddressSanitizer, with
+// no pages, anything used after a cache frees it is caught where it is used.
+static void releaseStorm()
+{
+    static long every = -1;
+    static long count = 0;
+    if (every < 0) {
+        const char *setting = getenv("DUODECIMO_RELEASE_EVERY");
+        every = setting ? atol(setting) : 0;
+    }
+    if (every > 0 && xTaskGetCurrentTaskHandle() == mainTask && ++count % every == 0) Memory::release();
+}
+#else
+static void releaseStorm() {}
+#endif
 static void *allocate(std::size_t size, void *caller)
 {
     if (size == 0) size = 1;
     allocated.fetch_add(1, std::memory_order_relaxed);
     if (xTaskGetCurrentTaskHandle() == mainTask) serveAsked();
-    bool test = injected();
+    releaseStorm();
+    bool test = injected(size);
     if (!test)
         if (void *block = Memory::Pool::take(size)) return block;
     return fromHeap(size, caller, test);
@@ -682,7 +742,8 @@ void *Memory::poolAllocate(Pool &pool, size_t bytes)
     if (bytes == 0) bytes = 1;
     allocated.fetch_add(1, std::memory_order_relaxed);
     if (xTaskGetCurrentTaskHandle() == mainTask) serveAsked();
-    bool test = injected();
+    releaseStorm();
+    bool test = injected(bytes);
     if (!test)
         if (void *block = pool.allocate(bytes)) return block;
     return fromHeap(bytes, __builtin_return_address(0), test);

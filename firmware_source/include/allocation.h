@@ -265,6 +265,18 @@ namespace Memory {
     uint32_t allocations();
     // The task whose allocations failOnMainTask counts, set by main_task as it starts.
     void setMainTask();
+#ifdef DIPTYX_SIMULATOR
+    // The simulator's own work, which the device does not do (a card path mapped to the
+    // computer's, inside a C library call): no injected failure while one is held.
+    struct Unfailing {
+        Unfailing();
+        ~Unfailing();
+    };
+    // Every Nth allocation on the main task from now fails, as if memory had run out, so
+    // the paths for running out are run under the sanitizers; of size bytes alone, unless
+    // size is 0; every 0 stops it.
+    void failEvery(long every, size_t size = 0);
+#endif
 
     // Run work, which C will call, so that no exception escapes: an allocation failure (or
     // anything else thrown) is logged against where, and failed is returned instead.
