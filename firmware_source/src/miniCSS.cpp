@@ -707,8 +707,16 @@ struct StyleSheet::CardSheet {
             declarationsAt[declarations] = rule.declarations;
         }
         if (failed) return nullptr;
-        ruleAt[at] = (uint32_t)loaded.rules.size();
+        // The rule first, then its place, the rule taken back if its place is refused: its
+        // place recorded first, the rule refused, named a rule past the end, which the next
+        // lookup read as one, and a garbage StyleMap's count was changed through it.
         loaded.rules.push_back(std::move(rule));
+        try {
+            ruleAt[at] = (uint32_t)loaded.rules.size() - 1;
+        } catch (...) {
+            loaded.rules.pop_back();
+            throw;
+        }
         loadedBytes += bytes;
         return &loaded.rules.back();
     }
