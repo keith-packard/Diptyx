@@ -39,6 +39,11 @@
 #include "clock.h"
 #include "paths.h"
 #include "response.h"
+#ifdef HAVE_TLSF
+#include "tlsfHeap.h"
+#else
+static inline void tlsfHeapTouch(const void *, size_t, bool) {}
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -147,6 +152,7 @@ ssize_t vfsRead(File *f, void *dst, size_t n)
     ssize_t r;
     {
         Clock::Uncounted computers;
+        tlsfHeapTouch(dst, n, true);
         r = ::read(f->fd, dst, n);
         if (FILE *t = trace()) fprintf(t, "R %d %lld %zd\n", f->id, (long long)f->pos, r);
     }
@@ -159,6 +165,7 @@ ssize_t vfsWrite(File *f, const void *src, size_t n)
     ssize_t r;
     {
         Clock::Uncounted computers;
+        tlsfHeapTouch(src, n, false);
         r = ::write(f->fd, src, n);
         if (FILE *t = trace()) fprintf(t, "W %d %lld %zd\n", f->id, (long long)f->pos, r);
     }

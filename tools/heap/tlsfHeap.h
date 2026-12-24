@@ -67,6 +67,20 @@ void tlsfHeapTrace(const char *path);
 // While tracing, an allocation made elsewhere (a pool's block within its pages, which the heap
 // sees only as the page), written as the heap's own are, from the stack its caller took.
 void tlsfHeapTraceNote(size_t size, void *const *frames, int depth);
+// Allocations by call stack, from the first call on: each stack's largest, count, and bytes,
+// written to path (a line each, then the stack as a dump gives it) and counted afresh.
+void tlsfHeapSites(const char *path);
 // Dump the heap to path at each new peak of use (4 KB past the last dumped), so the file left
 // shows what was held at the highest; null stops it.
 void tlsfHeapPeakDump(const char *path);
+// Which of the heap's 4 KB pages the program reads and writes: from tlsfHeapAccessStart, each
+// page is protected, and the first read or write of it noted (the allocator's own walks are
+// not counted); tlsfHeapAccessDump writes a line per page touched (its offset, then the ticks
+// it was only read in and those it was written in) and stops, leaving every page open, so the
+// heap can be dumped before the next start.
+void tlsfHeapAccessStart();
+// The end of an operation: the pages it touched are counted, and closed again for the next.
+void tlsfHeapAccessTick();
+void tlsfHeapAccessDump(const char *path);
+// A system call's buffer in the heap, faulted in first, as the kernel cannot fault for it.
+void tlsfHeapTouch(const void *p, size_t n, bool write);

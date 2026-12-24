@@ -368,6 +368,23 @@ static void run(const std::string &command)
         Memory::Pool::report();
         printf("pools dumped %s\n", command.c_str() + 11);
         fflush(stdout);
+    } else if (command == "access start") {
+        // From now on, which of the heap's pages are read and written; "access dump FILE"
+        // writes them and stops, so the heap and pools can be dumped untracked.
+        tlsfHeapAccessStart();
+        printf("access started\n");
+        fflush(stdout);
+    } else if (command == "sites start" || command.rfind("sites dump ", 0) == 0) {
+        // Allocations by call stack since the last: written to the file named, and counted afresh.
+        tlsfHeapSites(command.size() > 11 ? command.c_str() + 11 : nullptr);
+        printf("sites %s\n", command.size() > 11 ? command.c_str() + 11 : "started");
+        fflush(stdout);
+    } else if (command == "access tick") {
+        tlsfHeapAccessTick();
+    } else if (command.rfind("access dump ", 0) == 0) {
+        tlsfHeapAccessDump(command.c_str() + 12);
+        printf("access dumped %s\n", command.c_str() + 12);
+        fflush(stdout);
     } else if (command.rfind("heap dump ", 0) == 0) {
         Sim::HostMemory host;
         tlsfHeapDump(command.c_str() + 10);
