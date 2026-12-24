@@ -10,6 +10,7 @@
 #include "device.h"
 #include "esp_heap_caps.h"  // for heap_caps_get_free_size
 #include "esp_timer.h"
+#include "frame.h"
 #include "ZipFile.h"
 #include "cardFolder.h"
 #include "pictureSizes.h"
@@ -66,11 +67,17 @@ constexpr int LINEAR_MAX = 32767;
 // The filter's own small buffers (its weights, a source line, a row of sums) in internal
 // RAM while there is some to spare, else PSRAM: they are read for every tap, and from PSRAM
 // a resize of 600 by 479 pixels to 464 by 370 took 400 ms on the device.
-// Without PSRAM, there is only internal RAM: they come from the current pool (allocation.h).
+// Without PSRAM, there is only internal RAM: they come from the frame while it is lent to a
+// picture's conversion (FrameLoan), else the current pool (allocation.h). A cover shrunk to
+// the X3's page holds about 30 KB of them (eight rows of sums, the weights across), which the
+// heap beside a book's layout seldom had, so its pictures were left out.
 constexpr size_t INTERNAL_SPARE = 64 * 1024;
 void *fastAlloc(size_t bytes)
 {
-    if (!BOARD_PSRAM) return memoryAllocate(bytes);
+    if (!BOARD_PSRAM) {
+        if (void *lent = FrameLoan::take(bytes)) return lent;
+        return memoryAllocate(bytes);
+    }
     void *p = nullptr;
     if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) > bytes + INTERNAL_SPARE)
         p = heap_caps_malloc(bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
@@ -88,7 +95,10 @@ template <typename T> struct FastAllocator {
         if (!p) throw std::bad_alloc();   // as operator new does once nothing more gives way
         return p;
     }
-    void deallocate(T *p, size_t) { memoryFree(p); }
+    void deallocate(T *p, size_t)
+    {
+        if (!FrameLoan::give(p)) memoryFree(p);
+    }
     bool operator==(const FastAllocator &) const { return true; }
     bool operator!=(const FastAllocator &) const { return false; }
 };

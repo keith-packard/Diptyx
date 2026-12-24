@@ -26,10 +26,16 @@ unsigned char *boardFrame()
 }
 
 // The loan's frame and how much of it is taken: blocks are taken from its start in turn, and
-// all of it is free again once every one is given back.
+// all of it is free again once every one is given back. The blocks taken last are given back
+// at once, as a stack's: a picture's resampler holds its blocks while the zip's read buffer is
+// taken and given back again and again above them, which otherwise crept up the frame.
 static unsigned char *loaned = nullptr;
 static size_t loanUsed = 0;
 static int loanBlocks = 0;
+static const int LOAN_STACK = 32;
+static uint32_t loanStarts[LOAN_STACK];   // where each block in the stack begins
+static bool loanFreed[LOAN_STACK];        // given back, but under one still held
+static int loanDepth = 0;
 
 FrameLoan::FrameLoan()
 {
@@ -41,6 +47,7 @@ FrameLoan::FrameLoan()
     loaned = frame;
     loanUsed = 0;
     loanBlocks = 0;
+    loanDepth = 0;
     lent = true;
     DisplayList::clear();   // the frame no longer holds what it drew
 }
@@ -61,6 +68,11 @@ void *FrameLoan::take(size_t size)
     if (at + size > FRAME_BYTES) return nullptr;
     loanUsed = at + size;
     loanBlocks++;
+    if (loanDepth < LOAN_STACK) {
+        loanStarts[loanDepth] = at;
+        loanFreed[loanDepth++] = false;
+    }
+    else loanDepth = LOAN_STACK + 1;   // too many to follow: freed only once all are back
     return loaned + at;
 }
 
@@ -73,7 +85,20 @@ bool FrameLoan::holds(const void *pointer)
 bool FrameLoan::give(void *pointer)
 {
     if (!holds(pointer)) return false;
-    if (--loanBlocks == 0) loanUsed = 0;
+    if (--loanBlocks == 0) {
+        loanUsed = 0;
+        loanDepth = 0;
+        return true;
+    }
+    if (loanDepth > LOAN_STACK) return true;
+    uint32_t at = (uint32_t)(static_cast<unsigned char *>(pointer) - loaned);
+    for (int i = loanDepth - 1; i >= 0; i--)
+        if (loanStarts[i] == at && !loanFreed[i]) {
+            loanFreed[i] = true;
+            break;
+        }
+    // The blocks at the top given back free their room.
+    while (loanDepth > 0 && loanFreed[loanDepth - 1]) loanUsed = loanStarts[--loanDepth];
     return true;
 }
 
