@@ -1826,8 +1826,10 @@ void HtmlParser::nextPage(int remaining)
   {
     return;
   }
-  // Where the new page begins, as the right page's start is recorded below.
-  if(pageStarts && indexingMode)
+  // Where the new page begins, as the right page's start is recorded below: counting, or
+  // drawing once the layout is under way (a preview's skipped pages are not laid out).
+  bool passing = passedStarts && !indexingMode && (previewElement < 0 || previewStarted);
+  if((pageStarts && indexingMode) || passing)
   {
     Book::PageStart start;
     start.forced = contentParser->forcedBreak;
@@ -1842,7 +1844,8 @@ void HtmlParser::nextPage(int remaining)
     start.usable = remaining >= 0 && remaining <= textNodeLength && contentParser->line.empty() &&
                    contentParser->pageFloats.empty() && !contentParser->hasFloats() && !settingCapturedFloat &&
                    !settingInlinePicture && !blockifiedInlineBlock;
-    pageStarts->push_back(start);
+    if(passing) passedStarts->emplace_back(currentPage, start);
+    else pageStarts->push_back(start);
     if(start.usable && resumes) recordResume(currentPage);
   }
   struct PlaceFloats {

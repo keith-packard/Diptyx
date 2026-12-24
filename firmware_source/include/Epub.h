@@ -138,6 +138,9 @@ public:
   // Whether spreads are drawn from their pages' starts (Book::pageStarts); off, for testing.
   static bool drawFromPageStarts;
   void locatePosition(int chapter) override;
+  // The starts of pages a drawing passed, each page's added where the chapter's known starts
+  // end with the page before it.
+  void keepPassedStarts(int chapter, const std::vector<std::pair<int, Book::PageStart>> &passed);
   int renderInEstimatedChapter(int pageNumber, unsigned char *leftScreenBuffer, unsigned char *rightScreenBuffer,
                                int pageCacheIndex, int chapter) override;
   // The spine items' sizes, for estimating their page counts.

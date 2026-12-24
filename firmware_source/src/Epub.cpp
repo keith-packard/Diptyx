@@ -1388,6 +1388,14 @@ bool EpubParser::renderChapterPages(int pageNumber, unsigned char *leftScreenBuf
             int pages = (int)activeBook->pageStarts[currentChapter].size();
             parser->resumeGap = std::max(1, (pages + (int)Book::RESUMES_PER_CHAPTER - 1) / (int)Book::RESUMES_PER_CHAPTER);
         }
+        // The starts of the pages passed, beyond those known: without them (a chapter not yet
+        // counted, as the X3 does not count in idle time) each turn laid the chapter out again
+        // from the last start known, so a turn late in a long chapter took many seconds.
+        std::vector<std::pair<int, Book::PageStart>> passed;
+        if(currentChapter < (int)activeBook->chapterPageCounts.size() &&
+           (currentChapter >= (int)activeBook->pageStarts.size() ||
+            (int)activeBook->pageStarts[currentChapter].size() <= currentPageInChapter + 2))
+            parser->passedStarts = &passed;
         parser->parse();
         Memory::Arena::Pause keeping;
         if(parser->abandoned)
@@ -1403,6 +1411,7 @@ bool EpubParser::renderChapterPages(int pageNumber, unsigned char *leftScreenBuf
             continue;
         }
         if(resume) resumesTaken++;
+        if(!passed.empty() && !parser->ranOutOfMemory) keepPassedStarts(currentChapter, passed);
         if(!found.empty())
             activeBook->addResumes(currentChapter, BOARD_PSRAM ? std::move(found) : std::vector<Book::Resume>(found),
                                    getCurrentChapter(activeBook->currentPage));
@@ -1711,6 +1720,25 @@ bool EpubParser::countChapter(int chapter, bool abandonOnInput)
             if(book->chapterEstimated[i]) setChapterPages(i, estimatePages(sizes[i], bytesPerSpread));
     }
     return true;
+}
+
+void EpubParser::keepPassedStarts(int chapter, const std::vector<std::pair<int, Book::PageStart>> &passed)
+{
+    Book *book = activeBook;
+    if(chapter < 0 || chapter >= (int)book->chapterPageCounts.size()) return;
+    if((int)book->pageStarts.size() < (int)book->chapterPageCounts.size()) book->pageStarts.resize(book->chapterPageCounts.size());
+    auto &known = book->pageStarts[chapter];
+    if(known.empty()) known.assign(1, Book::PageStart());   // the chapter's own start
+    for(const auto &[page, start] : passed)
+        if(page == (int)known.size()) known.push_back(start);
+    // Without PSRAM, as counting keeps them: for the chapters beside the reading position.
+    if(!BOARD_PSRAM)
+    {
+        int positionChapter = getCurrentChapter(book->currentPage);
+        for(int c = 0; c < (int)book->pageStarts.size(); c++)
+            if(std::abs(c - positionChapter) > 1 && !book->pageStarts[c].empty())
+                decltype(book->pageStarts)::value_type().swap(book->pageStarts[c]);
+    }
 }
 
 void EpubParser::locatePosition(int chapter)

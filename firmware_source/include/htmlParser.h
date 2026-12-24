@@ -266,6 +266,10 @@ public:
     bool reachedStop = false;
     // While counting, where each page begins is added here; see Book::pageStarts.
     std::vector<Book::PageStart> *pageStarts = nullptr;
+    // While drawing, where each page passed on the way to the pages drawn begins, with its
+    // page within the chapter: so the next page turn starts at the page before it rather than
+    // laying the chapter out again from wherever its starts were last known.
+    std::vector<std::pair<int, Book::PageStart>> *passedStarts = nullptr;
     // While counting, where reading may resume, for pages' starts; see Book::resumes.
     std::vector<Book::Resume> *resumes = nullptr;
     // Skipping to a page from its start: the chapter's pages' starts, those passed recorded as
