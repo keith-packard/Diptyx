@@ -1154,8 +1154,11 @@ void MenuHandler::openBook(Book *book)
         // Without PSRAM, what the caches hold for the last book (its faces, glyphs, and
         // styles) is given back too, before the package is read: all 18 of the X3's pages
         // were held as What If? closed, and Programming Rust's package then found none.
-        if (!BOARD_PSRAM)
+        // The glyphs the caches keep even then go too, so the pages they held come back.
+        if (!BOARD_PSRAM) {
             for (int i = 0; i < 64 && Memory::release(); i++) {}
+            OutlineFont::forgetGlyphs();
+        }
     }
     if(paginate) Device::getInstance().bookHandler->reindexBook(book);
     Reader *reader = Device::getInstance().reader;

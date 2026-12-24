@@ -137,6 +137,10 @@ public:
     // Forget every shaped word kept, freeing their block: when the book changes, as the
     // words are of its faces.
     static void releaseShaped();
+    // Forget every glyph of every font, the cache pool's least share too, and the maps'
+    // buckets: when the book changes without PSRAM, so the kept pool's pages, each held by
+    // a few glyphs, come back for the next book.
+    static void forgetGlyphs();
     // This returns a code point's advance in pixels, as glyph() would give it, but for an
     // outline font without loading the glyph: laying out text needs only advances.
     int advance(int codepoint);

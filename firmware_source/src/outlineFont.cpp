@@ -760,6 +760,18 @@ int OutlineFont::advance(int codepoint)
     return pixels;
 }
 
+// The cache pool gives way only down to the glyphs' least share, 8 KB, and those glyphs were
+// spread over every page of the kept pool: on the X3, the four pages Passenger to Frankfurt's
+// glyphs held stayed held as it closed, and the next book's package found no page to be read in.
+void OutlineFont::forgetGlyphs()
+{
+    while (!glyphsUsed.empty()) {
+        OutlineFont *font = glyphsUsed.back().font;
+        font->clearCache();
+        decltype(font->cache)().swap(font->cache);
+    }
+}
+
 // A glyph let go: its bitmap, its place in the order of use, and its entry.
 void OutlineFont::forget(int key)
 {
