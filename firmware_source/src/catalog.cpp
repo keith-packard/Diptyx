@@ -65,11 +65,26 @@ std::string pathKey(const std::string &path)
     return key;
 }
 
+size_t stringBytes(const Book &book)
+{
+    size_t bytes = book.title.size() + book.author.size() + book.path.size() + book.record.size() + 4;
+    for (int o = 0; o < ORDERS; o++) {
+        // The path order's key is made from the path, as writeRun makes it.
+        bytes += 4 + (o == PATH ? book.path.size() : book.key[o].size());
+        bytes += book.groupName[o].size() + 1;
+    }
+    return bytes;
+}
+
 bool writeRun(const std::string &path, uint32_t firstBatch, uint32_t lastBatch, uint64_t fingerprint,
               std::vector<Book> &books)
 {
     const uint32_t n = (uint32_t)books.size();
     for (Book &b : books) b.key[PATH] = pathKey(b.path);
+    // The strings' block made once at its largest, as growing it by doubling asked for a block
+    // larger than a page (10.5 KB for 16 books), which the X3 could not give.
+    size_t stringsAtMost = 0;
+    for (const Book &b : books) stringsAtMost += stringBytes(b);
     // Numbered in the author order, so a screen of it reads entries and strings that lie
     // together; the other orders are the same books in their own orders.
     auto byKey = [&](Order order) {
@@ -93,6 +108,7 @@ bool writeRun(const std::string &path, uint32_t firstBatch, uint32_t lastBatch, 
 
     // The strings, each once, in the author order.
     std::vector<uint8_t> strings;
+    strings.reserve(stringsAtMost);
     std::unordered_map<std::string, uint32_t> placed;
     auto place = [&](const std::string &s) {
         auto it = placed.find(s);

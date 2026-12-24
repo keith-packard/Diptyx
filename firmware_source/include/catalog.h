@@ -71,6 +71,11 @@ struct Group {
 // A path's key in the path order: its bytes, with '/' made the lowest (1).
 std::string pathKey(const std::string &path);
 
+// At most the bytes a book adds to a run's strings (its fields, keys, and group names, each
+// with its NUL or length), which writeRun holds as one block: writeRun reserves their sum, and
+// a batch's is kept within a budget (libraryCatalog.cpp).
+size_t stringBytes(const Book &book);
+
 // Write a run of the books, sorted by each order's keys, to path (as path + ".new", then
 // renamed). The books are reordered. Returns whether it was written whole.
 bool writeRun(const std::string &path, uint32_t firstBatch, uint32_t lastBatch, uint64_t fingerprint,

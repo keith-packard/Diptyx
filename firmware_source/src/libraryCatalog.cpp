@@ -42,6 +42,10 @@ static const char *CATALOG_DIR = "/sdcard/book_data/catalog";
 // Books a run: the entries gathered before a run is written, each its strings and keys
 // (about 800 bytes a book).
 static const size_t BATCH = 16;
+// And at most this many bytes of strings (Catalog::stringBytes), which a run holds as one
+// block and again in its map of those placed: 16 of the Christie books, with their long paths,
+// records, and keys, came to 10.5 KB, more than one of the X3's pages.
+static const size_t BATCH_BYTES = 3072;
 // The runs kept once the catalog is brought up to date: each holds one of the card's eight
 // files open while the library is read. Past it, runs are merged, MERGED at a time, the
 // smallest first: each open, the run written, and the merge's own three files.
@@ -251,6 +255,7 @@ int update(void (*progress)(int done, int of))
         if (run->count()) cursors.push_back({run.get(), 0, run->keyAt(Catalog::PATH, 0)});
     BookHandler &handler = *dev.bookHandler;
     std::vector<Catalog::Book> batch;
+    size_t batchBytes = 0;
     int listed = 0, added = 0, gone = 0;
     bool failed = false;
     size_t peakChunks = 0, peakUse = 0;
@@ -263,6 +268,7 @@ int update(void (*progress)(int done, int of))
         }
         next++;
         std::vector<Catalog::Book>().swap(batch);
+        batchBytes = 0;
     };
     // Each book is read in an arena, given back whole before the next, so reading one book
     // after another leaves no holes in the heap: without it, the X3's heap broke up into
@@ -288,7 +294,10 @@ int update(void (*progress)(int done, int of))
             }
         }
         if (!got) return;
+        size_t bytes = Catalog::stringBytes(book);
+        if (!batch.empty() && batchBytes + bytes > BATCH_BYTES) writeBatch();
         batch.push_back(std::move(book));
+        batchBytes += bytes;
         added++;
         if (batch.size() == BATCH) writeBatch();
     };
@@ -316,15 +325,28 @@ int update(void (*progress)(int done, int of))
         }
     };
     std::vector<uint32_t> above;
-    walk("/sdcard", above, [&](const std::string &path, uint64_t size, time_t modified) {
-        if (failed) return;
-        listed++;
-        if (progress) progress(listed, (int)catalogued);
-        std::string key = Catalog::pathKey(path);
-        if (!passTo(&key, size, modified)) add(path, size, modified);
-    });
-    passTo(nullptr, 0, 0);
-    writeBatch();
+    try {
+        walk("/sdcard", above, [&](const std::string &path, uint64_t size, time_t modified) {
+            if (failed) return;
+            listed++;
+            if (progress) progress(listed, (int)catalogued);
+            std::string key = Catalog::pathKey(path);
+            if (!passTo(&key, size, modified)) add(path, size, modified);
+        });
+        passTo(nullptr, 0, 0);
+        writeBatch();
+    } catch (const std::bad_alloc &) {
+        // Running out stops the update, not the library: the runs written so far are whole,
+        // so they are listed, and the books not yet catalogued are read at the next listing.
+        // Before, the shortage left the library with no entries at all.
+        ESP_LOGE(TAG, "out of memory with %d books looked at: those catalogued are listed, the rest next time", listed);
+        std::vector<Catalog::Book>().swap(batch);
+        runs.clear();
+        if (!openRuns()) return -1;
+        int count = 0;
+        for (auto &run : runs) count += (int)run->count();
+        return count;
+    }
     if (failed) return -1;
     if (added || gone) {
         runs.clear();
