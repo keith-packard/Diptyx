@@ -213,6 +213,31 @@ static void recoverFromShortage(const char *what) noexcept
     Device::recoverFromShortage(what);
 }
 
+// TEMPORARY: the code addresses on the main task's saved stack now, for addr2line ("where"):
+// asked a few times, where a main loop that seems stuck is. The console's task runs only while
+// the main task is switched out (the C3 has one core), so its saved stack pointer holds.
+static TaskHandle_t mainTaskHandle;
+static void reportWhere()
+{
+    if (!mainTaskHandle) return;
+    uint32_t *sp = *(uint32_t **)mainTaskHandle;
+    Device &device = Device::getInstance();
+    printf("where: latch in %lld ms, %d queued, latched", (long long)((device.latchTimeOut - esp_timer_get_time()) / 1000),
+           device.buttonEventCount);
+    for (int i = 0; i < 7; i++) printf(" %d%s", device.buttonLatchedStates[i], device.heldByKey[i] ? "h" : "");
+    printf("; drawOwed %d\n", (int)device.drawOwed);
+    printf("where: pass %u:", (unsigned)passes.load());
+    int shown = 0;
+    for (int i = 0; i < 2000 && shown < 64; i++) {
+        uint32_t w = sp[i];
+        if ((w >= 0x42000000 && w < 0x42800000) || (w >= 0x40380000 && w < 0x403e0000)) {
+            printf(" 0x%08lx", (unsigned long)w);
+            shown++;
+        }
+    }
+    printf("\n");
+}
+
 static void reportStall()
 {
     if (failMagic == FAIL_MAGIC)
@@ -422,6 +447,7 @@ static void consoleTask(void *) noexcept
                     printf("rm: %s: %s\n", path, failed ? strerror(errno) : "removed");
                 }
                 else if (strcmp(line, "stall") == 0) reportStall();
+                else if (strcmp(line, "where") == 0) reportWhere();
                 else if (strcmp(line, "blocks") == 0) heapBlocks();
                 // TEMPORARY: the open book's record deleted, and a restart, so it is counted
                 // afresh (the X3's console has no "forget", which wants the book left).
@@ -636,6 +662,7 @@ static void mainTask(void *) noexcept
 {
     Memory::guarded("main", [] {
         Memory::setMainTask();
+        mainTaskHandle = xTaskGetCurrentTaskHandle();
         Memory::setWaker(Device::wake);
         static cJSON_Hooks hooks = {memoryJsonAllocate, memoryFree};   // the json pool's (allocation.h)
         cJSON_InitHooks(&hooks);
