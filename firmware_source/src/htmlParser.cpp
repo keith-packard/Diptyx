@@ -1122,7 +1122,13 @@ bool HtmlParser::visitText(std::string_view textValue)
   if(resumes && knownStarts && previewElement >= 0 && !previewStarted)
   {
     int next = textNodeIndex + 1;
-    while(knownAt < knownStarts->size() && (*knownStarts)[knownAt].element < next) knownAt++;
+    // Each start read once, as reading on through the chapter passes it (kept on the card
+    // without PSRAM, read through the stash).
+    auto known = [&](size_t page) { return knownStarts->at(knownChapter, (int)page); };
+    Book::PageStart passing;
+    if(knownAt < (size_t)knownCount) passing = known(knownAt);
+    while(knownAt < (size_t)knownCount && passing.element < next)
+      if(++knownAt < (size_t)knownCount) passing = known(knownAt);
     auto covered = [&](int page) {
       if(!resumes->empty() && page - resumes->back().page < resumeGap) return true;
       if(resumesHave)
@@ -1130,8 +1136,11 @@ bool HtmlParser::visitText(std::string_view textValue)
           if(r.page <= page && page - r.page < resumeGap) return true;
       return false;
     };
-    for(; knownAt < knownStarts->size() && (*knownStarts)[knownAt].element == next; knownAt++)
-      if((*knownStarts)[knownAt].usable && knownAt > 0 && !covered((int)knownAt)) recordResume((int)knownAt);
+    while(knownAt < (size_t)knownCount && passing.element == next)
+    {
+      if(passing.usable && knownAt > 0 && !covered((int)knownAt)) recordResume((int)knownAt);
+      if(++knownAt < (size_t)knownCount) passing = known(knownAt);
+    }
   }
   // A whole text node before a preview's page is skipped without decoding it, as all it
   // sets is whether it is white space alone; a spread late in a chapter decoded all the
@@ -1828,8 +1837,8 @@ void HtmlParser::nextPage(int remaining)
   }
   // Where the new page begins, as the right page's start is recorded below: counting, or
   // drawing once the layout is under way (a preview's skipped pages are not laid out).
-  bool passing = passedStarts && !indexingMode && (previewElement < 0 || previewStarted);
-  if((pageStarts && indexingMode) || passing)
+  bool passing = (passedStarts || passedInto) && !indexingMode && (previewElement < 0 || previewStarted);
+  if(((pageStarts || startsInto) && indexingMode) || passing)
   {
     Book::PageStart start;
     start.forced = contentParser->forcedBreak;
@@ -1844,8 +1853,13 @@ void HtmlParser::nextPage(int remaining)
     start.usable = remaining >= 0 && remaining <= textNodeLength && contentParser->line.empty() &&
                    contentParser->pageFloats.empty() && !contentParser->hasFloats() && !settingCapturedFloat &&
                    !settingInlinePicture && !blockifiedInlineBlock;
-    if(passing) passedStarts->emplace_back(currentPage, start);
-    else pageStarts->push_back(start);
+    if(passing && passedInto)
+    {
+      if(currentPage == (int)passedInto->count(passedChapter)) passedInto->append(passedChapter, start);
+    }
+    else if(passing) passedStarts->emplace_back(currentPage, start);
+    else if(pageStarts) pageStarts->push_back(start);
+    else startsInto->append(startsChapter, start);
     if(start.usable && resumes) recordResume(currentPage);
   }
   struct PlaceFloats {

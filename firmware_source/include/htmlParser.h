@@ -264,18 +264,28 @@ public:
     // Stop laying out at this text node, once its page is known; reachedStop says it was.
     int stopAtElement = -1;
     bool reachedStop = false;
-    // While counting, where each page begins is added here; see Book::pageStarts.
+    // While counting, where each page begins is added here; see Book::pageStarts. Or, when
+    // the book's are kept in a file, added to its chapter there as they are found (startsInto),
+    // so a chapter of thousands of pages holds none of them in memory.
     std::vector<Book::PageStart> *pageStarts = nullptr;
+    Book::Starts *startsInto = nullptr;
+    int startsChapter = -1;
     // While drawing, where each page passed on the way to the pages drawn begins, with its
     // page within the chapter: so the next page turn starts at the page before it rather than
     // laying the chapter out again from wherever its starts were last known.
     std::vector<std::pair<int, Book::PageStart>> *passedStarts = nullptr;
+    // Or, when the book's starts are kept in a file, added to its chapter there as they are
+    // passed, each where the starts known end with the page before it: gathered, a walk from
+    // a chapter's start to a page past its end gathered every page's.
+    Book::Starts *passedInto = nullptr;
+    int passedChapter = -1;
     // While counting, where reading may resume, for pages' starts; see Book::resumes.
     std::vector<Book::Resume> *resumes = nullptr;
     // Skipping to a page from its start: the chapter's pages' starts, those passed recorded as
     // places reading may resume (with resumes), where none is within resumeGap pages before,
     // among those found here and resumesHave, the chapter's already.
-    const ViewArray<Book::PageStart> *knownStarts = nullptr;
+    const Book::Starts *knownStarts = nullptr;
+    int knownChapter = 0, knownCount = 0;   // knownStarts' chapter, and its starts
     const std::vector<Book::Resume> *resumesHave = nullptr;
     int resumeGap = 1;
     // Reading resumes partway through the chapter (Book::Resume): its source gives the

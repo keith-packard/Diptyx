@@ -199,7 +199,9 @@ bool BookRecord::write(const Book &book, const std::string &path, bool summary)
             out.i32(estimated ? -pages : pages);
             out.u16((uint16_t)(int16_t)(c < book.chapterSides.size() ? book.chapterSides[c] : -1));
             out.u16((uint16_t)(int16_t)(c < book.chapterLastPages.size() ? book.chapterLastPages[c] : -1));
-            size_t starts = c < book.pageStarts.size() ? book.pageStarts[c].size() : 0;
+            // Kept in their own file, the starts are not written here too: a long book's are
+            // hundreds of kilobytes.
+            size_t starts = book.pageStarts.kept() ? 0 : book.pageStarts.count((int)c);
             size_t resumes = c < book.resumes.size() ? book.resumes[c].size() : 0;
             out.u32(firstStart);
             out.u16((uint16_t)starts);
@@ -211,8 +213,9 @@ bool BookRecord::write(const Book &book, const std::string &path, bool summary)
         }
         end(CHAPTERS);
         begin(STARTS);
-        for (size_t c = 0; c < book.chapterPageCounts.size() && c < book.pageStarts.size(); c++)
-            for (const Book::PageStart &s : book.pageStarts[c]) {
+        for (size_t c = 0; !book.pageStarts.kept() && c < book.chapterPageCounts.size() && c < book.pageStarts.chapters(); c++)
+            for (size_t p = 0; p < book.pageStarts.count((int)c); p++) {
+                const Book::PageStart s = book.pageStarts.at((int)c, (int)p);
                 out.i32(s.element);
                 out.i32(s.offset);
                 out.u8((uint8_t)((s.forced ? 1 : 0) | (s.usable ? 2 : 0) | (s.firstLetter ? 4 : 0) | (s.leadingSpace ? 8 : 0) | (s.bidi & 15) << 4));
@@ -359,9 +362,8 @@ Book *BookRecord::read(const std::string &path)
         size_t lastWithStarts = 0;
         for (size_t c = 0; c < chapters; c++)
             if (places[c].starts) lastWithStarts = c + 1;
-        book->pageStarts.resize(lastWithStarts);
         for (size_t c = 0; c < lastWithStarts && in.ok; c++) {
-            auto &starts = book->pageStarts[c];
+            std::vector<Book::PageStart> starts;
             starts.reserve(places[c].starts);
             for (int i = 0; i < places[c].starts && in.ok; i++) {
                 Book::PageStart s;
@@ -378,6 +380,7 @@ Book *BookRecord::read(const std::string &path)
                 in.u8();
                 starts.push_back(s);
             }
+            if (!starts.empty()) book->pageStarts.assign((int)c, starts.data(), starts.size());
         }
         in.seek(at[RESUMES]);
         size_t lastWithResumes = 0;

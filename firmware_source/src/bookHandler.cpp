@@ -277,11 +277,12 @@ std::string Book::toJSON(bool summary) const {
         // bidirectional paragraph began (-1 for none). They belong to the page counts, and
         // go with them when the render settings or the layout change. Without PSRAM none are
         // written: as a tree of numbers, a long book's were tens of kilobytes at each save.
-        if (BOARD_PSRAM && !pageStarts.empty()) {
+        if (BOARD_PSRAM && pageStarts.chapters()) {
             cJSON *chaptersStarts = cJSON_CreateArray();
-            for (const auto &starts : pageStarts) {
+            for (size_t c = 0; c < pageStarts.chapters(); c++) {
                 cJSON *flat = cJSON_CreateArray();
-                for (const PageStart &s : starts) {
+                for (size_t p = 0; p < pageStarts.count((int)c); p++) {
+                    const PageStart s = pageStarts.at((int)c, (int)p);
                     int flags = (s.forced ? 1 : 0) | (s.usable ? 2 : 0) | (s.firstLetter ? 4 : 0) | (s.leadingSpace ? 8 : 0) | s.bidi << 4;
                     cJSON_AddItemToArray(flat, cJSON_CreateNumber(s.element));
                     cJSON_AddItemToArray(flat, cJSON_CreateNumber(s.offset));
@@ -428,6 +429,7 @@ Book *Book::fromJSON(const std::string &json) {
     // and without PSRAM not at all (Book::toJSON writes none there).
     if (BOARD_PSRAM && cJSON_IsArray(jstarts) && cJSON_GetArraySize(jstarts) <= (int)book->chapterPageCounts.size()) {
         cJSON *chapter;
+        int c = 0;
         cJSON_ArrayForEach(chapter, jstarts) {
             std::vector<PageStart> starts;
             int n = cJSON_IsArray(chapter) ? cJSON_GetArraySize(chapter) / 4 : 0;
@@ -448,7 +450,7 @@ Book *Book::fromJSON(const std::string &json) {
                 starts.push_back(s);
                 item = item->next->next->next->next;
             }
-            book->pageStarts.emplace_back(starts.begin(), starts.end());
+            book->pageStarts.assign(c++, starts.data(), starts.size());
         }
     }
 
@@ -811,7 +813,9 @@ void BookHandler::summarize(Book *book)
     decltype(book->chapterSides)().swap(book->chapterSides);
     decltype(book->chapterLastPages)().swap(book->chapterLastPages);
     decltype(book->bookMarks)().swap(book->bookMarks);
-    decltype(book->pageStarts)().swap(book->pageStarts);
+    // Kept in a file, its starts cost no memory and stay there, the file kept open with the
+    // book: a book summarized as it is being read again keeps them.
+    if (!book->pageStarts.kept()) book->pageStarts.clear();
     decltype(book->resumes)().swap(book->resumes);
     decltype(book->tocPages)().swap(book->tocPages);
     book->locatedPage = -1;
@@ -1069,6 +1073,7 @@ void BookHandler::loadBooks()
 void BookHandler::savePosition(const Book *book)
 {
     if (!book) return;
+    book->pageStarts.flush();   // its starts, kept in their own file, whole when the position is
     std::string path = std::string(bookDataPath()) + "/" POSITION_NAME;
     // The record holds the page, the chapter, and the text node the page begins at, then the
     // book's path, padded with spaces.
@@ -1117,6 +1122,7 @@ void BookHandler::saveBook(Book *book)
     if (!book) return;
     complete(book); // or its page counts and bookmarks would be lost from its record
     if (book->path == positionPath) savePosition(book); // so the position file is never behind
+    book->pageStarts.flush();   // its starts, kept in their own file, with the record
 
     const char *basePath = Device::getInstance().deviceSettings.storeDataOnSD ? "/sdcard/book_data" : "/littlefs/books";
 

@@ -141,6 +141,9 @@ public:
   // The starts of pages a drawing passed, each page's added where the chapter's known starts
   // end with the page before it.
   void keepPassedStarts(int chapter, const std::vector<std::pair<int, Book::PageStart>> &passed);
+  // Without PSRAM, the starts held of the chapters not beside the reading position's let go;
+  // kept in a file, none are.
+  void dropFarStarts(int positionChapter);
   int renderInEstimatedChapter(int pageNumber, unsigned char *leftScreenBuffer, unsigned char *rightScreenBuffer,
                                int pageCacheIndex, int chapter) override;
   // The spine items' sizes, for estimating their page counts.

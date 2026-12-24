@@ -2,6 +2,7 @@
 #include <string>
 #include <string_view>
 #include <list>
+#include <memory>
 #include <vector>
 #include "allocation.h"
 #include <string.h>
@@ -128,7 +129,51 @@ public:
         int bidi = 0;               // the bidirectional paragraph's state (ContentParser::bidiState)
         int paragraph = -1;         // the text node its paragraph began in (ContentParser::paragraphStart)
     };
-    ViewArray<ViewArray<PageStart>> pageStarts;
+    // Each chapter's pages' starts, the first of a chapter its own start. With PSRAM they are
+    // held here. Without, the open book's are kept in a file on the card, read and written
+    // through the stash (stash.h; StartsFile), as a chapter of a book in one file may have
+    // thousands of pages, each start 20 bytes: what is held here then is only what a record
+    // read before the file was attached, which attaching moves there.
+    class StartsFile;
+    class Starts {
+    public:
+        Starts();
+        ~Starts();
+        Starts(const Starts &other);
+        Starts &operator=(const Starts &other);
+        // The chapters that may have starts: past them, none.
+        size_t chapters() const;
+        size_t count(int chapter) const;
+        bool empty(int chapter) const { return count(chapter) == 0; }
+        // Page's start in chapter, page below count(chapter).
+        PageStart at(int chapter, int page) const;
+        void assign(int chapter, const PageStart *first, size_t n);
+        void append(int chapter, const PageStart &start);
+        void clear(int chapter);
+        void clear();
+        // What is held swapped; a file each keeps, what it is given moved into it.
+        void swap(Starts &other);
+        // Kept from now on in the book's file on the card, under key (StartsFile::keyFor), what
+        // is held moved there (without PSRAM: the book being read). False if the file cannot be
+        // had, the starts held as before.
+        bool attach(const Book &book, uint32_t key);
+        // Held again, the file closed and keeping them for the next opening.
+        void detach();
+        // What is kept in the file written there now, as the book's record or position is saved.
+        void flush() const;
+        // Kept in a file: every chapter's may be kept, as they cost no memory.
+        bool kept() const { return file != nullptr; }
+        // Kept in a file, a chapter counting goes into SCRATCH, and moves to its own chapter
+        // (move) only once it is counted, so a count that does not finish leaves the starts
+        // known before.
+        static constexpr int SCRATCH = 5081;
+        void move(int from, int to);
+    private:
+        void moveHeld();
+        ViewArray<ViewArray<PageStart>> held;
+        std::unique_ptr<StartsFile> file;
+    };
+    Starts pageStarts;
     // Where reading a chapter may resume partway through, rather than from its start, to lay
     // out a page from its start (HtmlParser::resuming): a block's start tag at offset in the
     // chapter's text, open at the start of page within the chapter (and so before every page

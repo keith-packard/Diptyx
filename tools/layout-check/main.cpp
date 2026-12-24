@@ -556,8 +556,8 @@ static void readBook(const std::string &path, int number, int count)
             for (int page = 2; page < book.totalPageCount; page += 2) {
                 int inChapter = parser.getCurrentPageInChapter(page), chapter = parser.getCurrentChapter(page);
                 if (inChapter == 0) continue;
-                if (chapter < (int)book.pageStarts.size() && inChapter < (int)book.pageStarts[chapter].size() &&
-                    book.pageStarts[chapter][inChapter].usable) result.startsUsable++;
+                if (inChapter < (int)book.pageStarts.count(chapter) && book.pageStarts.at(chapter, inChapter).usable)
+                    result.startsUsable++;
                 EpubParser::drawFromPageStarts = false;
                 bool a = drawSpread(parser, book, page, fromChapter.data(), fromChapterRight.data());
                 EpubParser::drawFromPageStarts = true;

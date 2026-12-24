@@ -215,10 +215,12 @@ uint32_t Reader::hashRecord(const Book &book)
     ints(book.chapterSides);
     ints(book.chapterLastPages);
     ints(book.tocPages);
-    mix((long long)book.pageStarts.size());
-    for (const auto &chapter : book.pageStarts) {
-        mix((long long)chapter.size());
-        for (const Book::PageStart &s : chapter) {
+    // Kept in their own file, the starts are not the record's.
+    mix((long long)(book.pageStarts.kept() ? 0 : book.pageStarts.chapters()));
+    for (size_t c = 0; !book.pageStarts.kept() && c < book.pageStarts.chapters(); c++) {
+        mix((long long)book.pageStarts.count((int)c));
+        for (size_t p = 0; p < book.pageStarts.count((int)c); p++) {
+            const Book::PageStart s = book.pageStarts.at((int)c, (int)p);
             mix(s.element), mix(s.offset), mix(s.bidi), mix(s.paragraph);
             mix(s.forced | s.usable << 1 | s.firstLetter << 2 | s.leadingSpace << 3);
         }
@@ -838,7 +840,7 @@ bool Reader::paginateInBackground()
     } catch (const std::bad_alloc &) {
         Memory::report("background pagination", "out of memory; the rest of the book stays estimated");
         givenUp = book;
-        if(book) for(auto &starts : book->pageStarts) decltype(book->pageStarts)::value_type().swap(starts);
+        if(book && !book->pageStarts.kept()) book->pageStarts.clear();
         if(book) decltype(book->resumes)().swap(book->resumes);
         if(reported == book && book) ESP_LOGI(TAG, "done: paginating %s", book->title.c_str());
         reported = nullptr;
@@ -888,7 +890,7 @@ bool Reader::paginateStep()
         for(int chapter = from; chapter <= from + 1 && chapter < (int)book->chapterPageCounts.size(); chapter++)
         {
             if(book->chapterPageCounts[chapter] <= 2) continue;   // one spread: drawn from its start anyway
-            if(chapter < (int)book->pageStarts.size() && !book->pageStarts[chapter].empty()) continue;
+            if(!book->pageStarts.empty(chapter)) continue;
             fileParser->countChapter(chapter, true);
             return true;
         }
