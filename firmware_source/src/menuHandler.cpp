@@ -1147,12 +1147,17 @@ void MenuHandler::openBook(Book *book)
     Device::getInstance().notificationHandler->drawBookOpeningNotification(book->title, paginate);
     ESP_LOGI("menu", "timing: opening notice drawn in %lld ms", (long long)((esp_timer_get_time() - noticeFrom) / 1000));
     profileReport("opening notice");
-    if(paginate) {
+    if(paginate || !BOARD_PSRAM) {
         // The reader still holds the last book, its chapters and pictures cached (up to
         // 3 MB), which a long book's package document then lacked room to parse in.
         Device::getInstance().reader->close();
-        Device::getInstance().bookHandler->reindexBook(book);
+        // Without PSRAM, what the caches hold for the last book (its faces, glyphs, and
+        // styles) is given back too, before the package is read: all 18 of the X3's pages
+        // were held as What If? closed, and Programming Rust's package then found none.
+        if (!BOARD_PSRAM)
+            for (int i = 0; i < 64 && Memory::release(); i++) {}
     }
+    if(paginate) Device::getInstance().bookHandler->reindexBook(book);
     Reader *reader = Device::getInstance().reader;
     int64_t loadFrom = esp_timer_get_time();
     bool loaded = !book->badParse && reader->init(book,renderer);
