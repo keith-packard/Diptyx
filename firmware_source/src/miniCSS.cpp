@@ -8,6 +8,7 @@
 #include <cstdint>
 #include "xmlTree.h"
 #include "split.h"
+#include "stash.h"
 #include <algorithm>
 #include <strings.h>
 #include <string.h>
@@ -218,16 +219,12 @@ StyleSheet::StyleSheet()
     *this = defaults;
 }
 
-namespace {
-struct Block;
-Block *cardBlocks();
-}
-
 void StyleSheet::prepareDefaults()
 {
     StyleSheet sheet;
-    // The blocks the sheets kept on the card are read through, made now with the defaults.
-    if (!BOARD_PSRAM) cardBlocks();
+    // The blocks the sheets kept on the card are read through (the stash's), made now with
+    // the defaults.
+    if (!BOARD_PSRAM) Stash::prepare();
 }
 
 void StyleSheet::parse(const std::string &css, const std::string &base)
@@ -452,27 +449,10 @@ static const uint32_t CARD_HEADER = 32, HEADS = 256;
 static const size_t LOADED_BUDGET = 8 * 1024;
 static CacheStats::Counter cardStats("css rules read"), cardBlockStats("css blocks");
 
-// The card's sheets' bytes as they are read, a block at a time, BLOCKS of them for every
-// sheet, the least recently used given up first.
+// The card's sheets' bytes are read through the stash's blocks (stash.h), a block at a time,
+// the least recently used given up first.
 namespace {
-const uint32_t BLOCK = 512, BLOCKS = 8;
-struct Block {
-    const void *owner = nullptr;
-    uint32_t number = 0, length = 0;
-    uint64_t used = 0;
-    uint8_t bytes[BLOCK];
-};
-// In the heap, not static RAM the board lacks: one array, made as the firmware starts
-// (StyleSheet::prepareDefaults) so it lies at the heap's bottom, and kept. Made later, or
-// given back and made again, blocks of it were left through the middle of the heap, where the
-// X3's larger allocations then found no room.
-Block *heldBlocks = nullptr;
-Block *cardBlocks()
-{
-    if (!heldBlocks) heldBlocks = new Block[BLOCKS];
-    return heldBlocks;
-}
-uint64_t blockUse = 0;
+const uint32_t BLOCK = Stash::BLOCK;
 
 // Blocks lent while a chapter is compiled (StyleSheet::LentBlocks): the blocks of the first
 // sheet read meanwhile whose file they hold, each at its number, so walking its rules'
@@ -523,7 +503,7 @@ StyleSheet::LentBlocks::~LentBlocks()
 
 struct StyleSheet::CardSheet {
     std::string path;
-    FILE *file = nullptr;
+    Stash::File file;   // read alone: compiled once, it never changes
     uint32_t rules = 0, headsAt = 0, firstLetterHead = 0, facesAt = 0, faceCount = 0, size = 0;
     // The rules read so far, as a layer of their own that matching reads as it reads any
     // other's; by where each was in the file; and their declarations, by where they were.
@@ -535,57 +515,41 @@ struct StyleSheet::CardSheet {
 
     ~CardSheet()
     {
-        if (heldBlocks)
-            for (uint32_t i = 0; i < BLOCKS; i++)
-                if (heldBlocks[i].owner == this) heldBlocks[i].owner = nullptr;
         if (lentOwner == this) emptyLent();
-        if (file) fclose(file);
     }
 
     bool read(uint32_t at, void *buffer, uint32_t length)
     {
         uint8_t *out = static_cast<uint8_t *>(buffer);
-        Block *blocks = cardBlocks();
         while (length) {
             uint32_t number = at / BLOCK;
+            uint32_t offset = at - number * BLOCK;
+            const uint8_t *from;
+            uint32_t have;
             // From the lent blocks, for the sheet that has them, when its file fits.
             if (lentCount && (lentOwner == this || !lentOwner) && number < lentCount) {
                 lentOwner = this;
                 LentBlock &lent = *lentBlock(number);
                 if (lent.length == EMPTY) {
                     cardBlockStats.miss(BLOCK);
-                    if (fseek(file, number * BLOCK, SEEK_SET) != 0) return false;
-                    lent.length = (uint32_t)fread(lent.bytes, 1, BLOCK, file);
+                    uint32_t start = number * BLOCK;
+                    uint32_t n = start < file.size() ? std::min(BLOCK, file.size() - start) : 0;
+                    if (n && !file.read(start, lent.bytes, n)) return false;
+                    lent.length = n;
                 } else cardBlockStats.hit();
-                uint32_t offset = at - number * BLOCK;
-                if (offset >= lent.length) return false;
-                uint32_t n = std::min(length, lent.length - offset);
-                memcpy(out, lent.bytes + offset, n);
+                from = lent.bytes;
+                have = lent.length;
+                if (offset >= have) return false;
+                uint32_t n = std::min(length, have - offset);
+                memcpy(out, from + offset, n);
                 out += n;
                 at += n;
                 length -= n;
                 continue;
             }
-            Block *block = nullptr;
-            for (uint32_t i = 0; i < BLOCKS && !block; i++)
-                if (blocks[i].owner == this && blocks[i].number == number) block = &blocks[i];
-            if (block) cardBlockStats.hit();
-            else {
-                cardBlockStats.miss(BLOCK);
-                block = &blocks[0];
-                for (uint32_t i = 1; i < BLOCKS; i++)
-                    if (blocks[i].used < block->used) block = &blocks[i];
-                block->owner = nullptr;
-                if (fseek(file, number * BLOCK, SEEK_SET) != 0) return false;
-                block->length = (uint32_t)fread(block->bytes, 1, BLOCK, file);
-                block->owner = this;
-                block->number = number;
-            }
-            block->used = ++blockUse;
-            uint32_t offset = at - number * BLOCK;
-            if (offset >= block->length) return false;
-            uint32_t n = std::min(length, block->length - offset);
-            memcpy(out, block->bytes + offset, n);
+            // Else through the stash's blocks.
+            uint32_t n = std::min(length, BLOCK - offset);
+            if (!file.read(at, out, n)) return false;
             out += n;
             at += n;
             length -= n;
@@ -627,10 +591,9 @@ struct StyleSheet::CardSheet {
     bool open(const std::string &name, std::vector<FontFace> &faces)
     {
         path = name;
-        file = fopen(path.c_str(), "rb");
-        if (!file) return false;
+        if (!file.open(path)) return false;
         uint8_t h[CARD_HEADER];
-        if (fread(h, 1, sizeof h, file) != sizeof h || memcmp(h, CARD_MAGIC, sizeof CARD_MAGIC) != 0) return false;
+        if (!file.read(0, h, sizeof h) || memcmp(h, CARD_MAGIC, sizeof CARD_MAGIC) != 0) return false;
         auto get = [&](int i) { return h[i] | h[i + 1] << 8 | h[i + 2] << 16 | (uint32_t)h[i + 3] << 24; };
         rules = get(8);
         headsAt = get(12);
@@ -639,7 +602,7 @@ struct StyleSheet::CardSheet {
         faceCount = get(24);
         size = get(28);
         // Whole: as long as its header says, as one cut short in its writing is not.
-        if (fseek(file, 0, SEEK_END) != 0 || ftell(file) != (long)size || headsAt + HEADS * 4 > size) return false;
+        if (file.size() != size || headsAt + HEADS * 4 > size) return false;
         uint32_t at = facesAt;
         for (uint32_t i = 0; i < faceCount && !failed; i++) {
             FontFace face;
