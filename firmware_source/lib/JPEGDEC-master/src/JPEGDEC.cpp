@@ -35,26 +35,45 @@ void JPEG_setFramebuffer(JPEGIMAGE *pJPEG, void *pFramebuffer);
 // Include the C code which does the actual work
 #include "jpeg.inl"
 
-// Diptyx: the arrays JPEGIMAGE points to, each a block of its own (JPEGDEC.h).
+// Diptyx: the arrays JPEGIMAGE points to, each a block of its own (JPEGDEC.h), from the frame
+// while it is lent to a picture's conversion (the firmware's frame.h), else the heap: the
+// heap beside a book's layout left two of the X3's pictures out for want of them.
+extern "C" {
+void *frameLoanTake(size_t size);
+int frameLoanGive(void *pointer);
+__attribute__((weak)) void *frameLoanTake(size_t size) { (void)size; return NULL; }
+__attribute__((weak)) int frameLoanGive(void *pointer) { (void)pointer; return 0; }
+}
+static uint16_t *jpegArray(size_t count)
+{
+    if (void *lent = frameLoanTake(count * sizeof(uint16_t))) return (uint16_t *)lent;
+    return new uint16_t[count];
+}
+static void jpegFree(uint16_t *array)
+{
+    if (array && !frameLoanGive(array)) delete[] array;
+}
+
 JPEGDEC::JPEGDEC()
 {
     memset(&_jpeg, 0, sizeof(JPEGIMAGE));
     try {
-        _jpeg.usUnalignedPixels = new uint16_t[JPEGIMAGE_PIXELS];
-        _jpeg.usHuffAC[0] = new uint16_t[HUFF11SIZE];
-        _jpeg.usHuffAC[1] = new uint16_t[HUFF11SIZE];
+        _jpeg.usUnalignedPixels = jpegArray(JPEGIMAGE_PIXELS);
+        _jpeg.usHuffAC[0] = jpegArray(HUFF11SIZE);
+        _jpeg.usHuffAC[1] = jpegArray(HUFF11SIZE);
     } catch (...) {
-        delete[] _jpeg.usUnalignedPixels;
-        delete[] _jpeg.usHuffAC[0];
+        jpegFree(_jpeg.usUnalignedPixels);
+        jpegFree(_jpeg.usHuffAC[0]);
         throw;
     }
 } /* JPEGDEC() */
 
 JPEGDEC::~JPEGDEC()
 {
-    delete[] _jpeg.usUnalignedPixels;
-    delete[] _jpeg.usHuffAC[0];
-    delete[] _jpeg.usHuffAC[1];
+    // Diptyx: given back in the reverse of the order taken, as the frame's loan is a stack.
+    jpegFree(_jpeg.usHuffAC[1]);
+    jpegFree(_jpeg.usHuffAC[0]);
+    jpegFree(_jpeg.usUnalignedPixels);
 } /* ~JPEGDEC() */
 
 void JPEGDEC::setFramebuffer(void *pFramebuffer)
