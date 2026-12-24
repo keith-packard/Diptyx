@@ -304,6 +304,62 @@ struct Manifest {
   }
 };
 
+// The spine's itemrefs in order, each its page-spread side and idref, until the manifest
+// has found their paths: in memory with PSRAM, else in a file on the card beside the
+// manifest's, so a long spine holds no block (How Not to Be Wrong's 212 idrefs were 5.5 KB,
+// grown by doubling toward a page).
+struct Spine {
+  static constexpr const char *FILE_PATH = "/sdcard/book_data/index/spine.tmp";
+  std::string items;        // in memory: each side, as a byte, then its idref, ended by a null
+  FILE *file = nullptr;     // on the card, the same
+  int count = 0;
+  long at = 0;              // where next reads
+
+  Spine()
+  {
+    if (BOARD_PSRAM) return;
+    file = fopen(FILE_PATH, "w+b");   // Manifest made the folder
+  }
+  ~Spine()
+  {
+    if (!file) return;
+    Memory::released(file, fclose);
+    remove(FILE_PATH);
+  }
+  void add(const char *idref, uint8_t side)
+  {
+    count++;
+    // The side is stored plus one, so no byte of an entry but its end is a null.
+    char s = (char)(side + 1);
+    if (!file) {
+      items.push_back(s);
+      items.append(idref).push_back(0);
+      return;
+    }
+    size_t n = strlen(idref) + 1;
+    if (fwrite(&s, 1, 1, file) != 1 || fwrite(idref, 1, n, file) != n) count--;
+  }
+  // Each in turn from the first: whether there was another.
+  bool next(std::string &idref, uint8_t &side)
+  {
+    idref.clear();
+    if (!file) {
+      if (at >= (long)items.size()) return false;
+      side = (uint8_t)(items[at] - 1);
+      idref = items.c_str() + at + 1;
+      at += 2 + (long)idref.size();
+      return true;
+    }
+    if (at == 0 && fseek(file, 0, SEEK_SET) != 0) return false;
+    int c = getc(file);
+    if (c <= 0) return false;
+    side = (uint8_t)(c - 1);
+    while ((c = getc(file)) > 0 && idref.size() < 1024) idref += (char)c;
+    at = 1;   // reading on from here
+    return c == 0;
+  }
+};
+
 // The manifest and spine of a package, read as they stream past rather than held as a tree:
 // a manifest can list hundreds of files, at about 300 bytes each as elements with their
 // attributes. Each item keeps its id and path (Manifest).
@@ -312,8 +368,7 @@ struct OpfStream : xml::XMLVisitor {
   const char *coverId;       // the cover's item, from the metadata
   std::vector<const char *> path;  // the open elements' local names, alive while they are open
   Manifest items;            // each item's id and path
-  std::string spine;         // each itemref's idref, ended by a null
-  std::vector<int> sides;    // and its page-spread side
+  Spine spine;               // each itemref's idref and page-spread side
   std::string toc;           // the spine's toc attribute
   std::string cover, nav, ncxByMediaType;
   std::vector<std::string> styleSheets;   // its CSS files, for a board without PSRAM to cache
@@ -349,11 +404,11 @@ struct OpfStream : xml::XMLVisitor {
       }
     } else if (strcmp(parent, "spine") == 0 && strcmp(name, "itemref") == 0) {
       if (const char *idref = element.Attribute("idref")) {
-        spine.append(idref).push_back(0);
         const char *value = element.Attribute("properties");
         std::string properties = std::string(" ") + (value ? value : "") + " ";
-        sides.push_back(properties.find("page-spread-left ") != std::string::npos ? 1
-                        : properties.find("page-spread-right ") != std::string::npos ? 2 : 0);
+        spine.add(idref, properties.find("page-spread-left ") != std::string::npos    ? 1
+                         : properties.find("page-spread-right ") != std::string::npos ? 2
+                                                                                       : 0);
       }
     }
     return false;
@@ -697,17 +752,12 @@ while (cover)
   }
   // The spine, its files found in the manifest: written to the book's index (on the card
   // without PSRAM, unless the book is only being listed), the table of contents after it.
-  int items = 0;
-  for (char c : opf.spine) items += c == 0;
-  m_index.begin(m_path, items, metadataOnly);
-  size_t side = 0;
-  for (size_t at = 0; at < opf.spine.size(); side++)
-  {
-    const char *id = opf.spine.c_str() + at;
-    at += strlen(id) + 1;
-    if (const char *href = opf.find(id)) m_index.addSpine(href, opf.sides[side]);
-  }
-  if (opf.spine.empty())
+  m_index.begin(m_path, opf.spine.count, metadataOnly);
+  std::string id;
+  uint8_t side;
+  while (opf.spine.next(id, side))
+    if (const char *href = opf.find(id.c_str())) m_index.addSpine(href, side);
+  if (!opf.spine.count)
   {
     ESP_LOGE(TAG, "Missing spine");
     return false;
