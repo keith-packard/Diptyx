@@ -143,6 +143,8 @@ namespace Memory {
         void reportHeld(const char *where) const;
         // The pages, and each pool's, to the log.
         static void report();
+        // The pages no pool holds; -1 without pages.
+        static int freePages();
 #if defined(DIPTYX_SIMULATOR) && defined(__linux__)
         // In the simulator, each pool's blocks with their call stacks, to DIR/NAME.tsv in the
         // heap dumps' form (the console's "pools dump DIR").

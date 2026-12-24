@@ -495,10 +495,17 @@ void emptyLent()
 }
 }
 
+// The pages a lent chunk leaves free for the chapter's own parse: lent blocks only save
+// reads, so they are taken from free pages alone, never by making the caches give way. On the
+// X3, chunks taken as long as the heap gave them left the compile's XML no page.
+static const int LEAVE_PAGES = 3;
+
 StyleSheet::LentBlocks::LentBlocks(size_t most)
 {
     uint32_t chunks = 0;
     while (chunks < CHUNKS && chunks * PER_CHUNK * BLOCK < most) {
+        int free = Memory::Pool::freePages();
+        if (free >= 0 && free <= LEAVE_PAGES) break;
         LentBlock *chunk = new (std::nothrow) LentBlock[PER_CHUNK];
         if (!chunk) break;
         lentChunks[chunks++] = chunk;

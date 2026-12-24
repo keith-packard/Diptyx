@@ -519,11 +519,18 @@ void Memory::Pool::reportHeld(const char *where) const
     if (slot >= 0) printHeld(where, slot);
 }
 
+int Memory::Pool::freePages()
+{
+    if (!pageTotal) return -1;
+    int free = 0;
+    for (int i = 0; i < pageTotal; i++) free += pageInfo[i].slot < 0;
+    return free;
+}
+
 void Memory::Pool::report()
 {
     if (!pageTotal) return;
-    int free = 0;
-    for (int i = 0; i < pageTotal; i++) free += pageInfo[i].slot < 0;
+    int free = freePages();
     ESP_LOGI(TAG, "pages: %d of %d free; the heap %u free, largest %u", free, pageTotal,
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
     for (const Slot &s : slots)
