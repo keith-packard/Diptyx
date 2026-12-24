@@ -600,8 +600,10 @@ static void pass()
     static bool readyOwed = true;
     device.renderer->fontHandler.betweenPasses();
     device.deferDraws = true;
+    uint32_t taken = device.pressesTaken;
     device.latchQueued();
     device.deferDraws = false;
+    bool latched = device.pressesTaken != taken;
     device.setLatchTimeOut(INT32_MAX);
     device.deferDraws = true;
     device.dispatchPresses();
@@ -611,7 +613,11 @@ static void pass()
         readyOwed = true;
         noticeShown = false;
     }
-    device.resetLatchTimeOut(10000);
+    // Presses made while a press's actions ran wait 10 ms more; a pass that latched none lets
+    // the next take one at once. Held off every pass, with a draw owed (which waits for no
+    // press to be waiting) a pass came every 10 ms tick and found the wait not yet over, and
+    // presses queued behind a double press sat for minutes, the draw waiting for them.
+    device.resetLatchTimeOut(latched ? 10000 : 0);
     device.clearButtonLatches();
     Epd &epd = device.renderer->epd;
     if (device.drawOwed && !device.pressWaiting()) device.drawOwedNow();

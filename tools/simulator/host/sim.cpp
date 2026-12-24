@@ -645,8 +645,10 @@ static void passOnce()
     static bool noticeShown = false;   // a notice drawn on request, which the clock leaves up
     if (device.renderer) device.renderer->fontHandler.betweenPasses();
     device.deferDraws = true;
+    uint32_t taken = device.pressesTaken;
     device.latchQueued();
     device.deferDraws = false;
+    bool latched = device.pressesTaken != taken;
     // As the device's loop: a press with the panels powered down starts them up at once.
     if (device.renderer && !device.renderer->epd.displaysPoweredOn &&
         (device.state == Device::State::Reading || device.state == Device::State::Menu)) {
@@ -663,7 +665,9 @@ static void passOnce()
         readyOwed = true;
         noticeShown = false;   // the press draws the screen
     }
-    device.resetLatchTimeOut(10000);
+    // As the X3's loop: presses made while a press's actions ran wait 10 ms more; a pass
+    // that latched none lets the next take one at once.
+    device.resetLatchTimeOut(latched ? 10000 : 0);
     device.clearButtonLatches();
     // As the device's main loop: what the presses owe is drawn once none waits and the
     // panels show the last update; then the refresh in flight is let finish, and the grays a
