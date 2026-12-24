@@ -827,10 +827,22 @@ const OutlineFont::Glyph &OutlineFont::glyphById(uint32_t index, bool gray)
 const OutlineFont::Glyph &OutlineFont::render(int key, uint32_t index, bool gray, int scaled, int codepoint)
 {
     trim(this, key);
-    Glyph &glyph = cache[key];
+    // Its place among the glyphs used, then its entry, each undone if the next is refused:
+    // an entry made first, its place refused, was left with none, and the next use of the
+    // glyph spliced the list through a null link, breaking the kept pool's blocks.
     glyphsUsed.push_front({this, key, CachePool::tick()});
+    Glyph *made;
+    try {
+        made = &cache[key];
+    } catch (...) {
+        glyphsUsed.pop_front();
+        throw;
+    }
+    Glyph &glyph = *made;
     glyph.used = glyphsUsed.begin();
     glyphStats.holds(glyphBytes, ++glyphCount);
+    // A glyph left half made, as an allocation fails, is not kept.
+    auto unmade = Memory::onUnwind([&] { forget(key); });
     if (!face) return glyph;
     ProfileSpan span(PROFILE_GLYPH);
     // The target mode lets FreeType choose the font's hints, or the auto-hinter for a
