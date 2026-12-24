@@ -1177,6 +1177,24 @@ void Device::recoverFromShortage(const char *what) noexcept
     }
     try {
         Device &device = getInstance();
+        // Without PSRAM, a book being read is first kept: its view closed, which gives back its
+        // pages' data and faces, pages and all, and what is held only to save time given back,
+        // then its page laid out afresh, which often finds the room the failed pass, after
+        // others had broken up the memory, did not. Failing again soon after, it is closed.
+        if (!BOARD_PSRAM && inARow == 1 && device.state == State::Reading && device.reader && device.reader->book) {
+            device.reader->closeView();
+            for (int i = 0; i < 64 && Memory::release(); i++) {}
+            device.clearButtonLatches();
+            device.clearQueuedButtons();
+            // Laid out again, it may fail as the first pass did; then the book is closed below.
+            if (Memory::guarded("laying the page out again", false, [&] {
+                    device.reader->openPage();
+                    return true;
+                })) {
+                ESP_LOGI(TAG, "memory: the book's view closed and its page laid out again");
+                return;
+            }
+        }
         Memory::release();
         // The book is closed at once, read or being opened, as freeing it is what makes room;
         // the notice says so and waits for Close.
