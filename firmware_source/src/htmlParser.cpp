@@ -1995,7 +1995,9 @@ void HtmlParser::recordResume(int page)
     std::vector<Book::Resume> half;
     for (size_t i = 0; i < resumes->size(); i += 2) half.push_back(std::move((*resumes)[i]));
     resumes->swap(half);
-    resumeGap *= 2;
+    // No further apart than a chapter's pages could be: a chapter whose few places each held
+    // more than the budget doubled it past what an int holds.
+    if (resumeGap < 1 << 16) resumeGap *= 2;
   }
   // Kept evenly through the chapter, a few: past four times as many as are kept, every other
   // one goes.
