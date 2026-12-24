@@ -2008,6 +2008,15 @@ void MenuHandler::openBookAt(const std::string &path)
     BookHandler &handler = *device.bookHandler;
     if (device.state == Device::State::Reading && device.reader && device.reader->book) handler.saveBook(device.reader->book);
     Book *book = handler.findBookByPath(path);
+    if (!BOARD_PSRAM) {
+        // The reader's book is the one held, if it is this one; otherwise it is closed (its
+        // record saved) and let go with any other.
+        Reader *reader = device.reader;
+        if (reader && reader->book && reader->book->path == path) book = reader->book;
+        else if (reader && reader->book) reader->close();
+        handler.forgetBooks(book);
+        bookToReturnTo = nullptr;
+    }
     if (!book) book = handler.openBeforeListing(path);
     if (!book) {
         handler.addBook(path);

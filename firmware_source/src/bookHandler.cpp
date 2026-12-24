@@ -818,6 +818,31 @@ void BookHandler::summarize(Book *book)
     book->partial = true;
 }
 
+void BookHandler::forgetBooks(const Book *keep)
+{
+    saveOwed();
+    auto listed = [&](const Book *book) { return std::find(bookList.begin(), bookList.end(), book) != bookList.end(); };
+    auto forget = [&](Book *book) {
+        if (!book || book == keep || book == manual) return;
+        release(book);
+        delete book;
+    };
+    // The index's books are the list's, but a book read before the listing may be in neither.
+    for (auto it = indexedBooks.begin(); it != indexedBooks.end();) {
+        if (it->second == keep) { ++it; continue; }
+        if (!listed(it->second) && it->second != openedEarly) forget(it->second);
+        it = indexedBooks.erase(it);
+    }
+    if (openedEarly && !listed(openedEarly)) forget(openedEarly);
+    if (openedEarly != keep) openedEarly = nullptr;
+    for (Book *book : bookList) forget(book);
+    bookList.erase(std::remove_if(bookList.begin(), bookList.end(), [&](const Book *book) { return book != keep; }),
+                   bookList.end());
+    authorList.clear();
+    folderList.clear();
+    alphabeticList.clear();
+}
+
 static std::string parseFingerprint(const std::string &path);
 
 Book *BookHandler::openBeforeListing(const std::string &path)

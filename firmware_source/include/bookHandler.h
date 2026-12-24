@@ -253,6 +253,11 @@ public:
     // file transfer), which otherwise kept every book's page starts and counts (2.4 MB over
     // 677 books on the device).
     static void summarize(Book *book);
+    // Without PSRAM the library is the card's catalog, and a book is read only to be opened:
+    // every book held but keep (and the manual) is let go, its record saved, so a session's
+    // books do not each stay, about 600 bytes apiece of the lasting pool (38 opened left
+    // Bloodline's package no room).
+    void forgetBooks(const Book *keep);
     // The book being read, its record read from its own file before the library is listed,
     // so a start can show its page first; the listing then takes it as the library's entry
     // for its path, rather than the index's, and leaves its position and file alone.
