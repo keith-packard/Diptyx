@@ -188,7 +188,12 @@ struct Compiler : xml::XMLVisitor {
     uint32_t stylesEnd = STYLES_HEADER;
     bool ok = true;
     bool inCdata = false;
-    std::string buffer;       // what is written, in pieces of a few KB
+    // What is written, in pieces of a few KB: fixed, made with the compiler, as a string
+    // growing to 5 KB partway through a chapter was refused on the X3's crowded heap. A block
+    // of its own, as inside the compiler it made a block larger than a pool's page.
+    static constexpr size_t BUFFER = 4096;
+    std::unique_ptr<char[]> buffer{new char[BUFFER]};
+    size_t buffered = 0;
     std::string set;          // a set of declarations as the table holds it
     // Sets written, by their hash: a set found again is given the same place. Fixed in
     // size; past it, a set is written again.
@@ -273,15 +278,21 @@ struct Compiler : xml::XMLVisitor {
 
     void write(const char *s, size_t n)
     {
-        buffer.append(s, n);
-        if (buffer.size() >= 4096) flush();
+        while (n > 0) {
+            size_t part = std::min(n, BUFFER - buffered);
+            memcpy(buffer.get() + buffered, s, part);
+            buffered += part;
+            s += part;
+            n -= part;
+            if (buffered == BUFFER) flush();
+        }
     }
     void write(const std::string &s) { write(s.data(), s.size()); }
     void write(const char *s) { write(s, strlen(s)); }
     void flush()
     {
-        if (ok && !buffer.empty() && fwrite(buffer.data(), 1, buffer.size(), out) != buffer.size()) ok = false;
-        buffer.clear();
+        if (ok && buffered > 0 && fwrite(buffer.get(), 1, buffered, out) != buffered) ok = false;
+        buffered = 0;
     }
     void endCdata()
     {
