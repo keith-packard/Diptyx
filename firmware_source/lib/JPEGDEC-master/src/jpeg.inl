@@ -75,6 +75,17 @@ static void JPEGGetMoreData(JPEGIMAGE *pPage);
 static int DecodeJPEG(JPEGIMAGE *pImage);
 static int32_t readRAM(JPEGFILE *pFile, uint8_t *pBuf, int32_t iLen);
 static int32_t seekMem(JPEGFILE *pFile, int32_t iPosition);
+
+// Diptyx: clear the state for another picture, keeping the blocks it points to (JPEGDEC.h).
+static void JPEGClear(JPEGIMAGE *pJPEG)
+{
+    uint16_t *pixels = pJPEG->usUnalignedPixels;
+    uint16_t *ac0 = pJPEG->usHuffAC[0], *ac1 = pJPEG->usHuffAC[1];
+    memset(pJPEG, 0, sizeof(JPEGIMAGE));
+    pJPEG->usUnalignedPixels = pixels;
+    pJPEG->usHuffAC[0] = ac0;
+    pJPEG->usHuffAC[1] = ac1;
+}
 #if defined (__MACH__) || defined( __LINUX__ ) || defined( __MCUXPRESSO ) || defined(_WIN64)
 static int32_t readFile(JPEGFILE *pFile, uint8_t *pBuf, int32_t iLen);
 static int32_t seekFile(JPEGFILE *pFile, int32_t iPosition);
@@ -572,7 +583,7 @@ static const uint16_t usRangeTableB[] = {0x0000,0x0000,0x0000,0x0000,0x0000,0x00
 //
 int JPEG_openRAM(JPEGIMAGE *pJPEG, uint8_t *pData, int iDataSize, JPEG_DRAW_CALLBACK *pfnDraw)
 {
-    memset(pJPEG, 0, sizeof(JPEGIMAGE));
+    JPEGClear(pJPEG);
     pJPEG->ucMemType = JPEG_MEM_RAM;
     pJPEG->pfnRead = readRAM;
     pJPEG->pfnSeek = seekMem;
@@ -589,7 +600,7 @@ int JPEG_openRAM(JPEGIMAGE *pJPEG, uint8_t *pData, int iDataSize, JPEG_DRAW_CALL
 //
 int JPEG_openFile(JPEGIMAGE *pJPEG, const char *szFilename, JPEG_DRAW_CALLBACK *pfnDraw)
 {
-    memset(pJPEG, 0, sizeof(JPEGIMAGE));
+    JPEGClear(pJPEG);
     pJPEG->ucMemType = JPEG_MEM_RAM;
     pJPEG->pfnRead = readFile;
     pJPEG->pfnSeek = seekFile;
@@ -838,6 +849,12 @@ static int32_t readFile(JPEGFILE *pFile, uint8_t *pBuf, int32_t iLen)
 //
 static int JPEGInit(JPEGIMAGE *pJPEG)
 {
+    // Diptyx: a JPEGIMAGE of the C API has no arrays (JPEGDEC.h).
+    if (!pJPEG->usUnalignedPixels || !pJPEG->usHuffAC[0] || !pJPEG->usHuffAC[1])
+    {
+        pJPEG->iError = JPEG_INVALID_PARAMETER;
+        return 0;
+    }
     return JPEGParseInfo(pJPEG, 0); // gather info for image
 } /* JPEGInit() */
 //
@@ -1013,8 +1030,8 @@ static int JPEGMakeHuffTables_Slow(JPEGIMAGE *pJPEG, int bThumbnail)
             pBits = &pJPEG->ucHuffVals[(iTable+4) * HUFF_TABLEN];
             p = pBits;
             p += 16; // point to bit data
-            pShort = &pJPEG->usHuffAC[iTable*HUFF11SIZE];
-            pLong = &pJPEG->usHuffAC[iTable*HUFF11SIZE + 1024]; // long codes start here
+            pShort = pJPEG->usHuffAC[iTable];   // Diptyx: each table its own block
+            pLong = &pJPEG->usHuffAC[iTable][1024]; // long codes start here
             cc = 0; // start with a code of 0
             // construct the decode table
             for (iBitNum = 1; iBitNum <= 16; iBitNum++)
@@ -1203,10 +1220,10 @@ static int JPEGMakeHuffTables(JPEGIMAGE *pJPEG, int bThumbnail)
             pBits = &pHuffVals[(iTable+4) * HUFF_TABLEN];
             p = pBits;
             p += 16; // point to bit data
-            if (iTable * HUFF11SIZE >= (int)sizeof(pJPEG->usHuffAC) / 2)
+            if (iTable >= 2)   // Diptyx: the two tables there are blocks for
                 return 0;
-            pShort = &pJPEG->usHuffAC[iTable*HUFF11SIZE];
-            pLong = &pJPEG->usHuffAC[iTable*HUFF11SIZE + 1024];
+            pShort = pJPEG->usHuffAC[iTable];
+            pLong = &pJPEG->usHuffAC[iTable][1024];
             cc = 0; // start with a code of 0
             // construct the decode table
             for (iBitNum = 1; iBitNum <= 16; iBitNum++)
@@ -1917,7 +1934,7 @@ static int JPEGDecodeMCU_P(JPEGIMAGE *pJPEG, int iMCU, int *iDCPredictor)
         pMCU[0] = (short)*iDCPredictor; // store in MCU[0]
     }
     // Now get the other 63 AC coefficients
-    pFast = &pJPEG->usHuffAC[pJPEG->ucACTable * HUFF11SIZE];
+    pFast = pJPEG->usHuffAC[pJPEG->ucACTable];   // Diptyx: each table its own block
     if (pJPEG->iScanStart)
         iIndex = pJPEG->iScanStart; // starting index of this scan (progressive JPEG)
     else
@@ -2199,7 +2216,7 @@ static int JPEGDecodeMCU(JPEGIMAGE *pJPEG, int iMCU, int *iDCPredictor)
         return 0; // we're done
     }
     // Now get the other 63 AC coefficients
-    pFast = &pJPEG->usHuffAC[pJPEG->ucACTable * HUFF11SIZE];
+    pFast = pJPEG->usHuffAC[pJPEG->ucACTable];   // Diptyx: each table its own block
     if (pJPEG->b11Bit) // 11-bit "slow" tables used
     {
 //            if (pJPEG->pHuffACFast == pJPEG->huffacFast[1]) // second table

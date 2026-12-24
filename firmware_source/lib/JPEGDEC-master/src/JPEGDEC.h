@@ -231,15 +231,22 @@ typedef struct jpeg_image_tag
     void *pUser;
     uint8_t *pDitherBuffer; // provided externally to do Floyd-Steinberg dithering
     uint16_t *usPixels; // needs to be 16-byte aligned for S3 SIMD
-    uint16_t usUnalignedPixels[MAX_BUFFERED_PIXELS+8];
+    // Diptyx: the pixel buffer and the AC tables, the decoder's three largest arrays, each a
+    // block of its own (JPEGIMAGE_PIXELS and HUFF11SIZE entries; JPEGDEC's constructor makes
+    // them, and a clear keeps them: JPEGClear), so no block is over 4.2 KB: in one, 18 KB,
+    // the X3's heap almost never had room, and a third of its pictures were left out.
+    uint16_t *usUnalignedPixels;
     int16_t *sMCUs; // needs to be 16-byte aligned for S3 SIMD
     int16_t sUnalignedMCUs[8+(DCTSIZE * MAX_MCU_COUNT)]; // 4:2:0 needs 6 DCT blocks per MCU
     void *pFramebuffer;
     int16_t sQuantTable[DCTSIZE*4]; // quantization tables
     uint8_t ucFileBuf[JPEG_FILE_BUF_SIZE]; // holds temp data and pixel stack
     uint8_t ucHuffDC[DC_TABLE_SIZE * 2]; // up to 2 'short' tables
-    uint16_t usHuffAC[HUFF11SIZE * 2];
+    // Diptyx: up to 2 tables, each its own block; a scan may name tables 2 and 3, which are
+    // never built (null).
+    uint16_t *usHuffAC[4];
 } JPEGIMAGE;
+#define JPEGIMAGE_PIXELS (MAX_BUFFERED_PIXELS+8)   // Diptyx: usUnalignedPixels' entries
 
 #ifdef __cplusplus
 #if defined(__has_include) && __has_include(<FS.h>)
@@ -284,6 +291,13 @@ class JPEGDEC
     void setPixelType(int iType); // defaults to little endian
     int getPixelType();
     void setMaxOutputSize(int iMaxMCUs);
+
+    // Diptyx: the arrays JPEGIMAGE points to (above), made with operator new, which throws
+    // std::bad_alloc when there is no room.
+    JPEGDEC();
+    ~JPEGDEC();
+    JPEGDEC(const JPEGDEC &) = delete;
+    JPEGDEC &operator=(const JPEGDEC &) = delete;
 
   private:
     JPEGIMAGE _jpeg;

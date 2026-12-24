@@ -35,6 +35,28 @@ void JPEG_setFramebuffer(JPEGIMAGE *pJPEG, void *pFramebuffer);
 // Include the C code which does the actual work
 #include "jpeg.inl"
 
+// Diptyx: the arrays JPEGIMAGE points to, each a block of its own (JPEGDEC.h).
+JPEGDEC::JPEGDEC()
+{
+    memset(&_jpeg, 0, sizeof(JPEGIMAGE));
+    try {
+        _jpeg.usUnalignedPixels = new uint16_t[JPEGIMAGE_PIXELS];
+        _jpeg.usHuffAC[0] = new uint16_t[HUFF11SIZE];
+        _jpeg.usHuffAC[1] = new uint16_t[HUFF11SIZE];
+    } catch (...) {
+        delete[] _jpeg.usUnalignedPixels;
+        delete[] _jpeg.usHuffAC[0];
+        throw;
+    }
+} /* JPEGDEC() */
+
+JPEGDEC::~JPEGDEC()
+{
+    delete[] _jpeg.usUnalignedPixels;
+    delete[] _jpeg.usHuffAC[0];
+    delete[] _jpeg.usHuffAC[1];
+} /* ~JPEGDEC() */
+
 void JPEGDEC::setFramebuffer(void *pFramebuffer)
 {
     JPEG_setFramebuffer(&_jpeg, pFramebuffer);
@@ -63,7 +85,7 @@ void JPEGDEC::setMaxOutputSize(int iMaxMCUs)
 //
 int JPEGDEC::openRAM(uint8_t *pData, int iDataSize, JPEG_DRAW_CALLBACK *pfnDraw)
 {
-    memset(&_jpeg, 0, sizeof(JPEGIMAGE));
+    JPEGClear(&_jpeg);
     _jpeg.ucMemType = JPEG_MEM_RAM;
     _jpeg.pfnRead = readRAM;
     _jpeg.pfnSeek = seekMem;
@@ -78,7 +100,7 @@ int JPEGDEC::openRAM(uint8_t *pData, int iDataSize, JPEG_DRAW_CALLBACK *pfnDraw)
 
 int JPEGDEC::openFLASH(const uint8_t *pData, int iDataSize, JPEG_DRAW_CALLBACK *pfnDraw)
 {
-    memset(&_jpeg, 0, sizeof(JPEGIMAGE));
+    JPEGClear(&_jpeg);
     _jpeg.ucMemType = JPEG_MEM_FLASH;
     _jpeg.pfnRead = readFLASH;
     _jpeg.pfnSeek = seekMem;
@@ -154,7 +176,7 @@ int JPEGDEC::getJPEGType()
 #if defined( __LINUX__ ) || defined( __MACH__ )
 int JPEGDEC::open(const char *szFilename, JPEG_DRAW_CALLBACK *pfnDraw)
 {
-    memset(&_jpeg, 0, sizeof(JPEGIMAGE));
+    JPEGClear(&_jpeg);
     _jpeg.pfnRead = readFile;
     _jpeg.pfnClose = closeFile;
     _jpeg.pfnSeek = seekFile;
@@ -170,7 +192,7 @@ int JPEGDEC::open(const char *szFilename, JPEG_DRAW_CALLBACK *pfnDraw)
 //
 int JPEGDEC::open(const char *szFilename, JPEG_OPEN_CALLBACK *pfnOpen, JPEG_CLOSE_CALLBACK *pfnClose, JPEG_READ_CALLBACK *pfnRead, JPEG_SEEK_CALLBACK *pfnSeek, JPEG_DRAW_CALLBACK *pfnDraw)
 {
-    memset(&_jpeg, 0, sizeof(JPEGIMAGE));
+    JPEGClear(&_jpeg);
     _jpeg.pfnRead = pfnRead;
     _jpeg.pfnSeek = pfnSeek;
     _jpeg.pfnDraw = pfnDraw;
@@ -189,7 +211,7 @@ int JPEGDEC::open(const char *szFilename, JPEG_OPEN_CALLBACK *pfnOpen, JPEG_CLOS
 //
 int JPEGDEC::open(void *fHandle, int iDataSize, JPEG_CLOSE_CALLBACK *pfnClose, JPEG_READ_CALLBACK *pfnRead, JPEG_SEEK_CALLBACK *pfnSeek, JPEG_DRAW_CALLBACK *pfnDraw)
 {
-    memset(&_jpeg, 0, sizeof(JPEGIMAGE));
+    JPEGClear(&_jpeg);
     _jpeg.pfnRead = pfnRead;
     _jpeg.pfnSeek = pfnSeek;
     _jpeg.pfnDraw = pfnDraw;
@@ -217,7 +239,7 @@ static void FileClose(void *handle)
 int JPEGDEC::open(File &file, JPEG_DRAW_CALLBACK *pfnDraw)
 {
     if (!file) return 0;
-    memset(&_jpeg, 0, sizeof(JPEGIMAGE));
+    JPEGClear(&_jpeg);
     _jpeg.pfnRead = FileRead;
     _jpeg.pfnSeek = FileSeek;
     _jpeg.pfnClose = FileClose;
