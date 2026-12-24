@@ -80,12 +80,13 @@ static void counted(void *block, int sign)
 #endif
 }
 
-// FreeType's blocks, from the kept region (Memory::kept) where there is one: a face's tables are
-// kept while it is open, and among them its glyph loader's and streams' work comes and
-// goes with every glyph, so set among the layout's blocks they broke the heap up.
+// FreeType's blocks, from a pool of their own (Memory::faces) where there is one: a face's
+// tables are kept while it is open, and among them its glyph loader's and streams' work comes
+// and goes with every glyph, so set among the layout's blocks they broke the heap up, and
+// among the caches' they held the caches' pages.
 static void *psramAlloc(FT_Memory, long size)
 {
-    void *block = Memory::kept.allocate(size);
+    void *block = Memory::faces.allocate(size);
     if (!block) block = Memory::allocate(size, MALLOC_CAP_CONTENT);
     if (!block) block = Memory::allocate(size);
     counted(block, 1);

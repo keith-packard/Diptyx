@@ -167,9 +167,14 @@ namespace Memory {
     };
     // What lasts as long as a book or the program; and what a cache keeps from one layout pass
     // to the next (the glyphs, the style memo, rules read from the card's style sheets, the
-    // fonts' faces and FreeType's and HarfBuzz's work): the caches give way to each other.
+    // fonts' objects and HarfBuzz's work): the caches give way to each other.
     extern Pool lasting;
     extern Pool kept;
+    // FreeType's blocks: each open face's tables and its sizes' hinting, which last while it
+    // is open, and its glyph loader's work, which comes and goes with every glyph. Among the
+    // caches' blocks, the faces that never close (the interface's, the book's) held every one
+    // of kept's pages after the caches gave way, for 22 KB of blocks, and books failed to open.
+    extern Pool faces;
     // cJSON's trees and the text printed from them, each made, read or written, and deleted
     // (memoryJsonAllocate): 25 KB of a book's record, which were left among what lasts.
     extern Pool json;
