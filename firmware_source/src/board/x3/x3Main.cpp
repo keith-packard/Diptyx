@@ -622,6 +622,29 @@ static void pass()
     Epd &epd = device.renderer->epd;
     if (device.drawOwed && !device.pressWaiting()) device.drawOwedNow();
     if (!device.drawOwed) device.bookHandler->saveOwed();
+    // The reading position saved once the page has stood POSITION_IDLE_US after a turn, as the
+    // Diptyx's loop saves it: saved only at the power button's sleep, a reset or a flat battery
+    // reopened the book where it had last been opened. The loop passes at least once a second.
+    if (device.state == Device::State::Reading && device.reader && device.reader->book) {
+        static const Book *positionBook = nullptr;
+        static int seenPage = -1, savedPage = -1;
+        static int64_t turnedAt = 0;
+        static const int64_t POSITION_IDLE_US = 3000000;
+        Book *book = device.reader->book;
+        int64_t now = esp_timer_get_time();
+        if (book != positionBook) {
+            positionBook = book;
+            seenPage = savedPage = book->currentPage;
+        }
+        if (book->currentPage != seenPage) {
+            seenPage = book->currentPage;
+            turnedAt = now;
+        }
+        if (seenPage != savedPage && !device.buttonHeld() && now - turnedAt >= POSITION_IDLE_US) {
+            device.bookHandler->savePosition(book);
+            savedPage = seenPage;
+        }
+    }
     device.consoleAsked = false;
     readyOwed |= Console::serve(noticeShown);
     if (dumpOwed.exchange(false)) dumpDisplayedScreens();
