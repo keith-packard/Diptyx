@@ -237,12 +237,13 @@ struct hb_depend_data_t
         continue;
       printf ("GID %u:\n", i);
       for (auto &d : gd.dependencies) {
+        // Diptyx: hb_codepoint_t is unsigned long on the ESP32-C3, so %u takes it cast.
         if (d.table_tag == HB_OT_TAG_GSUB) {
-          printf ("  layout %c%c%c%c -> %u", HB_UNTAG(d.layout_tag), d.dependent);
+          printf ("  layout %c%c%c%c -> %u", HB_UNTAG(d.layout_tag), (unsigned) d.dependent);
           if (d.ligature_set != HB_CODEPOINT_INVALID)
             printf ("  (ligature)");
         } else {
-          printf ("  %c%c%c%c -> %u", HB_UNTAG(d.table_tag), d.dependent);
+          printf ("  %c%c%c%c -> %u", HB_UNTAG(d.table_tag), (unsigned) d.dependent);
         }
         printf ("\n");
       }
@@ -283,7 +284,7 @@ struct hb_depend_data_builder_t
     if (set_index >= data.sets.length)
     {
       DEBUG_MSG (SUBSET, nullptr, "Attempting to discard invalid set %u (max is %u)",
-                 set_index, data.sets.length - 1);
+                 (unsigned) set_index, data.sets.length - 1);   // Diptyx: as above
       return;
     }
     set_to_index.del (data.sets[set_index].get ());
@@ -547,7 +548,7 @@ struct hb_depend_data_builder_t
   {
     if (target >= data.glyph_dependencies.length) {
       DEBUG_MSG (SUBSET, nullptr, "Dependency glyph %u for %c%c%c%c too large",
-                 target, HB_UNTAG(table_tag));
+                 (unsigned) target, HB_UNTAG(table_tag));   // Diptyx: as above
       return false;
     }
 
