@@ -32,6 +32,7 @@
 #include "allocation.h"
 #include "cardFs.h"
 #include "device.h"
+#include "frame.h"
 #include "ninep.h"
 #if !defined(DIPTYX_BOARD_X3)
 #include "mtp.h"
@@ -1138,13 +1139,19 @@ static bool answer(uint32_t size, uint32_t gen)
 #if defined(DIPTYX_BOARD_X3)
 const char *Ninep::serveConsole()
 {
-    // Plain heap blocks, given back at the session's end: the X3's pools' pages are no larger
-    // than a buffer.
-    inBuf = (uint8_t *)heap_caps_malloc(MAX_MSIZE + PACKET, MALLOC_CAP_8BIT);
-    outBuf = (uint8_t *)heap_caps_malloc(MAX_MSIZE, MALLOC_CAP_8BIT);
+    // From the frame lent to the session (serveNinep), as nothing is drawn while it lasts: after
+    // a long reading the heap held no two 8 KB blocks, and the session could not begin.
+    // Else plain heap blocks, given back at the session's end: the X3's pools' pages are no
+    // larger than a buffer. Given back in the reverse of the order taken, as the loan is a stack.
+    auto take = [](size_t size) {
+        void *lent = FrameLoan::take(size);
+        return (uint8_t *)(lent ? lent : heap_caps_malloc(size, MALLOC_CAP_8BIT));
+    };
+    inBuf = take(MAX_MSIZE + PACKET);
+    outBuf = take(MAX_MSIZE);
     auto freeBuffers = [] {
-        heap_caps_free(inBuf);
-        heap_caps_free(outBuf);
+        if (!FrameLoan::give(outBuf)) heap_caps_free(outBuf);
+        if (!FrameLoan::give(inBuf)) heap_caps_free(inBuf);
         inBuf = outBuf = nullptr;
     };
     if (!inBuf || !outBuf) {

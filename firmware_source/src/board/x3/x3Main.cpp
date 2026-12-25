@@ -34,6 +34,7 @@
 #include "debugDump.h"
 #include "displayList.h"
 #include "device.h"
+#include "frame.h"
 #include "menuHandler.h"
 #include "miniCSS.h"
 #include "ninep.h"
@@ -340,12 +341,21 @@ static void serveNinep()
     fflush(stdout);
     vprintf_like_t was = esp_log_set_vprintf(silentLog);
     consoleLent = true;
-    const char *ended = Ninep::serveConsole();
+    const char *ended;
+    {
+        // The session's buffers in the frame, as nothing is drawn while it lasts.
+        FrameLoan loan;
+        ended = Ninep::serveConsole();
+    }
     consoleLent = false;
     esp_log_set_vprintf(was);
     size_t changes = Ninep::takeChanges().size();
     Ninep::takeFontsChanged();
     if (reopen) reader->openView();
+    // The loan leaves the frame white: what is shown is drawn again in it, so that the next
+    // update, which may change only part of the screen, sends the rest as it was.
+    if (device.state == Device::State::Reading && reader && reader->book) reader->openPage();
+    else if (device.state == Device::State::Menu && device.menuHandler) device.menuHandler->drawMenu();
     printf("9p: %s, %u changes\n", ended, (unsigned)changes);
     fflush(stdout);
     xSemaphoreGive(ninepDone);
