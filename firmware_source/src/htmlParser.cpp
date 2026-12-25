@@ -835,7 +835,11 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
   else if (strcasecmp(tag_name, "style") == 0) // a style sheet in the chapter
   {
     if (!styleHierarchy.empty()) noResumes = true;
-    chapterSheet.readStyle(element);
+    // Not held (parsedWhole): its text read again from the card, in the pieces the reading
+    // gives it, as often as the sheet asks for it.
+    if (!(!element.FirstChild() && measuresAgain(element) &&
+          chapterSheet.readStyleAt(element, [&] { return epub->openChapterAt(base_path, (size_t)(element.StartOffset() + offsetShift)); })))
+      chapterSheet.readStyle(element);
     registerFontFaces();
     return false;
   }
@@ -1429,14 +1433,16 @@ bool HtmlParser::VisitExit(const xml::XMLElement &element)
 
 // Tables are measured from all their rows before they are laid out, style elements read
 // from their text, and blocks kept together measured before they are laid out (fitFigure),
-// so these are parsed whole before they are visited.
+// so these are parsed whole before they are visited, where they cannot be read again.
 static HtmlParser *parsing = nullptr;
 static bool parsedWhole(const xml::XMLElement &element)
 {
   // Without PSRAM a table is read twice from the card instead: once for its columns, once to
   // lay it out (HtmlParser::streamedWidths).
   if (strcasecmp(element.Name(), "table") == 0) return !(parsing && parsing->measuresAgain(element));
-  return strcasecmp(element.Name(), "style") == 0 || (parsing && parsing->keptTogether(element));
+  // A style element's text, likewise read again where it can be (ChapterSheet::readStyleText).
+  if (strcasecmp(element.Name(), "style") == 0) return !(parsing && parsing->measuresAgain(element));
+  return parsing && parsing->keptTogether(element);
 }
 
 bool HtmlParser::measuresAgain(const xml::XMLElement &element) const

@@ -22,6 +22,7 @@
 
 #include "chapterSheet.h"
 #include "Epub.h"
+#include "byteSource.h"
 #include "allocation.h"
 #include "board.h"
 #include "cacheStats.h"
@@ -71,6 +72,91 @@ void ChapterSheet::readStyle(const xml::XMLElement &element)
       }, basePath, name);
     }
   shared = false; // no other chapter has this sheet
+}
+
+void ChapterSheet::readStyleText(const std::function<bool(const Pieces &each)> &text)
+{
+  // Named as readStyle names a long one, by its text and the chapter's path, so the same text
+  // held or not finds the same sheet on the card.
+  uint32_t hash = 2166136261u, baseHash = 2166136261u;   // FNV-1a
+  size_t length = 0;
+  std::string kept;
+  bool fits = true;
+  if (!text([&](const char *piece, size_t n) {
+        for (size_t i = 0; i < n; i++) hash = (hash ^ (unsigned char)piece[i]) * 16777619u;
+        length += n;
+        if (fits && kept.size() + n <= INLINE_IN_MEMORY) kept.append(piece, n);
+        else if (fits) {
+          fits = false;
+          std::string().swap(kept);
+        }
+      }))
+    return;
+  inlineStyleStats.miss(length);
+  shared = false; // no other chapter has this sheet
+  if (fits) {
+    sheet.parse(kept, basePath);
+    return;
+  }
+  for (unsigned char c : basePath) baseHash = (baseHash ^ c) * 16777619u;
+  char name[48];
+  snprintf(name, sizeof name, "i%08lx-%lu-%08lx", (unsigned long)hash, (unsigned long)length, (unsigned long)baseHash);
+  // Read only if the sheet is not on the card yet: its text given again into a file, which
+  // the sheet is read from as it streams.
+  static const char *SPILL = "/sdcard/book_data/style.tmp";
+  FILE *spill = nullptr;
+  bool spilled = false;
+  auto unwind = Memory::onUnwind([&] { if (spill) fclose(spill); remove(SPILL); });
+  Memory::Region::Use region(Memory::kept);
+  sheet.parseStream([&](char *buffer, size_t size) -> size_t {
+    if (!spilled) {
+      spilled = true;
+      FILE *out = fopen(SPILL, "wb");
+      bool wrote = true;
+      bool given = out && text([&](const char *piece, size_t n) {
+        if (fwrite(piece, 1, n, out) != n) wrote = false;
+      });
+      bool ok = given && wrote;
+      if (out) ok = fclose(out) == 0 && ok;
+      spill = ok ? fopen(SPILL, "rb") : nullptr;
+      if (!spill) ESP_LOGW(TAG, "%s: the style's text could not be kept on the card", name);
+    }
+    return spill ? fread(buffer, 1, size, spill) : 0;
+  }, basePath, name);
+  if (spill) fclose(spill);
+  spill = nullptr;
+  if (spilled) remove(SPILL);
+}
+
+bool ChapterSheet::readStyleAt(const xml::XMLElement &element, const std::function<std::unique_ptr<ByteSource>()> &open)
+{
+  xml::XMLDocument *doc = const_cast<xml::XMLDocument *>(element.GetDocument());
+  if (!doc || !doc->CanReadAgain() || element.FirstChild() || element.StartOffset() < 0) return false;
+  readStyleText([&](const Pieces &each) {
+    std::unique_ptr<ByteSource> source = open();
+    if (!source) return false;
+    // Its own text alone, as readStyle reads the element's text children.
+    struct Text : xml::XMLVisitor {
+      const Pieces &each;
+      explicit Text(const Pieces &each) : each(each) {}
+      bool VisitEnter(const xml::XMLElement &, const xml::XMLAttribute *) override { return false; }
+      bool Visit(const xml::XMLText &text) override
+      {
+        each(text.Value(), strlen(text.Value()));
+        return true;
+      }
+    } pieces(each);
+    struct Read {
+      static long more(void *context, char *buffer, size_t size)
+      {
+        return (long)static_cast<ByteSource *>(context)->read(reinterpret_cast<uint8_t *>(buffer), size);
+      }
+    };
+    xml::XMLError result = doc->ReadAgain(const_cast<xml::XMLElement &>(element), Read::more, source.get(), &pieces);
+    if (result != xml::XML_SUCCESS) ESP_LOGW(TAG, "<style> at %lld could not be read again", element.StartOffset());
+    return result == xml::XML_SUCCESS;
+  });
+  return true;
 }
 
 bool ChapterSheet::readLink(const xml::XMLElement &element)

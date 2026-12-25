@@ -361,8 +361,14 @@ struct Compiler : xml::XMLVisitor {
         }
         const char *name = element.Name();
         bool style = strcasecmp(name, "style") == 0, link = strcasecmp(name, "link") == 0;
-        // The sheet is built again as the chapter is read again, written or not.
-        if (style) sheet.readStyle(element);
+        // The sheet is built again as the chapter is read again, written or not: a style
+        // element's text read again from the book where it is not held (ChapterSheet::readStyleAt).
+        if (style && !sheet.readStyleAt(element, [&] {
+                std::unique_ptr<ByteSource> source = epub->openItem(path);
+                if (source && !source->seek((size_t)element.StartOffset())) source.reset();
+                return source;
+            }))
+            sheet.readStyle(element);
         else if (link) sheet.readLink(element);
         skipping = entered++ < skipUntil;
         if (skipping) return !style;
@@ -541,8 +547,10 @@ Outcome compile(EpubParser &epub, const std::string &path, const std::string &xh
     }
     xml::XMLDocument doc(false, xml::PEDANTIC_WHITESPACE);
     uint32_t failuresBefore = Memory::failures();
+    // A style element's text is held whole only with PSRAM; else it is read again from the book
+    // as the sheet asks for it, so a long one is never held (ChapterSheet::readStyleAt).
     xml::XMLError result = doc.ParseVisiting(readSource, source.get(), compiler.get(),
-                                             [](const xml::XMLElement &e) { return strcasecmp(e.Name(), "style") == 0; });
+                                             [](const xml::XMLElement &e) { return BOARD_PSRAM && strcasecmp(e.Name(), "style") == 0; });
     compiler->endCdata();
     compiler->flush();
     // An allocation that failed during the parse (Expat's, or a step that gave up on what

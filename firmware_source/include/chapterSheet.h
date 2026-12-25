@@ -27,10 +27,12 @@
 // so a compiled chapter's styles are those the layout would have found.
 #pragma once
 #include "miniCSS.h"
+#include <functional>
 #include <string>
 
 namespace xml { class XMLElement; }
 class EpubParser;
+class ByteSource;
 
 // A path in an attribute with its XML entities replaced (htmlParser.cpp).
 std::string attributePath(const char *value);
@@ -47,6 +49,17 @@ public:
     StyleSheet sheet;
     // Read a <style> element's text into the sheet.
     void readStyle(const xml::XMLElement &element);
+    // The same for one not held, its text given in pieces by text, which passes each to each
+    // in order, and returns whether it could: hashed as it passes, kept if short; if long and
+    // not on the card already, given again into a file on the card that the sheet is read
+    // from. So the text is never held whole.
+    using Pieces = std::function<void(const char *piece, size_t length)>;
+    void readStyleText(const std::function<bool(const Pieces &each)> &text);
+    // A <style> element being read now, not held (its document CanReadAgain): its text read
+    // again as readStyleText wants it, from what open opens, the chapter at its start tag
+    // (the layout's reading of it, or the compiler's, from the book). False if it could not
+    // be, when readStyle may be tried.
+    bool readStyleAt(const xml::XMLElement &element, const std::function<std::unique_ptr<ByteSource>()> &open);
     // Read the sheet a <link> names, if it is a style sheet; whether it was.
     bool readLink(const xml::XMLElement &element);
 
