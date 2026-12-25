@@ -980,8 +980,13 @@ void MenuHandler::applyValue(const std::shared_ptr<ValueElement> &valueElement)
         else Bluetooth::stop();
         layoutBluetoothMenu();
     }
-    updateFontSize();
-    updateFont();
+    // Only the book font's family and size change the font, its sizes, and with them the
+    // menus' font. Loaded again for every setting, the font closed its face, which spoiled the
+    // menu's gray text, and an on/off value took longer than a second to show on the X3.
+    if (valueElement == fontSelectBox || valueElement == fontSizeBox) {
+        updateFontSize();
+        updateFont();
+    }
     Device::getInstance().saveSettings();
 }
 
