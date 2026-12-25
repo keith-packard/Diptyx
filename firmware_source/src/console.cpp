@@ -80,30 +80,11 @@ static volatile bool tocRequested = false;
 // library moves to it.
 static void catalogBench()
 {
-    auto fold = [](const std::string &s) {
-        std::string f = s;
-        for (char &c : f)
-            if (c >= 'A' && c <= 'Z') c = c - 'A' + 'a';
-        return f;
-    };
     std::vector<Catalog::Book> books;
     for (Book *b : Device::getInstance().bookHandler->bookList) {
         if (!b) continue;
         Catalog::Book c;
-        c.title = b->title;
-        c.author = b->author;
-        c.path = b->path;
-        c.record = b->fileName + ".book";   // bookRecord.h
-        c.progress = b->totalPageCount > 1 ? (uint16_t)std::min(1000, 1000 * b->currentPage / b->totalPageCount) : 0;
-        c.flags = (b->favorite ? Catalog::FAVORITE : 0) | (b->badParse ? Catalog::PARSE_ERROR : 0);
-        std::string sortAuthor = b->sortAuthor.empty() ? b->author : b->sortAuthor;
-        std::string sortTitle = b->sortTitle.empty() ? b->title : b->sortTitle;
-        std::string folder = b->path.substr(0, b->path.rfind('/'));
-        c.key[Catalog::AUTHOR] = fold(sortAuthor) + '\0' + fold(sortTitle);
-        c.groupName[Catalog::AUTHOR] = b->author;
-        c.key[Catalog::TITLE] = fold(sortTitle);
-        c.key[Catalog::FOLDER] = fold(folder) + '\0' + fold(sortTitle);
-        c.groupName[Catalog::FOLDER] = folder;
+        BookHandler::catalogFields(*b, c);
         books.push_back(std::move(c));
     }
     const std::string path = "/sdcard/book_data/catalog-bench";
@@ -120,7 +101,7 @@ static void catalogBench()
     }
     printf("catalog bench: %u books written in %lld ms, opened in %lld ms\n", (unsigned)n,
            (long long)(esp_timer_get_time() - t0) / 1000 - (esp_timer_get_time() - t1) / 1000, (long long)(esp_timer_get_time() - t1) / 1000);
-    static const char *names[] = {"author", "title", "folder", "path"};
+    static const char *names[] = {"author", "title", "folder", "author by date", "author by series", "path"};
     static_assert(sizeof names / sizeof *names == Catalog::ORDERS, "a name for each order");
     for (int o = 0; o < Catalog::ORDERS; o++) {
         int64_t from = esp_timer_get_time(), slowest = 0;

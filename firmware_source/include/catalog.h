@@ -30,8 +30,8 @@
 // A run, little-endian:
 //   header   the magic, its batches, its books, the firmware's fingerprint, and the sections
 //   books    a 40-byte entry each: its strings' offsets (title, author, path, record), its
-//            progress and flags (one 32-bit word, written in place), and its book file's and
-//            record file's sizes and times
+//            progress and flags (one 32-bit word, written in place), its book file's and
+//            record file's sizes and times, and its detail's offset
 //   strings  NUL-terminated UTF-8, of any length
 //   per order: each position's book number and key's offset (8 bytes), and the groups
 //            (first position, count, name's offset)
@@ -49,13 +49,16 @@
 
 namespace Catalog {
 
-enum Order { AUTHOR, TITLE, FOLDER, PATH, ORDERS };
+// AUTHOR lists an author's books by title, AUTHOR_DATE by date, AUTHOR_SERIES by series
+// (BookOrder); the three group alike.
+enum Order { AUTHOR, TITLE, FOLDER, AUTHOR_DATE, AUTHOR_SERIES, PATH, ORDERS };
 enum Flags : uint16_t { FAVORITE = 1, REMOVED = 2, PARSE_ERROR = 4, DRM = 8 };
 
 // A book as a run is given it to write, and as it is read back.
 struct Book {
     std::string title, author, path, record;
-    std::string key[ORDERS];        // bytes ordered as the order sorts, a group's up to a NUL;
+    std::string detail;             // the line beneath its title in the library: its series, year
+    std::string key[ORDERS];       // bytes ordered as the order sorts, a group's up to a NUL;
                                     // the path order's is made from the path (pathKey)
     std::string groupName[ORDERS];  // the name of the group it begins, if it is the first
     uint16_t progress = 0;          // per mille

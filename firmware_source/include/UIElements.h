@@ -268,6 +268,10 @@ std::vector<Book*> sortedByTitle(std::vector<Book*> books);
 // The title a book sorts by: the book's own sort title, else its title without a leading
 // article.
 const char *sortTitle(const Book *book);
+// A name as it sorts, without a leading "The", "A", or "An".
+const char *withoutArticle(const char *name);
+// The books of an author or a folder in the order chosen (BookOrder).
+std::vector<Book*> sortedBooks(std::vector<Book*> books, BookOrder order);
 
 // A run of a sorted list, [first, end), and its label: the shortest prefixes of its first and
 // last keys that tell them from the keys either side ("A–C", "Sa–Sm", "D").

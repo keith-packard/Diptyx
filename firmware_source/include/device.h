@@ -90,6 +90,7 @@ public:
         int bluetooth = 0;     // keyboards and remotes: Bluetooth starts at boot when on
         int bluetoothIdle = 0;  // minutes without a key before Bluetooth stops (0: never)
         BookSortingMethod bookSortingMethod = BookSortingMethod::Author;
+        BookOrder bookOrder = BookOrder::Series;   // an author's or a folder's books
     };
 
     // Access the singleton instance

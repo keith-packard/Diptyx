@@ -6,6 +6,7 @@
 #include "notificationHandler.h"
 #include "htmlParser.h"
 #include "reader.h"
+#include "UIElements.h"
 #include "cJSON.h"
 #include "nvs.h"
 #include "nvs_flash.h"
@@ -152,6 +153,7 @@ Book::Book(const Book& other)
     this->series = other.series;
     this->seriesIndex = other.seriesIndex;
     this->seriesRead = other.seriesRead;
+    this->published = other.published;
     this->metadataVersion = other.metadataVersion;
     this->totalPageCount = other.totalPageCount;
     this->chapterCount = other.chapterCount;
@@ -226,6 +228,7 @@ std::string Book::toJSON(bool summary) const {
     if (sortTitleRead) cJSON_AddStringToObject(root, "sortAuthor", sortAuthor.c_str());
     if (seriesRead) cJSON_AddStringToObject(root, "series", series.c_str());
     if (seriesRead && !series.empty()) cJSON_AddNumberToObject(root, "seriesIndex", seriesIndex);
+    if (!published.empty()) cJSON_AddStringToObject(root, "published", published.c_str());
     if (metadataVersion) cJSON_AddNumberToObject(root, "metadataVersion", metadataVersion);
     cJSON_AddStringToObject(root, "author", author.c_str());
     cJSON_AddNumberToObject(root, "totalPageCount", totalPageCount);
@@ -383,6 +386,8 @@ Book *Book::fromJSON(const std::string &json) {
         book->seriesIndex = cJSON_IsNumber(jseriesIndex) ? (float)jseriesIndex->valuedouble : 0;
         book->seriesRead = true;
     }
+    cJSON *jpublished = cJSON_GetObjectItem(root, "published");
+    if (cJSON_IsString(jpublished)) book->published = jpublished->valuestring;
     cJSON *jmetadataVersion = cJSON_GetObjectItem(root, "metadataVersion");
     book->metadataVersion = cJSON_IsNumber(jmetadataVersion) ? jmetadataVersion->valueint : 0;
 
@@ -1346,6 +1351,8 @@ static void refreshMetadata(Book *book, const std::string &path)
     {
         rtc_setCurrentlyParsing(path);
         std::unique_ptr<FileParser> fileParser = createFileParser(path);
+        // Only what is copied below is wanted: not the spine, contents, or pictures.
+        if (fileParser) fileParser->metadataOnly = true;
         Book fresh(path, book->fileName, "", "", 0, 0, std::vector<int>{}, book->renderSettings);
         if (fileParser && fileParser->load(&fresh))
         {
@@ -1357,6 +1364,7 @@ static void refreshMetadata(Book *book, const std::string &path)
             book->series = fresh.series;
             book->seriesIndex = fresh.seriesIndex;
             book->seriesRead = fresh.seriesRead;
+            book->published = fresh.published;
             book->metadataVersion = fresh.metadataVersion;
         }
         rtc_clearCurrentlyParsing();
@@ -1505,13 +1513,11 @@ void BookHandler::listBooks(bool loaded, bool writeIndexNow)
                     saveBook(book);
                 }
                 // Incomplete metadata is read again under different firmware, and metadata
-                // cached before sort titles or series were read is read again, once, as is a
-                // book without a sort name read by earlier firmware.
+                // cached before sort titles, series, or dates were read is read again, once.
                 else if (refreshAll || (incompleteMetadata(book) && book->parseFingerprint != parseFingerprint(fullPath)) ||
                          (!book->sortTitleRead && !book->badParse) ||
                          (!book->seriesRead && !book->badParse) ||
-                         ((book->sortAuthor.empty() || book->sortTitle.empty()) && !book->badParse &&
-                          book->metadataVersion < Book::METADATA_VERSION))
+                         (book->metadataVersion < Book::METADATA_VERSION && !book->badParse))
                 {
                     ESP_LOGI(TAG, "Refreshing metadata (incomplete %d, sort titles read %d, series read %d, version %d): %s",
                              (int)incompleteMetadata(book), (int)book->sortTitleRead, (int)book->seriesRead, book->metadataVersion,
@@ -1862,6 +1868,13 @@ bool BookHandler::catalogEntry(const std::string &path, uint64_t size, time_t mo
         delete book;
         book = nullptr;
     }
+    // A record read by firmware that read less of the metadata (no dates, before) has it
+    // read again, keeping its place and marks, as the listing at boot does.
+    if (book && !book->badParse && book->metadataVersion < Book::METADATA_VERSION) {
+        ESP_LOGI(TAG, "Refreshing metadata (version %d): %s", book->metadataVersion, path.c_str());
+        refreshMetadata(book, path);
+        if (!catalogReadsBooks) saveBook(book);
+    }
     if (!book) {
         // Read as addBook reads a new book, its record written, but kept in no list.
         Device &dev = Device::getInstance();
@@ -1885,28 +1898,67 @@ bool BookHandler::catalogEntry(const std::string &path, uint64_t size, time_t mo
         book->fileFingerprint = file;
         if (!catalogReadsBooks) saveBook(book);
     }
-    // Its fields and keys, as the library sorts: by its sort author, then title; by its sort
-    // title; and by its folder, then title (catalog.h).
     entry = Catalog::Book();
-    entry.title = book->title;
-    entry.author = book->author;
-    entry.path = path;
-    entry.record = fileName + ".book";   // bookRecord.h
-    entry.progress = book->totalPageCount > 1 ? (uint16_t)std::min(1000, 1000 * book->currentPage / book->totalPageCount) : 0;
-    entry.flags = (book->favorite ? Catalog::FAVORITE : 0) | (book->badParse ? Catalog::PARSE_ERROR : 0);
     entry.fileSize = (uint32_t)size;
     entry.fileTime = (uint32_t)modified;
-    std::string sortAuthor = book->sortAuthor.empty() ? book->author : book->sortAuthor;
-    std::string sortTitle = book->sortTitle.empty() ? book->title : book->sortTitle;
-    std::string folder = path.substr(0, path.rfind('/'));
-    entry.key[Catalog::AUTHOR] = foldKey(sortAuthor) + '\0' + foldKey(sortTitle);
-    entry.groupName[Catalog::AUTHOR] = book->author;
-    entry.key[Catalog::TITLE] = foldKey(sortTitle);
-    entry.key[Catalog::FOLDER] = foldKey(folder) + '\0' + foldKey(sortTitle);
-    entry.groupName[Catalog::FOLDER] = folder;
+    catalogFields(*book, entry);
     delete book;
     book = nullptr;
     return true;
+}
+
+void BookHandler::catalogFields(const Book &book, Catalog::Book &entry)
+{
+    entry.title = book.title;
+    entry.author = book.author;
+    entry.path = book.path;
+    entry.record = book.fileName + ".book";   // bookRecord.h
+    entry.progress = book.totalPageCount > 1 ? (uint16_t)std::min(1000, 1000 * book.currentPage / book.totalPageCount) : 0;
+    entry.flags = (book.favorite ? Catalog::FAVORITE : 0) | (book.badParse ? Catalog::PARSE_ERROR : 0);
+    // Beneath its title, as its author's menu already names the author: its series and place
+    // in it, and the year it was published ("Lord Peter Wimsey 5 · 1930").
+    entry.detail.clear();
+    if (!book.series.empty()) {
+        entry.detail = book.series;
+        if (book.seriesIndex > 0) {
+            char place[24];
+            if (book.seriesIndex == (float)(int)book.seriesIndex) snprintf(place, sizeof place, " %d", (int)book.seriesIndex);
+            else snprintf(place, sizeof place, " %g", (double)book.seriesIndex);
+            entry.detail += place;
+        }
+    }
+    if (book.published.size() >= 4) {
+        if (!entry.detail.empty()) entry.detail += " · ";
+        entry.detail += book.published.substr(0, 4);
+    }
+    // Its keys, as the library sorts (catalog.h): by its sort author, then its title in each
+    // of the orders an author's books are listed in (BookOrder); by its title alone; and by
+    // its folder, then title. The title is its sort title, or its title without a leading
+    // article. A part's bytes run to its NUL or a byte below any letter (1), so a shorter
+    // name comes first: a book titled as a series, before the series.
+    std::string sortAuthor = foldKey(book.sortAuthor.empty() ? book.author : book.sortAuthor);
+    std::string title = foldKey(sortTitle(&book));
+    std::string folder = book.path.substr(0, book.path.rfind('/'));
+    // By date: YYYY-MM-DD, a missing month or day as 00, so the dated books come in order
+    // and those without a date, after them, by title.
+    std::string date = book.published.empty() ? std::string("~") : book.published;
+    if (date.size() == 4) date += "-00";
+    if (date.size() == 7) date += "-00";
+    // By series: its name without a leading article, then its place, in fixed digits; a book
+    // of no series, by its title, among the series.
+    std::string series = title;
+    if (!book.series.empty()) {
+        char place[24];
+        snprintf(place, sizeof place, "%012.4f", std::max(0.0f, std::min(book.seriesIndex, 9999999.0f)));
+        series = foldKey(withoutArticle(book.series.c_str())) + '\1' + place + '\1' + title;
+    }
+    entry.key[Catalog::AUTHOR] = sortAuthor + '\0' + title;
+    entry.key[Catalog::AUTHOR_DATE] = sortAuthor + '\0' + date + '\1' + title;
+    entry.key[Catalog::AUTHOR_SERIES] = sortAuthor + '\0' + series;
+    for (Catalog::Order o : {Catalog::AUTHOR, Catalog::AUTHOR_DATE, Catalog::AUTHOR_SERIES}) entry.groupName[o] = book.author;
+    entry.key[Catalog::TITLE] = title;
+    entry.key[Catalog::FOLDER] = foldKey(folder) + '\0' + title;
+    entry.groupName[Catalog::FOLDER] = folder;
 }
 
 // A book file deleted while the device runs. Call organize() after the changes.

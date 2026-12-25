@@ -685,8 +685,7 @@ const char *sortTitle(const Book *book)
     return t;
 }
 
-// Returns a name as it sorts, without a leading article.
-static const char *withoutArticle(const char *t)
+const char *withoutArticle(const char *t)
 {
     for (const char *article : {"The ", "An ", "A "}) {
         size_t n = strlen(article);
@@ -778,23 +777,37 @@ std::vector<LetterRange> letterRanges(const std::vector<std::string> &keys, int 
     return ranges;
 }
 
-// Books sort by title; but unless the library is sorted by title, a series' books sort
-// together where the series' name falls, in their order in it.
-std::vector<Book*> sortedByTitle(std::vector<Book*> books)
+// The order the catalog's keys give (BookHandler::catalogFields): by title; by date, those
+// without one last; or by title, a series' books together where the series' name falls, in
+// their order in it.
+std::vector<Book*> sortedBooks(std::vector<Book*> books, BookOrder order)
 {
-    bool bySeries = Device::getInstance().deviceSettings.bookSortingMethod != BookSortingMethod::Alphabetical;
-    std::stable_sort(books.begin(), books.end(), [bySeries](const Book *a, const Book *b) {
+    std::stable_sort(books.begin(), books.end(), [order](const Book *a, const Book *b) {
         if (!a || !b) return a != nullptr && b == nullptr;
+        if (order == BookOrder::Date && a->published != b->published) {
+            if (a->published.empty() || b->published.empty()) return b->published.empty();
+            return a->published < b->published;
+        }
+        bool bySeries = order == BookOrder::Series;
         bool aSeries = bySeries && !a->series.empty(), bSeries = bySeries && !b->series.empty();
         const char *ak = aSeries ? withoutArticle(a->series.c_str()) : sortTitle(a);
         const char *bk = bSeries ? withoutArticle(b->series.c_str()) : sortTitle(b);
-        int order = strcasecmp(ak, bk);
-        if (order != 0) return order < 0;
+        int byName = strcasecmp(ak, bk);
+        if (byName != 0) return byName < 0;
         if (aSeries != bSeries) return bSeries;   // a book titled as a series comes before it
         if (aSeries && a->seriesIndex != b->seriesIndex) return a->seriesIndex < b->seriesIndex;
         return strcasecmp(sortTitle(a), sortTitle(b)) < 0;
     });
     return books;
+}
+
+// Books sort by title; but unless the library is sorted by title, in the order chosen for an
+// author's books.
+std::vector<Book*> sortedByTitle(std::vector<Book*> books)
+{
+    const Device::DeviceSettings &settings = Device::getInstance().deviceSettings;
+    return sortedBooks(std::move(books), settings.bookSortingMethod == BookSortingMethod::Alphabetical ? BookOrder::Title
+                                                                                                       : settings.bookOrder);
 }
 
 void FavoritesFolderElement::initChildren() {

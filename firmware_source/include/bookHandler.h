@@ -28,6 +28,15 @@ enum class BookSortingMethod {
     Alphabetical,
 };
 
+// How the books of an author or a folder are listed: by title, its leading article aside; by
+// when they were published, those without a date last; or by title, but with a series' books
+// together where its name falls, in their order in it.
+enum class BookOrder {
+    Title,
+    Date,
+    Series,
+};
+
 // An open book's per-book arrays, held only while its view is open (BookHandler::complete
 // and summarize), in a pool of their own (Memory::View): set among what lasts, each read
 // in again as the view opened landed where the last had left holes, and a few hundred bytes
@@ -76,10 +85,11 @@ public:
     std::string series;         // the series the book belongs to, or empty
     float seriesIndex = 0;      // its place in the series
     bool seriesRead = false;    // the metadata was read by firmware that looks for a series
-    // How the metadata was read, raised when the firmware reads sort names differently, so
-    // that books without one are read again: 1 resolves the OPF namespace's prefix.
+    std::string published;      // when it was published, YYYY, YYYY-MM, or YYYY-MM-DD; or empty
+    // How the metadata was read, raised when the firmware reads it differently, so that books
+    // read before are read again: 1 resolves the OPF namespace's prefix, 2 reads the date.
     int metadataVersion = 0;
-    static const int METADATA_VERSION = 1;
+    static const int METADATA_VERSION = 2;
     int totalPageCount = 0;
     int chapterCount = 0;
     int currentPage = 0;
@@ -264,6 +274,8 @@ public:
     // (catalog.h): from its record when the record is this file's, else read from the book,
     // as addBook reads it, its record written. Nothing of it is kept in memory.
     bool catalogEntry(const std::string &path, uint64_t size, time_t modified, Catalog::Book &entry);
+    // A book's fields and keys in the catalog, all but its file's size and time.
+    static void catalogFields(const Book &book, Catalog::Book &entry);
     // TEMPORARY, for testing: every book read for the catalog, its record neither read nor written.
     static bool catalogReadsBooks;
     void removeBook(const std::string &path);

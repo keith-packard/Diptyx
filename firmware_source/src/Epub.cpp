@@ -3,6 +3,7 @@
 #include "cacheStats.h"
 #include "profile.h"
 #include "hash.h"
+#include <ctype.h>
 #include <strings.h>
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -82,6 +83,39 @@ static const char *opfAttribute(const xml::XMLElement *element, const char *name
     if (bound ? strcmp(bound, OPF_NAMESPACE) == 0 : prefix == "opf") return attribute->Value();
   }
   return nullptr;
+}
+
+// When a book was published, from its dc:date elements, as YYYY, YYYY-MM, or YYYY-MM-DD:
+// in EPUB 2, the one whose opf:event is original-publication, else publication, else one
+// naming no event (others, such as modification, date the file); in EPUB 3, whose dates
+// name no event, the first. Calibre writes 0101-01-01 for a date it does not know, so years
+// before 102 are none.
+static std::string publicationDate(const std::vector<xml::XMLElement *> &dates)
+{
+  std::string found;
+  int rank = 0;
+  for (auto date : dates)
+  {
+    const char *event = opfAttribute(date, "event");
+    int r = !event ? 1 : strcmp(event, "original-publication") == 0 ? 3 : strcmp(event, "publication") == 0 ? 2 : 0;
+    const char *text = date->GetText();
+    if (r <= rank || !text) continue;
+    while (*text == ' ' || *text == '\t' || *text == '\n' || *text == '\r') text++;
+    auto digits = [&](size_t at, size_t n) {
+      for (size_t i = at; i < at + n; i++)
+        if (!isdigit((unsigned char)text[i])) return false;
+      return true;
+    };
+    if (!digits(0, 4) || atoi(std::string(text, 4).c_str()) < 102) continue;
+    size_t length = 4;
+    if (text[4] == '-' && digits(5, 2)) {
+      length = 7;
+      if (text[7] == '-' && digits(8, 2)) length = 10;
+    }
+    found.assign(text, length);
+    rank = r;
+  }
+  return found;
 }
 
 bool EpubParser::find_content_opf_file(std::string &content_opf_file)
@@ -638,6 +672,8 @@ bool EpubParser::parse_content_opf(std::string &content_opf_file)
   auto languages = dublinCore(package, "language");
   m_language = !languages.empty() && languages[0]->GetText() ? Hyphenator::languageId(languages[0]->GetText()) : -1;
 
+  m_published = publicationDate(dublinCore(package, "date"));
+
   auto creators = dublinCore(package, "creator");
 
   if (creators.empty())
@@ -1123,6 +1159,7 @@ bool EpubParser::load(Book *activeBook)
   activeBook->series = m_series;
   activeBook->seriesIndex = m_seriesIndex;
   activeBook->seriesRead = true;
+  activeBook->published = m_published;
   activeBook->metadataVersion = Book::METADATA_VERSION;
   activeBook->path = get_path();
   // Each picture of the manifest measured once, while nothing is drawn and the frame is lent

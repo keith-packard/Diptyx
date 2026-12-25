@@ -30,16 +30,19 @@
 
 namespace Catalog {
 
-static const char MAGIC[16] = {'D', 'I', 'P', 'T', 'Y', 'X', '-', 'C', 'A', 'T', 'A', 'L', 'O', 'G', ' ', '2'};
-static const uint32_t HEADER = 128, ENTRY = 40, GROUP = 12;
+// 4: the orders by date and by series, titles without their leading articles, and each
+// book's detail.
+static const char MAGIC[16] = {'D', 'I', 'P', 'T', 'Y', 'X', '-', 'C', 'A', 'T', 'A', 'L', 'O', 'G', ' ', '4'};
+static const uint32_t HEADER = 160, ENTRY = 40, GROUP = 12;
 // Where the header holds each field.
 enum : uint32_t {
     H_FIRST = 16, H_LAST = 20, H_BOOKS = 24, H_FINGERPRINT = 32, H_BOOKS_AT = 40, H_STRINGS_AT = 44,
     H_STRINGS_SIZE = 48, H_ORDERS = 52,   // per order: positions, keys, groups, group count
 };
+static_assert(H_ORDERS + 16 * ORDERS <= HEADER, "the header holds every order's places");
 // Where an entry holds each field: the strings' offsets, then progress and flags, then the
 // files' sizes and times.
-enum : uint32_t { E_TITLE = 0, E_AUTHOR = 4, E_PATH = 8, E_RECORD = 12, E_STATE = 16, E_FILE = 20 };
+enum : uint32_t { E_TITLE = 0, E_AUTHOR = 4, E_PATH = 8, E_RECORD = 12, E_STATE = 16, E_FILE = 20, E_DETAIL = 36 };
 
 static void put32(std::vector<uint8_t> &b, uint32_t at, uint32_t v)
 {
@@ -67,7 +70,7 @@ std::string pathKey(const std::string &path)
 
 size_t stringBytes(const Book &book)
 {
-    size_t bytes = book.title.size() + book.author.size() + book.path.size() + book.record.size() + 4;
+    size_t bytes = book.title.size() + book.author.size() + book.path.size() + book.record.size() + book.detail.size() + 5;
     for (int o = 0; o < ORDERS; o++) {
         // The path order's key is made from the path, as writeRun makes it.
         bytes += 4 + (o == PATH ? book.path.size() : book.key[o].size());
@@ -127,6 +130,7 @@ bool writeRun(const std::string &path, uint32_t firstBatch, uint32_t lastBatch, 
         put32(entries, e + E_AUTHOR, place(b.author));
         put32(entries, e + E_PATH, place(b.path));
         put32(entries, e + E_RECORD, place(b.record));
+        put32(entries, e + E_DETAIL, place(b.detail));
         put32(entries, e + E_STATE, b.progress | (uint32_t)b.flags << 16);
         put32(entries, e + E_FILE, b.fileSize);
         put32(entries, e + E_FILE + 4, b.fileTime);
@@ -305,6 +309,7 @@ bool Run::book(uint32_t number, Book &b)
     b.author = string(get32(e + E_AUTHOR));
     b.path = string(get32(e + E_PATH));
     b.record = string(get32(e + E_RECORD));
+    b.detail = string(get32(e + E_DETAIL));
     uint32_t state = get32(e + E_STATE);
     b.progress = (uint16_t)state;
     b.flags = (uint16_t)(state >> 16);
@@ -352,7 +357,7 @@ bool Run::screen(Order order, uint32_t from, uint32_t count, std::vector<Book> &
     static const uint32_t PAST = 512, MOST = 8192;
     uint32_t low = UINT32_MAX, high = 0;
     for (uint32_t i = 0; i < count; i++)
-        for (uint32_t field : {E_TITLE, E_AUTHOR, E_PATH, E_RECORD}) {
+        for (uint32_t field : {E_TITLE, E_AUTHOR, E_PATH, E_RECORD, E_DETAIL}) {
             uint32_t at = get32(&entries[i * ENTRY + field]);
             low = std::min(low, at);
             high = std::max(high, at);
@@ -379,6 +384,7 @@ bool Run::screen(Order order, uint32_t from, uint32_t count, std::vector<Book> &
         b.author = text(get32(e + E_AUTHOR));
         b.path = text(get32(e + E_PATH));
         b.record = text(get32(e + E_RECORD));
+        b.detail = text(get32(e + E_DETAIL));
         uint32_t state = get32(e + E_STATE);
         b.progress = (uint16_t)state;
         b.flags = (uint16_t)(state >> 16);
@@ -654,6 +660,7 @@ bool mergeRuns(const std::string &path, const std::vector<Run *> &runs, uint32_t
                     set(E_AUTHOR, authorAt);
                     set(E_PATH, putString(b.path));
                     set(E_RECORD, putString(b.record));
+                    set(E_DETAIL, putString(b.detail));
                     set(E_STATE, b.progress | (uint32_t)b.flags << 16);
                     set(E_FILE, b.fileSize);
                     set(E_FILE + 4, b.fileTime);

@@ -187,6 +187,7 @@ void Device::saveSettings() {
     cJSON_AddNumberToObject(device, "doubleTapPageMs", deviceSettings.doubleTapMs);
     cJSON_AddNumberToObject(device, "doubleTapJoystickMs", deviceSettings.doubleTapJoystickMs);
     cJSON_AddNumberToObject(device, "bookSortingMethod", static_cast<int> (deviceSettings.bookSortingMethod));
+    cJSON_AddNumberToObject(device, "bookOrder", static_cast<int> (deviceSettings.bookOrder));
     cJSON_AddItemToObject(root, "deviceSettings", device);
 
     // The panel tuning: only what differs from the firmware's defaults, so an untuned device
@@ -351,6 +352,9 @@ void Device::loadSettings() {
                     deviceSettings.doubleTapJoystickMs = j->valueint;
                 if ((j = cJSON_GetObjectItem(device, "bookSortingMethod")) && cJSON_IsNumber(j))
                     deviceSettings.bookSortingMethod = static_cast<BookSortingMethod> (j->valueint);
+                if ((j = cJSON_GetObjectItem(device, "bookOrder")) && cJSON_IsNumber(j) && j->valueint >= 0 &&
+                    j->valueint <= static_cast<int>(BookOrder::Series))
+                    deviceSettings.bookOrder = static_cast<BookOrder> (j->valueint);
                 }
 
             cJSON *panel = cJSON_GetObjectItem(root, "panel");

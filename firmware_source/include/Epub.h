@@ -45,6 +45,7 @@ private:
   std::string m_sortAuthor; // likewise
   std::string m_series;     // the series the book belongs to, or empty
   float m_seriesIndex = 0;  // its place in the series
+  std::string m_published;  // when it was published, YYYY, YYYY-MM, or YYYY-MM-DD; or empty
   // the author
   std::string m_author;
   int m_language = -1; // dc:language, as a Hyphenator::languageId, which its chapters' text takes

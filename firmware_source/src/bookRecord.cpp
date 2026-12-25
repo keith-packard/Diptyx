@@ -187,7 +187,8 @@ bool BookRecord::write(const Book &book, const std::string &path, bool summary)
     auto end = [&](Section s) { length[s] = (uint32_t)out.written - at[s]; };
     begin(STRINGS);
     for (const std::string *s : {&book.path, &book.fileName, &book.title, &book.author, &book.sortTitle, &book.sortAuthor,
-                                 &book.series, &book.parseError, &book.parseFingerprint, &book.fileFingerprint, &r.fontFamily})
+                                 &book.series, &book.parseError, &book.parseFingerprint, &book.fileFingerprint, &r.fontFamily,
+                                 &book.published})
         out.string(*s);
     end(STRINGS);
     if (!summary) {
@@ -286,8 +287,13 @@ Book *BookRecord::read(const std::string &path)
         length[s] = in.u32();
     }
     in.seek(at[STRINGS]);
-    std::string strings[11];
-    for (std::string &s : strings) s = in.string();
+    std::string strings[12];
+    // The publication date came after the others, so a record written before has eleven.
+    for (int i = 0; i < 12; i++) {
+        long here = ftell(f);
+        if (i == 11 && (here < 0 || (uint32_t)(here - at[STRINGS]) >= length[STRINGS])) break;
+        strings[i] = in.string();
+    }
     if (!in.ok) {
         ESP_LOGW(TAG, "%s: not a whole record", path.c_str());
         Memory::released(f, fclose);
@@ -301,6 +307,7 @@ Book *BookRecord::read(const std::string &path)
     book->parseError = strings[7];
     book->parseFingerprint = strings[8];
     book->fileFingerprint = strings[9];
+    book->published = strings[11];
     book->partial = flags & FLAG_PARTIAL;
     book->favorite = flags & FLAG_FAVORITE;
     book->badParse = flags & FLAG_BAD_PARSE;

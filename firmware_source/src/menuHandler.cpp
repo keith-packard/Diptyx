@@ -371,8 +371,20 @@ auto fileTransferButton = leading(std::make_shared<ActionElement>(
     currentElement = libraryMenu;
     mainMenu->addChild(recentBookElement);
 
-    librarySubMenuElement->addChild(dropDownTestBox);
-    //librarySubMenuElement->addChild(librarySettingsBox);
+    // The X3's library lists its books by author alone, from the catalog (openCatalogLibrary),
+    // so it offers only the order of an author's books.
+    if (BOARD_PSRAM) librarySubMenuElement->addChild(dropDownTestBox);
+    // TRANSLATORS: the library's choice of how an author's or a folder's books are listed: by
+    // title, by when they were published, or with each series' books together, in order.
+    auto bookOrderBox = std::make_shared<DropdownElement>(renderer, N_("Books by"),
+        std::vector<int> {(int)BookOrder::Title, (int)BookOrder::Date, (int)BookOrder::Series},
+        std::vector<std::string> {N_("Title"), N_("Date"), N_("Series")},
+        reinterpret_cast<int*>(&(Device::getInstance().deviceSettings.bookOrder)), []() {
+            // The Diptyx's folders hold their books in order; the X3's authors read theirs
+            // from the catalog as each is entered.
+            if (BOARD_PSRAM) Device::getInstance().menuHandler->layoutLibraryMenu();
+        });
+    librarySubMenuElement->addChild(bookOrderBox);
 
     mainMenu->addChild(libraryMenu);
     if (BOARD_NOTES) {
@@ -781,6 +793,9 @@ void MenuHandler::middleButtonAction()
                 if(selectedElement->getType()==UIElementType::DropdownSub)
                 {
                     auto dropDownElement = std::static_pointer_cast<DropdownElement>(selectedElement);
+                    // Opened at the setting's value: the X3 never reads the library's
+                    // choices at its start (updateSettingsValues), so it opened at the first.
+                    if (!dropDownElement->selected) dropDownElement->ReadValue();
                     dropDownElement->selected = !dropDownElement->selected;
                     if(!dropDownElement->selected) 
                     {
@@ -1938,14 +1953,16 @@ void MenuHandler::openCatalogLibrary()
         if (authors.empty() || authors.back() != part) authors.push_back(part);
         return true;
     });
-    // As many entries as one spread holds, measured with stand-ins of two lines, as an author
-    // (its name and count) or a range (its label and guide words) takes.
+    // As many entries as one spread holds below the row choosing the order of an author's
+    // books, measured with stand-ins of two lines, as an author (its name and count) or a
+    // range (its label and guide words) takes.
     int most = 0;
+    libraryMenu->addChild(librarySubMenuElement);
     while (libraryMenu->spreadsNeeded() <= 1 && most <= (int)authors.size()) {
         libraryMenu->addChild(std::make_shared<LetterGroupElement>(renderer, "M", "M"));
         most++;
     }
-    libraryMenu->children.clear();
+    libraryMenu->children.resize(1);
     if ((int)authors.size() < most) {
         addCatalogAuthors(*libraryMenu, std::string(), std::string());
         return;
@@ -1998,14 +2015,17 @@ void MenuHandler::addCatalogAuthors(MenuElement &menu, const std::string &from, 
     describe();
 }
 
-// An author's books, from the catalog, in title order.
+// An author's books, from the catalog, in the order chosen (BookOrder).
 void MenuHandler::addCatalogBooks(MenuElement &menu, const std::string &part)
 {
     std::string from = part + '\0';
-    LibraryCatalog::forEach(Catalog::AUTHOR, [&](const Catalog::Book &book, const std::string &key) {
+    BookOrder chosen = Device::getInstance().deviceSettings.bookOrder;
+    Catalog::Order order = chosen == BookOrder::Date ? Catalog::AUTHOR_DATE
+                         : chosen == BookOrder::Series ? Catalog::AUTHOR_SERIES : Catalog::AUTHOR;
+    LibraryCatalog::forEach(order, [&](const Catalog::Book &book, const std::string &key) {
         if (key.compare(0, from.size(), from) != 0) return false;
         std::string path = book.path;
-        menu.addChild(std::make_shared<ActionElement>(renderer, book.title, book.author, [this, path]() { openBookAt(path); }));
+        menu.addChild(std::make_shared<ActionElement>(renderer, book.title, book.detail, [this, path]() { openBookAt(path); }));
         return true;
     }, from);
 }
@@ -2965,7 +2985,8 @@ void MenuHandler::updateSettingsValues() {
         for (const auto &child : menu->children)
             if (child->getType() == UIElementType::Value)
                 std::static_pointer_cast<ValueElement>(child)->ReadValue();
-    std::static_pointer_cast<DropdownElement>(librarySubMenuElement->children[0])->ReadValue();
+    for (const auto &child : librarySubMenuElement->children)
+        if (child->getType() == UIElementType::DropdownSub) std::static_pointer_cast<DropdownElement>(child)->ReadValue();
 }
 
 // Returns a picker of the font families, as the menus list them, that stores a family
