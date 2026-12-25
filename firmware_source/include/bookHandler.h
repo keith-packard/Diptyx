@@ -276,6 +276,10 @@ public:
     bool catalogEntry(const std::string &path, uint64_t size, time_t modified, Catalog::Book &entry);
     // A book's fields and keys in the catalog, all but its file's size and time.
     static void catalogFields(const Book &book, Catalog::Book &entry);
+    // The line beneath a book's title in the library, where its author's menu already names
+    // the author: its series and place in it, and the year it was published ("Lord Peter
+    // Wimsey 5 · 1930"); empty if it gives neither.
+    static std::string detail(const Book &book);
     // TEMPORARY, for testing: every book read for the catalog, its record neither read nor written.
     static bool catalogReadsBooks;
     void removeBook(const std::string &path);

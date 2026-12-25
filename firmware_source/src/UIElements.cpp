@@ -440,11 +440,13 @@ static std::string readingProgress(const Book *book)
     return std::to_string(100 * book->currentPage / std::max(1, book->totalPageCount - 2)) + "%";
 }
 
-// Draws the title, then the reading progress, with ❤ at the right of a favorite's title.
+// Draws the title, then its series, place, and year, as the X3's catalog shows them
+// (BookHandler::detail), and the reading progress, with ❤ at the right of a favorite's title.
 void BookElement::renderIcon(int y, bool highlight)
 {
     MenuMetrics m = menuMetrics(renderer);
-    this->elementDescription = readingProgress(book);
+    std::string detail = BookHandler::detail(*book), progress = readingProgress(book);
+    this->elementDescription = detail.empty() || progress.empty() ? detail + progress : detail + " · " + progress;
     int heart = renderer->uiTextWidth("❤", false, m.pixels) + m.pad;
     drawLines(y, highlight, {elementName, elementDescription}, openMarkWidth(renderer, m) + heart);
     if (book->favorite)

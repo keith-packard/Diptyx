@@ -1907,6 +1907,25 @@ bool BookHandler::catalogEntry(const std::string &path, uint64_t size, time_t mo
     return true;
 }
 
+std::string BookHandler::detail(const Book &book)
+{
+    std::string line;
+    if (!book.series.empty()) {
+        line = book.series;
+        if (book.seriesIndex > 0) {
+            char place[24];
+            if (book.seriesIndex == (float)(int)book.seriesIndex) snprintf(place, sizeof place, " %d", (int)book.seriesIndex);
+            else snprintf(place, sizeof place, " %g", (double)book.seriesIndex);
+            line += place;
+        }
+    }
+    if (book.published.size() >= 4) {
+        if (!line.empty()) line += " · ";
+        line += book.published.substr(0, 4);
+    }
+    return line;
+}
+
 void BookHandler::catalogFields(const Book &book, Catalog::Book &entry)
 {
     entry.title = book.title;
@@ -1915,22 +1934,7 @@ void BookHandler::catalogFields(const Book &book, Catalog::Book &entry)
     entry.record = book.fileName + ".book";   // bookRecord.h
     entry.progress = book.totalPageCount > 1 ? (uint16_t)std::min(1000, 1000 * book.currentPage / book.totalPageCount) : 0;
     entry.flags = (book.favorite ? Catalog::FAVORITE : 0) | (book.badParse ? Catalog::PARSE_ERROR : 0);
-    // Beneath its title, as its author's menu already names the author: its series and place
-    // in it, and the year it was published ("Lord Peter Wimsey 5 · 1930").
-    entry.detail.clear();
-    if (!book.series.empty()) {
-        entry.detail = book.series;
-        if (book.seriesIndex > 0) {
-            char place[24];
-            if (book.seriesIndex == (float)(int)book.seriesIndex) snprintf(place, sizeof place, " %d", (int)book.seriesIndex);
-            else snprintf(place, sizeof place, " %g", (double)book.seriesIndex);
-            entry.detail += place;
-        }
-    }
-    if (book.published.size() >= 4) {
-        if (!entry.detail.empty()) entry.detail += " · ";
-        entry.detail += book.published.substr(0, 4);
-    }
+    entry.detail = detail(book);
     // Its keys, as the library sorts (catalog.h): by its sort author, then its title in each
     // of the orders an author's books are listed in (BookOrder); by its title alone; and by
     // its folder, then title. The title is its sort title, or its title without a leading
