@@ -116,6 +116,10 @@ void *Memory::allocate(size_t bytes, uint32_t caps)
     if (xTaskGetCurrentTaskHandle() == mainTask) serveAsked();
     void *p = caps ? heap_caps_malloc(bytes, caps) : malloc(bytes);
     if (!p && bytes && release()) p = caps ? heap_caps_malloc(bytes, caps) : malloc(bytes);
+    // Counted as operator new's are, so work that asks whether memory ran out (a picture's
+    // master, a chapter's compiling) knows of a C library's shortage too: stb_image's, which
+    // made masters of pictures that "decoded to nothing" and so were left out for good.
+    if (!p && bytes) failed++;
     return p;
 }
 
@@ -127,6 +131,7 @@ void *Memory::reallocate(void *old, size_t bytes)
 {
     void *p = realloc(old, bytes);
     if (!p && bytes && release()) p = realloc(old, bytes);
+    if (!p && bytes) failed++;   // as Memory::allocate counts them
     return p;
 }
 #pragma GCC diagnostic pop
