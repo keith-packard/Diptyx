@@ -43,8 +43,27 @@ void __libc_free(void *);
 void *__libc_memalign(size_t, size_t);
 }
 
+// The regions (tlsfHeapStartRegions), in one block of the host's, in order, so a block's
+// offset and ownership are as in one region; tlsf is the first's, set once there are any.
+struct Region {
+    char *start, *end;
+    tlsf_t tlsf;
+};
+static const int MOST_REGIONS = 8;
+static Region regions[MOST_REGIONS];
+static int regionCount = 0;
 static tlsf_t tlsf = nullptr;
 static char *start = nullptr, *end = nullptr;
+static void walkRegions(tlsf_walker walker, void *user)
+{
+    for (int i = 0; i < regionCount; i++) tlsf_walk_pool(tlsf_get_pool(regions[i].tlsf), walker, user);
+}
+static tlsf_t regionOf(const void *p)
+{
+    for (int i = 0; i < regionCount; i++)
+        if (p >= (const void *)regions[i].start && p < (const void *)regions[i].end) return regions[i].tlsf;
+    return nullptr;
+}
 static int mark = 0;
 static long failures = 0;
 // Since the last mark: allocations and frees, bytes allocated, the most in use, and the
@@ -209,22 +228,49 @@ void tlsfHeapTrace(const char *path)
 
 bool tlsfHeapStart(size_t bytes)
 {
+    return tlsfHeapStartRegions(&bytes, 1);
+}
+
+bool tlsfHeapStartRegions(const size_t *sizes, int count)
+{
+    if (count < 1 || count > MOST_REGIONS || tlsf) return false;
     // backtrace() loads libgcc's unwinder the first time; it does so now, from glibc's heap.
     void *frames[4];
     recording = true;
     backtrace(frames, 4);
     recording = false;
-    start = (char *)__libc_memalign(4096, bytes);
-    if (!start) return false;
-    end = start + bytes;
-    grow();
     // ESP-IDF's TLSF sizes its first-level index from the most it will hold; a pool that is not
     // a power of two can hold a block past that index (a 250K pool faulted as it was made), so
-    // the most is the next power of two.
-    size_t most = 1;
-    while (most < bytes) most <<= 1;
-    tlsf = tlsf_create_with_pool(start, bytes, most);
-    return tlsf != nullptr;
+    // the most is the next power of two. Each region is given its control structure besides
+    // its size, as the device's sizes are what each has free, and 16-byte boundaries.
+    size_t most[MOST_REGIONS], bytes[MOST_REGIONS], total = 0;
+    for (int i = 0; i < count; i++) {
+        most[i] = 1;
+        while (most[i] < sizes[i]) most[i] <<= 1;
+        void *scratch = __libc_memalign(16, sizes[i] + 65536);
+        if (!scratch) return false;
+        tlsf_t t = tlsf_create_with_pool(scratch, sizes[i] + 65536, most[i]);
+        size_t control = t ? tlsf_size(t) + tlsf_pool_overhead() : 0;
+        __libc_free(scratch);
+        if (!t) return false;
+        bytes[i] = (sizes[i] + control + 15) & ~(size_t)15;
+        total += bytes[i];
+    }
+    start = (char *)__libc_memalign(4096, total);
+    if (!start) return false;
+    end = start + total;
+    grow();
+    char *at = start;
+    for (int i = 0; i < count; i++) {
+        regions[i].start = at;
+        regions[i].end = at + bytes[i];
+        regions[i].tlsf = tlsf_create_with_pool(at, bytes[i], most[i]);
+        if (!regions[i].tlsf) return false;
+        at += bytes[i];
+    }
+    regionCount = count;
+    tlsf = regions[0].tlsf;
+    return true;
 }
 
 bool tlsfHeapStrictMode = false;
@@ -306,9 +352,13 @@ void *tlsfHeapTake(size_t size, size_t align, bool *refused)
         stats.largestDepth = backtrace(stats.largestFrames, 16);
         recording = false;
     }
-    // The device's blocks are aligned to 4 bytes (TLSF configured for a 32-bit chip); the
-    // computer's C library expects 16, as max_align_t is.
-    void *p = tlsf_memalign(tlsf, align > 16 ? align : 16, size ? size : 1);
+    // The device's blocks are aligned to 4 bytes (TLSF configured for a 32-bit chip), as these
+    // are unless more is asked: aligned allocation asks TLSF for room for the gap besides,
+    // which can take a request into the next size class, so that a free block the device's
+    // malloc would use (114,688 bytes of pages from 115,616) was refused.
+    void *p = nullptr;
+    for (int i = 0; i < regionCount && !p; i++)
+        p = align > 4 ? tlsf_memalign(regions[i].tlsf, align, size ? size : 1) : tlsf_malloc(regions[i].tlsf, size ? size : 1);
     if (p) {
         remember(p, size);
         account(p, true);
@@ -336,13 +386,13 @@ void tlsfHeapRelease(void *p)
         count--;
     }
     account(p, false);
-    tlsf_free(tlsf, p);
+    tlsf_free(regionOf(p), p);
 }
 
 static size_t largestFree()
 {
     size_t largest = 0;
-    tlsf_walk_pool(tlsf_get_pool(tlsf), [](void *, size_t size, int used, void *user) {
+    walkRegions([](void *, size_t size, int used, void *user) {
         size_t *l = (size_t *)user;
         if (!used && size > *l) *l = size;
         return true;
@@ -358,7 +408,7 @@ void tlsfHeapInfo(size_t &free, size_t &largest, long &failed)
     std::lock_guard<std::recursive_mutex> guard(lock);
     AllocatorAtWork work;
     struct Sum { size_t free, largest; } sum{0, 0};
-    tlsf_walk_pool(tlsf_get_pool(tlsf), [](void *, size_t size, int used, void *user) {
+    walkRegions([](void *, size_t size, int used, void *user) {
         Sum *s = (Sum *)user;
         if (!used) {
             s->free += size;
@@ -378,7 +428,7 @@ void tlsfHeapDump(const char *path)
     recording = true; // the dump's own allocations, the file's buffer, are glibc's
     FILE *f = fopen(path, "w");
     if (f) {
-        tlsf_walk_pool(tlsf_get_pool(tlsf), [](void *ptr, size_t size, int used, void *user) {
+        walkRegions([](void *ptr, size_t size, int used, void *user) {
             FILE *f = (FILE *)user;
             fprintf(f, "%ld\t%zu\t%s", (long)((char *)ptr - start), size, used ? "used" : "free");
             if (const Origin *o = used ? find(ptr) : nullptr) {

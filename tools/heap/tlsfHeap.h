@@ -30,6 +30,10 @@
 #include <stddef.h>
 
 bool tlsfHeapStart(size_t bytes);
+// A heap of several regions, each a TLSF heap of its own holding about its size free, tried
+// in the order given, as ESP-IDF tries a board's heaps by the priorities of their
+// capabilities: on the X3, DRAM, then the retention RAM, then RTC memory.
+bool tlsfHeapStartRegions(const size_t *sizes, int count);
 bool tlsfHeapActive();
 // A block from the heap, or null: not started, full (counted as a failure, and *refused set),
 // or asked for while the heap records a block.

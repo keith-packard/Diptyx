@@ -27,6 +27,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "clock.h"
+#include "sim.h"
 
 #include <chrono>
 #include <condition_variable>
@@ -115,9 +116,29 @@ TickType_t xTaskGetTickCount(void)
 
 TaskHandle_t xTaskGetCurrentTaskHandle(void) { return currentTask ? currentTask : &mainTask; }
 
-BaseType_t xTaskCreatePinnedToCore(TaskFunction_t code, const char *, uint32_t, void *argument, UBaseType_t,
+// A task's stack and its control block, as ESP-IDF's FreeRTOS takes them from the heap (the
+// stack first, as the stack grows down), so the emulated heap (--tlsf) holds them as the
+// device's does; the thread's own stack is the host's. Kept, as the firmware's tasks last.
+// The C3's task control block is 344 bytes.
+void Sim::takeTaskMemory(uint32_t stack)
+{
+    static const size_t TASK_CONTROL = 344;
+    // Chained through the control blocks, so the compiler cannot drop them as unused.
+    static void *tasks = nullptr;
+    void *stackBlock = malloc(stack);
+    void **control = static_cast<void **>(malloc(TASK_CONTROL));
+    if (!control) return;
+    control[0] = tasks;
+    control[1] = stackBlock;
+    tasks = control;
+}
+
+BaseType_t xTaskCreatePinnedToCore(TaskFunction_t code, const char *, uint32_t stack, void *argument, UBaseType_t,
                                    TaskHandle_t *created, BaseType_t)
 {
+    Sim::takeTaskMemory(stack);
+    // The host's thread and its record, which the device has not.
+    Sim::HostMemory host;
     HostTask *task = new HostTask;
     if (created) *created = task;
     // In the modeled time, the task is a model thread from its start, before its creator

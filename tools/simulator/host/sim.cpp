@@ -110,10 +110,16 @@ extern "C" void memoryFailed(void)
         Sim::HostMemory host;
         tlsfHeapDump(path);
     }
+    // Each pool's blocks as they stood, to the directory $OOM_POOLS names.
+    if (const char *dir = getenv("OOM_POOLS")) {
+        Sim::HostMemory host;
+        Memory::Pool::dumpAll(dir);
+    }
 }
 #endif
 
 namespace Sim {
+bool deviceHeap = false;
 bool verbose = false;
 bool console = false;
 bool softKeyboard = false;
@@ -533,6 +539,25 @@ static void start()
     // fails, as main_task makes it on the device; until it is named, none ever did. Its
     // computing is the device's time, with --model.
     Memory::setMainTask();
+#if !BOARD_PSRAM
+    // The console's task and this one, made by app_main from the heap before anything else
+    // (x3Main.cpp).
+    Sim::takeTaskMemory(BOARD_CONSOLE_STACK);
+    Sim::takeTaskMemory(BOARD_MAIN_STACK);
+    // What ESP-IDF's drivers the simulator has not (USB's serial driver, NVS, FatFS, the SD
+    // card's host) hold from then on, as the X3's census after startup counts them beyond
+    // the firmware's: three larger blocks and about 115 small ones (14 KB less the 3.8 KB of
+    // the firmware's own the simulator makes too), most made after the pages are taken
+    // (below), as the device then keeps 17 pages and 57 KB. Kept, as theirs are.
+    static const size_t DRIVER_BLOCKS[] = {1472, 2688, 1024};
+    static const int DRIVER_SMALL = 92, DRIVER_SMALL_BEFORE = 20, DRIVER_SMALL_AFTER = 95;
+    // Each stored through a volatile, so the compiler cannot drop them as unused.
+    static void *volatile driver;
+    if (Sim::deviceHeap) {
+        for (size_t size : DRIVER_BLOCKS) driver = malloc(size);
+        for (int i = 0; i < DRIVER_SMALL_BEFORE; i++) driver = malloc(DRIVER_SMALL);
+    }
+#endif
     // cJSON's blocks through Memory, as both boards' main tasks set them.
     static cJSON_Hooks hooks = {memoryJsonAllocate, memoryFree};
     cJSON_InitHooks(&hooks);
@@ -554,6 +579,10 @@ static void start()
     device.sd = new SDCard();
     // Pages, as the X3's main task takes them after the card (allocation.h); none with PSRAM.
     Memory::startPages(BOARD_PAGE_RESERVE);
+#if !BOARD_PSRAM
+    if (Sim::deviceHeap)
+        for (int i = 0; i < DRIVER_SMALL_AFTER; i++) driver = malloc(DRIVER_SMALL);
+#endif
     Translation::scan();
     Translation::use(Device::savedLanguage());
     StyleSheet::prepareDefaults();  // as app_main makes them, before the fonts
@@ -937,6 +966,17 @@ int main(int argc, char **argv)
 #endif
         else if (a == "--no-system-fonts") systemFonts = false;
 #ifdef HAVE_TLSF
+        else if (a == "--tlsf" && i + 1 < argc && strcmp(argv[i + 1], "x3") == 0) {
+            // The X3's heap as app_main finds it (its census there, firmware of 2026-12-24):
+            // what DRAM, the retention RAM, the ROM's startup stack, and RTC memory each have
+            // free, tried in that order, as ESP-IDF's priorities for the C3 try them; and
+            // strict, as the device's refusals are.
+            static const size_t X3_REGIONS[] = {163876, 115616, 10152, 6804};
+            i++;
+            if (!tlsfHeapStartRegions(X3_REGIONS, 4)) { fprintf(stderr, "no TLSF heap\n"); return 2; }
+            strictHeap = true;
+            Sim::deviceHeap = true;
+        }
         else if (a == "--tlsf" && i + 1 < argc) {
             char *end = nullptr;
             double size = strtod(argv[++i], &end);

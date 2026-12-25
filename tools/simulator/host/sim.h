@@ -51,6 +51,12 @@ struct HostMemory {
     HostMemory();
     ~HostMemory();
 };
+// A task's stack of stack bytes and its control block, taken from the heap and kept, as
+// ESP-IDF's FreeRTOS takes them (freertos.cpp).
+void takeTaskMemory(uint32_t stack);
+// Whether the emulated heap is the device's (--tlsf x3): its regions, and what its drivers
+// hold.
+extern bool deviceHeap;
 // An allocator of the host's memory, for the simulator's own containers (its queue of
 // commands), which the device would never hold.
 template <typename T> struct HostAllocator {
