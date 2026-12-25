@@ -221,9 +221,10 @@ public:
     // vertical-align; returns false for one with no size.
     bool setInlinePicture(Image &image, Style &style);
     // Make an inline block, laid out already, the inline picture to set next: its margin
-    // box's size, its baseline (from its top), and its pixels, if drawn.
+    // box's size, its baseline (from its top), and its pixels, if drawn, or where to read it
+    // again to draw it.
     void setInlineBox(int width, int height, int baseline, std::shared_ptr<std::vector<unsigned char>> pixels,
-                      int sourceX, int sourceY, const Style &style);
+                      std::shared_ptr<const BoxSource> box, int sourceX, int sourceY, const Style &style);
     // The page row of the last line's baseline set since beginBox, or -1.
     int lastBaselineRow = -1;
     // A floated block laid out into a box of its own (HtmlParser::layoutBoxFloat): the
@@ -321,7 +322,19 @@ public:
         int boxWidth = 0, boxHeight = 0, containerLeft = 0, containerRight = 0;
         std::shared_ptr<std::vector<unsigned char>> pixels{};
         int pixelsX = 0, pixelsY = 0;
+        // Or, without PSRAM, where to read it again, to lay it out where it lands.
+        std::shared_ptr<const BoxSource> boxSource{};
     };
+    // A box to lay out again from its chapter where it is drawn (HtmlParser::drawOwedBoxes),
+    // at (x, y) in that framebuffer: drawing a line, or placing a page float, cannot lay it
+    // out itself, as laying out a box saves and restores this parser, whose line is being
+    // drawn. The owner's list, which copies of this parser share.
+    struct OwedBox {
+        std::shared_ptr<const BoxSource> box;
+        int x, y;
+        unsigned char *framebuffer;
+    };
+    std::vector<OwedBox> *owedBoxes = nullptr;
     // The page being laid out, within its chapter, and the chapter's last page, -1 until it is
     // counted; and whether a page float was deferred from the last (float-defer: last).
     int pageIndex = 0, lastPage = -1;

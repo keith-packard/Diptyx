@@ -34,6 +34,7 @@ class Renderer;
 // size, or the menus'); ContentParser lays books' characters out in lines and pages, and
 // Renderer's interface text in a line or a few.
 class ZipFile;
+struct BoxSource;   // htmlParser.h's
 
 // A picture set in a line (an inline <img>): its file and the size it is drawn at.
 struct InlinePicture {
@@ -47,6 +48,9 @@ struct InlinePicture {
     // in place of a picture's file; null for a picture, or when nothing it is on is drawn.
     std::shared_ptr<std::vector<unsigned char>> pixels{};
     int sourceX = 0, sourceY = 0;
+    // Or, without PSRAM, where to read the inline block again from its chapter, to lay it
+    // out where its line is drawn (HtmlParser::drawOwedBoxes): no page-sized buffer held.
+    std::shared_ptr<const BoxSource> box{};
 };
 
 // A line holds one of these for each of its characters, so its lengths are short (pixels on

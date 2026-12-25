@@ -313,13 +313,14 @@ bool ContentParser::pictureNeedsNextPage() const
 }
 
 void ContentParser::setInlineBox(int width, int height, int baseline, std::shared_ptr<std::vector<unsigned char>> pixels,
-                                 int sourceX, int sourceY, const Style &style)
+                                 std::shared_ptr<const BoxSource> box, int sourceX, int sourceY, const Style &style)
 {
     updateMetrics();
     auto picture = std::make_shared<InlinePicture>();
     picture->width = width;
     picture->height = height;
     picture->pixels = pixels;
+    picture->box = box;
     picture->sourceX = sourceX;
     picture->sourceY = sourceY;
     bool start = false;
@@ -342,6 +343,10 @@ void ContentParser::drawInlinePicture(const InlinePicture &picture, int x, int b
     if (picture.pixels) {
         renderer->copyRect(picture.pixels->data(), picture.sourceX, picture.sourceY, picture.width, picture.height, x,
                            EPD_WIDTH - baseline - picture.height);
+        return;
+    }
+    if (picture.box) {
+        if (owedBoxes) owedBoxes->push_back({picture.box, x, EPD_WIDTH - baseline - picture.height, renderer->framebuffer});
         return;
     }
     if (picture.path.empty()) return;
@@ -1250,6 +1255,8 @@ void ContentParser::placePageFloats(bool draw)
             }
             if (draw && pending.pixels)
                 renderer->copyRect(pending.pixels->data(), pending.pixelsX, pending.pixelsY, pending.boxWidth, pending.boxHeight, x, y);
+            else if (draw && pending.boxSource && owedBoxes)
+                owedBoxes->push_back({pending.boxSource, x, y, renderer->framebuffer});
             // A line begun before it, with nothing set on it yet, runs beside it.
             if (lineStarted && line.empty()) fitLine();
             continue;

@@ -126,6 +126,7 @@ HtmlParser::HtmlParser(const char *html, int length, const std::string &base_pat
   this->currentPage = 0;
   this->renderer = Device::getInstance().renderer;
   this->contentParser = new ContentParser(renderer);
+  contentParser->owedBoxes = &owedBoxes;
   this->epub = epub;
   this->leftScreenBuffer = leftScreenBuffer;
   this->rightScreenBuffer = rightScreenBuffer;
@@ -499,8 +500,9 @@ bool HtmlParser::layoutInlineBlock(const xml::XMLElement &element)
   int width = contentWidth + own;
   contentParser->wordCount += words;
   std::shared_ptr<std::vector<unsigned char>> pixels;
+  std::shared_ptr<const BoxSource> box;
   int x = margin + containerLeft, y = contentParser->pageTop();
-  if (!measuring && (pageDrawn(currentPage) || pageDrawn(currentPage + 1)))
+  if (!measuring && (pageDrawn(currentPage) || pageDrawn(currentPage + 1)) && !(box = boxSource(element, width)))
   {
     pixels = std::make_shared<std::vector<unsigned char>>(FRAME_BYTES, 0);
     unsigned char *framebuffer = renderer->framebuffer;
@@ -515,7 +517,7 @@ bool HtmlParser::layoutInlineBlock(const xml::XMLElement &element)
     SettingBox(HtmlParser *p) : parser(p) { parser->settingInlinePicture = true; }
     ~SettingBox() { parser->settingInlinePicture = false; parser->contentParser->pendingPicture.reset(); }
   } settingBox{this};
-  contentParser->setInlineBox(width, height, baseline, pixels, x, y, style);
+  contentParser->setInlineBox(width, height, baseline, pixels, box, x, y, style);
   setInlineCharacter(style);
   return true;
 }
@@ -1634,7 +1636,7 @@ bool HtmlParser::layoutBoxFloat(const xml::XMLElement &element, const Style &sty
     later.boxHeight = height;
     later.containerLeft = containerLeft;
     later.containerRight = containerRight;
-    if (pageDrawn(currentPage + 1) && !measuring)
+    if (pageDrawn(currentPage + 1) && !measuring && !(later.boxSource = boxSource(element, width)))
     {
       later.pixels = std::make_shared<std::vector<unsigned char>>(FRAME_BYTES, 0);
       later.pixelsX = right ? EPD_HEIGHT - margin - containerRight - width : margin + containerLeft;
@@ -1660,10 +1662,11 @@ bool HtmlParser::layoutBoxFloat(const xml::XMLElement &element, const Style &sty
 
 // Lay out the floated block into its box at (x, y), drawing it, then go back to where the
 // text was.
-void HtmlParser::drawBox(const xml::XMLElement &element, int x, int y, int width)
+bool HtmlParser::drawBox(const xml::XMLElement &element, int x, int y, int width)
 {
   int margin = contentParser->pageMargin();
   State before = save();
+  imagePresentOnPage = false;
   boxFloatElement = &element;
   boxLeft = x - margin;
   boxRight = EPD_HEIGHT - margin - (x + width);
@@ -1672,9 +1675,173 @@ void HtmlParser::drawBox(const xml::XMLElement &element, int x, int y, int width
   contentParser->finishBlock(true, LEFT_ALIGN);
   contentParser->releaseHeldLines(true);
   boxFloatElement = nullptr;
-  bool gaveWay = abandoned;
+  bool gaveWay = abandoned, pictured = imagePresentOnPage;
   restore(before);
   if (gaveWay) doneParsing = true;
+  return pictured;
+}
+
+std::shared_ptr<const BoxSource> HtmlParser::boxSource(const xml::XMLElement &element, int width)
+{
+  if (BOARD_PSRAM || !epub || !source) return nullptr;
+  const xml::XMLDocument *doc = element.GetDocument();
+  if (!doc || doc->Utf16() || element.StartOffset() < 0) return nullptr;
+  const xml::XMLElement *body = nullptr;
+  for (const xml::XMLNode *n = element.Parent(); n && n->ToElement() && !body; n = n->Parent())
+    if (matches(n->ToElement()->Name(), BODY_TAGS)) body = n->ToElement();
+  // The body's start tag begins the reopening text, so in a reading resumed (or a box read
+  // again) its offset is where the chapter's own body begins.
+  if (!body || body->StartOffset() < 0) return nullptr;
+  auto box = std::make_shared<BoxSource>();
+  box->reopen = reopeningText(element, "box");
+  if (box->reopen.empty()) return nullptr;
+  box->offset = element.StartOffset() + offsetShift;
+  box->bodyOffset = body->StartOffset();
+  box->width = width;
+  box->parent = styleHierarchy.back();
+  box->elementIndex = currentElementIndex;
+  box->textNodeIndex = textNodeIndex;
+  return box;
+}
+
+// The reading of a box again: the chapter up to its body, the text reopening the elements
+// around the box, then the chapter from the box's start tag, sought to rather than read
+// through (an xml::Source).
+namespace {
+struct BoxReader {
+  ByteSource *text;
+  const BoxSource *box;
+  long long given = 0;
+  size_t reopened = 0;
+  bool sought = false;
+  static long read(void *reader, char *buffer, size_t size)
+  {
+    BoxReader &r = *static_cast<BoxReader *>(reader);
+    if (r.given < r.box->bodyOffset) {
+      size_t n = r.text->read(reinterpret_cast<uint8_t *>(buffer), (size_t)std::min<long long>(size, r.box->bodyOffset - r.given));
+      r.given += n;
+      return (long)n;
+    }
+    if (r.reopened < r.box->reopen.size()) {
+      size_t n = std::min(size, r.box->reopen.size() - r.reopened);
+      memcpy(buffer, r.box->reopen.data() + r.reopened, n);
+      r.reopened += n;
+      return (long)n;
+    }
+    if (!r.sought) {
+      if (!r.text->seek((size_t)r.box->offset)) return 0;
+      r.sought = true;
+    }
+    return (long)r.text->read(reinterpret_cast<uint8_t *>(buffer), size);
+  }
+};
+}
+
+// Visits a box's reading again: passes over the chapter's head and the elements reopened, and
+// lays out the first element after them, the box, read whole; then stops.
+class BoxRedraw : public xml::XMLVisitor {
+public:
+  BoxRedraw(HtmlParser &parser, const BoxSource &box, int x, int y) : parser(parser), box(box), x(x), y(y) {}
+  static BoxRedraw *current;   // for whole, which takes no context
+  static bool whole(const xml::XMLElement &) { return current && current->resumed; }
+  bool VisitEnter(const xml::XMLElement &element, const xml::XMLAttribute *) override
+  {
+    if (!resumed) return true;
+    parser.drawBoxAgain(element, box, x, y);
+    drawn = true;
+    return false;
+  }
+  bool VisitExit(const xml::XMLElement &) override { return !drawn; }
+  bool Visit(const xml::XMLText &) override { return !drawn; }
+  void Resumed(const char *) override { resumed = true; }
+  bool drawn = false;
+private:
+  HtmlParser &parser;
+  const BoxSource &box;
+  int x, y;
+  bool resumed = false;
+};
+BoxRedraw *BoxRedraw::current = nullptr;
+
+void HtmlParser::redrawBox(const BoxSource &box, int x, int y, unsigned char *framebuffer)
+{
+  std::unique_ptr<ByteSource> text = epub->openChapterAt(base_path, 0);
+  if (!text) return;
+  BoxReader reader{text.get(), &box};
+  BoxRedraw visitor(*this, box, x, y);
+  BoxRedraw *outer = BoxRedraw::current;
+  BoxRedraw::current = &visitor;
+  struct Current {
+    BoxRedraw *outer;
+    ~Current() { BoxRedraw::current = outer; }
+  } restoreCurrent{outer};
+  unsigned char *target = renderer->framebuffer;
+  renderer->framebuffer = framebuffer;
+  struct Target {
+    Renderer *renderer;
+    unsigned char *target;
+    ~Target() { renderer->framebuffer = target; }
+  } restoreTarget{renderer, target};
+  xml::XMLDocument doc;
+  doc.resuming = true;
+  doc.ParseVisiting(BoxReader::read, &reader, &visitor, BoxRedraw::whole);
+  if (!visitor.drawn) ESP_LOGW(TAG, "A box at %lld in %s could not be read again: %s", box.offset, base_path.c_str(), doc.ErrorStr());
+}
+
+void HtmlParser::drawBoxAgain(const xml::XMLElement &element, const BoxSource &box, int x, int y)
+{
+  // As the layout stood at the box's start tag, within this reading's offsets, and drawn
+  // whatever page the layout has reached, or whether it has finished its pages.
+  // A picture it draws is the page's (pageImagePresent), so the page is drawn again once the
+  // picture is converted: kept past the restore.
+  struct Kept {
+    HtmlParser &p;
+    State before;
+    long long shift;
+    bool measuring, ahead, finishing;
+    bool pictured = false;
+    ~Kept()
+    {
+      p.offsetShift = shift;
+      p.measuring = measuring;
+      p.drawingAhead = ahead;
+      p.finishingParagraph = finishing;
+      p.restore(before);
+      p.imagePresentOnPage = p.imagePresentOnPage || pictured;
+    }
+  } kept{*this, save(), offsetShift, measuring, drawingAhead, finishingParagraph};
+  offsetShift = box.offset - box.bodyOffset - (long long)box.reopen.size();
+  measuring = false;
+  drawingAhead = true;
+  finishingParagraph = false;
+  doneParsing = false;
+  styleHierarchy.assign(1, box.parent);
+  currentElementIndex = box.elementIndex;
+  textNodeIndex = box.textNodeIndex;
+  kept.pictured = drawBox(element, x, y, box.width);
+}
+
+long HtmlParser::readDrawing(void *context, char *buffer, size_t size)
+{
+  HtmlParser &parser = *static_cast<HtmlParser *>(context);
+  if (!parser.owedBoxes.empty()) parser.drawOwedBoxes();
+  return parser.source(parser.sourceContext, buffer, size);
+}
+
+void HtmlParser::drawOwedBoxes()
+{
+  // Those owed while one is laid out (a box within a box) are drawn after it.
+  while (!owedBoxes.empty()) {
+    std::vector<ContentParser::OwedBox> now;
+    now.swap(owedBoxes);
+    for (const ContentParser::OwedBox &owed : now) {
+      try {
+        redrawBox(*owed.box, owed.x, owed.y, owed.framebuffer);
+      } catch (const std::bad_alloc &) {
+        Memory::report("an inline box", "out of memory reading it again; it is left out");
+      }
+    }
+  }
 }
 
 HtmlParser::State HtmlParser::save() const
@@ -1807,7 +1974,7 @@ void HtmlParser::parse()
     // the X3 out of memory.
     doc.wholeBudget = BOARD_PSRAM ? SIZE_MAX : 6 * 1024;
     try {
-      if (source) doc.ParseVisiting(source, sourceContext, this, parsedWhole);
+      if (source) doc.ParseVisiting(readDrawing, this, this, parsedWhole);
       else doc.ParseVisiting(htmlRaw, htmlLength, this, parsedWhole);
     } catch (const std::bad_alloc &) {
       ESP_LOGE(TAG, "Memory ran out, so the rest of the chapter is left out");
@@ -1824,6 +1991,7 @@ void HtmlParser::parse()
   parsing = nullptr;
   // Lines still held, of a chapter's last paragraph or one cut short, are drawn.
   contentParser->releaseHeldLines(contentParser->paragraphFits());
+  drawOwedBoxes();
   if (doc.Error()) ESP_LOGE(TAG, "The chapter is malformed: %s", doc.ErrorStr());
 }
 void HtmlParser::nextPage(int remaining)

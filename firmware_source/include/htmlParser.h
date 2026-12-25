@@ -29,6 +29,19 @@ struct TableColumns {
     std::vector<int> start, width;
 };
 
+// A box (an inline block, or a floated block waiting for a later page) to be read again from
+// its chapter and laid out where it is drawn, rather than drawn ahead into a page-sized
+// buffer: where its start tag is (offset) and the chapter's body (bodyOffset), in its source
+// (EpubParser::openChapterSource), the text reopening the elements around it, as a resumed
+// reading's (Book::Resume), its width, and the layout's state at its start tag.
+struct BoxSource {
+    long long offset = 0, bodyOffset = 0;
+    std::string reopen;
+    int width = 0;
+    Style parent;   // the style its own is computed beneath
+    int elementIndex = 0, textNodeIndex = 0;
+};
+
 class HtmlParser : public xml::XMLVisitor
 {
 private:
@@ -237,10 +250,24 @@ public:
     bool pageDrawn(int page) const;
     int boxLeft = 0, boxRight = 0;
     bool layoutBoxFloat(const xml::XMLElement &element, const Style &style);
-    void drawBox(const xml::XMLElement &element, int x, int y, int width);
+    // Lay out and draw a box; whether it drew a picture.
+    bool drawBox(const xml::XMLElement &element, int x, int y, int width);
     bool measureBox(const xml::XMLElement &element, const Style &style, int left, int contentWidth,
                     int &height, int &widest, int &words, int *baseline = nullptr);
     bool layoutInlineBlock(const xml::XMLElement &element);
+    // Without PSRAM, where to read a box again to draw it (BoxSource), or null where it cannot
+    // be (a chapter in UTF-16, a name or value outside ASCII around it), when it is drawn
+    // ahead instead.
+    std::shared_ptr<const BoxSource> boxSource(const xml::XMLElement &element, int width);
+    // The boxes whose lines or places were drawn, laid out (ContentParser::OwedBox) before
+    // the next of the chapter is read (readDrawing) and as the parse ends: outside the
+    // content parser's drawing, and with no visit beneath, on as shallow a stack as a visit's.
+    std::vector<ContentParser::OwedBox> owedBoxes;
+    void drawOwedBoxes();
+    static long readDrawing(void *parser, char *buffer, size_t size);
+    void redrawBox(const BoxSource &box, int x, int y, unsigned char *framebuffer);
+    friend class BoxRedraw;
+    void drawBoxAgain(const xml::XMLElement &element, const BoxSource &box, int x, int y);
     // An inline block too tall for a page is set as a block in the flow instead, which pages
     // may break, at the width and place it would take in its line: this style.
     Style inlineBlockAsBlock;
