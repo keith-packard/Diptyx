@@ -185,6 +185,7 @@ public:
     // Buffers for text nodes, kept between them so they are rarely allocated.
     std::string textValue;
     std::vector<int> decoded, expanded;
+    bool borrowedText = false;   // decoded is the spare made in what lasts (htmlParser.cpp)
     bool VisitExit(const xml::XMLElement &element);
     void parse();
     Renderer* renderer = nullptr;

@@ -118,9 +118,39 @@ std::string resolve_relative_path(const std::string& base_file,
     return normalize_path(full_path);
 }
 
+// Without PSRAM, a text node's code points, for the parser laying a chapter out: a piece of
+// text (1 KB, xmlTree.cpp's TEXT_PIECE) is up to as many code points, 4 KB in one block,
+// which each layout's parser asked for afresh at its first long text, and The Last Unicorn's
+// chapter 5 was refused on the X3 there. Made once in what lasts, lent to each parser in
+// turn, and given way as the caches do while no parser has it.
+namespace {
+constexpr size_t CODE_POINTS_RESERVED = 1024 + 64;
+struct {
+  std::vector<int> codePoints;
+  bool lent = false;
+} spareText;
+bool releaseSpareText()
+{
+  if (spareText.lent || !spareText.codePoints.capacity()) return false;
+  std::vector<int>().swap(spareText.codePoints);
+  return true;
+}
+} // namespace
+
 HtmlParser::HtmlParser(const char *html, int length, const std::string &base_path,int page, EpubParser *epub, unsigned char *leftScreenBuffer, unsigned char *rightScreenBuffer)
   : chapterSheet(epub, base_path)
 {
+  if (!BOARD_PSRAM && !spareText.lent) {
+    static bool registered = false;
+    if (!registered) Memory::onShortage(releaseSpareText);
+    registered = true;
+    if (spareText.codePoints.capacity() < CODE_POINTS_RESERVED) {
+      Memory::Region::Use region(Memory::lasting);
+      spareText.codePoints.reserve(CODE_POINTS_RESERVED);
+    }
+    decoded.swap(spareText.codePoints);
+    spareText.lent = borrowedText = true;
+  }
   this->base_path = base_path;
   this->targetPage = page;
   this->currentPage = 0;
@@ -147,6 +177,14 @@ HtmlParser::HtmlParser(xml::Source source, void *context, size_t length, const s
 HtmlParser::~HtmlParser()
 {
   delete contentParser;
+  if (borrowedText) {
+    // Given back only if it did not grow, so it is still the block made in what lasts.
+    if (decoded.capacity() == CODE_POINTS_RESERVED) {
+      decoded.clear();
+      spareText.codePoints.swap(decoded);
+    }
+    spareText.lent = false;
+  }
 }
 
 // Whether the walk stops for a press waiting, which a spread laid out ahead gives way to.
