@@ -197,6 +197,13 @@ private:
     // current (activate) before anything that depends on it.
     FT_SizeRec_ *size = nullptr;
     bool ownSize = false;          // a size added to a shared face, rather than the face's own
+    // Without PSRAM, a scalable size added to a shared face keeps its hinting state (the
+    // TrueType interpreter's context, storage, twilight zone, and scaled CVT, about 4 KB) only
+    // while it is among the LIVE_SIZES used most recently; otherwise size is null, and
+    // activate makes it again, which runs the font's prep program again (limitLiveSizes).
+    uint32_t sizeUsed = 0;
+    void remakeSize();
+    void limitLiveSizes();
     const uint8_t *data = nullptr; // the font data the face reads, wherever it is
     size_t dataSize = 0;
     std::shared_ptr<void> stream;  // the FreeType stream of a face opened by openStream

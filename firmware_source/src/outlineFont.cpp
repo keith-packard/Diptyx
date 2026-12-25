@@ -155,6 +155,14 @@ static const int TEXT_CHARACTERS = 20;
 
 OutlineFont *OutlineFont::first = nullptr;
 
+// The sizes added to shared faces whose hinting state is kept, without PSRAM (0, all): a
+// book's text, its italics, headings, small capitals, superscripts, and the status line each
+// hold one, about 4 KB apiece, which took 16 KB of the X3's faces pool in Dungeon Crawler
+// Carl, whose pages had used every page there was.
+static const int LIVE_SIZES = BOARD_PSRAM ? 0 : 3;
+static uint32_t sizeClock = 0;
+static CacheStats::Counter liveSizeStats("sizes' hinting kept");
+
 OutlineFont::OutlineFont()
 {
     next = first;
@@ -495,19 +503,62 @@ bool OutlineFont::openShared(const OutlineFont &source)
         return false;
     }
     ownSize = true;
+    sizeUsed = ++sizeClock;
     stream = source.stream;
     streamPath = source.streamPath;
     filePath = source.filePath;
     data = source.data;
     dataSize = source.dataSize;
     reserveCodes();
+    limitLiveSizes();
     return true;
 }
 
-// Make this font's size the face's current one.
+// Make this font's size the face's current one, making it again if it was let go.
 void OutlineFont::activate()
 {
-    if (face && size && face->size != size) FT_Activate_Size(size);
+    if (!face) return;
+    if (ownSize && !size) {
+        liveSizeStats.miss();
+        remakeSize();
+    } else if (ownSize) liveSizeStats.hit();
+    if (size && face->size != size) FT_Activate_Size(size);
+    if (ownSize) sizeUsed = ++sizeClock;
+}
+
+void OutlineFont::remakeSize()
+{
+    if (FT_New_Size(face, &size) != 0) {
+        size = nullptr;
+        throw std::bad_alloc();
+    }
+    FT_Activate_Size(size);
+    if (pixels > 0 && FT_Set_Pixel_Sizes(face, 0, pixels) != 0) {
+        FT_Done_Size(size);
+        size = nullptr;
+        throw std::bad_alloc();
+    }
+    sizeUsed = ++sizeClock;
+    limitLiveSizes();
+}
+
+// Let go of the hinting state of the sizes used least recently past LIVE_SIZES, other than
+// this font's.
+void OutlineFont::limitLiveSizes()
+{
+    if (!LIVE_SIZES) return;
+    for (;;) {
+        int live = 0;
+        OutlineFont *oldest = nullptr;
+        for (OutlineFont *f = first; f; f = f->next)
+            if (f->ownSize && f->size && f->face && FT_IS_SCALABLE(f->face)) {
+                live++;
+                if (f != this && (!oldest || f->sizeUsed < oldest->sizeUsed)) oldest = f;
+            }
+        if (live <= LIVE_SIZES || !oldest) return;
+        FT_Done_Size(oldest->size);
+        oldest->size = nullptr;
+    }
 }
 
 bool OutlineFont::isScalable() const
@@ -534,7 +585,7 @@ void OutlineFont::close()
     if (face) {
         // A shared face's own size may be current; another font's is then made current
         // when it is next used.
-        if (ownSize) FT_Done_Size(size);
+        if (ownSize && size) FT_Done_Size(size);   // none, when its hinting was let go
         FT_Done_Face(face); // a shared face closes when its last font does
     }
     face = nullptr;
