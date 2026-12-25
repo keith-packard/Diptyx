@@ -84,6 +84,12 @@ private:
     TableColumns columnsFrom(std::vector<int> widths, const Style &style);
     bool streamedWidths(const xml::XMLElement &table, const Style &style, std::vector<int> &widths);
     bool readAgain(const xml::XMLElement &element, xml::XMLVisitor &visitor);
+    // An element visited whole, as Accept visits one held whole: one being read now, not held
+    // (a float or inline block where it can be read again, measuresAgain), visited with its
+    // content read again from the card, so its size is not held in memory.
+    void visitWhole(const xml::XMLElement &element);
+    // Its pictures counted and whether it has text (countContent), likewise.
+    void countWhole(const xml::XMLElement &element, int &pictures, bool &text);
     int cellWidth(const xml::XMLElement &cell, const Style &style);
     std::vector<OpenElement> openElements;
     std::vector<int> listCounters; // the last number of each open list

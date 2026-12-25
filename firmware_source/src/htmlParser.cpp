@@ -1558,14 +1558,16 @@ bool HtmlParser::keptTogether(const xml::XMLElement &element)
   startStyle.style = style;
   startStyle.block = block;
   if (style.display == DISPLAY_NONE) return false;
-  // An inline block is laid out as a block of its own, so its whole content is needed.
+  // An inline block is laid out as a block of its own, so its whole content is needed: held,
+  // or where it can be, read again from the card as it is measured and drawn (visitWhole).
   if (style.display == DISPLAY_INLINE_BLOCK && !matches(element.Name(), IMAGE_TAGS) && style.floatSide == FLOAT_NONE)
-    return true;
+    return !measuresAgain(element);
   if (!block) return false;
-  // A floated block is laid out into a box of its own, so its whole content is needed.
+  // A floated block is laid out into a box of its own, so its whole content is needed, held
+  // or read again likewise.
   if (sideFloat(style.floatSide) && !style.initialLetter && strcasecmp(element.Name(), "table") != 0 &&
       !matches(element.Name(), LIST_TAGS))
-    return true;
+    return !measuresAgain(element);
   if (!style.keepTogether || style.floatSide != FLOAT_NONE) return false;
   // Measured by reading it again from the card instead (measureFigure), where that can be.
   if (measuresAgain(element)) return false;
@@ -1595,6 +1597,47 @@ static void countContent(const xml::XMLNode *node, int &pictures, bool &text)
   }
 }
 
+void HtmlParser::countWhole(const xml::XMLElement &element, int &pictures, bool &text)
+{
+  if (element.FirstChild() || !measuresAgain(element)) {
+    countContent(&element, pictures, text);
+    return;
+  }
+  // Not held: its content read again from the card, counted as it passes.
+  struct Count : xml::XMLVisitor {
+    int &pictures;
+    bool &text;
+    Count(int &pictures, bool &text) : pictures(pictures), text(text) {}
+    bool VisitEnter(const xml::XMLElement &e, const xml::XMLAttribute *) override
+    {
+      if (strcasecmp(e.Name(), "img") == 0 || strcasecmp(e.Name(), "image") == 0) {
+        pictures++;
+        return false;
+      }
+      return true;
+    }
+    bool Visit(const xml::XMLText &t) override
+    {
+      for (const char *c = t.Value(); c && *c && !text; c++)
+        if (!isspace((unsigned char)*c)) text = true;
+      return true;
+    }
+  } count(pictures, text);
+  readAgain(element, count);
+}
+
+void HtmlParser::visitWhole(const xml::XMLElement &element)
+{
+  if (!element.FirstChild() && measuresAgain(element))
+  {
+    // Not held whole: its content read again from the card, between its entry and exit, as
+    // Accept would visit it.
+    if (VisitEnter(element, element.FirstAttribute()) && !doneParsing) readAgain(element, *this);
+    VisitExit(element);
+  }
+  else element.Accept(this);
+}
+
 bool HtmlParser::measureBox(const xml::XMLElement &element, const Style &style, int left, int contentWidth,
                             int &height, int &widest, int &words, int *baseline)
 {
@@ -1615,7 +1658,7 @@ bool HtmlParser::measureBox(const xml::XMLElement &element, const Style &style, 
   int top = contentParser->pageTop();
   contentParser->beginBox(top);
   int startPage = currentPage, startWords = contentParser->wordCount;
-  element.Accept(this);
+  visitWhole(element);
   contentParser->finishBlock(false, LEFT_ALIGN);
   bool fits = currentPage == startPage && !abandoned && !doneParsing;
   height = contentParser->boxBottom() - top;
@@ -1634,7 +1677,7 @@ bool HtmlParser::layoutBoxFloat(const xml::XMLElement &element, const Style &sty
 {
   int pictures = 0;
   bool text = false;
-  countContent(&element, pictures, text);
+  countWhole(element, pictures, text);
   if (!text) return false; // a picture, or nothing: gathered as before
   int margin = contentParser->pageMargin();
   // A copy: measuring restores styleHierarchy, which would leave a reference into it dangling.
@@ -1709,7 +1752,7 @@ bool HtmlParser::drawBox(const xml::XMLElement &element, int x, int y, int width
   boxLeft = x - margin;
   boxRight = EPD_HEIGHT - margin - (x + width);
   contentParser->beginBox(y);
-  element.Accept(this);
+  visitWhole(element);
   contentParser->finishBlock(true, LEFT_ALIGN);
   contentParser->releaseHeldLines(true);
   boxFloatElement = nullptr;
@@ -1913,14 +1956,7 @@ int HtmlParser::measureFigure(const xml::XMLElement &element, int imageLimit, in
   measuring = true;
   contentParser->imageHeightLimit = imageLimit;
   contentParser->images = 0;
-  if (!element.FirstChild() && measuresAgain(element))
-  {
-    // Not held whole: its content read again from the card, between its entry and exit, as
-    // Accept would visit it.
-    if (VisitEnter(element, element.FirstAttribute()) && !doneParsing) readAgain(element, *this);
-    VisitExit(element);
-  }
-  else element.Accept(this);
+  visitWhole(element);
   int pages = currentPage - before.currentPage;
   images = contentParser->images;
   imageHeight = contentParser->imageHeight;
