@@ -1215,6 +1215,20 @@ long EpubParser::ResumeReader::read(void *reader, char *buffer, size_t size)
     if (n > 0) r.given += n;
     return n;
   }
+  // The chapter's body begins where the point says, with the start tag its reopening text
+  // begins with, or the point was found in another text of the chapter (its compiled copy
+  // and the book's own differ, and resume points are kept in the book's record), and the
+  // reading fails here, before it resumes, so it is laid out from the chapter's start. The
+  // bytes read are of those passed over below.
+  if (r.reopened == 0 && r.given == r.resume->bodyOffset) {
+    const std::string &reopen = r.resume->reopen;
+    size_t tag = 0;
+    while (tag < reopen.size() && tag < 32 && reopen[tag] != ' ' && reopen[tag] != '>' && reopen[tag] != '/') tag++;
+    char head[32];
+    long n = ChapterReader::read(r.text, head, (size_t)std::min<long long>(tag, r.resume->offset - r.given));
+    if (n > 0) r.given += n;
+    if (tag == 0 || n != (long)tag || memcmp(head, reopen.data(), tag) != 0) return -1;
+  }
   // The elements open at the resume point, reopened.
   if (r.reopened < r.resume->reopen.size()) {
     size_t n = std::min(size, r.resume->reopen.size() - r.reopened);
@@ -1422,8 +1436,13 @@ bool EpubParser::renderChapterPages(int pageNumber, unsigned char *leftScreenBuf
         if(resume && !parser->resumed)
         {
             // The reading did not resume as recorded: laid out again from the chapter's start.
-            ESP_LOGW(TAG, "chapter %d: reading could not resume for page %d", currentChapter, currentPageInChapter);
+            // Its points are let go, as a point that fails once fails each time (found in
+            // another text of the chapter): each spread of The Last Unicorn's chapter 5 on the
+            // X3 tried one, then laid the chapter out again, twice over.
+            ESP_LOGW(TAG, "chapter %d: reading could not resume for page %d; its resume points let go", currentChapter,
+                     currentPageInChapter);
             delete parser; parser = nullptr;
+            if(currentChapter < (int)activeBook->resumes.size()) std::vector<Book::Resume>().swap(activeBook->resumes[currentChapter]);
             continue;
         }
         if(resume) resumesTaken++;
