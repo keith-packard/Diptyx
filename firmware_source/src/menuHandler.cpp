@@ -1948,123 +1948,194 @@ void MenuHandler::openCatalogLibrary()
         return;
     }
     libraryMenu->addChild(librarySubMenuElement);
+    CatalogStretch all{Catalog::AUTHOR, false, std::string(), std::string(), std::string()};
     if (catalogTopGeneration != LibraryCatalog::generation()) {
-        makeCatalogTop();
+        makeStretch(*libraryMenu, all, catalogTop);
         catalogTopGeneration = LibraryCatalog::generation();
     }
-    addCatalogTop();
+    addEntries(*libraryMenu, all, catalogTop);
 }
 
-void MenuHandler::makeCatalogTop()
+// The order an author's books are listed in, as chosen (BookOrder).
+static Catalog::Order bookOrder()
 {
-    std::vector<CatalogTop>().swap(catalogTop);
-    // Each author's first three letters (letterPrefix), all the letter ranges are cut by, when
-    // the authors do not fit one spread: not their keys, so a library of many authors holds
-    // a few bytes for each.
-    std::vector<std::u32string> authors;
-    LibraryCatalog::forEachGroup(Catalog::AUTHOR, [&](const std::string &part, const std::string &, int) {
-        authors.push_back(letterPrefix(part));
-        return true;
-    });
-    // As many entries as one spread holds below the row choosing the order of an author's
-    // books (the library's first child), measured with stand-ins of two lines, as an author
-    // (its name and count) or a range (its label and guide words) takes.
+    BookOrder chosen = Device::getInstance().deviceSettings.bookOrder;
+    return chosen == BookOrder::Date ? Catalog::AUTHOR_DATE : chosen == BookOrder::Series ? Catalog::AUTHOR_SERIES : Catalog::AUTHOR;
+}
+
+// A range of an author's books labeled by what its order sorts by, from its first and last
+// books' details (BookHandler::detail: "Hercule Poirot 3 · 1924"): by series, the series and
+// its places ("Hercule Poirot 1–9") when both are of one series; by date, the years
+// ("1920–1934"). Empty when neither serves, for the letters to label it.
+static std::string bookRangeLabel(Catalog::Order order, const std::string &first, const std::string &last)
+{
+    auto split = [](const std::string &detail, std::string &series, std::string &place, std::string &year) {
+        size_t dot = detail.rfind(" · ");
+        std::string head = dot == std::string::npos ? detail : detail.substr(0, dot);
+        year = dot == std::string::npos ? std::string() : detail.substr(dot + strlen(" · "));
+        if (dot == std::string::npos && head.size() == 4 && isdigit((unsigned char)head[0])) year = head, head.clear();
+        size_t space = head.rfind(' ');
+        bool numbered = space != std::string::npos && space + 1 < head.size() && isdigit((unsigned char)head[space + 1]);
+        series = numbered ? head.substr(0, space) : head;
+        place = numbered ? head.substr(space + 1) : std::string();
+    };
+    std::string s1, p1, y1, s2, p2, y2;
+    split(first, s1, p1, y1);
+    split(last, s2, p2, y2);
+    if (order == Catalog::AUTHOR_SERIES && !s1.empty() && s1 == s2) {
+        if (p1.empty() || p2.empty()) return s1;
+        return p1 == p2 ? s1 + " " + p1 : s1 + " " + p1 + "–" + p2;
+    }
+    if (order == Catalog::AUTHOR_DATE && !y1.empty() && !y2.empty()) return y1 == y2 ? y1 : y1 + "–" + y2;
+    return std::string();
+}
+
+void MenuHandler::makeStretch(MenuElement &menu, const CatalogStretch &stretch, std::vector<CatalogEntry> &entries)
+{
+    std::vector<CatalogEntry>().swap(entries);
+    // The stretch walked: each item's key (an author's part, a book's whole key), until each
+    // returns false.
+    std::string start = stretch.books && stretch.from.empty() ? stretch.part + '\0' : stretch.from;
+    using Each = std::function<bool(const std::string &key, const std::string &name, int books, LibraryCatalog::Place place)>;
+    auto walk = [&](const Each &each) {
+        if (!stretch.books) {
+            LibraryCatalog::forEachGroup(Catalog::AUTHOR, [&](const std::string &part, const std::string &name, int books) {
+                return (stretch.to.empty() || part < stretch.to) && each(part, name, books, LibraryCatalog::Place());
+            }, start);
+            return;
+        }
+        std::string within = stretch.part + '\0';
+        LibraryCatalog::forEachPlace(stretch.order, [&](const std::string &key, LibraryCatalog::Place place) {
+            return key.compare(0, within.size(), within) == 0 && (stretch.to.empty() || key < stretch.to) &&
+                   each(key, std::string(), 1, place);
+        }, start);
+    };
+    // What a key is cut by: an author's whole part; a book's key past its author's part.
+    size_t skip = stretch.books ? stretch.part.size() + 1 : 0;
+    // As many entries as one spread of menu holds below what it already has, measured with
+    // stand-ins of two lines, as an author (its name and count), a book (its title and
+    // detail), or a range (its label and guide words) takes.
+    static const int SPREAD_MOST = 64;
+    size_t had = menu.children.size();
     int most = 0;
-    while (libraryMenu->spreadsNeeded() <= 1 && most <= (int)authors.size()) {
-        libraryMenu->addChild(std::make_shared<LetterGroupElement>(renderer, "M", "M"));
+    while (menu.spreadsNeeded() <= 1 && most <= SPREAD_MOST) {
+        menu.addChild(std::make_shared<LetterGroupElement>(renderer, "M", "M"));
         most++;
     }
-    libraryMenu->children.resize(1);
-    if ((int)authors.size() < most) {
-        LibraryCatalog::forEachGroup(Catalog::AUTHOR, [&](const std::string &part, const std::string &name, int books) {
-            catalogTop.push_back({name.empty() ? std::string("?") : name,
-                                  Translation::format(Translation::ngettext("%s book", "%s books", books), {std::to_string(books)}),
-                                  part, std::string(), false});
-            return true;
+    menu.children.resize(had);
+    // One walk: each item's first three letters (letterPrefix), all the letter ranges are cut
+    // by, 12 bytes an item (past PREFIXES_MOST items they are not kept, and the ranges are cut
+    // evenly); and while they fit a spread, the entries themselves, an author's as it is
+    // walked, a book's place, its book read after.
+    static const size_t PREFIXES_MOST = 512;
+    std::vector<LetterPrefix> prefixes;
+    std::vector<LibraryCatalog::Place> places;
+    int count = 0;
+    walk([&](const std::string &key, const std::string &name, int books, LibraryCatalog::Place place) {
+        if (count < most) {
+            if (stretch.books) places.push_back(place);
+            else entries.push_back({CatalogEntry::AUTHOR, name.empty() ? std::string("?") : name,
+                                    Translation::format(Translation::ngettext("%s book", "%s books", books), {std::to_string(books)}),
+                                    key, std::string()});
+        } else if (count == most) {
+            std::vector<CatalogEntry>().swap(entries);
+            std::vector<LibraryCatalog::Place>().swap(places);
+        }
+        if (count++ < (int)PREFIXES_MOST) prefixes.push_back(letterPrefix(key.substr(std::min(skip, key.size()))));
+        else std::vector<LetterPrefix>().swap(prefixes);
+        return true;
+    });
+    if (count < most) {
+        if (!stretch.books) return;
+        // Each book read in the order the books are stored, into its place in the order.
+        std::vector<uint32_t> byPlace(places.size());
+        for (uint32_t i = 0; i < byPlace.size(); i++) byPlace[i] = i;
+        std::sort(byPlace.begin(), byPlace.end(), [&](uint32_t a, uint32_t b) {
+            return places[a].run != places[b].run ? places[a].run < places[b].run : places[a].number < places[b].number;
         });
+        entries.resize(places.size());
+        Catalog::Book book;
+        for (uint32_t i : byPlace)
+            if (LibraryCatalog::placedBook(places[i], book))
+                entries[i] = {CatalogEntry::BOOK, book.title, book.detail, book.path, std::string()};
+        entries.erase(std::remove_if(entries.begin(), entries.end(), [](const CatalogEntry &e) { return e.from.empty(); }),
+                      entries.end());
         return;
     }
-    // Else letter ranges ("A–C", "Sa–Sm") of about equal size, each with its first and last
-    // authors beneath it as guide words, as the Diptyx's long library is shown: the ranges
-    // cut, then the authors walked again for the parts and names at their ends.
+    // Else letter ranges ("A–C", "Sa–Sm") of about equal size: the ranges cut, then the
+    // stretch walked again for the keys, names, and places at their ends.
     most = std::max(2, most - 1);
-    std::vector<LetterRange> ranges = letterRanges(authors, std::min(most, std::max(2, (int)authors.size() / 2)));
-    std::vector<std::u32string>().swap(authors);
-    catalogTop.resize(ranges.size());
-    std::vector<std::string> lastNames(ranges.size());
+    int groups = std::min(most, std::max(2, count / 2));
+    std::vector<LetterRange> ranges;
+    if (!prefixes.empty()) ranges = letterRanges(prefixes, groups);
+    else
+        for (int g = 0; g < groups; g++) ranges.push_back({count * g / groups, count * (g + 1) / groups, std::string()});
+    std::vector<LetterPrefix>().swap(prefixes);
+    entries.resize(ranges.size());
+    std::vector<std::string> lastKeys(ranges.size()), lastNames(ranges.size());
+    std::vector<LibraryCatalog::Place> firstPlaces(ranges.size()), lastPlaces(ranges.size());
     size_t r = 0;
     int index = 0;
-    LibraryCatalog::forEachGroup(Catalog::AUTHOR, [&](const std::string &part, const std::string &name, int) {
+    walk([&](const std::string &key, const std::string &name, int, LibraryCatalog::Place place) {
         while (r < ranges.size() && index >= ranges[r].end) r++;
         if (r == ranges.size()) return false;
-        if (index == ranges[r].first) catalogTop[r].from = part, catalogTop[r].description = name;
-        if (index == ranges[r].end - 1) lastNames[r] = name;
+        if (index == ranges[r].first) entries[r].from = key, entries[r].description = name, firstPlaces[r] = place;
+        if (index == ranges[r].end - 1) lastKeys[r] = key, lastNames[r] = name, lastPlaces[r] = place;
         index++;
         return true;
     });
-    // A range runs from its first author's part up to the next range's.
+    // A range runs from its first entry's key up to the next range's. A range of authors has
+    // its first and last authors beneath it as guide words; a range of books, how many it
+    // holds (its first and last titles, tried, made the screen's text, and its update, twice
+    // as long), and it is labeled by what its order sorts by (bookRangeLabel), else by the
+    // letters.
     for (size_t i = 0; i < ranges.size(); i++) {
-        catalogTop[i].name = ranges[i].label;
-        catalogTop[i].description += " – " + lastNames[i];
-        catalogTop[i].to = i + 1 < ranges.size() ? catalogTop[i + 1].from : std::string();
-        catalogTop[i].range = true;
-    }
-}
-
-void MenuHandler::addCatalogTop()
-{
-    for (const CatalogTop &top : catalogTop) {
-        std::string from = top.from, to = top.to;
-        std::shared_ptr<CatalogMenuElement> entry;
-        if (top.range) {
-            entry = std::make_shared<CatalogMenuElement>(renderer, top.name, top.description, [this, from, to](MenuElement &menu) {
-                addCatalogAuthors(menu, from, to);
-            });
-            entry->subtitle = top.description;
+        CatalogEntry &e = entries[i];
+        e.kind = CatalogEntry::RANGE;
+        std::string label;
+        if (stretch.books) {
+            Catalog::Book first, last;
+            if (LibraryCatalog::placedBook(firstPlaces[i], first) && LibraryCatalog::placedBook(lastPlaces[i], last))
+                label = bookRangeLabel(stretch.order, first.detail, last.detail);
+            int books = ranges[i].end - ranges[i].first;
+            e.description = Translation::format(Translation::ngettext("%s book", "%s books", books), {std::to_string(books)});
         } else
-            entry = std::make_shared<CatalogMenuElement>(renderer, top.name, top.description,
-                                                         [this, from](MenuElement &menu) { addCatalogBooks(menu, from); });
-        entry->inset = ENGRAVING_LIBRARY_INSET;
-        libraryMenu->addChild(entry);
+            e.description += " – " + lastNames[i];
+        e.to = i + 1 < ranges.size() ? entries[i + 1].from : stretch.to;
+        e.name = !label.empty() ? label
+                 : !ranges[i].label.empty() ? ranges[i].label
+                 : prefixLabelOf(e.from.substr(std::min(skip, e.from.size()))) + "–" +
+                       prefixLabelOf(lastKeys[i].substr(std::min(skip, lastKeys[i].size())));
     }
 }
 
-// The authors from the one whose author part is from up to the one at to (empty: to the
-// end), each a menu whose books are read from the catalog as it is entered; its description,
-// its count of books.
-void MenuHandler::addCatalogAuthors(MenuElement &menu, const std::string &from, const std::string &to)
+void MenuHandler::addEntries(MenuElement &menu, const CatalogStretch &stretch, const std::vector<CatalogEntry> &entries)
 {
-    LibraryCatalog::forEachGroup(Catalog::AUTHOR, [&](const std::string &part, const std::string &name, int books) {
-        if (!to.empty() && part >= to) return false;
-        auto author = std::make_shared<CatalogMenuElement>(
-            renderer, name.empty() ? std::string("?") : name,
-            Translation::format(Translation::ngettext("%s book", "%s books", books), {std::to_string(books)}),
-            [this, part](MenuElement &menu) { addCatalogBooks(menu, part); });
-        author->inset = ENGRAVING_LIBRARY_INSET;
-        menu.addChild(author);
-        return true;
-    }, from);
-}
-
-// An author's books, from the catalog, in the order chosen (BookOrder).
-void MenuHandler::addCatalogBooks(MenuElement &menu, const std::string &part)
-{
-    BookOrder chosen = Device::getInstance().deviceSettings.bookOrder;
-    Catalog::Order order = chosen == BookOrder::Date ? Catalog::AUTHOR_DATE
-                         : chosen == BookOrder::Series ? Catalog::AUTHOR_SERIES : Catalog::AUTHOR;
-    // A place in the order for each book's item, made as its book is read; a removed book's
-    // place is let go after.
-    size_t first = menu.children.size();
-    LibraryCatalog::groupBooks(order, part, [&](size_t count) {
-        menu.children.resize(first + count);
-    }, [&](size_t index, const Catalog::Book &book) {
-        if (book.flags & Catalog::REMOVED) return;
-        std::string path = book.path;
-        auto item = std::make_shared<ActionElement>(renderer, book.title, book.detail, [this, path]() { openBookAt(path); });
-        item->setParent(menu.shared_from_this());
-        menu.children[first + index] = item;
-    });
-    menu.children.erase(std::remove(menu.children.begin() + first, menu.children.end(), nullptr), menu.children.end());
+    for (const CatalogEntry &e : entries) {
+        std::string from = e.from, to = e.to;
+        std::shared_ptr<UIElement> item;
+        if (e.kind == CatalogEntry::BOOK) {
+            item = std::make_shared<ActionElement>(renderer, e.name, e.description, [this, from]() { openBookAt(from); });
+        } else {
+            // Its own stretch: a range of the same kind, or an author's books, made as it is
+            // entered and given up as it is left.
+            CatalogStretch inner = e.kind == CatalogEntry::RANGE
+                                       ? CatalogStretch{stretch.order, stretch.books, stretch.part, from, to}
+                                       : CatalogStretch{bookOrder(), true, from, std::string(), std::string()};
+            bool byChoice = e.kind == CatalogEntry::AUTHOR;
+            auto entry = std::make_shared<CatalogMenuElement>(renderer, e.name, e.description, [this, inner, byChoice](MenuElement &into) {
+                CatalogStretch s = inner;
+                if (byChoice) s.order = bookOrder();   // as chosen when it is entered
+                std::vector<CatalogEntry> made;
+                makeStretch(into, s, made);
+                addEntries(into, s, made);
+            });
+            if (e.kind == CatalogEntry::RANGE && !stretch.books) entry->subtitle = e.description;   // its guide words
+            entry->inset = ENGRAVING_LIBRARY_INSET;
+            item = entry;
+        }
+        menu.addChild(item);
+    }
 }
 
 void MenuHandler::openBookAt(const std::string &path)

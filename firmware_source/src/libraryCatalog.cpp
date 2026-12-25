@@ -46,10 +46,13 @@ static const size_t BATCH = 16;
 // block and again in its map of those placed: 16 of the Christie books, with their long paths,
 // records, and keys, came to 10.5 KB, more than one of the X3's pages.
 static const size_t BATCH_BYTES = 3072;
-// The runs kept once the catalog is brought up to date: each holds one of the card's eight
-// files open while the library is read. Past it, runs are merged, MERGED at a time, the
-// smallest first: each open, the run written, and the merge's own three files.
-static const size_t KEEP = 4, MERGED = 3;
+// The runs kept once the catalog is brought up to date: one, as listing from several, their
+// positions, keys, and entries each wanting a block of the stash's eight, took a block from the
+// card nearly every book (Christie's 47 walked in 218 ms from four runs, 82 ms from one). The
+// whole is merged again only when the card's books changed, while "Reading the library" is
+// shown (4.7 s for 85 books on the X3). Runs are merged MERGED at a time, the smallest first:
+// each open, the run written, and the merge's own three files.
+static const size_t KEEP = 1, MERGED = 3;
 // Folders nested deeper than this are not looked in: the walk holds each level's listing.
 static const int DEEPEST = 16;
 
@@ -132,23 +135,24 @@ std::vector<Found> findRuns(uint32_t &next)
 // holding the fewest books together, so a book's run is rewritten a few times as the library
 // grows, and the merged run's batches are exactly its runs' (findRuns drops a run whose
 // batches lie within another's). A merge leaves the books flagged removed out.
-bool compact(uint32_t &next)
+bool compact(uint32_t &next, size_t keep = KEEP)
 {
     for (;;) {
         std::vector<Found> found = findRuns(next);
-        if (found.size() <= KEEP) return true;
+        if (found.size() <= keep) return true;
+        size_t merged = std::min(MERGED, found.size());
         std::sort(found.begin(), found.end(), [](const Found &a, const Found &b) { return a.first < b.first; });
         size_t cheapest = 0;
         uint64_t fewest = UINT64_MAX;
-        for (size_t i = 0; i + MERGED <= found.size(); i++) {
+        for (size_t i = 0; i + merged <= found.size(); i++) {
             uint64_t books = 0;
-            for (size_t j = i; j < i + MERGED; j++) books += found[j].books;
+            for (size_t j = i; j < i + merged; j++) books += found[j].books;
             if (books < fewest) {
                 fewest = books;
                 cheapest = i;
             }
         }
-        found = std::vector<Found>(found.begin() + cheapest, found.begin() + cheapest + MERGED);
+        found = std::vector<Found>(found.begin() + cheapest, found.begin() + cheapest + merged);
         std::vector<std::unique_ptr<Catalog::Run>> merging;
         std::vector<Catalog::Run *> from;
         uint32_t first = UINT32_MAX, last = 0;
@@ -384,28 +388,6 @@ static int walkAndUpdate(void (*progress)(int done, int of), bool &cutShort)
     return listed;
 }
 
-bool forEachKey(Catalog::Order order, const std::function<bool(const std::string &key)> &each, const std::string &from)
-{
-    struct Cursor {
-        Catalog::Run *run;
-        uint32_t position;
-        std::string key;
-    };
-    std::vector<Cursor> cursors;
-    for (auto &run : runs) {
-        uint32_t first = from.empty() ? 0 : run->lowerBound(order, from);
-        if (first < run->count()) cursors.push_back({run.get(), first, run->keyAt(order, first)});
-    }
-    Catalog::Book state;
-    while (!cursors.empty()) {
-        auto least = std::min_element(cursors.begin(), cursors.end(), [](const Cursor &a, const Cursor &b) { return a.key < b.key; });
-        if (!least->run->state(least->run->bookAt(order, least->position), state)) return false;
-        if (!(state.flags & Catalog::REMOVED) && !each(least->key)) return true;
-        if (++least->position < least->run->count()) least->key = least->run->keyAt(order, least->position);
-        else cursors.erase(least);
-    }
-    return true;
-}
 
 bool forEachGroup(Catalog::Order order,
                   const std::function<bool(const std::string &part, const std::string &name, int books)> &each,
@@ -446,71 +428,34 @@ bool forEachGroup(Catalog::Order order,
     return true;
 }
 
-bool groupBooks(Catalog::Order order, const std::string &part, const std::function<void(size_t count)> &begin,
-                const std::function<void(size_t index, const Catalog::Book &book)> &each)
+bool forEachPlace(Catalog::Order order, const std::function<bool(const std::string &key, Place place)> &each,
+                  const std::string &from)
 {
-    std::string from = part + '\0';
-    struct Place {
-        uint32_t run, number;
-    };
-    std::vector<Place> places;
     struct Cursor {
         uint32_t run, position;
         std::string key;
     };
     std::vector<Cursor> cursors;
     for (uint32_t r = 0; r < runs.size(); r++) {
-        uint32_t first = runs[r]->lowerBound(order, from);
+        uint32_t first = from.empty() ? 0 : runs[r]->lowerBound(order, from);
         if (first < runs[r]->count()) cursors.push_back({r, first, runs[r]->keyAt(order, first)});
     }
+    Catalog::Book state;
     while (!cursors.empty()) {
         auto least = std::min_element(cursors.begin(), cursors.end(), [](const Cursor &a, const Cursor &b) { return a.key < b.key; });
-        if (least->key.compare(0, from.size(), from) != 0) break;
         Catalog::Run &run = *runs[least->run];
-        places.push_back({least->run, run.bookAt(order, least->position)});
+        uint32_t number = run.bookAt(order, least->position);
+        if (!run.state(number, state)) return false;
+        if (!(state.flags & Catalog::REMOVED) && !each(least->key, Place{least->run, number})) return true;
         if (++least->position < run.count()) least->key = run.keyAt(order, least->position);
         else cursors.erase(least);
-    }
-    std::vector<uint32_t> byPlace(places.size());
-    for (uint32_t i = 0; i < byPlace.size(); i++) byPlace[i] = i;
-    std::sort(byPlace.begin(), byPlace.end(), [&](uint32_t a, uint32_t b) {
-        return places[a].run != places[b].run ? places[a].run < places[b].run : places[a].number < places[b].number;
-    });
-    begin(places.size());
-    Catalog::Book book;
-    for (uint32_t i : byPlace) {
-        if (!runs[places[i].run]->listing(places[i].number, book)) return false;
-        each(i, book);
     }
     return true;
 }
 
-std::string groupName(Catalog::Order order, const std::string &part)
+bool placedBook(Place place, Catalog::Book &book)
 {
-    std::string from = part + '\0';
-    // Each run's groups lie in order of their first positions: the one holding the part's
-    // first position, found by halving.
-    std::string best, bestKey;
-    for (auto &run : runs) {
-        uint32_t position = run->lowerBound(order, from);
-        if (position >= run->count()) continue;
-        std::string key = run->keyAt(order, position);
-        if (key.compare(0, from.size(), from) != 0 || (!bestKey.empty() && key >= bestKey)) continue;
-        uint32_t low = 0, high = run->groups(order);
-        Catalog::Group g;
-        while (low < high) {
-            uint32_t mid = low + (high - low) / 2;
-            if (!run->group(order, mid, g)) break;
-            if (g.first + g.count <= position) low = mid + 1;
-            else if (g.first > position) high = mid;
-            else {
-                best = g.name;
-                bestKey = key;
-                break;
-            }
-        }
-    }
-    return best;
+    return place.run < runs.size() && runs[place.run]->listing(place.number, book);
 }
 
 bool forEach(Catalog::Order order, const std::function<bool(const Catalog::Book &book, const std::string &key)> &each,

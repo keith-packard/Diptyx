@@ -58,26 +58,25 @@ uint32_t generation();
 // the runs could all be read.
 bool forEach(Catalog::Order order, const std::function<bool(const Catalog::Book &book, const std::string &key)> &each,
              const std::string &from = std::string());
-// The same, giving only each book's key, its strings not read.
-bool forEachKey(Catalog::Order order, const std::function<bool(const std::string &key)> &each,
-                const std::string &from = std::string());
 // Each author in one of the author orders, from the first whose part is not below from: its
-// part (its keys up to their NUL), its name (its first book's author, as groupName gives it),
-// and how many books it has, until each returns false. Only an author's first book's strings
+// part (its keys up to their NUL), its name (its first book's author), and how many books it
+// has, until each returns false. Only an author's first book's strings
 // are read. Returns whether the runs could all be read.
 bool forEachGroup(Catalog::Order order,
                   const std::function<bool(const std::string &part, const std::string &name, int books)> &each,
                   const std::string &from = std::string());
-// The books of the group whose keys begin with part and a NUL, as a list shows them
-// (Run::listing): begin is told how many there are, then each is given with its index in the
-// order, in the order they lie in their runs (one removed too, flagged Catalog::REMOVED). Read in the order's own, as another order than
-// the one the runs number them by (the author's, by title) puts them, they took a block from
-// the card for nearly every book. Only their places (8 bytes a book) are held. Returns whether
-// they could all be read.
-bool groupBooks(Catalog::Order order, const std::string &part, const std::function<void(size_t count)> &begin,
-                const std::function<void(size_t index, const Catalog::Book &book)> &each);
-// The name of the group whose keys begin with part and a NUL (an author's name, a folder's),
-// as the run holding its first book names it; empty if there is none.
-std::string groupName(Catalog::Order order, const std::string &part);
+// Where a book lies: its run and its number in it, good until the catalog next changes. Books
+// read in the order of their places, rather than of an order other than the one the runs
+// number them by (the author's, by title), come from a few of the stash's blocks; in the
+// order's own, they took a block from the card nearly every book.
+struct Place {
+    uint32_t run = UINT32_MAX, number = 0;
+};
+// Every book in an order from the first whose key is not below from, its key with where it
+// lies, its strings not read, until each returns false.
+bool forEachPlace(Catalog::Order order, const std::function<bool(const std::string &key, Place place)> &each,
+                  const std::string &from = std::string());
+// The book at a place, as a list shows it (Run::listing); false if there is none.
+bool placedBook(Place place, Catalog::Book &book);
 
 }

@@ -733,24 +733,40 @@ static std::string labelPrefix(const std::u32string &key, size_t count)
 // prefixes of its first and last keys that tell them from the keys beyond it.
 std::vector<LetterRange> letterRanges(const std::vector<std::string> &keys, int groups)
 {
-    std::vector<std::u32string> folded;
+    std::vector<LetterPrefix> folded;
     folded.reserve(keys.size());
     for (const std::string &key : keys) folded.push_back(letterPrefix(key));
     return letterRanges(folded, groups);
 }
 
-std::u32string letterPrefix(const std::string &key)
+LetterPrefix letterPrefix(const std::string &key)
 {
-    return foldedKey(key).substr(0, 3);
+    std::u32string folded = foldedKey(key);
+    LetterPrefix prefix = {};
+    for (size_t i = 0; i < prefix.size() && i < folded.size(); i++) prefix[i] = folded[i];
+    return prefix;
+}
+
+// The first count letters of a prefix as a label shows them (labelPrefix).
+static std::string prefixLabel(const LetterPrefix &prefix, size_t count)
+{
+    std::u32string letters;
+    for (size_t i = 0; i < prefix.size() && prefix[i]; i++) letters += prefix[i];
+    return labelPrefix(letters, count);
+}
+
+std::string prefixLabelOf(const std::string &key)
+{
+    return prefixLabel(letterPrefix(key), 3);
 }
 
 // Only the keys' first three letters are looked at: cuts are found where up to three letters
 // change, and labels are at most three letters.
-std::vector<LetterRange> letterRanges(const std::vector<std::u32string> &folded, int groups)
+std::vector<LetterRange> letterRanges(const std::vector<LetterPrefix> &folded, int groups)
 {
     int n = folded.size();
     auto differs = [&](int b, size_t letters) {
-        return folded[b - 1].substr(0, letters) != folded[b].substr(0, letters);
+        return !std::equal(folded[b - 1].begin(), folded[b - 1].begin() + letters, folded[b].begin());
     };
     std::vector<LetterRange> ranges;
     for (int start = 0, g = 0; start < n; g++) {
@@ -776,7 +792,7 @@ std::vector<LetterRange> letterRanges(const std::vector<std::u32string> &folded,
     }
     auto common = [&](int a, int b) {
         size_t k = 0;
-        while (k < folded[a].size() && k < folded[b].size() && folded[a][k] == folded[b][k]) k++;
+        while (k < folded[a].size() && folded[a][k] && folded[a][k] == folded[b][k]) k++;
         return k;
     };
     for (LetterRange &range : ranges) {
@@ -784,8 +800,8 @@ std::vector<LetterRange> letterRanges(const std::vector<std::u32string> &folded,
         // is labeled by its start rather than the whole of it.
         size_t firstLetters = range.first == 0 ? 1 : std::min<size_t>(3, common(range.first - 1, range.first) + 1);
         size_t lastLetters = range.end == n ? 1 : std::min<size_t>(3, common(range.end - 1, range.end) + 1);
-        std::string first = labelPrefix(folded[range.first], firstLetters);
-        std::string last = labelPrefix(folded[range.end - 1], lastLetters);
+        std::string first = prefixLabel(folded[range.first], firstLetters);
+        std::string last = prefixLabel(folded[range.end - 1], lastLetters);
         range.label = first == last ? first : first + "–" + last;
     }
     return ranges;

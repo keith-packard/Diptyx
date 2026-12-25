@@ -1,5 +1,6 @@
 #pragma once
 #include "bluetooth.h"
+#include "catalog.h"
 #include <string>
 #include "opds.h"
 #include "choiceBar.h"
@@ -184,19 +185,29 @@ class MenuHandler
         // one spread. Made as it is entered; a range's authors and an author's books are
         // made as each is entered (CatalogMenuElement), and given up as it is left.
         void openCatalogLibrary();
-        // The library's top level as last made from the catalog, kept for the next visit while
-        // the catalog stays as it was (LibraryCatalog::generation): its authors, when they fit
-        // a spread, else its letter ranges, so at most a spread's entries.
-        struct CatalogTop {
-            std::string name, description, from, to;   // an author's part is from, to empty
-            bool range;
+        // A stretch of the catalog one menu lists: the authors from from up to to (their
+        // parts, to empty for the end), or one author's books (part) in an order, from from up
+        // to to (whole keys, empty for the author's first and last).
+        struct CatalogStretch {
+            Catalog::Order order;
+            bool books;
+            std::string part, from, to;
         };
-        std::vector<CatalogTop> catalogTop;
+        // An entry of such a menu: an author (from its part), a letter range of the stretch
+        // (from, to), or a book (from its path).
+        struct CatalogEntry {
+            enum Kind : uint8_t { AUTHOR, RANGE, BOOK } kind;
+            std::string name, description, from, to;
+        };
+        // A stretch's entries: its authors or books when they fit a spread of menu, else letter
+        // ranges of them, a spread's at most, each made in turn as it is entered. So no menu
+        // holds more than a spread's entries, however many books an author has.
+        void makeStretch(MenuElement &menu, const CatalogStretch &stretch, std::vector<CatalogEntry> &entries);
+        void addEntries(MenuElement &menu, const CatalogStretch &stretch, const std::vector<CatalogEntry> &entries);
+        // The library's top level as last made, kept for the next visit while the catalog stays
+        // as it was (LibraryCatalog::generation).
+        std::vector<CatalogEntry> catalogTop;
         uint32_t catalogTopGeneration = UINT32_MAX;
-        void makeCatalogTop();
-        void addCatalogTop();
-        void addCatalogAuthors(MenuElement &menu, const std::string &from, const std::string &to);
-        void addCatalogBooks(MenuElement &menu, const std::string &part);
         // Open the book at path: from its record, else read as the library reads it.
         void openBookAt(const std::string &path);
         // Show the main menu, Notes selected, as a note closes.
