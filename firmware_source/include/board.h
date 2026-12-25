@@ -65,6 +65,12 @@
 #ifndef BOARD_PAGE_RESERVE
 #define BOARD_PAGE_RESERVE (48 * 1024)
 #endif
+// The stacks of the console's task and the main task, from the heap as app_main makes them
+// (the simulator takes them from its emulated heap likewise). Layout recurses with the book's
+// elements: the Diptyx's main task has 54 KB; here, as much as the C3 can spare, its use
+// logged as the book opens (24 KB overflowed laying out a page of text).
+#define BOARD_CONSOLE_STACK 4096
+#define BOARD_MAIN_STACK (30 * 1024)
 // The most pages the caches (Memory::kept) hold: the glyphs, the style memo and rules read
 // from the card; and FreeType's (Memory::faces), the open faces (35 KB for Programming
 // Rust's). Together, at 7, what they asked past it filled the heap left to the C library,

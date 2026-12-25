@@ -802,11 +802,8 @@ extern "C" void app_main()
     usb_serial_jtag_driver_install(&console);
     usb_serial_jtag_vfs_use_driver();
     ninepDone = xSemaphoreCreateBinary();
-    xTaskCreate(consoleTask, "console", 4096, nullptr, 5, nullptr);
-    // Layout recurses with the book's elements: the Diptyx's main task has 54 KB; here, as
-    // much as the C3 can spare, its use logged as the book opens (24 KB overflowed laying out
-    // a page of text).
-    xTaskCreate(mainTask, "main", 30 * 1024, nullptr, 5, nullptr);
+    xTaskCreate(consoleTask, "console", BOARD_CONSOLE_STACK, nullptr, 5, nullptr);
+    xTaskCreate(mainTask, "main", BOARD_MAIN_STACK, nullptr, 5, nullptr);
 }
 
 // The X3 has no power latch: off is deep sleep, which the power button (GPIO3, low when
