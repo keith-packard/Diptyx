@@ -983,15 +983,22 @@ bool EpubParser::content_encrypted()
       memoryFree(rights); rights = nullptr;
     }
     if (kobo) {
-      size_t length = 0;
+      // Its first bytes alone, streamed: the document read whole was as large as the chapter.
       std::string first = normalise_path(m_index.href(0));
-      char *text = (char *)zip.read_file_to_memory(first.c_str(), &length);
-      auto unwindText = Memory::onUnwind([&] { memoryFree(text); });
-      size_t i = 0;
-      if (text && length >= 3 && (uint8_t)text[0] == 0xEF && (uint8_t)text[1] == 0xBB && (uint8_t)text[2] == 0xBF) i = 3;
-      while (text && i < length && isspace((unsigned char)text[i])) i++;
-      bool xml = text && i < length && text[i] == '<';
-      memoryFree(text); text = nullptr;
+      std::unique_ptr<ByteSource> stream = zip.open_stream(first.c_str());
+      uint8_t text[64];
+      bool xml = false, decided = false;
+      for (size_t read = 0; stream && !decided && read < 4096;) {
+        size_t length = stream->read(text, sizeof text), i = 0;
+        if (!length) break;
+        if (read == 0 && length >= 3 && text[0] == 0xEF && text[1] == 0xBB && text[2] == 0xBF) i = 3;
+        while (i < length && isspace(text[i])) i++;
+        if (i < length) {
+          xml = text[i] == '<';
+          decided = true;
+        }
+        read += length;
+      }
       if (!xml) return true;
     }
   }
