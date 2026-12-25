@@ -75,8 +75,6 @@ private:
   int countFailedChapter = -1;
   uint32_t countFailedPresses = 0;
   std::vector<std::string> m_tocTitles;
-  // Read the table of contents from its source, each entry given to sink.
-  bool readToc(TocSink &sink);
   int spineIndexOf(const std::string &href) const;
   // the base path for items in the EPUB file
   std::string m_base_path;
@@ -92,6 +90,9 @@ private:
   std::unordered_map<std::string, StyleSheet> m_styleSheets; // styleSheetAfter's, by sequence
 
 public:
+  // Read the table of contents from its source, each entry given to sink; once the book is
+  // loaded. Public for the host's checks (layout-check --metadata).
+  bool readToc(TocSink &sink);
   // Chapters usually link the same style sheets. After a chapter has read a sequence of them
   // (their paths, one per line), the sheet as it stands is kept, so the next chapter linking
   // the same ones copies it rather than reading and parsing them again. A few are kept.

@@ -232,18 +232,6 @@ static void throwIfShort(const xml::XMLDocument &doc, xml::XMLError result, cons
   throw std::bad_alloc();
 }
 
-// Read a file of the book's zip into doc as it inflates, rather than inflating it whole
-// first (MacKay's content.opf is 436 KB), leaving out what is within the elements prune
-// chooses. False when the file is not in the zip.
-static bool parseZipItem(ZipFile &zip, const std::string &path, xml::XMLDocument &doc, xml::XMLError &result,
-                         bool (*prune)(const xml::XMLElement &) = nullptr)
-{
-  std::unique_ptr<ByteSource> stream = zip.open_stream(path.c_str());
-  if (!stream) return false;
-  result = doc.Parse(readByteSource, stream.get(), prune);
-  return true;
-}
-
 static const char *localName(const char *name)
 {
   const char *colon = strchr(name, ':');
@@ -564,6 +552,118 @@ struct NcxStream : xml::XMLVisitor {
     return true;
   }
 };
+
+// An EPUB 3 navigation document read as it streams past, as the tree's walk read it: in the
+// html element's first body, each nav that is its child and whose epub:type is "toc", its
+// first ol's li children, each with its first a (its title, the a's first child if that is
+// text; its target, its href) and the li children of its first ol, a level deeper. An entry
+// is numbered and given once its a is read, at the li's first ol or at its end. A toc nav
+// with no ol ends the walk, as it did, a failure. Only the open elements are held.
+struct NavStream : xml::XMLVisitor {
+  enum Kind { OTHER, HTML, BODY, NAV, OL, LI, A };
+  struct Open {
+    Kind kind;
+    int depth;                // an ol's or li's, from 0 at a nav's ol
+    bool body, ol, a, first;  // its first body, ol, or a seen; an a's first child seen
+    bool given;               // an li's entry given (or it has none)
+    bool hasHref;
+    std::string title, href;
+  };
+  TocSink &sink;
+  std::string base;           // the nav document's folder
+  std::vector<Open> open;
+  int entries = 0;
+  bool htmlSeen = false, bodyFound = false, failed = false;
+
+  NavStream(TocSink &sink, const std::string &base) : sink(sink), base(base) {}
+
+  Open *top() { return open.empty() ? nullptr : &open.back(); }
+
+  void give(Open &li)
+  {
+    if (li.given) return;
+    li.given = true;
+    if (!li.a) {
+      ESP_LOGE(TAG, "Missing a element in nav li");
+      return;
+    }
+    if (!li.hasHref) {
+      ESP_LOGE(TAG, "Missing href in nav a element");
+      return;
+    }
+    // Split the target on # into its file and anchor.
+    std::string src = decodePercent20(li.href.c_str()), anchor;
+    size_t pos = src.find('#');
+    if (pos != std::string::npos) {
+      anchor = src.substr(pos + 1);
+      src.resize(pos);
+    }
+    sink.entry(entries++, li.depth, li.title, normalise_path(base + src), anchor);
+  }
+
+  // An a's first child names its entry, if it is text (GetText).
+  void first(const char *text)
+  {
+    Open *t = top();
+    if (!t || t->kind != A || t->first) return;
+    t->first = true;
+    if (text) open[open.size() - 2].title = text;
+  }
+
+  bool VisitEnter(const xml::XMLElement &element, const xml::XMLAttribute *) override
+  {
+    const char *name = localName(element.Name());
+    first(nullptr);
+    Open *parent = top();
+    Open made = { OTHER, 0, false, false, false, false, false, false, {}, {} };
+    if (failed) {
+    } else if (!parent) {
+      if (strcmp(name, "html") == 0 && !htmlSeen) made.kind = HTML, htmlSeen = true;
+    } else if (parent->kind == HTML) {
+      if (strcmp(name, "body") == 0 && !parent->body) made.kind = BODY, parent->body = bodyFound = true;
+    } else if (parent->kind == BODY) {
+      const char *type = element.Attribute("epub:type");
+      if (strcmp(name, "nav") == 0 && type && strcmp(type, "toc") == 0) made.kind = NAV;
+    } else if (parent->kind == NAV || parent->kind == LI) {
+      if (strcmp(name, "ol") == 0 && !parent->ol) {
+        parent->ol = true;
+        made.kind = OL;
+        // The entry it is within is given first, as the walk numbers them.
+        if (parent->kind == LI) give(*parent);
+        made.depth = parent->kind == LI ? parent->depth + 1 : 0;
+      } else if (parent->kind == LI && strcmp(name, "a") == 0 && !parent->a) {
+        parent->a = true;
+        made.kind = A;
+        if (const char *href = element.Attribute("href")) parent->href = href, parent->hasHref = true;
+      }
+    } else if (parent->kind == OL) {
+      if (strcmp(name, "li") == 0) made.kind = LI, made.depth = parent->depth;
+    }
+    open.push_back(made);
+    return made.kind != OTHER;
+  }
+  bool VisitExit(const xml::XMLElement &) override
+  {
+    Open &closed = open.back();
+    if (closed.kind == LI) give(closed);
+    if (closed.kind == NAV && !closed.ol) {
+      ESP_LOGE(TAG, "Could not find ol child in nav");
+      failed = true;
+    }
+    open.pop_back();
+    return true;
+  }
+  bool Visit(const xml::XMLText &text) override
+  {
+    first(text.Value());
+    return true;
+  }
+  bool Visit(const xml::XMLComment &) override
+  {
+    first(nullptr);
+    return true;
+  }
+};
 }
 
 bool EpubParser::parse_content_opf(std::string &content_opf_file)
@@ -853,138 +953,34 @@ bool EpubParser::parse_nav_file(TocSink &sink)
 
     ESP_LOGI(TAG, "nav path: %s\n", m_nav_item.c_str());
 
-    xml::XMLDocument doc;
-    xml::XMLError result = xml::XML_ERROR_PARSING;
-    if (!parseZipItem(zip, m_nav_item, doc, result))
+    // Read as a stream (NavStream), as the NCX is: a long table of contents, as a tree, held
+    // too much.
+    NavStream nav(sink, m_nav_item.substr(0, m_nav_item.find_last_of('/') + 1));
+    std::unique_ptr<ByteSource> stream = zip.open_stream(m_nav_item.c_str());
+    if (!stream)
     {
         ESP_LOGE(TAG, "Could not find %s", m_nav_item.c_str());
         return false;
     }
-
+    xml::XMLDocument doc;
+    xml::XMLError result = doc.ParseVisiting(readByteSource, stream.get(), &nav);
     if (result != xml::XML_SUCCESS)
     {
         throwIfShort(doc, result, "the table of contents");
         ESP_LOGE(TAG, "Error parsing toc %s", doc.ErrorIDToName(result));
-        return false;
+        return false;   // what it gave is dropped (load)
     }
-
-    auto html = doc.FirstChildElementIgnoreNamespace("html");
-    if (!html)
+    if (!nav.htmlSeen)
     {
         ESP_LOGE(TAG, "Could not find first child html in toc");
         return false;
     }
-
-    auto body = html->FirstChildElementIgnoreNamespace("body");
-    if (!body)
+    if (!nav.bodyFound)
     {
         ESP_LOGE(TAG, "Could not find body child in html");
         return false;
     }
-
-    auto nav = body->FirstChildElementIgnoreNamespace("nav");
-
-    // Get the directory containing the nav document
-    std::string navBasePath =
-        m_nav_item.substr(0, m_nav_item.find_last_of('/') + 1);
-
-    // Recursive function to process li elements and their nested ol elements; each entry is
-    // numbered as it is given.
-    std::function<void(xml::XMLElement*, int)> processListItems;
-    int entries = 0;
-
-    processListItems = [&](xml::XMLElement *li, int depth)
-    {
-        while (li)
-        {
-            auto a = li->FirstChildElementIgnoreNamespace("a");
-
-            if (a)
-            {
-                const char* text = a->GetText();
-                std::string title = text ? text : "";
-
-                const char* hrefAttr = a->Attribute("href");
-
-                if (!hrefAttr)
-                {
-                    ESP_LOGE(TAG, "Missing href in nav a element");
-                }
-                else
-                {
-                    std::string src = decodePercent20(hrefAttr);
-
-                    // Split the href on # to get the path and anchor
-                    size_t pos = src.find('#');
-                    std::string anchor = "";
-
-                    if (pos != std::string::npos)
-                    {
-                        anchor = src.substr(pos + 1);
-                        src = src.substr(0, pos);
-                    }
-
-                    std::string href = normalise_path(navBasePath + src);
-
-                    sink.entry(entries++, depth, title, href, anchor);
-
-                    ESP_LOGD(TAG, "%s -> %s#%s",
-                             title.c_str(), href.c_str(), anchor.c_str());
-                }
-            }
-            else
-            {
-                ESP_LOGE(TAG, "Missing a element in nav li");
-            }
-
-            // Process nested subchapters
-            auto ol = li->FirstChildElementIgnoreNamespace("ol");
-
-            if (ol)
-            {
-                auto childLi = ol->FirstChildElementIgnoreNamespace("li");
-
-                if (childLi)
-                {
-                    processListItems(childLi, depth + 1);
-                }
-            }
-
-            li = li->NextSiblingElementIgnoreNamespace("li");
-        }
-    };
-
-    // Find the TOC navigation element
-    while (nav)
-    {
-        const char* typeAttr = nav->Attribute("epub:type");
-
-        if (typeAttr && strcmp(typeAttr, "toc") == 0)
-        {
-            auto ol = nav->FirstChildElementIgnoreNamespace("ol");
-
-            if (!ol)
-            {
-                ESP_LOGE(TAG, "Could not find ol child in nav");
-                return false;
-            }
-
-            auto li = ol->FirstChildElementIgnoreNamespace("li");
-
-            if (!li)
-            {
-                ESP_LOGE(TAG, "Could not find li child in ol");
-            }
-            else
-            {
-                processListItems(li, 0);
-            }
-        }
-
-        nav = nav->NextSiblingElementIgnoreNamespace("nav");
-    }
-
-    return true;
+    return !nav.failed;
 }
 
 EpubParser::EpubParser(const std::string &path)
