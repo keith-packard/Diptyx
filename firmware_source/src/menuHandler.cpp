@@ -1158,6 +1158,12 @@ void MenuHandler::openBook(Book *book)
         if (!BOARD_PSRAM) {
             for (int i = 0; i < 64 && Memory::release(); i++) {}
             OutlineFont::forgetGlyphs();
+            // The menus' items too (made again when a menu is next shown), which the main
+            // loop lets go only once the book's page is shown: opened from a library of 85
+            // books, the book loaded and its first spreads were laid out beside the library's
+            // 400 blocks, and The Last Unicorn's chapter 5 ran out of memory. The item whose
+            // action opens the book is held by its caller until it returns.
+            release();
         }
     }
     if(paginate) Device::getInstance().bookHandler->reindexBook(book);
