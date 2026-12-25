@@ -282,6 +282,10 @@ struct LetterRange {
 // Cuts a list sorted by keys into at most groups runs of about equal size, each cut where the
 // keys' first letters change if one is near, else their first two, then three.
 std::vector<LetterRange> letterRanges(const std::vector<std::string> &keys, int groups);
+// The same, from each key's first three letters, folded (letterPrefix): all the cutting looks
+// at, so a long list's keys need not be kept whole.
+std::vector<LetterRange> letterRanges(const std::vector<std::u32string> &prefixes, int groups);
+std::u32string letterPrefix(const std::string &key);
 
 // A range of the library's list when it is too long for one spread, named by its letters,
 // which are data, not looked up.

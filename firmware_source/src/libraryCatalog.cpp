@@ -226,7 +226,31 @@ void walk(const std::string &dir, std::vector<uint32_t> &above,
 
 } // namespace
 
+// Whether the catalog was compared with the card since the firmware started and since the
+// card last changed (cardChanged), the books it found, and how many times the card was walked.
+static bool upToDate = false;
+static int listedLast = 0;
+static uint32_t walks = 0;
+
+void cardChanged() { upToDate = false; }
+bool current() { return upToDate; }
+uint32_t generation() { return walks; }
+
+// The card walked and the catalog brought up to it; cutShort when memory ran out first.
+static int walkAndUpdate(void (*progress)(int done, int of), bool &cutShort);
+
 int update(void (*progress)(int done, int of))
+{
+    if (upToDate && (!runs.empty() || openRuns())) return listedLast;
+    bool cutShort = false;
+    walks++;
+    int listed = walkAndUpdate(progress, cutShort);
+    upToDate = listed >= 0 && !cutShort;
+    listedLast = listed;
+    return listed;
+}
+
+static int walkAndUpdate(void (*progress)(int done, int of), bool &cutShort)
 {
     int64_t from = esp_timer_get_time();
     Device &dev = Device::getInstance();
@@ -340,6 +364,7 @@ int update(void (*progress)(int done, int of))
         // so they are listed, and the books not yet catalogued are read at the next listing.
         // Before, the shortage left the library with no entries at all.
         ESP_LOGE(TAG, "out of memory with %d books looked at: those catalogued are listed, the rest next time", listed);
+        cutShort = true;
         std::vector<Catalog::Book>().swap(batch);
         runs.clear();
         if (!openRuns()) return -1;
@@ -378,6 +403,84 @@ bool forEachKey(Catalog::Order order, const std::function<bool(const std::string
         if (!(state.flags & Catalog::REMOVED) && !each(least->key)) return true;
         if (++least->position < least->run->count()) least->key = least->run->keyAt(order, least->position);
         else cursors.erase(least);
+    }
+    return true;
+}
+
+bool forEachGroup(Catalog::Order order,
+                  const std::function<bool(const std::string &part, const std::string &name, int books)> &each,
+                  const std::string &from)
+{
+    struct Cursor {
+        Catalog::Run *run;
+        uint32_t position;
+        std::string key;
+    };
+    std::vector<Cursor> cursors;
+    for (auto &run : runs) {
+        uint32_t first = from.empty() ? 0 : run->lowerBound(order, from);
+        if (first < run->count()) cursors.push_back({run.get(), first, run->keyAt(order, first)});
+    }
+    std::string part, name;
+    int books = 0;
+    Catalog::Book book;
+    while (!cursors.empty()) {
+        auto least = std::min_element(cursors.begin(), cursors.end(), [](const Cursor &a, const Cursor &b) { return a.key < b.key; });
+        uint32_t number = least->run->bookAt(order, least->position);
+        if (!least->run->state(number, book)) return false;
+        if (!(book.flags & Catalog::REMOVED)) {
+            std::string keyPart = least->key.substr(0, least->key.find('\0'));
+            if (books == 0 || keyPart != part) {
+                if (books && !each(part, name, books)) return true;
+                part = std::move(keyPart);
+                if (!least->run->book(number, book)) return false;
+                name = book.author;
+                books = 0;
+            }
+            books++;
+        }
+        if (++least->position < least->run->count()) least->key = least->run->keyAt(order, least->position);
+        else cursors.erase(least);
+    }
+    if (books) each(part, name, books);
+    return true;
+}
+
+bool groupBooks(Catalog::Order order, const std::string &part, const std::function<void(size_t count)> &begin,
+                const std::function<void(size_t index, const Catalog::Book &book)> &each)
+{
+    std::string from = part + '\0';
+    struct Place {
+        uint32_t run, number;
+    };
+    std::vector<Place> places;
+    struct Cursor {
+        uint32_t run, position;
+        std::string key;
+    };
+    std::vector<Cursor> cursors;
+    for (uint32_t r = 0; r < runs.size(); r++) {
+        uint32_t first = runs[r]->lowerBound(order, from);
+        if (first < runs[r]->count()) cursors.push_back({r, first, runs[r]->keyAt(order, first)});
+    }
+    while (!cursors.empty()) {
+        auto least = std::min_element(cursors.begin(), cursors.end(), [](const Cursor &a, const Cursor &b) { return a.key < b.key; });
+        if (least->key.compare(0, from.size(), from) != 0) break;
+        Catalog::Run &run = *runs[least->run];
+        places.push_back({least->run, run.bookAt(order, least->position)});
+        if (++least->position < run.count()) least->key = run.keyAt(order, least->position);
+        else cursors.erase(least);
+    }
+    std::vector<uint32_t> byPlace(places.size());
+    for (uint32_t i = 0; i < byPlace.size(); i++) byPlace[i] = i;
+    std::sort(byPlace.begin(), byPlace.end(), [&](uint32_t a, uint32_t b) {
+        return places[a].run != places[b].run ? places[a].run < places[b].run : places[a].number < places[b].number;
+    });
+    begin(places.size());
+    Catalog::Book book;
+    for (uint32_t i : byPlace) {
+        if (!runs[places[i].run]->listing(places[i].number, book)) return false;
+        each(i, book);
     }
     return true;
 }

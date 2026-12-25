@@ -221,18 +221,17 @@ Run::~Run()
 
 void Run::close()
 {
-    if (file) fclose(file);
-    file = nullptr;
+    store.close();
 }
 
 bool Run::open(const std::string &name)
 {
     close();
     path = name;
-    file = fopen(path.c_str(), "rb");
-    if (!file) return false;
+    // Writable, for the books' states written in place (setState).
+    if (!store.open(path, true)) return false;
     uint8_t h[HEADER];
-    if (fread(h, 1, HEADER, file) != HEADER || memcmp(h, MAGIC, sizeof MAGIC) != 0) {
+    if (!store.read(0, h, HEADER) || memcmp(h, MAGIC, sizeof MAGIC) != 0) {
         close();
         return false;
     }
@@ -253,8 +252,7 @@ bool Run::open(const std::string &name)
     uint64_t end = std::max<uint64_t>((uint64_t)booksAt + (uint64_t)books * ENTRY, (uint64_t)stringsAt + stringsSize);
     for (int o = 0; o < ORDERS; o++)
         end = std::max({end, (uint64_t)positionsAt[o] + (uint64_t)books * 8, (uint64_t)groupsAt[o] + (uint64_t)groupCount[o] * GROUP});
-    long size = fseek(file, 0, SEEK_END) == 0 ? ftell(file) : -1;
-    if (size < 0 || (uint64_t)size < end) {
+    if (store.size() < end) {
         close();
         return false;
     }
@@ -263,7 +261,7 @@ bool Run::open(const std::string &name)
 
 bool Run::read(uint32_t at, void *buffer, size_t length)
 {
-    return file && fseek(file, at, SEEK_SET) == 0 && fread(buffer, 1, length, file) == length;
+    return store.isOpen() && store.read(at, buffer, (uint32_t)length);
 }
 
 uint32_t Run::word(uint32_t at)
@@ -275,12 +273,15 @@ uint32_t Run::word(uint32_t at)
 std::string Run::string(uint32_t offset)
 {
     std::string s;
-    if (!file || offset >= stringsSize || fseek(file, stringsAt + offset, SEEK_SET) != 0) return s;
+    if (!store.isOpen() || offset >= stringsSize) return s;
     char piece[64];
-    for (size_t n; (n = fread(piece, 1, sizeof piece, file)) > 0;) {
+    for (uint32_t at = stringsAt + offset, end = store.size(); at < end;) {
+        uint32_t n = std::min<uint32_t>(sizeof piece, end - at);
+        if (!store.read(at, piece, n)) break;
         const char *nul = (const char *)memchr(piece, 0, n);
         s.append(piece, nul ? nul - piece : n);
         if (nul) break;
+        at += n;
     }
     return s;
 }
@@ -317,6 +318,20 @@ bool Run::book(uint32_t number, Book &b)
     b.fileTime = get32(e + E_FILE + 4);
     b.recordSize = get32(e + E_FILE + 8);
     b.recordTime = get32(e + E_FILE + 12);
+    return true;
+}
+
+bool Run::listing(uint32_t number, Book &b)
+{
+    uint8_t e[ENTRY];
+    if (number >= books || !read(booksAt + number * ENTRY, e, ENTRY)) return false;
+    b = Book();
+    b.title = string(get32(e + E_TITLE));
+    b.path = string(get32(e + E_PATH));
+    b.detail = string(get32(e + E_DETAIL));
+    uint32_t state = get32(e + E_STATE);
+    b.progress = (uint16_t)state;
+    b.flags = (uint16_t)(state >> 16);
     return true;
 }
 
@@ -417,16 +432,14 @@ bool Run::group(Order order, uint32_t index, Group &g)
     return true;
 }
 
-// Within one entry's word, so a power loss leaves the old state or the new.
+// Within one entry's word, through its block (a sector, written whole), so a power loss leaves
+// the old state or the new; flushed to FatFs, not synced: the book's record, the source of
+// truth, holds the state too.
 bool Run::setState(uint32_t number, uint16_t progress, uint16_t flags)
 {
     if (number >= books) return false;
-    FILE *w = fopen(path.c_str(), "r+b");
-    if (!w) return false;
     uint8_t b[4] = {(uint8_t)progress, (uint8_t)(progress >> 8), (uint8_t)flags, (uint8_t)(flags >> 8)};
-    bool ok = fseek(w, booksAt + number * ENTRY + E_STATE, SEEK_SET) == 0 && fwrite(b, 1, 4, w) == 4;
-    ok = fclose(w) == 0 && ok;
-    return ok;
+    return store.write(booksAt + number * ENTRY + E_STATE, b, 4) && store.flush();
 }
 
 namespace {

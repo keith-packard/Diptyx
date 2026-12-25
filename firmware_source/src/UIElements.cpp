@@ -733,10 +733,22 @@ static std::string labelPrefix(const std::u32string &key, size_t count)
 // prefixes of its first and last keys that tell them from the keys beyond it.
 std::vector<LetterRange> letterRanges(const std::vector<std::string> &keys, int groups)
 {
-    int n = keys.size();
     std::vector<std::u32string> folded;
-    folded.reserve(n);
-    for (const std::string &key : keys) folded.push_back(foldedKey(key));
+    folded.reserve(keys.size());
+    for (const std::string &key : keys) folded.push_back(letterPrefix(key));
+    return letterRanges(folded, groups);
+}
+
+std::u32string letterPrefix(const std::string &key)
+{
+    return foldedKey(key).substr(0, 3);
+}
+
+// Only the keys' first three letters are looked at: cuts are found where up to three letters
+// change, and labels are at most three letters.
+std::vector<LetterRange> letterRanges(const std::vector<std::u32string> &folded, int groups)
+{
+    int n = folded.size();
     auto differs = [&](int b, size_t letters) {
         return folded[b - 1].substr(0, letters) != folded[b].substr(0, letters);
     };

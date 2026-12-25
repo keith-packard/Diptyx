@@ -42,6 +42,16 @@ namespace LibraryCatalog {
 // told the books found so far, and how many the catalog held. Returns the books on the card,
 // or -1 when the catalog could not be had.
 int update(void (*progress)(int done, int of) = nullptr);
+// The card's books may have changed (a host wrote to it, a book was added or removed): the
+// next update looks at the card again. Until then, once it has looked since the firmware
+// started, update reads the catalog as it is, without walking the card (2.3 s for the X3's
+// 85 books), as only the firmware changes the card while it runs.
+void cardChanged();
+// Whether update would read the catalog as it is, without walking the card.
+bool current();
+// Raised whenever update walks the card, so what was made from the catalog before is made
+// again.
+uint32_t generation();
 
 // Every book in an order from the first whose key is not below from, across the runs, merged
 // by their keys: each with its key in that order, until each returns false. Returns whether
@@ -51,6 +61,21 @@ bool forEach(Catalog::Order order, const std::function<bool(const Catalog::Book 
 // The same, giving only each book's key, its strings not read.
 bool forEachKey(Catalog::Order order, const std::function<bool(const std::string &key)> &each,
                 const std::string &from = std::string());
+// Each author in one of the author orders, from the first whose part is not below from: its
+// part (its keys up to their NUL), its name (its first book's author, as groupName gives it),
+// and how many books it has, until each returns false. Only an author's first book's strings
+// are read. Returns whether the runs could all be read.
+bool forEachGroup(Catalog::Order order,
+                  const std::function<bool(const std::string &part, const std::string &name, int books)> &each,
+                  const std::string &from = std::string());
+// The books of the group whose keys begin with part and a NUL, as a list shows them
+// (Run::listing): begin is told how many there are, then each is given with its index in the
+// order, in the order they lie in their runs (one removed too, flagged Catalog::REMOVED). Read in the order's own, as another order than
+// the one the runs number them by (the author's, by title) puts them, they took a block from
+// the card for nearly every book. Only their places (8 bytes a book) are held. Returns whether
+// they could all be read.
+bool groupBooks(Catalog::Order order, const std::string &part, const std::function<void(size_t count)> &begin,
+                const std::function<void(size_t index, const Catalog::Book &book)> &each);
 // The name of the group whose keys begin with part and a NUL (an author's name, a folder's),
 // as the run holding its first book names it; empty if there is none.
 std::string groupName(Catalog::Order order, const std::string &part);

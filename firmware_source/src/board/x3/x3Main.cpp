@@ -63,6 +63,7 @@
 #include <atomic>
 
 #include "imageHandler.h"
+#include "libraryCatalog.h"
 
 static const char *TAG = "x3";
 
@@ -350,6 +351,8 @@ static void serveNinep()
     consoleLent = false;
     esp_log_set_vprintf(was);
     size_t changes = Ninep::takeChanges().size();
+    // Books the host wrote or removed are found when the library is next read.
+    if (changes) LibraryCatalog::cardChanged();
     Ninep::takeFontsChanged();
     if (reopen) reader->openView();
     // The loan leaves the frame white: what is shown is drawn again in it, so that the next

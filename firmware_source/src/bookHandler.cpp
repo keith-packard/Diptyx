@@ -7,6 +7,7 @@
 #include "htmlParser.h"
 #include "reader.h"
 #include "UIElements.h"
+#include "libraryCatalog.h"
 #include "cJSON.h"
 #include "nvs.h"
 #include "nvs_flash.h"
@@ -1802,6 +1803,7 @@ void BookHandler::organize()
 // the listing at boot reads a new or changed file. Call organize() after the changes.
 void BookHandler::addBook(const std::string &path)
 {
+    LibraryCatalog::cardChanged();
     auto it = indexedBooks.find(path);
     if (it != indexedBooks.end())
     {
@@ -1968,6 +1970,7 @@ void BookHandler::catalogFields(const Book &book, Catalog::Book &entry)
 // A book file deleted while the device runs. Call organize() after the changes.
 void BookHandler::removeBook(const std::string &path)
 {
+    LibraryCatalog::cardChanged();
     auto it = indexedBooks.find(path);
     Book *indexed = it != indexedBooks.end() ? it->second : nullptr;
     for (auto b = bookList.begin(); b != bookList.end();)

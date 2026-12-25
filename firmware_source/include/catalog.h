@@ -42,6 +42,7 @@
 // a book at a time (LibraryCatalog::update).
 #pragma once
 
+#include "stash.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string>
@@ -93,13 +94,16 @@ class Run;
 bool mergeRuns(const std::string &path, const std::vector<Run *> &runs, uint32_t firstBatch, uint32_t lastBatch,
                uint64_t fingerprint);
 
-// A run, read from the card as needed: nothing of it is kept but its header and the file.
+// A run, read from the card as needed: nothing of it is kept but its header and the file,
+// which is read and written through the stash's shared blocks (stash.h): its positions,
+// entries, and keys lie together, so a screen's books come from a few blocks, where each of
+// their small reads went to the card.
 class Run {
 public:
     ~Run();
     bool open(const std::string &path);
     void close();
-    bool isOpen() const { return file != nullptr; }
+    bool isOpen() const { return store.isOpen(); }
     uint32_t count() const { return books; }
     uint32_t firstBatch() const { return first; }
     uint32_t lastBatch() const { return last; }
@@ -109,6 +113,8 @@ public:
     uint32_t bookAt(Order order, uint32_t position);
     std::string keyAt(Order order, uint32_t position);
     bool book(uint32_t number, Book &book);
+    // A book as a list shows it: its title, path, detail, progress, and flags, the rest not read.
+    bool listing(uint32_t number, Book &book);
     // A book's progress, flags, and files' sizes and times, without its strings.
     bool state(uint32_t number, Book &book);
     const std::string &name() const { return path; }
@@ -128,7 +134,7 @@ private:
     bool read(uint32_t at, void *buffer, size_t length);
     uint32_t word(uint32_t at);
     std::string string(uint32_t offset);
-    FILE *file = nullptr;
+    Stash::File store;
     std::string path;
     uint32_t books = 0, first = 0, last = 0;
     uint64_t firmware = 0;

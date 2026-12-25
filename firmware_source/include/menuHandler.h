@@ -184,6 +184,17 @@ class MenuHandler
         // one spread. Made as it is entered; a range's authors and an author's books are
         // made as each is entered (CatalogMenuElement), and given up as it is left.
         void openCatalogLibrary();
+        // The library's top level as last made from the catalog, kept for the next visit while
+        // the catalog stays as it was (LibraryCatalog::generation): its authors, when they fit
+        // a spread, else its letter ranges, so at most a spread's entries.
+        struct CatalogTop {
+            std::string name, description, from, to;   // an author's part is from, to empty
+            bool range;
+        };
+        std::vector<CatalogTop> catalogTop;
+        uint32_t catalogTopGeneration = UINT32_MAX;
+        void makeCatalogTop();
+        void addCatalogTop();
         void addCatalogAuthors(MenuElement &menu, const std::string &from, const std::string &to);
         void addCatalogBooks(MenuElement &menu, const std::string &part);
         // Open the book at path: from its record, else read as the library reads it.
