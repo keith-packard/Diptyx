@@ -1287,7 +1287,7 @@ std::string FontHandler::bookFont(const std::string &path, int &fontClass)
 bool FontHandler::familyUsable(int index)
 {
     if (index < EMBEDDED_FAMILY || index - EMBEDDED_FAMILY >= (int)embeddedFamilies.size()) return familyAt(index) != nullptr;
-    fontFamily &fam = embeddedFamilies[index - EMBEDDED_FAMILY];
+    fontFamily &fam = *embeddedFamilies[index - EMBEDDED_FAMILY];
     if (fam.bookFontState == 0) {
         int fontClass = NO_CLASS;
         const std::string &path = fam.stylePaths[0];
@@ -1303,7 +1303,7 @@ bool FontHandler::familyUsable(int index)
 const FontHandler::fontFamily *FontHandler::familyAt(int index) const
 {
     if (index >= 0 && index < (int)families.size()) return &families[index];
-    if (index >= EMBEDDED_FAMILY && index - EMBEDDED_FAMILY < (int)embeddedFamilies.size()) return &embeddedFamilies[index - EMBEDDED_FAMILY];
+    if (index >= EMBEDDED_FAMILY && index - EMBEDDED_FAMILY < (int)embeddedFamilies.size()) return embeddedFamilies[index - EMBEDDED_FAMILY].get();
     return nullptr;
 }
 
@@ -1381,17 +1381,18 @@ void FontHandler::addEmbeddedFace(const std::string &book, const std::string &fa
     Memory::Region::Use region(Memory::modePool());
     std::string path = BOOK_FONT + inBook;
     useBook(book);
-    auto known = std::find_if(embeddedFamilies.begin(), embeddedFamilies.end(),
-                              [&](const fontFamily &f) { return strcasecmp(f.fontName.c_str(), family.c_str()) == 0; });
-    if (known == embeddedFamilies.end()) {
+    auto at = std::find_if(embeddedFamilies.begin(), embeddedFamilies.end(),
+                           [&](const std::unique_ptr<fontFamily> &f) { return strcasecmp(f->fontName.c_str(), family.c_str()) == 0; });
+    if (at == embeddedFamilies.end()) {
         if (embeddedFamilies.size() >= EMBEDDED_MOST) return;
-        fontFamily fam;
-        fam.name = fam.label = fam.fontName = family;
-        fam.fontClass = NO_CLASS;
-        embeddedFamilies.push_back(fam);
+        auto fam = std::make_unique<fontFamily>();
+        fam->name = fam->label = fam->fontName = family;
+        fam->fontClass = NO_CLASS;
+        embeddedFamilies.push_back(std::move(fam));
         familyByName.clear();
-        known = embeddedFamilies.end() - 1;
+        at = embeddedFamilies.end() - 1;
     }
+    fontFamily *known = at->get();
     // A variable font's range serves at the weight in it nearest the style's.
     bool bold = weightHigh >= 600;
     int target = bold ? 700 : 400;
@@ -1406,7 +1407,7 @@ void FontHandler::addEmbeddedFace(const std::string &book, const std::string &fa
     if (known->stylePaths[0].empty()) known->stylePaths[0] = path;
     // A face replacing another in this family's slots is opened again when next used, and
     // a new regular face is asked for anew.
-    if (familyFaces.erase(EMBEDDED_FAMILY + (int)(known - embeddedFamilies.begin()))) forgetTextFace();
+    if (familyFaces.erase(EMBEDDED_FAMILY + (int)(at - embeddedFamilies.begin()))) forgetTextFace();
     if (style == 0) known->bookFontState = 0;
     ESP_LOGI(TAG, "The book's font %s: %s %d%s", path.c_str(), family.c_str(), weight, italic ? " italic" : "");
 }
@@ -1439,7 +1440,7 @@ int FontHandler::findFamily(const std::string &name)
     familyStats.miss();
     int found = -1;
     for (int i = 0; found < 0 && i < (int)embeddedFamilies.size(); i++)
-        if (strcasecmp(embeddedFamilies[i].fontName.c_str(), name.c_str()) == 0) found = EMBEDDED_FAMILY + i;
+        if (strcasecmp(embeddedFamilies[i]->fontName.c_str(), name.c_str()) == 0) found = EMBEDDED_FAMILY + i;
     for (int i = 0; found < 0 && i < (int)families.size(); i++)
         if (strcasecmp(families[i].name.c_str(), name.c_str()) == 0 || strcasecmp(families[i].label.c_str(), name.c_str()) == 0 ||
             strcasecmp(families[i].fontName.c_str(), name.c_str()) == 0) found = i;
