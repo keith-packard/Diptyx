@@ -545,16 +545,29 @@ int ContentParser::collectText(int node, const std::vector<int> &text, bool skip
 {
     if (paragraphLength == 0) paragraphNode = node;
     collectedNode = node;
-    // Past the limit, only the node's own text is kept, for a preformatted line break in it
-    // that begins another paragraph.
-    if (!paragraphFits()) {
+    // A paragraph this node takes past the limit keeps only the end of the node's text, from
+    // after a preformatted line break in it that begins another paragraph, and at most what
+    // the array was made to hold. Gathered whole first, a node of 1,000 characters after 500
+    // (Fugitive Telemetry, page 7) grew the array to 6 KB in one piece, which the X3's heap
+    // lacked, and the rest of the chapter was left out.
+    size_t from = 0;
+    if (paragraphLength + text.size() > (size_t)BIDI_PARAGRAPH_LIMIT) {
         paragraphDropped += paragraphText.size();
         paragraphText.clear();
+        if (skipped)
+            for (size_t i = text.size(); i-- > 0;)
+                if (text[i] == '\n') {
+                    from = i + 1;
+                    break;
+                }
+        const size_t kept = BIDI_PARAGRAPH_LIMIT + 256;
+        if (text.size() - from > kept) from = text.size() - kept;
+        paragraphDropped += from;
     }
     int base = paragraphLength;
-    paragraphText.insert(paragraphText.end(), text.begin(), text.end());
+    paragraphText.insert(paragraphText.end(), text.begin() + from, text.end());
     paragraphLength += text.size();
-    noteParagraphText(paragraphText.data() + paragraphText.size() - text.size(), text.size());
+    noteParagraphText(paragraphText.data() + paragraphText.size() - (text.size() - from), text.size() - from);
     // Lines held for a paragraph that turns out too long are drawn each on its own.
     if (!paragraphFits()) releaseHeldLines(false);
     if (skipped)
@@ -572,16 +585,19 @@ int ContentParser::endBidiParagraph(bool block, int keepFrom)
     bidiBefore = -1;
     if (block) bidiParagraph = -1;
     int moved = 0;
-    if (keepFrom >= paragraphDropped && keepFrom <= paragraphLength) {
-        paragraphText.erase(paragraphText.begin(), paragraphText.begin() + (keepFrom - paragraphDropped));
+    if (keepFrom >= 0 && keepFrom <= paragraphLength) {
+        // What follows keepFrom begins the next paragraph; any of it not kept stays dropped
+        // (a paragraph already past the limit).
+        paragraphText.erase(paragraphText.begin(), paragraphText.begin() + std::max(0, keepFrom - paragraphDropped));
+        paragraphDropped = std::max(0, paragraphDropped - keepFrom);
         paragraphLength -= keepFrom;
         moved = keepFrom;
         paragraphNode = collectedNode;
     } else {
         paragraphText.clear();
         paragraphLength = 0;
+        paragraphDropped = 0;
     }
-    paragraphDropped = 0;
     paragraphBidi = paragraphLeft = paragraphExplicit = false;
     noteParagraphText(paragraphText.data(), paragraphText.size());
     return moved;
