@@ -304,6 +304,13 @@ static struct {
 // in modem sleep on the main crystal), so a keyboard can stay connected on battery.
 static esp_pm_lock_handle_t loopAwake;
 
+// Whether the last wake from sleep had cause among its causes. ESP-IDF 6 gives them all, as
+// bits; the single cause it gave before could lose one of two at once.
+static IRAM_ATTR bool wokeBy(esp_sleep_wakeup_cause_t cause)
+{
+    return esp_sleep_get_wakeup_causes() & BIT(cause);
+}
+
 static IRAM_ATTR esp_err_t countLightSleep(int64_t sleptUs, void *)
 {
     // Called after every try, including those that never slept (a wake source already
@@ -311,9 +318,8 @@ static IRAM_ATTR esp_err_t countLightSleep(int64_t sleptUs, void *)
     if (sleptUs <= 0) { sleepRecord.rejected = sleepRecord.rejected + 1; return ESP_OK; }
     sleepRecord.taken = sleepRecord.taken + 1;
     sleepRecord.asleepUs = sleepRecord.asleepUs + sleptUs;
-    esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
-    if (cause == ESP_SLEEP_WAKEUP_TIMER) sleepRecord.byTimer = sleepRecord.byTimer + 1;
-    else if (cause == ESP_SLEEP_WAKEUP_GPIO) {
+    if (wokeBy(ESP_SLEEP_WAKEUP_TIMER)) sleepRecord.byTimer = sleepRecord.byTimer + 1;
+    else if (wokeBy(ESP_SLEEP_WAKEUP_GPIO)) {
         sleepRecord.byGpio = sleepRecord.byGpio + 1;
         sleepRecord.gpioIn = REG_READ(GPIO_IN_REG);
         sleepRecord.gpioIn1 = REG_READ(GPIO_IN1_REG);
@@ -480,7 +486,7 @@ static bool lightStandby(Renderer *renderer)
         if (left <= 0) return false;
         esp_sleep_enable_timer_wakeup(left);
         esp_light_sleep_start();
-        if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER) return false;
+        if (wokeBy(ESP_SLEEP_WAKEUP_TIMER)) return false;
         if (pressed() || gpio_get_level(GPIO_NUM_16)) return woken();
         // woken with nothing down, by a bounce: asleep again for the rest of the time
     }
@@ -550,8 +556,11 @@ void main_task(void *param) {
     static cJSON_Hooks hooks = {memoryJsonAllocate, memoryFree};   // the json pool's (allocation.h)
     cJSON_InitHooks(&hooks);
     memoryCheckpoint("main task");
-    esp_sleep_wakeup_cause_t wakeupReason = esp_sleep_get_wakeup_cause();
-    bool debugStandbyWake = wakeupReason==ESP_SLEEP_WAKEUP_TIMER && debugStandbyMagic==DEBUG_STANDBY_MAGIC;
+    // One cause, as the mount record keeps it: the first of the wake's, or none.
+    uint32_t wakeCauses = esp_sleep_get_wakeup_causes();
+    esp_sleep_wakeup_cause_t wakeupReason =
+        wakeCauses ? (esp_sleep_wakeup_cause_t)__builtin_ctz(wakeCauses) : ESP_SLEEP_WAKEUP_UNDEFINED;
+    bool debugStandbyWake = wokeBy(ESP_SLEEP_WAKEUP_TIMER) && debugStandbyMagic==DEBUG_STANDBY_MAGIC;
     debugStandbyMagic = 0;
     gpio_set_direction(GPIO_NUM_16, GPIO_MODE_INPUT); //configure the usb detect pin power button pin
     gpio_pulldown_en(GPIO_NUM_16); 
@@ -659,7 +668,7 @@ void main_task(void *param) {
 
     // Booting with USB connected asks first whether to charge or to connect to the
     // computer, before the library loads, so books can be added without waiting for it.
-    bool timerShutdown = wakeupReason==ESP_SLEEP_WAKEUP_TIMER && !debugStandbyWake;
+    bool timerShutdown = wokeBy(ESP_SLEEP_WAKEUP_TIMER) && !debugStandbyWake;
     bool usbAtBoot = !timerShutdown && gpio_get_level(GPIO_NUM_16) && !gpio_get_level(USB_POWER_TRIGGER);
     // The interface's language, before anything shows its text: the splash, and the menus,
     // some of whose text is made as they are built.
@@ -795,7 +804,7 @@ void main_task(void *param) {
         }
     }
 
-    if(wakeupReason==ESP_SLEEP_WAKEUP_TIMER && !debugStandbyWake) //if we have woken up from deep sleep because of a timer, this will trigger and shutdown the device
+    if(wokeBy(ESP_SLEEP_WAKEUP_TIMER) && !debugStandbyWake) //if we have woken up from deep sleep because of a timer, this will trigger and shutdown the device
     {
         Device::dubbleBuzz();
         device.notificationHandler->drawPowerOffNotification();
