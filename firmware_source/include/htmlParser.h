@@ -202,6 +202,10 @@ public:
     // Buffers for text nodes, kept between them so they are rarely allocated.
     std::string textValue;
     std::vector<int> decoded, expanded;
+    // A text's code points, references decoded, in decoded, for measuring a table's cells
+    // (as a table is entered, when no text node is being visited): two arrays made for each
+    // text, as long as it (up to 4 KB each), found the X3's heap without them.
+    const std::vector<int> &decodedText(const char *value);
     bool borrowedText = false;   // decoded is the spare made in what lasts (htmlParser.cpp)
     bool VisitExit(const xml::XMLElement &element);
     void parse();

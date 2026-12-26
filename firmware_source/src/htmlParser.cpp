@@ -264,6 +264,13 @@ Style HtmlParser::elementStyle(const xml::XMLElement &element, bool &block, bool
 }
 
 // Return the width a table cell's text would take on a line.
+const std::vector<int> &HtmlParser::decodedText(const char *value)
+{
+  utf8ToCodePoints(value ? value : "", decoded);
+  decodeHtmlEntities(decoded, decoded);
+  return decoded;
+}
+
 int HtmlParser::cellWidth(const xml::XMLElement &cell, const Style &style)
 {
   FontHandler::TextStyle text;
@@ -286,7 +293,7 @@ int HtmlParser::cellWidth(const xml::XMLElement &cell, const Style &style)
       width += cellWidth(*child, childStyle);
     }
     else if (node->ToText())
-      for (int c : decodeHtmlEntities(utf8ToCodePoints(node->Value()))) width += renderer->fontHandler.textWidth(c == 0x00A0 ? ' ' : c, text);
+      for (int c : decodedText(node->Value())) width += renderer->fontHandler.textWidth(c == 0x00A0 ? ' ' : c, text);
   }
   return width;
 }
@@ -1566,7 +1573,7 @@ bool HtmlParser::streamedWidths(const xml::XMLElement &table, const Style &style
       text.italic = style.italic;
       text.family = parser.renderer->fontHandler.runFamily(style.fontClass, style.namedFamily, style.bodyClass,
                                                            Device::getInstance().renderSettings.fontUsage);
-      for (int c : decodeHtmlEntities(utf8ToCodePoints(node.Value())))
+      for (int c : parser.decodedText(node.Value()))
         cell += parser.renderer->fontHandler.textWidth(c == 0x00A0 ? ' ' : c, text);
       return true;
     }
