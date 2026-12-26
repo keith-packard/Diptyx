@@ -1662,6 +1662,8 @@ struct PictureShape {
 };
 static std::vector<PictureShape> pictureShapes;
 
+void ContentParser::forgetPictureShapes() { std::vector<PictureShape>().swap(pictureShapes); }
+
 bool ContentParser::pictureShape(const std::string &path, int x0, int y0, int w, int h, int threshold, bool right,
                                  std::vector<std::pair<int, int>> &points)
 {
@@ -1720,8 +1722,11 @@ bool ContentParser::pictureShape(const std::string &path, int x0, int y0, int w,
             if (!any) edge = right ? w : 0;
             shape.profile.push_back({top, edge});
         }
+        // Kept for the book, so made in its mode's pool, not the layout's arena: a copy, as
+        // the shape's own blocks are the arena's.
+        Memory::Arena::Pause keeping;
         if (pictureShapes.size() >= 8) pictureShapes.erase(pictureShapes.begin());
-        pictureShapes.push_back(std::move(shape));
+        pictureShapes.push_back(PictureShape{shape.path, shape.w, shape.h, shape.threshold, shape.right, shape.profile});
         found = &pictureShapes.back();
     }
     // A staircase down the profile, closed along the box's outer side.

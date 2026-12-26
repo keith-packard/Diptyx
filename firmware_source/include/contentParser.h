@@ -20,6 +20,8 @@ public:
 
     ContentParser(Renderer* renderer);
     ~ContentParser();
+    // The pictures' shapes kept for the book let go, as its mode ends (Memory::enterMode).
+    static void forgetPictureShapes();
     // base is the place of textBlock's first character in its paragraph's text (collectText),
     // or -1 for text the layout adds.
     void parseTextBlock(const std::vector<int> &textBlock, bool newLine, const Style &style, bool draw, int base = -1);

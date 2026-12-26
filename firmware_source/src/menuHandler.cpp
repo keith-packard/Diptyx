@@ -1267,6 +1267,7 @@ static void endMode(MenuHandler &menus)
     Compiled::endMode();
     StyleSheet::endMode();
     BookFontCache::endMode();
+    ContentParser::forgetPictureShapes();
     // A face left open is the next mode's dependency: named in the log (Memory::enterMode
     // reports its blocks).
     if (Memory::faces.held()) OutlineFont::report();
