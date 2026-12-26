@@ -273,6 +273,9 @@ FT_BEGIN_HEADER
 #if TT_SHARED_STACK
     FT_Long*  stack;           /* Diptyx: the stack every size borrows */
     FT_Long   stackSize;       /* Diptyx: its size, in elements        */
+    FT_Int    stackUsers;      /* Diptyx: the sizes borrowing it: with */
+                               /* none, it is freed, so it lasts no    */
+                               /* longer than the faces that need it   */
     /* Diptyx: the sizes whose bytecode state is kept, the one hinted  */
     /* last first; hinting another releases the last's               */
     /* (tt_size_release_bytecode).                                     */

@@ -1077,8 +1077,19 @@
     if ( exec )
     {
 #if TT_SHARED_STACK
+      TT_Driver  driver = (TT_Driver)size->root.face->driver;
+
+
       FT_FREE( exec->kept );   /* Diptyx: the stack is the driver's */
       exec->stack = NULL;
+      /* Diptyx: the driver's stack freed with the last size to borrow */
+      /* it, rather than kept wherever it was last grown.              */
+      if ( --driver->stackUsers <= 0 )
+      {
+        driver->stackUsers = 0;
+        FT_FREE( driver->stack );
+        driver->stackSize = 0;
+      }
 #else
       FT_FREE( exec->stack );
 #endif
@@ -1124,6 +1135,10 @@
       return FT_THROW( Could_Not_Find_Context );
 
     size->context = exec;
+#if TT_SHARED_STACK
+    ((TT_Driver)face->root.driver)->stackUsers++;   /* Diptyx: undone in */
+                                                    /* tt_size_done_bytecode */
+#endif
 
     exec->pedantic_hinting = pedantic;
 
