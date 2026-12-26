@@ -178,6 +178,22 @@ void ContentParser::startLine(const Style &style, bool firstLine)
     lineBufferWidth = lineIndent;
 }
 
+// Whether a word may be cut between a and b: b begins a character of its own, not a mark
+// on a, an emoji's skin tone, nor either side of a joiner.
+static bool wordStartsCluster(int a, int b)
+{
+    if (a == 0x200D || b == 0x200D || a == 0x200C || b == 0x200C) return false;
+    if (b >= 0x1F3FB && b <= 0x1F3FF) return false;
+    switch (hb_unicode_general_category(hb_unicode_funcs_get_default(), b)) {
+    case HB_UNICODE_GENERAL_CATEGORY_NON_SPACING_MARK:
+    case HB_UNICODE_GENERAL_CATEGORY_SPACING_MARK:
+    case HB_UNICODE_GENERAL_CATEGORY_ENCLOSING_MARK:
+        return false;
+    default:
+        return true;
+    }
+}
+
 static bool closingPunctuation(int c)
 {
     switch (c) {
@@ -1102,6 +1118,15 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
                     word.resize(lastCluster - wordFrom);
                     wordWidth = widthAtCluster;
                     clusterBreak = lastCluster;
+                    break;
+                }
+                // Any other word wider than a line ends where the line would, before a letter
+                // (not a mark, nor beside a joiner), and the rest begins another: it is broken
+                // at the margin anyway, and gathered whole, a word of 1,000 letters asked for
+                // 44 KB of characters in one piece.
+                if(lastCluster < 0 && wordWidth + characterWidth(next) > lineWidth && wordStartsCluster(textBlock[i - 1], textBlock[i]))
+                {
+                    clusterBreak = i;
                     break;
                 }
                 word.push_back(next);
