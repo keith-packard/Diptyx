@@ -172,6 +172,15 @@ private:
         }
         uint32_t add(const std::string &name);
         const char *at(uint32_t place) const { return blocks[place >> 16].get() + (place & 0xFFFF); }
+        // Emptied for names anew, its first block kept (a pool no copy shares).
+        void reuse()
+        {
+            if (blocks.size() > 1) {
+                blocks.resize(1);
+                sizes.resize(1);
+            }
+            used = 0;
+        }
     };
     // A compound of a selector: its tag, id, and classes as places in the sheet's names.
     struct Compound {

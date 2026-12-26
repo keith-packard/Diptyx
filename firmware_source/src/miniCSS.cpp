@@ -631,15 +631,12 @@ struct StyleSheet::CardSheet {
         return !failed;
     }
 
-    // The rule at at, read into the loaded layer if it is not there.
-    const Rule *load(uint32_t at)
+    // A rule's selector, read into the layer into; its declarations' place, and its bytes
+    // there.
+    void readSelector(uint32_t at, Data &into, Rule &rule, uint32_t &declarations, size_t &bytes)
     {
-        auto known = ruleAt.find(at);
-        if (known != ruleAt.end()) return &loaded.rules[known->second];
-        cardStats.miss();
         uint32_t p = at + 8;   // past the chain's next and the hash
-        uint32_t declarations = word(p);
-        Rule rule;
+        declarations = word(p);
         rule.order = (int)word(p + 4);
         rule.priority = (int)word(p + 8);
         p += 12;
@@ -647,8 +644,8 @@ struct StyleSheet::CardSheet {
         rule.contextual = flags & 1;
         rule.firstLetter = flags & 2;
         rule.compoundCount = byte(p);
-        rule.compoundFirst = (uint32_t)loaded.compounds.size();
-        size_t bytes = 96;
+        rule.compoundFirst = (uint32_t)into.compounds.size();
+        bytes = 96;
         for (int i = 0; i < rule.compoundCount && !failed; i++) {
             Compound compound;
             compound.combinator = (char)byte(p);
@@ -656,18 +653,62 @@ struct StyleSheet::CardSheet {
             compound.firstChild = position & 1;
             compound.lastChild = position & 2;
             std::string tag = string(p), id = string(p);
-            if (!tag.empty()) compound.tag = loaded.names.add(tag);
-            if (!id.empty()) compound.id = loaded.names.add(id);
+            if (!tag.empty()) compound.tag = into.names.add(tag);
+            if (!id.empty()) compound.id = into.names.add(id);
             compound.classCount = (uint16_t)half(p);
-            compound.classFirst = (uint32_t)loaded.classNames.size();
+            compound.classFirst = (uint32_t)into.classNames.size();
             for (int k = 0; k < compound.classCount && !failed; k++) {
                 std::string name = string(p);
-                loaded.classNames.push_back(loaded.names.add(name));
+                into.classNames.push_back(into.names.add(name));
                 bytes += name.size() + 8;
             }
-            loaded.compounds.push_back(compound);
+            into.compounds.push_back(compound);
             bytes += sizeof compound + tag.size() + id.size() + 2;
         }
+    }
+
+    // Whether the rule at at, not read yet, matches element, its selector read alone into
+    // the probe layer, which holds one rule's at a time; and whether it depends on where the
+    // element is. Only the rules that match are read and kept: 10,000 rules under one key
+    // (".rN p") were all kept while one element was looked up. One probe serves every sheet,
+    // as lookups come one at a time, and gives way as memory runs short (releaseCardSheets):
+    // one a sheet held a kilobyte of names each.
+    // A pointer rather than a static: making a Data allocates, which can make memory short,
+    // whose handler (releaseCardSheets) would wait on a static's own initialization.
+    static Data *&probeLayer()
+    {
+        static Data *layer = nullptr;
+        return layer;
+    }
+    bool probe(uint32_t at, const xml::XMLElement &element, bool &contextual)
+    {
+        // Kept between lookups, so made in what lasts rather than the lookup's region, whose
+        // page it would hold.
+        Memory::Region::Use region(Memory::lasting);
+        Data *&layer = CardSheet::probeLayer();
+        if (!layer) layer = new Data;
+        Data &probeLayer = *layer;
+        probeLayer.compounds.clear();
+        probeLayer.classNames.clear();
+        probeLayer.names.reuse();
+        Rule rule;
+        uint32_t declarations;
+        size_t bytes;
+        readSelector(at, probeLayer, rule, declarations, bytes);
+        contextual = rule.contextual;
+        return !failed && matches(probeLayer, rule, rule.compoundCount - 1, &element);
+    }
+
+    // The rule at at, read into the loaded layer if it is not there.
+    const Rule *load(uint32_t at)
+    {
+        auto known = ruleAt.find(at);
+        if (known != ruleAt.end()) return &loaded.rules[known->second];
+        cardStats.miss();
+        Rule rule;
+        uint32_t declarations;
+        size_t bytes;
+        readSelector(at, loaded, rule, declarations, bytes);
         auto block = declarationsAt.find(declarations);
         if (block != declarationsAt.end()) rule.declarations = block->second;
         else {
@@ -698,13 +739,27 @@ struct StyleSheet::CardSheet {
         return &loaded.rules.back();
     }
 
-    // Each rule of the chain from head whose key's hash is hash (any, for ::first-letter's).
-    template <typename F> void chain(uint32_t head, uint32_t hash, bool any, F &&each)
+    // Each rule of the chain from head whose key's hash is hash (any, for ::first-letter's)
+    // that matches element, read and kept; contextual set if any rule of the key (matching or
+    // not) depends on where an element is, as the memo must know.
+    template <typename F>
+    void matching(uint32_t head, uint32_t hash, bool any, const xml::XMLElement &element, bool &contextual, F &&each)
     {
         for (uint32_t at = head, steps = 0; at && !failed && steps < rules; steps++) {
             uint32_t next = word(at);
-            if (any || word(at + 4) == hash)
-                if (const Rule *rule = load(at)) each(rule);
+            if (any || word(at + 4) == hash) {
+                auto known = ruleAt.find(at);
+                if (known != ruleAt.end()) {
+                    const Rule &rule = loaded.rules[known->second];
+                    contextual |= rule.contextual;
+                    if (matches(loaded, rule, rule.compoundCount - 1, &element)) each(&rule);
+                } else {
+                    bool depends = false;
+                    if (probe(at, element, depends))
+                        if (const Rule *rule = load(at)) each(rule);
+                    contextual |= depends;
+                }
+            }
             at = next;
         }
     }
@@ -745,6 +800,11 @@ bool StyleSheet::releaseCardSheets()
             any |= !sheet->loaded.rules.empty();
             sheet->trim(true);
         }
+    if (Data *&probe = CardSheet::probeLayer()) {
+        delete probe;
+        probe = nullptr;
+        any = true;
+    }
     return any;
 }
 
@@ -1275,6 +1335,9 @@ const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
     // never during it, so none found here is forgotten while it is matched.
     for (const Data *layer = data.get(); layer; layer = layer->base.get())
         for (const Data::Card &card : layer->cards) card.sheet->trim();
+    // A card's sheet gives only the rules that match (CardSheet::matching), and whether any
+    // of the key's depends on where the element is.
+    bool cardContextual = false;
     auto gather = [&](const std::string &key) {
         uint32_t hash = keyHash(key.data(), key.size());
         for (const Data *layer = data.get(); layer; layer = layer->base.get()) {
@@ -1283,8 +1346,8 @@ const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
                 candidates.push_back({layer, &layer->rules[at->second]});
             for (const Data::Card &card : layer->cards) {
                 CardSheet &sheet = *card.sheet;
-                sheet.chain(sheet.head(hash), hash, false,
-                            [&](const Rule *rule) { candidates.push_back({&sheet.loaded, rule, card.orderBase}); });
+                sheet.matching(sheet.head(hash), hash, false, element, cardContextual,
+                               [&](const Rule *rule) { candidates.push_back({&sheet.loaded, rule, card.orderBase}); });
             }
         }
     };
@@ -1323,7 +1386,7 @@ const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
         return a.rule->priority != b.rule->priority ? a.rule->priority < b.rule->priority : a.order() < b.order();
     });
 
-    bool contextFree = true;
+    bool contextFree = !cardContextual;
     for (const Found &candidate : candidates)
     {
         // A combinator, or a position among siblings, makes the match depend on where the
@@ -1376,9 +1439,9 @@ const StyleMap &StyleSheet::firstLetter(const xml::XMLElement &element) const
                 matching.push_back({layer, &layer->rules[index]});
         for (const Data::Card &card : layer->cards) {
             CardSheet &sheet = *card.sheet;
-            sheet.chain(sheet.firstLetterHead, 0, true, [&](const Rule *rule) {
-                if (matches(sheet.loaded, *rule, rule->compoundCount - 1, &element)) matching.push_back({&sheet.loaded, rule, card.orderBase});
-            });
+            bool contextual = false;
+            sheet.matching(sheet.firstLetterHead, 0, true, element, contextual,
+                           [&](const Rule *rule) { matching.push_back({&sheet.loaded, rule, card.orderBase}); });
         }
     }
     if (matching.empty()) return styles;
