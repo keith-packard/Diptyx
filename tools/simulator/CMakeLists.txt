@@ -205,7 +205,7 @@ set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/embedded.S" PROPERTIES 
 set(FIRMWARE_SOURCES pageShowcase fileParser byteSource choiceBar orthography TxtParser
     bookMarkMenuHandler textEntry allocation CbzParser textSetter bookFontCache jsonReader
     softKeyboard ZipFile localTime hyphenator notificationHandler bidi styleHandler translation
-    note miniCSS opds UIElements xmlTree reader outlineFont device imageHandler contentParser
+    note miniCSS opds UIElements xmlTree tokenBound reader outlineFont device imageHandler contentParser
     htmlParser noteEditor renderer fontHandler Epub bookHandler menuHandler buttons keyMap console catalog cachePool
     debugShow epd5in83b_V2 epdUc8279 edpif response displayList libraryCatalog art menuTitle bookRecord bookIndex pictureSizes chapterSheet compiledChapter stash pageStarts)
 list(TRANSFORM FIRMWARE_SOURCES PREPEND "${FW}/src/")

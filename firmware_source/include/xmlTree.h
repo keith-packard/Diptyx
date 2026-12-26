@@ -38,6 +38,7 @@
 namespace xml {
 
 class XMLDocument;
+class TokenBound;
 class XMLElement;
 class XMLText;
 class XMLComment;
@@ -310,6 +311,7 @@ private:
     std::string encoding;   // as the XML declaration names it, for ReadAgain
     int wholeDepth = 0;
     void *reading = nullptr;   // the Expat parser, while reading
+    const TokenBound *readingBound = nullptr;   // its bound, which maps its places to ours
     XMLError error = XML_SUCCESS;
     std::string errorText;
     int errorLine = 0;

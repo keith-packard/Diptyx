@@ -24,6 +24,7 @@
 #include "xmlTree.h"
 #include "allocation.h"
 #include "board.h"
+#include "tokenBound.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -149,7 +150,9 @@ const XMLElement *XMLNode::NextSiblingElementIgnoreNamespace(const char *name) c
 
 long XMLDocument::BytesRead() const
 {
-    return reading ? (long)XML_GetCurrentByteIndex64(static_cast<XML_Parser>(reading)) : -1;
+    if (!reading) return -1;
+    long long at = XML_GetCurrentByteIndex64(static_cast<XML_Parser>(reading));
+    return (long)(readingBound ? readingBound->sourceOffset(at) : at);
 }
 
 const char *XMLDocument::ErrorIDToName(XMLError error)
@@ -284,6 +287,9 @@ private:
     XMLVisitor *visitor;   // null when building the whole tree
     bool (*whole)(const XMLElement &);
     XML_Parser parser = nullptr;
+    // The document's tokens held within bounds as Expat is fed them (tokenBound.h), and
+    // Expat's places mapped back to the document's.
+    TokenBound bound;
     XMLNode *current;
     std::vector<Level, Memory::In<Level, Memory::xml>> levels;   // as long as the document (xmlTree.h)
     Memory::XmlString text;
@@ -600,7 +606,7 @@ void Reader::startElement(const XML_Char *name, const XML_Char **attributes)
     element->name = name;
     // Read again, the input begins at the element's own start tag: offsets stay the outer
     // reading's, so an element within it can be read again in turn.
-    element->startOffset = (long long)XML_GetCurrentByteIndex64(parser) + (within ? within->startOffset : 0);
+    element->startOffset = bound.sourceOffset((long long)XML_GetCurrentByteIndex64(parser)) + (within ? within->startOffset : 0);
     element->hasPrecedingWhitespace = precedingWhitespace;
     precedingWhitespace = false;
     XMLAttribute **tail = &element->attributes;
@@ -703,6 +709,7 @@ XMLError Reader::run(Source source, void *context)
         return doc.error;
     }
     void *outerReading = doc.reading;
+    const TokenBound *outerBound = doc.readingBound;
     // What reading the element again changes, put back after: the document's state, and the
     // element's count of its children, which its outer reading has yet to see.
     struct Outer {
@@ -713,6 +720,7 @@ XMLError Reader::run(Source source, void *context)
     } outer = { doc.error, doc.errorLine, doc.utf16, within && within->hadChild, within ? within->elements : 0 };
     // A salt Expat cannot guess, against crafted documents that collide its hash tables.
     doc.reading = parser;
+    doc.readingBound = &bound;
     uint8_t salt[16];
     hashSalt(salt);
     XML_SetHashSalt16Bytes(parser, salt);
@@ -747,29 +755,50 @@ XMLError Reader::run(Source source, void *context)
     }
 
     // Expat keeps what it has not parsed yet beside each piece, so its buffer grows to about
-    // twice the piece: 16 KB for 8 KB pieces, too much without PSRAM.
+    // twice the piece: 16 KB for 8 KB pieces, too much without PSRAM. What it has not parsed
+    // is at most a token, which the bound holds to TokenBound::TOKEN_MOST; and, as no token
+    // is long, Expat is not to put off parsing one until more has come (reparse deferral,
+    // which lets its buffer grow past that to save parsing a long token again).
     static constexpr size_t PIECE = BOARD_PSRAM ? 8192 : 2048;
+    // The document is read RAW bytes at a time into a buffer of its own, which is filtered
+    // into Expat's (raw, below). Without PSRAM it is small, as each reading has one and
+    // readings nest (an inline box read again within a chapter's): at 2 KB, Peace Talks' box
+    // at page 237 was left out for want of the memory.
+    static constexpr size_t RAW_MOST = BOARD_PSRAM ? PIECE : 512;
+    size_t RAW = RAW_MOST;
+#ifdef DIPTYX_SIMULATOR
+    // In the simulator, another size from $DUODECIMO_XML_RAW (no more than RAW_MOST), so a
+    // test can check that nothing drawn depends on where a document's pieces end.
+    if (const char *e = getenv("DUODECIMO_XML_RAW"))
+        if (long n = strtol(e, nullptr, 10); n > 0 && (size_t)n < RAW_MOST) RAW = (size_t)n;
+#endif
+    XML_SetReparseDeferralEnabled(parser, XML_FALSE);
+    // Read again from an element's start tag, the bound begins at that element's depth (its
+    // ancestors'), as the document's reading had it.
+    if (within) {
+        unsigned ancestors = 0;
+        for (const XMLNode *n = within->Parent(); n && n->ToElement(); n = n->Parent()) ancestors++;
+        bound.setDepth(ancestors);
+    }
+    // Each piece is read into a buffer of its own and filtered into Expat's, in parts where
+    // the bound stops early (where it has noted many places, which Expat is to ask for while
+    // it still has them); the raw piece cannot wait in Expat's buffer, which may move.
+    struct Raw {
+        char *bytes;
+        explicit Raw(size_t size) : bytes(static_cast<char *>(memoryXmlAllocate(size))) {}
+        ~Raw() { memoryFree(bytes); }
+    } raw(RAW);
+    if (!raw.bytes) {
+        doc.error = XML_ERROR_NO_MEMORY;
+        doc.errorText = "out of memory";
+    }
     bool any = false, utf16 = false;
-    for (;;) {
-        void *buffer = XML_GetBuffer(parser, PIECE);
-        if (!buffer) {
-            doc.error = XML_ERROR_NO_MEMORY;
-            doc.errorText = "out of memory";
-            break;
-        }
-        long n = source(context, static_cast<char *>(buffer), PIECE);
+    while (raw.bytes) {
+        long n = source(context, raw.bytes, RAW);
         if (!any && n >= 2) {
-            const unsigned char *b = static_cast<unsigned char *>(buffer);
+            const unsigned char *b = reinterpret_cast<unsigned char *>(raw.bytes);
             utf16 = (b[0] == 0xFE && b[1] == 0xFF) || (b[0] == 0xFF && b[1] == 0xFE);
             doc.utf16 = utf16;
-        }
-        // Control characters XML forbids (a form feed between chapters of a scanned book)
-        // are spaces, as HTML has form feed: TinyXML-2 took them, and a book should not end
-        // at one. In UTF-8 and the single-byte encodings they are single bytes.
-        if (!utf16) {
-            char *b = static_cast<char *>(buffer);
-            for (long i = 0; i < n; i++)
-                if ((unsigned char)b[i] < 0x20 && b[i] != '\t' && b[i] != '\n' && b[i] != '\r') b[i] = ' ';
         }
         if (n < 0) {
             doc.error = XML_ERROR_PARSING;
@@ -782,18 +811,39 @@ XMLError Reader::run(Source source, void *context)
             doc.errorText = "empty document";
             break;
         }
-        if (XML_ParseBuffer(parser, (int)n, n == 0) == XML_STATUS_ERROR) {
-            if (done || failure) break;   // the visitor ended the walk, or a handler failed
-            doc.error = XML_GetErrorCode(parser) == ::XML_ERROR_NO_MEMORY ? XML_ERROR_NO_MEMORY : XML_ERROR_PARSING;
-            doc.errorText = XML_ErrorString(XML_GetErrorCode(parser));
-            doc.errorLine = (int)XML_GetCurrentLineNumber64(parser);
-            break;
-        }
-        if (done || n == 0) break;
+        // UTF-16 passes unbounded: its places are not bytes the bound could count, and no
+        // reading can begin in it again (CanReadAgain). A part the bound leaves nothing of
+        // (inside a long comment) is passed as nothing, the document not yet ended.
+        bool stop = false;
+        size_t at = 0;
+        do {
+            char *buffer = static_cast<char *>(XML_GetBuffer(parser, RAW + TokenBound::SLACK));
+            if (!buffer) {
+                doc.error = XML_ERROR_NO_MEMORY;
+                doc.errorText = "out of memory";
+                stop = true;
+                break;
+            }
+            size_t passed = 0, used = (size_t)n - at;
+            if (!utf16) passed = bound.filter(buffer, raw.bytes + at, (size_t)n - at, used);
+            else memcpy(buffer, raw.bytes + at, passed = used);
+            at += used;
+            if (XML_ParseBuffer(parser, (int)passed, n == 0) == XML_STATUS_ERROR) {
+                stop = true;
+                if (done || failure) break;   // the visitor ended the walk, or a handler failed
+                doc.error = XML_GetErrorCode(parser) == ::XML_ERROR_NO_MEMORY ? XML_ERROR_NO_MEMORY : XML_ERROR_PARSING;
+                doc.errorText = XML_ErrorString(XML_GetErrorCode(parser));
+                doc.errorLine = (int)XML_GetCurrentLineNumber64(parser);
+                break;
+            }
+            if (done) stop = true;
+        } while (!stop && at < (size_t)n);
+        if (stop || n == 0) break;
     }
     if (within) {
         // The outer reading's again, with the element as it found it.
         doc.reading = outerReading;
+        doc.readingBound = outerBound;
         XML_ParserFree(parser);
         parser = nullptr;
         within->DeleteChildren();
@@ -809,6 +859,7 @@ XMLError Reader::run(Source source, void *context)
     }
     if (failure) {
         doc.reading = nullptr;
+        doc.readingBound = nullptr;
         XML_ParserFree(parser);
         parser = nullptr;
         doc.DeleteChildren();
@@ -823,6 +874,7 @@ XMLError Reader::run(Source source, void *context)
         doc.wholeDepth = 0;
     }
     doc.reading = nullptr;
+    doc.readingBound = nullptr;
     XML_ParserFree(parser);
     parser = nullptr;
     return doc.error;
