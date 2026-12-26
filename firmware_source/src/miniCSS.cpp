@@ -1092,6 +1092,11 @@ void StyleSheet::cardFace(const FontFace &face)
     addFace(compiling->faces, FontFace(face));
 }
 
+// The most compounds in a selector and classes in a compound; a rule past either is left out,
+// so matching one holds a bounded selector (a selector of 1,000 compounds took 24 KB to
+// test). Over both corpora the most are 8 and 4.
+static const size_t COMPOUNDS_MOST = 32, CLASSES_MOST = 16;
+
 void StyleSheet::addRule(const std::string &selectors, const StyleMap &declarations, int origin)
 {
     // A selector's compound as it is read, before it is kept (Compound).
@@ -1173,12 +1178,13 @@ void StyleSheet::addRule(const std::string &selectors, const StyleMap &declarati
             while (mark != std::string::npos) {
                 size_t next = part.find_first_of(".#", mark + 1);
                 std::string name = part.substr(mark + 1, next == std::string::npos ? std::string::npos : next - mark - 1);
-                if (name.empty()) valid = false;
+                if (name.empty() || (part[mark] == '.' && compound.classes.size() >= CLASSES_MOST)) valid = false;
                 else if (part[mark] == '.') compound.classes.push_back(name);
                 else compound.id = name;
                 mark = next;
             }
-            selector.push_back(compound);
+            if (selector.size() >= COMPOUNDS_MOST) valid = false;
+            else selector.push_back(compound);
         }
         if (!valid || selector.empty()) continue;
 
