@@ -381,7 +381,7 @@ const StyleMap &HtmlParser::firstLetterOf(const xml::XMLElement &element)
 void HtmlParser::registerFontFaces()
 {
   if (!epub) return; // the sample page in Book settings has no book
-  const std::vector<StyleSheet::FontFace> &faces = compiled ? compiledStyles.fontFaces() : styleSheet.fontFaces();
+  const StyleSheet::FontFaces &faces = compiled ? compiledStyles.fontFaces() : styleSheet.fontFaces();
   for (; fontFacesRegistered < faces.size(); fontFacesRegistered++)
   {
     const StyleSheet::FontFace &face = faces[fontFacesRegistered];

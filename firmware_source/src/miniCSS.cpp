@@ -275,7 +275,21 @@ void StyleSheet::addFontFace(const StyleMap &declarations, const std::string &ba
     // Compiled for the card, the faces are written with it, and read from it as it is
     // attached.
     if (compiling) cardFace(face);
-    else writable().fontFaces.push_back(face);
+    else addFace(writable().fontFaces, std::move(face));
+}
+
+bool StyleSheet::addFace(FontFaces &faces, FontFace &&face)
+{
+    if (faces.size() >= FACES_MOST) {
+        static bool said = false;
+        if (!said) ESP_LOGW("css", "more than %u faces in a sheet: the rest are left out", (unsigned)FACES_MOST);
+        said = true;
+        return false;
+    }
+    for (const FontFace &f : faces)
+        if (f == face) return false;
+    faces.push_back(std::move(face));
+    return true;
 }
 
 // A shape-outside url() is relative to the style sheet it is written in, which its
@@ -588,7 +602,7 @@ struct StyleSheet::CardSheet {
         return s;
     }
 
-    bool open(const std::string &name, std::vector<FontFace> &faces)
+    bool open(const std::string &name, FontFaces &faces)
     {
         path = name;
         if (!file.open(path)) return false;
@@ -612,7 +626,7 @@ struct StyleSheet::CardSheet {
             face.weightLow = half(at);
             face.weightHigh = half(at);
             face.italic = byte(at);
-            faces.push_back(face);
+            addFace(faces, std::move(face));
         }
         return !failed;
     }
@@ -741,7 +755,7 @@ struct StyleSheet::Compiler {
     FILE *file = nullptr;
     uint32_t at = 0, rules = 0, firstLetterHead = 0;
     uint32_t heads[HEADS] = {};
-    std::vector<FontFace> faces;
+    FontFaces faces;
     bool ok = true;
 
     ~Compiler()
@@ -958,7 +972,7 @@ bool StyleSheet::attachCard(const std::string &path)
     sheets.erase(std::remove_if(sheets.begin(), sheets.end(), [](const auto &w) { return w.expired(); }), sheets.end());
     for (const auto &w : sheets)
         if (auto open = w.lock(); open && open->path == path) card = open;
-    std::vector<FontFace> faces;
+    FontFaces faces;
     if (!card) {
         static bool registered = false;
         if (!registered) Memory::onShortage(releaseCardSheets);
@@ -977,11 +991,11 @@ bool StyleSheet::attachCard(const std::string &path)
             face.weightLow = card->half(at);
             face.weightHigh = card->half(at);
             face.italic = card->byte(at);
-            faces.push_back(face);
+            addFace(faces, std::move(face));
         }
     }
     Data &sheet = writable();
-    for (FontFace &face : faces) sheet.fontFaces.push_back(std::move(face));
+    for (FontFace &face : faces) addFace(sheet.fontFaces, std::move(face));
     sheet.cards.push_back({card, (int)(sheet.baseRules + sheet.ordered)});
     sheet.ordered += card->rules;
     return true;
@@ -1012,7 +1026,7 @@ void StyleSheet::cardEnd(bool finish)
 
 void StyleSheet::cardFace(const FontFace &face)
 {
-    compiling->faces.push_back(face);
+    addFace(compiling->faces, FontFace(face));
 }
 
 void StyleSheet::addRule(const std::string &selectors, const StyleMap &declarations, int origin)

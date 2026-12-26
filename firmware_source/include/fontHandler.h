@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include "board.h"
 #include <string>
+#include <deque>
 #include <vector>
 #include <memory>
 #include <map>
@@ -240,7 +241,11 @@ public:
     // A book's own fonts (@font-face), read from the book font cache while it is read, are
     // families numbered from EMBEDDED_FAMILY, which the font menu does not list.
     static constexpr int EMBEDDED_FAMILY = 10000;
-    std::vector<fontFamily> embeddedFamilies;
+    // A deque, so each family (about 200 bytes) is an allocation of its own, where an array of
+    // What If?'s 16 would be 3.5 KB in one piece; and at most EMBEDDED_MOST of them, past which
+    // a book's families are set in the reader's fonts by kind. Over 960 books the most is 16.
+    std::deque<fontFamily> embeddedFamilies;
+    static constexpr size_t EMBEDDED_MOST = 32;
     // Record the book being read. Another book's faces are released; those this one loads
     // are kept.
     void useBook(const std::string &book);

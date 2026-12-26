@@ -1384,6 +1384,7 @@ void FontHandler::addEmbeddedFace(const std::string &book, const std::string &fa
     auto known = std::find_if(embeddedFamilies.begin(), embeddedFamilies.end(),
                               [&](const fontFamily &f) { return strcasecmp(f.fontName.c_str(), family.c_str()) == 0; });
     if (known == embeddedFamilies.end()) {
+        if (embeddedFamilies.size() >= EMBEDDED_MOST) return;
         fontFamily fam;
         fam.name = fam.label = fam.fontName = family;
         fam.fontClass = NO_CLASS;

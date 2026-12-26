@@ -126,8 +126,20 @@ public:
         std::string family, url, base;
         int weightLow = 400, weightHigh = 400;
         bool italic = false;
+        bool operator==(const FontFace &o) const
+        {
+            return family == o.family && url == o.url && base == o.base && weightLow == o.weightLow &&
+                   weightHigh == o.weightHigh && italic == o.italic;
+        }
     };
-    const std::vector<FontFace> &fontFaces() const { return data->fontFaces; }
+    // A sheet's faces: a deque, so a few are an allocation (What If?'s 26, kept as one array,
+    // asked for 2.7 KB in one piece that the X3 lacked), and at most FACES_MOST of them, the
+    // same face twice kept once. Over 960 books the most a sheet has is 26 (16 families).
+    using FontFaces = std::deque<FontFace>;
+    static constexpr size_t FACES_MOST = 64;
+    // Adds face to faces unless it is there already or they are full; whether it did.
+    static bool addFace(FontFaces &faces, FontFace &&face);
+    const FontFaces &fontFaces() const { return data->fontFaces; }
     // This returns the declarations applying to an element, resolved in cascade order: the
     // reader's defaults, then the book's rules by specificity and order, then the element's
     // style attribute, with !important declarations last.
@@ -215,7 +227,7 @@ private:
         };
         std::vector<Card> cards;
         bool defaults = false;   // this is the reader's defaults
-        std::vector<FontFace> fontFaces;
+        FontFaces fontFaces;
         std::deque<Rule> rules;   // in blocks of a few, not one that doubles as it grows
         std::deque<Compound> compounds;
         std::deque<uint32_t> classNames;

@@ -108,12 +108,12 @@ public:
     const StyleMap &declarations(const xml::XMLElement &element);
     const StyleMap &firstLetter(const xml::XMLElement &element);
     // The faces of the chapter's style sheets (@font-face).
-    const std::vector<StyleSheet::FontFace> &fontFaces() const { return faces; }
+    const StyleSheet::FontFaces &fontFaces() const { return faces; }
 
 private:
     static constexpr int BLOCK = 512, KEPT = 8;
     FILE *file = nullptr;
-    std::vector<StyleSheet::FontFace> faces;
+    StyleSheet::FontFaces faces;
     struct Block {
         int64_t at = -1;
         uint32_t used = 0;

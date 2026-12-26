@@ -589,7 +589,7 @@ Outcome compile(EpubParser &epub, const std::string &path, const std::string &xh
     // ends there too, its open elements closed by the parse's end.
     if (result != xml::XML_SUCCESS) ESP_LOGW(TAG, "%s: malformed (%s); compiled up to its error", path.c_str(), doc.ErrorStr());
     // The book's faces, after the sets.
-    const std::vector<StyleSheet::FontFace> &faces = compiler->sheet.sheet.fontFaces();
+    const StyleSheet::FontFaces &faces = compiler->sheet.sheet.fontFaces();
     uint32_t facesAt = compiler->stylesEnd;
     bool ok = compiler->ok && fseek(compiler->styles, facesAt, SEEK_SET) == 0;
     for (const StyleSheet::FontFace &face : faces) {
@@ -818,7 +818,7 @@ bool Styles::open(const std::string &bookPath, const std::string &path)
         face.weightLow = numbers[0] | numbers[1] << 8;
         face.weightHigh = numbers[2] | numbers[3] << 8;
         face.italic = numbers[4] != 0;
-        faces.push_back(face);
+        StyleSheet::addFace(faces, std::move(face));
     }
     return true;
 }
