@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include <deque>
 #include <list>
 #include <vector>
 #include "xmlTree.h"
@@ -60,6 +61,11 @@ private:
     // its ::first-letter. Each lasts until the next call.
     const StyleMap &declarationsOf(const xml::XMLElement &element);
     const StyleMap &firstLetterOf(const xml::XMLElement &element);
+    // Each open element's style, outermost first. A deque, so each is an allocation of its
+    // own (a Style is about 350 bytes): kept as one array, elements 26 deep (the deepest of 960
+    // books) asked for 11 KB in one piece as it doubled, and 64 (TokenBound::DEPTH_MOST) for
+    // 22 KB; and a style's place does not move as more are added.
+    using Styles = std::deque<Style>;
     // An element in the body whose style is on styleHierarchy. openElements holds them,
     // innermost last.
     struct OpenElement {
@@ -158,7 +164,7 @@ private:
       const xml::XMLElement *firstLetterBlock;
       Style firstLetterStyle;
       FloatCapture floatCapture;
-      std::vector<Style> styleHierarchy;
+      Styles styleHierarchy;
       std::vector<OpenElement> openElements;
       std::vector<int> listCounters;
       std::vector<TableColumns> tableColumns;
@@ -385,6 +391,6 @@ public:
     std::string progressTitle;
     int progressFrom = 0, progressSpan = 100;
     std::vector<Book::BookMark> bookMarks; //list of bookmarks for bookmark retention
-    std::vector<Style> styleHierarchy; //the hierarchical list of styles
+    Styles styleHierarchy; //the hierarchical list of styles
     ZipFile* zip = nullptr;
 };
