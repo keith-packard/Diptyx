@@ -36,6 +36,9 @@
 SharedFiles::SharedFiles(const std::string &under, int pool, int maxOpens, int dirPool)
     : base(under), pool(pool < 1 ? 1 : pool), maxOpens(maxOpens), dirPool(dirPool < 1 ? 1 : dirPool)
 {
+    // Every handle there may be, made with the card layer at startup: grown as files were
+    // opened, the table moved into the pool of whichever mode first opened more, and stayed.
+    handles.reserve(maxOpens > 0 ? maxOpens : 1);
 }
 
 // FAT names are compared without case.
