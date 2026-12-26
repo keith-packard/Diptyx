@@ -53,6 +53,13 @@ ContentParser::ContentParser(Renderer* renderer)
         static bool registered = false;
         if (!registered) Memory::onShortage(releaseSpare);
         registered = true;
+        // Lent before they are made: making one may make memory short, and the caches giving
+        // way (releaseSpare among them) took back those just made, freeing even the one being
+        // made, from under its own reserve; Cats in Space's parsers then gathered paragraphs
+        // in arrays that grew, and 1,123 chapters were left short. Made, they are kept lent
+        // unless making them fails.
+        spare.lent = true;
+        auto unlend = Memory::onUnwind([] { spare.lent = false; });
         {
             Memory::Region::Use region(Memory::lasting);
             spare.paragraphText.reserve(BIDI_PARAGRAPH_LIMIT + 256);
@@ -67,7 +74,7 @@ ContentParser::ContentParser(Renderer* renderer)
         textOverflowBuffer.swap(spare.textOverflowBuffer);
         line.swap(spare.line);
         word.swap(spare.word);
-        spare.lent = borrowed = true;
+        borrowed = true;
     } else if (!BOARD_PSRAM) {
         paragraphText.reserve(BIDI_PARAGRAPH_LIMIT + 256);
         textOverflowBuffer.reserve(1024);

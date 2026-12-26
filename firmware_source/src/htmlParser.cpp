@@ -144,12 +144,16 @@ HtmlParser::HtmlParser(const char *html, int length, const std::string &base_pat
     static bool registered = false;
     if (!registered) Memory::onShortage(releaseSpareText);
     registered = true;
+    // Lent before it is made, so the caches giving way to make it (releaseSpareText) do not
+    // free it from under its own reserve; kept lent unless making it fails.
+    spareText.lent = true;
+    auto unlend = Memory::onUnwind([] { spareText.lent = false; });
     if (spareText.codePoints.capacity() < CODE_POINTS_RESERVED) {
       Memory::Region::Use region(Memory::lasting);
       spareText.codePoints.reserve(CODE_POINTS_RESERVED);
     }
     decoded.swap(spareText.codePoints);
-    spareText.lent = borrowedText = true;
+    borrowedText = true;
   }
   this->base_path = base_path;
   this->targetPage = page;

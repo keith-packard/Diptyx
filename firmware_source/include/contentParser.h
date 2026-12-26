@@ -81,8 +81,18 @@ public:
     // monospace code at the X3's smallest size, with room to spare.
     static const size_t LINE_RESERVED = 128;
     // Without PSRAM, whether its text buffers are the ones lent to every layout's parser
-    // (contentParser.cpp), given back as it ends.
-    bool borrowed = false;
+    // (contentParser.cpp), given back as it ends. A parser's own, never a copy's: a copy (a
+    // layout's saved state, HtmlParser::State) holds copies of the buffers, and ending, it
+    // marked them given back while the parser it copied still had them, so the next parser
+    // made another set of 16 KB; put back, a parser keeps its own.
+    struct Borrowed {
+        bool is = false;
+        Borrowed() = default;
+        Borrowed(const Borrowed &) {}
+        Borrowed &operator=(const Borrowed &) { return *this; }
+        operator bool() const { return is; }
+        Borrowed &operator=(bool b) { is = b; return *this; }
+    } borrowed;
     int lineBufferWidth=0;
     int maxLines = 0;
     int fontHeight = 0;
