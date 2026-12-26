@@ -50,4 +50,7 @@ namespace BookFontCache {
     // Close the files that faces read from the cache hold open, as before the card is
     // handed to a computer or another book opened, and write the uses counted since.
     void closeFiles();
+    // That, and the index let go, as a mode ends (Memory::enterMode): read again from the card
+    // when a book next asks for a font, as it grows with each font the card holds.
+    void endMode();
 }

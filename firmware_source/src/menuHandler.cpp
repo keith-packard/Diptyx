@@ -1,5 +1,6 @@
 #include "cacheStats.h"
 #include "allocation.h"
+#include "bookFontCache.h"
 #include "compiledChapter.h"
 #include "hyphenator.h"
 #include "outlineFont.h"
@@ -1265,6 +1266,7 @@ static void endMode(MenuHandler &menus)
     PictureSizes::shared().endMode();
     Compiled::endMode();
     StyleSheet::endMode();
+    BookFontCache::endMode();
     // A face left open is the next mode's dependency: named in the log (Memory::enterMode
     // reports its blocks).
     if (Memory::faces.held()) OutlineFont::report();

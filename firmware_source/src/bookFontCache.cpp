@@ -95,10 +95,33 @@ static void save()
 
 // Read the index once. Fonts on the card that the index does not list, such as one whose
 // writing was cut off, are removed, as are entries whose files are missing or the wrong size.
+// The cache's files checked against the index, once a start; the index is read again after
+// a mode lets it go (endMode).
+static bool checked = false;
+static void readIndex()
+{
+    FILE *file = fopen(INDEX_PATH, "r");
+    auto unwind_file = Memory::onUnwind([&] { if (file) fclose(file); });
+    if (!file) return;
+    char key[64];
+    int fontClass;
+    unsigned long size, used;
+    while (fscanf(file, "%63s %d %lu %lu", key, &fontClass, &size, &used) == 4) {
+        entries[key] = {fontClass, size, (uint32_t)used};
+        useCount = std::max(useCount, (uint32_t)used);
+    }
+    Memory::released(file, fclose);
+}
+
 static void load()
 {
     if (loaded) return;
     loaded = true;
+    if (checked) {
+        readIndex();
+        return;
+    }
+    checked = true;
     mkdir("/sdcard/book_data", 0777);
     mkdir(CACHE_DIR, 0777);
     struct stat forget;
@@ -108,18 +131,7 @@ static void load()
         unlink(FORGET_PATH);
         ESP_LOGI(TAG, "Emptying the cache, as asked");
     }
-    FILE *file = fopen(INDEX_PATH, "r");
-    auto unwind_file = Memory::onUnwind([&] { if (file) fclose(file); });
-    if (file) {
-        char key[64];
-        int fontClass;
-        unsigned long size, used;
-        while (fscanf(file, "%63s %d %lu %lu", key, &fontClass, &size, &used) == 4) {
-            entries[key] = {fontClass, size, (uint32_t)used};
-            useCount = std::max(useCount, (uint32_t)used);
-        }
-        Memory::released(file, fclose);
-    }
+    readIndex();
     std::vector<std::string> stray;
     if (DIR *dir = opendir(CACHE_DIR)) {
         auto unwind_dir = Memory::onUnwind([&] { if (dir) closedir(dir); });
@@ -257,4 +269,11 @@ void BookFontCache::closeFiles()
     OutlineFont::closeStreamFiles();
     present.clear();   // the card may go to a computer
     if (unsaved) save();
+}
+
+void BookFontCache::endMode()
+{
+    closeFiles();
+    entries.clear();
+    loaded = false;
 }
