@@ -228,6 +228,10 @@ static bool takeCommand(std::string &command)
 {
     std::lock_guard<std::mutex> guard(commandsLock);
     if (commands.empty()) return false;
+    // The computer's, outside the firmware's pools: the command is held while it runs,
+    // across the change of mode it may make (Memory::enterMode), which it would outlive.
+    Memory::OutsidePools outside;
+    Sim::HostMemory host;
     command.assign(commands.front().begin(), commands.front().end());
     commands.pop_front();
     return true;
@@ -1091,12 +1095,18 @@ int main(int argc, char **argv)
     }
     if (headless) {
         headlessPresses = true;
-        std::thread([] {
-            Sim::hostThread();
-            std::string line;
-            while (std::getline(std::cin, line)) simCommand(line);
-            simCommand("quit");
-        }).detach();
+        {
+            // The command reader's thread, made outside the firmware's pools (its state
+            // lasts as long as the simulator).
+            Memory::OutsidePools outside;
+            Sim::HostMemory host;
+            std::thread([] {
+                Sim::hostThread();
+                std::string line;
+                while (std::getline(std::cin, line)) simCommand(line);
+                simCommand("quit");
+            }).detach();
+        }
         // A command at a time, each when the last one's work is done: a press is latched
         // and acted on, and what it drew is shown, before a picture is taken of it. With
         // --model, the device's time passes only as the commands make it pass (settle, wait).

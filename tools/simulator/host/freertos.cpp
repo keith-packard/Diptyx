@@ -26,6 +26,7 @@
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "allocation.h"
 #include "clock.h"
 #include "sim.h"
 
@@ -198,8 +199,13 @@ uint32_t ulTaskNotifyTake(BaseType_t clear, TickType_t wait)
     return taken;
 }
 
+// The device's FreeRTOS makes its semaphores and queues from the heap, outside the firmware's
+// pools (allocation.h): so do these, which the pools otherwise held a block of in whatever
+// mode first made one (the main loop's wait, made at its first wake).
 SemaphoreHandle_t xSemaphoreCreateBinary(void)
 {
+    Memory::OutsidePools outside;
+    Sim::HostMemory host;
     HostSemaphore *s = new HostSemaphore;
     s->max = 1;
     return s;
@@ -214,6 +220,8 @@ SemaphoreHandle_t xSemaphoreCreateMutex(void)
 
 SemaphoreHandle_t xSemaphoreCreateCounting(UBaseType_t max, UBaseType_t initial)
 {
+    Memory::OutsidePools outside;
+    Sim::HostMemory host;
     HostSemaphore *s = new HostSemaphore;
     s->max = max;
     s->count = initial;
@@ -240,6 +248,8 @@ struct HostQueue {
 
 QueueHandle_t xQueueCreate(uint32_t length, uint32_t itemSize)
 {
+    Memory::OutsidePools outside;
+    Sim::HostMemory host;
     HostQueue *q = new HostQueue;
     q->length = length;
     q->itemSize = itemSize;

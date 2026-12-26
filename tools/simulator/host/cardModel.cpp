@@ -39,6 +39,7 @@
 #include "clock.h"
 #include "paths.h"
 #include "response.h"
+#include "sim.h"
 #ifdef HAVE_TLSF
 #include "tlsfHeap.h"
 #else
@@ -191,8 +192,8 @@ void allocate(File *f)
     f->allocated = true;
     call(cFstat, -1, 0, costs.stat);
     f->size = blockSize > 0 ? blockSize : 128;
-    // From the heap, as the C library's buffer is (malloc), never an arena's.
-    Memory::Arena::Pause pause;
+    // From the heap, as the C library's buffer is (malloc), never a pool's.
+    Memory::OutsidePools outside;
     f->buf.resize(f->size);
 }
 
@@ -352,10 +353,11 @@ int cookieClose(void *cookie)
 
 FILE *open(const std::string &host, const char *cardPath, const char *mode)
 {
-    // The model's own bookkeeping outlasts the caller, as the card layer's does on the device
-    // (SharedFiles::open): never in its arena, where the table's growth kept the library's
-    // catalog from giving its first book's arena back.
-    Memory::Arena::Pause pause;
+    // The model's own bookkeeping, which the device has not, is the computer's, outside the
+    // firmware's pools: in the caller's arena, the table's growth kept the library's catalog
+    // from giving its first book's arena back, and in the mode's pool it outlived the mode.
+    Memory::OutsidePools outside;
+    Sim::HostMemory computers;
     int flags;
     bool plus = strchr(mode, '+');
     switch (mode[0]) {
