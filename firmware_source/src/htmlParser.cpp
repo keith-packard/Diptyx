@@ -1355,15 +1355,39 @@ void HtmlParser::layoutFirstLetter(std::vector<int> &text, bool newLine, bool dr
 
 void HtmlParser::emptyTextOverflow()
 {
-  
+  // The text past a page's end is laid out from the text node's own array (decoded), whose
+  // text is done with by now, the two arrays changing places at each page rather than the
+  // overflow copied: a copy asked for up to 4 KB at every page's end, which the X3 often
+  // lacked (A Dangerous Place lost seven chapters' ends so). Each is put back in its own
+  // array at the end, as each is given back to its spare set only as it was reserved.
+  struct Swapped {
+    HtmlParser &p;
+    bool odd = false;
+    void swap()
+    {
+      p.decoded.swap(p.contentParser->textOverflowBuffer);
+      odd = !odd;
+    }
+    ~Swapped()
+    {
+      if (!odd) return;
+      p.decoded.swap(p.contentParser->textOverflowBuffer);
+      p.contentParser->textOverflowBuffer.clear();
+    }
+  } swapped{*this};
+  // A parser that did not borrow the spare arrays has made its decoded array only as large as
+  // its text: as large as the overflow's, so once changing places the overflow's still holds
+  // a page's end, once for the parser rather than at each page.
+  if (decoded.capacity() < contentParser->textOverflowBuffer.capacity())
+    decoded.reserve(contentParser->textOverflowBuffer.capacity());
   bool textOverFlowRemaining = true;
   while(textOverFlowRemaining)
   {
     bool drawPage = drawingPage();
-    std::vector <int> textOverflowBufferCopy = contentParser->textOverflowBuffer;
+    swapped.swap();
     contentParser->textOverflowBuffer.clear();
     int base = contentParser->overflowBase;
-    this->contentParser->parseTextBlock(textOverflowBufferCopy,false,styleHierarchy.back(),drawPage,base);
+    this->contentParser->parseTextBlock(decoded,false,styleHierarchy.back(),drawPage,base);
     if(contentParser->textOverflowBuffer.size())
     {
       nextPage(contentParser->textOverflowBuffer.size());
