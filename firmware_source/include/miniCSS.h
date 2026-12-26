@@ -17,7 +17,8 @@ namespace xml { class XMLElement; }
 // first set. A property's name is interned (cssProperty), so the many declarations of a book's
 // style sheet share one copy of each, the common ones in a constant table in flash; as a hash
 // map of strings, each declaration cost a node and its name besides, and a book's sheet came
-// to tens of KB.
+// to tens of KB. A property the firmware does not read is named UNKNOWN_PROPERTY.
+inline constexpr std::string_view UNKNOWN_PROPERTY = "-unknown";
 std::string_view cssProperty(std::string_view name);
 class StyleMap {
 public:
@@ -28,7 +29,12 @@ public:
     {
         for (Entry &entry : entries)
             if (entry.first == property) return entry.second;
-        entries.emplace_back(cssProperty(property), std::string());
+        std::string_view name = cssProperty(property);
+        // An unknown property's, the one entry all such share.
+        if (name != property)
+            for (Entry &entry : entries)
+                if (entry.first == name) return entry.second;
+        entries.emplace_back(name, std::string());
         return entries.back().second;
     }
     iterator find(std::string_view property)

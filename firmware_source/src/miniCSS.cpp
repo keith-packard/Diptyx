@@ -17,7 +17,7 @@
 #include "cardFolder.h"
 
 // The properties books' sheets and the reader's give most, and those the layout reads, sorted,
-// kept in flash; a name not among them is kept once, in others.
+// kept in flash; a name not among them is UNKNOWN_PROPERTY.
 static const char *const CSS_PROPERTIES[] = {
     "-epub-hyphens", "-moz-hyphens", "-ms-hyphens", "-webkit-hyphens", "-webkit-initial-letter",
     "-webkit-shape-margin", "-webkit-shape-outside", "adobe-hyphenate", "background", "background-color",
@@ -47,15 +47,10 @@ std::string_view cssProperty(std::string_view name)
     auto first = std::begin(CSS_PROPERTIES), last = std::end(CSS_PROPERTIES);
     auto found = std::lower_bound(first, last, name, [](const char *a, std::string_view b) { return std::string_view(a) < b; });
     if (found != last && name == *found) return *found;
-    // Others are kept once, for as long as the firmware runs; a book names only a few.
-    static std::vector<std::unique_ptr<char[]>> others;
-    for (const auto &other : others)
-        if (name == other.get()) return other.get();
-    std::unique_ptr<char[]> copy(new char[name.size() + 1]);
-    memcpy(copy.get(), name.data(), name.size());
-    copy[name.size()] = 0;
-    others.push_back(std::move(copy));
-    return others.back().get();
+    // Others share one name, as nothing reads them: each kept once for as long as the
+    // firmware ran, books' vendor properties added up from book to book, in whichever mode
+    // first named them.
+    return UNKNOWN_PROPERTY;
 }
 
 std::string trim(const std::string& str) {
