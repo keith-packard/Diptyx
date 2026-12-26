@@ -974,6 +974,12 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
         if (!blockifiedInlineBlock) blockifiedInlineBlock = &element;
       }
     }
+    // Too tall to float, it is a block in the flow.
+    if (floatTooTall)
+    {
+      floatTooTall = false;
+      style.floatSide = FLOAT_NONE;
+    }
     // A block kept together is measured first, and its picture shrunk or a page begun for it;
     // unless its parse let go of it as too large to hold (xml::XMLElement::Released), when it
     // is laid out as it streams, breaking where it must.
@@ -1726,11 +1732,20 @@ bool HtmlParser::layoutBoxFloat(const xml::XMLElement &element, const Style &sty
   int contentWidth = style.widthSet ? std::min(style.width, column - own) : column - own;
   if (contentWidth < 4 * style.pixels) return false;
   int height, widest, words;
-  if (!measureBox(element, style, containerLeft, contentWidth, height, widest, words)) return false;
+  // Not fitting a page (rather than the walk giving way), it is too tall to float.
+  if (!measureBox(element, style, containerLeft, contentWidth, height, widest, words))
+  {
+    floatTooTall = !doneParsing;
+    return false;
+  }
   if (!style.widthSet && widest > 0 && widest < contentWidth)
   {
     contentWidth = widest;
-    if (!measureBox(element, style, containerLeft, contentWidth, height, widest, words)) return false;
+    if (!measureBox(element, style, containerLeft, contentWidth, height, widest, words))
+    {
+      floatTooTall = !doneParsing;
+      return false;
+    }
   }
   // Measured before a preview's page too, so one set in the flow there is set so in both.
   if (previewElement >= 0 && !previewStarted) return true; // before the preview's page

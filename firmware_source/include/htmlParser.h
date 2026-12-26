@@ -256,6 +256,11 @@ public:
     // column of its width, placed beside the lines, then laid out in its box. While it is,
     // it is boxFloatElement, which is set as a block between boxLeft and boxRight.
     const xml::XMLElement *boxFloatElement = nullptr;
+    // A floated block of text that would not fit a page's height (layoutBoxFloat), which is
+    // then set in the flow as a block, broken across pages as one is: no page has room to
+    // float it, and gathered whole as a float of a few letters is (floatCapture), a float of
+    // 200 paragraphs asked for its text in one piece.
+    bool floatTooTall = false;
     bool drawingAhead = false; // a box drawn ahead, for a page float on a page drawn later
     // The side the chapter's first page is on (0 left, 1 right: chapters begin on the next
     // page), whether its layout depended on its pages' sides, and whether only targetPage is
