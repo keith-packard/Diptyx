@@ -1022,6 +1022,10 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
       }
       if (block)
       {
+        // The block before is finished first: drawing its last line may make a box owed
+        // (BoxSource), which records the first letter waiting where it is, and this block's
+        // is not that one.
+        contentParser->finishBlock(drawPage, styleHierarchy.back().align);
         const StyleMap &letter = firstLetterOf(element);
         if (!letter.empty())
         {
@@ -1033,7 +1037,6 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
           if (found != letter.end()) floats = trim(found->second) == "left" || trim(found->second) == "right";
           firstLetterStyle.apply(letter, floats);
         }
-        contentParser->finishBlock(drawPage, styleHierarchy.back().align);
         if (!style.paragraph || !ContentParser::readerSpacesParagraphs()) contentParser->addSpace(style.marginTop);
         isNewLine = true;
         afterBreak = false;
@@ -1788,6 +1791,7 @@ std::shared_ptr<const BoxSource> HtmlParser::boxSource(const xml::XMLElement &el
   box->parent = styleHierarchy.back();
   box->elementIndex = currentElementIndex;
   box->textNodeIndex = textNodeIndex;
+  if (firstLetterBlock) box->firstLetter = std::make_shared<const Style>(firstLetterStyle);
   return box;
 }
 
@@ -1905,6 +1909,10 @@ void HtmlParser::drawBoxAgain(const xml::XMLElement &element, const BoxSource &b
   styleHierarchy.assign(1, box.parent);
   currentElementIndex = box.elementIndex;
   textNodeIndex = box.textNodeIndex;
+  // The first letter as it waited at the box's start tag, not as it waits now. Pending, it
+  // stands as the box's own, so it ends with the box if the box has no letter for it.
+  firstLetterBlock = box.firstLetter ? &element : nullptr;
+  if (box.firstLetter) firstLetterStyle = *box.firstLetter;
   kept.pictured = drawBox(element, x, y, box.width);
 }
 

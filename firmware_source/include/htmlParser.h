@@ -40,6 +40,11 @@ struct BoxSource {
     int width = 0;
     Style parent;   // the style its own is computed beneath
     int elementIndex = 0, textNodeIndex = 0;
+    // A block's ::first-letter not yet laid out at its start tag, its style; null when none.
+    // The box is drawn later than its place, between the chapter's pieces, where the walk may
+    // have passed a block whose letter waits: drawn with that one, the heading in Peace
+    // Talks' chapter box took the drop cap of the paragraph after it.
+    std::shared_ptr<const Style> firstLetter;
 };
 
 class HtmlParser : public xml::XMLVisitor
