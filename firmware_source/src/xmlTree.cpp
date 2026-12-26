@@ -294,6 +294,7 @@ private:
     std::vector<Level, Memory::In<Level, Memory::xml>> levels;   // as long as the document (xmlTree.h)
     Memory::XmlString text;
     bool textCdata = false;
+    bool textFull = false;   // building the whole tree, the text has its fill (TREE_TEXT_MOST)
     bool done = false;
     // About what the element being read whole holds so far (XMLDocument::wholeBudget).
     size_t wholeBytes = 0;
@@ -434,8 +435,21 @@ void Reader::addText(const char *s, int length)
     if (pruned) return;
     // In pieces only as it streams: an element read whole holds its text anyway.
     bool pieces = TEXT_PIECE != SIZE_MAX && visitor && !levels.empty() && !levels.back().keep;
+    // Building the whole tree (a package's metadata, a container), a text is kept to its
+    // first TREE_TEXT_MOST bytes, ending at a whole character: a title of 10,000 words was
+    // held whole, 60 KB, and the book could not be opened.
+    if (textFull) return;
     // Line ends become newlines, as XML says (the default handler sees them as written).
     for (int i = 0; i < length; i++) {
+        if (!visitor && text.size() >= XMLDocument::TREE_TEXT_MOST) {
+            // Ended before a character the bound cut, and nothing more taken until it is kept.
+            size_t keep = text.size();
+            while (keep > 0 && (static_cast<unsigned char>(text[keep - 1]) & 0xc0) == 0x80) keep--;
+            if (keep > 0 && static_cast<unsigned char>(text[keep - 1]) >= 0xc0) keep--;
+            text.resize(keep);
+            textFull = true;
+            return;
+        }
         if (s[i] == '\r') {
             text += '\n';
             if (i + 1 < length && s[i + 1] == '\n') i++;
@@ -488,6 +502,7 @@ void Reader::flushPiece()
 // element's content (closing, with nothing before it).
 void Reader::flushText(bool cdata, bool closing)
 {
+    textFull = false;
     if (pruned || (text.empty() && !cdata)) return;
     precedingWhitespace = false;
     if (!cdata && text.find_first_not_of(" \t\n\r") == std::string::npos &&
@@ -659,7 +674,17 @@ void Reader::endElement()
         pruned--;
         return;
     }
-    pruned = 0;
+    if (pruned == 1) {
+        // A pruned element ends: it leaves the tree, as nothing within it was kept.
+        pruned = 0;
+        text.clear();
+        textFull = false;
+        precedingWhitespace = false;
+        XMLNode *parent = current->Parent();
+        parent->remove(current);
+        current = parent;
+        return;
+    }
     flushText(false, true);
     precedingWhitespace = false;
     if (within && --withinDepth == 0) {

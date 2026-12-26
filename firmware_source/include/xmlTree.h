@@ -242,9 +242,12 @@ public:
 
     // Read a whole document. nBytes (SIZE_MAX: up to a null) of xml.
     XMLError Parse(const char *xml, size_t nBytes = SIZE_MAX);
-    // Elements for which prune returns true are kept, with their attributes, but nothing
-    // within them: a book's manifest, read as a stream instead.
+    // Elements for which prune returns true are left out, with all within them: a book's
+    // manifest, read as a stream instead, and metadata nothing reads. prune sees an element as
+    // its start tag is read, its earlier siblings kept already in the tree. Whole, a text is
+    // kept to TREE_TEXT_MOST bytes.
     XMLError Parse(Source source, void *context, bool (*prune)(const XMLElement &) = nullptr);
+    static constexpr size_t TREE_TEXT_MOST = 2048;
     // Read a document from source, visiting each node as it is read rather than building
     // the whole tree first. An element is entered as soon as its start tag is read. Once it
     // is exited its children are let go, and it stays, without them, as an earlier sibling

@@ -239,17 +239,41 @@ static const char *localName(const char *name)
 }
 
 // The package's children other than its metadata: the manifest and spine, read as a stream
-// (OpfStream), and the guide and the like, unused.
+// (OpfStream), and the guide and the like, unused. Of the metadata (and OEB 1.0's dc-metadata
+// within it), only what is read is kept (a meta by its name or property), and at most
+// METADATA_OF_A_NAME of each: kept whole, a publisher's description (often escaped HTML) was
+// 15 KB in one book, which the X3 could not give in one piece, and a made-up book's 1,500
+// creators and subjects kept it from opening. Over 960 books the most of any of these is 68
+// metas (our Alice's, most of them for accessibility, unread), and 10 creators.
+static constexpr int METADATA_OF_A_NAME = 64;
+static bool metaRead(const xml::XMLElement &meta)
+{
+  static const char *const NAMES[] = {"cover", "calibre:title_sort", "calibre:series", "calibre:series_index"};
+  static const char *const PROPERTIES[] = {"file-as", "role", "belongs-to-collection", "collection-type", "group-position"};
+  const char *name = meta.Attribute("name"), *property = meta.Attribute("property");
+  for (const char *n : NAMES)
+    if (name && strcmp(name, n) == 0) return true;
+  for (const char *p : PROPERTIES)
+    if (property && strcmp(property, p) == 0) return true;
+  return false;
+}
 static bool pruneOutsideMetadata(const xml::XMLElement &element)
 {
   const xml::XMLNode *parent = element.Parent();
   const xml::XMLElement *parentElement = parent ? parent->ToElement() : nullptr;
   if (!parentElement) return false;
   const char *parentName = localName(parentElement->Name()), *name = localName(element.Name());
-  // The metadata's description, which nothing reads, is left out too: a publisher's blurb,
-  // often as escaped HTML, was 15 KB in one book, which the X3 could not give in one piece.
-  return (strcmp(parentName, "package") == 0 && strcmp(name, "metadata") != 0) ||
-         (strcmp(parentName, "metadata") == 0 && strcmp(name, "description") == 0);
+  if (strcmp(parentName, "package") == 0) return strcmp(name, "metadata") != 0;
+  if (strcasecmp(parentName, "metadata") != 0 && strcasecmp(parentName, "dc-metadata") != 0) return false;
+  static const char *const READ[] = {"title", "creator", "identifier", "language", "date", "dc-metadata"};
+  bool read = strcasecmp(name, "meta") == 0 && metaRead(element);
+  for (const char *r : READ) read = read || strcasecmp(name, r) == 0;
+  if (!read) return true;
+  // The element is in the tree already, its earlier siblings kept before it.
+  int same = 0;
+  for (const xml::XMLNode *n = parentElement->FirstChild(); n && n != &element; n = n->NextSibling())
+    if (const xml::XMLElement *e = n->ToElement(); e && strcasecmp(localName(e->Name()), name) == 0) same++;
+  return same >= METADATA_OF_A_NAME;
 }
 
 namespace {
