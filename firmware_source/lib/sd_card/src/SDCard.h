@@ -4,6 +4,7 @@
 #include <driver/sdmmc_types.h>
 #include <driver/sdspi_host.h>
 
+#include <algorithm>   // Diptyx: keepInWindow
 #include <ctime>
 #include <string>
 #include <vector>
@@ -34,6 +35,22 @@ public:
   // paths name the same directory. False if it cannot be opened. It reads a FatFS internal
   // and lives in SDCardFatfs.cpp for that reason.
   bool readDirectory(const std::string &path, uint32_t &cluster, std::vector<DirectoryEntry> &entries);
+  // Diptyx: a window of a directory, so a folder of any size is read in bounded memory: of the
+  // entries whose names come after after (byte order), the first most, in that order. Read
+  // whole each time, keeping only the window.
+  bool readDirectory(const std::string &path, uint32_t &cluster, const std::string &after, size_t most,
+                     std::vector<DirectoryEntry> &entries);
+  // Diptyx: the entry in its place in a window kept sorted and at most most long, a name met
+  // already (in the computer's folders the simulator joins) kept once.
+  static void keepInWindow(std::vector<DirectoryEntry> &window, size_t most, DirectoryEntry &&entry)
+  {
+    if (window.size() >= most && !(entry.name < window.back().name)) return;
+    auto at = std::lower_bound(window.begin(), window.end(), entry.name,
+                               [](const DirectoryEntry &e, const std::string &name) { return e.name < name; });
+    if (at != window.end() && at->name == entry.name) return;
+    window.insert(at, std::move(entry));
+    if (window.size() > most) window.pop_back();
+  }
   bool mountedSuccesfully = false;
   static const int MAX_MOUNT_ATTEMPTS = 5;
   int attempts = 0;            //mount attempts made, including the successful one

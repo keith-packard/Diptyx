@@ -82,3 +82,51 @@ bool SDCard::readDirectory(const std::string &path, uint32_t &cluster, std::vect
                 entries.push_back({name, false, (uint64_t)st.st_size, st.st_mtime});
     return true;
 }
+
+// As above, keeping only the window (SDCard::keepInWindow), which keeps a name once, as the
+// card's own folder comes first; so no set of the names seen is needed.
+bool SDCard::readDirectory(const std::string &path, uint32_t &cluster, const std::string &after, size_t most,
+                           std::vector<DirectoryEntry> &entries)
+{
+    bool fonts = path == "/sdcard/fonts";
+    entries.clear();
+    entries.reserve(most + 1);
+    cluster = 0;
+    bool any = false;
+    size_t read = 0;
+    struct stat st;
+    auto take = [&](std::string &&name, bool directory, uint64_t size, time_t modified) {
+        read++;
+        if (!after.empty() && !(after < name)) return;
+        keepInWindow(entries, most, {std::move(name), directory, size, modified});
+    };
+    auto list = [&](const std::string &folder) {
+        if (folder.empty() || hostStat(folder.c_str(), &st) != 0) return;
+        DIR *dir;
+        {
+            Sim::HostMemory host;
+            dir = __real_opendir(folder.c_str());
+        }
+        if (!dir) return;
+        if (!any) cluster = (uint32_t)st.st_ino;
+        any = true;
+        while (struct dirent *entry = readdir(dir)) {
+            std::string name = entry->d_name;
+            if (name == "." || name == "..") continue;
+            if (hostStat((folder + "/" + name).c_str(), &st) != 0) continue;
+            take(std::move(name), S_ISDIR(st.st_mode), (uint64_t)st.st_size, st.st_mtime);
+        }
+        closedir(dir);
+    };
+    {
+        Clock::Uncounted host;
+        list(Paths::mapWrite(path.c_str()));
+        list(Paths::sharedFolder(path.c_str()));
+    }
+    CardModel::folder(read);
+    if (!any && !fonts) return false;
+    if (fonts)
+        for (const auto &[name, file] : SystemFonts::all())
+            if (hostStat(file.c_str(), &st) == 0) take(std::string(name), false, (uint64_t)st.st_size, st.st_mtime);
+    return true;
+}

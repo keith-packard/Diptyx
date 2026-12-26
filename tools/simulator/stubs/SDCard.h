@@ -25,6 +25,7 @@
 #pragma once
 #include "driver/gpio.h"
 #include "freertos/task.h"
+#include <algorithm>
 #include <cstdint>
 #include <ctime>
 #include <string>
@@ -42,5 +43,18 @@ public:
     // A folder's entries, with their sizes and times; cluster is the folder's inode, which
     // the firmware uses to notice a folder met twice.
     bool readDirectory(const std::string &path, uint32_t &cluster, std::vector<DirectoryEntry> &entries);
+    // A window of a folder: of the entries whose names come after after, the first most, in
+    // byte order (as the device's, lib/sd_card/src/SDCard.h).
+    bool readDirectory(const std::string &path, uint32_t &cluster, const std::string &after, size_t most,
+                       std::vector<DirectoryEntry> &entries);
+    static void keepInWindow(std::vector<DirectoryEntry> &window, size_t most, DirectoryEntry &&entry)
+    {
+        if (window.size() >= most && !(entry.name < window.back().name)) return;
+        auto at = std::lower_bound(window.begin(), window.end(), entry.name,
+                                   [](const DirectoryEntry &e, const std::string &name) { return e.name < name; });
+        if (at != window.end() && at->name == entry.name) return;
+        window.insert(at, std::move(entry));
+        if (window.size() > most) window.pop_back();
+    }
     bool mountedSuccesfully = true;
 };

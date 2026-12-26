@@ -61,3 +61,25 @@ bool SDCard::readDirectory(const std::string &path, uint32_t &cluster, std::vect
     f_closedir(&dir);
     return true;
 }
+
+bool SDCard::readDirectory(const std::string &path, uint32_t &cluster, const std::string &after, size_t most,
+                           std::vector<DirectoryEntry> &entries)
+{
+    entries.clear();
+    cluster = 0;
+    if (!mountedSuccesfully || path.compare(0, m_mount_point.size(), m_mount_point) != 0) return false;
+    std::string fatPath = std::to_string(ff_diskio_get_pdrv_card(m_card)) + ":" + path.substr(m_mount_point.size());
+    if (fatPath.back() == ':') fatPath += "/";
+    FF_DIR dir;
+    if (f_opendir(&dir, fatPath.c_str()) != FR_OK) return false;
+    cluster = dir.obj.sclust;
+    entries.reserve(most + 1);
+    FILINFO info;
+    while (f_readdir(&dir, &info) == FR_OK && info.fname[0]) {
+        std::string name = info.fname;
+        if (!after.empty() && !(after < name)) continue;
+        keepInWindow(entries, most, {std::move(name), (info.fattrib & AM_DIR) != 0, (uint64_t)info.fsize, fatTime(info.fdate, info.ftime)});
+    }
+    f_closedir(&dir);
+    return true;
+}

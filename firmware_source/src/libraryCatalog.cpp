@@ -197,22 +197,45 @@ void removeRuns()
     for (const Found &f : findRuns(next)) remove(runPath(f.name).c_str());
 }
 
-// The card's books in the path order (Catalog::pathKey): each folder read once, in one pass
-// (SDCard::readDirectory), its names in byte order, a folder's books met as its name comes,
-// skipping what the library's listing skips (BookHandler::listBooks): the fonts, the books'
-// records, the hyphenation patterns, and hidden names, and a folder already being read
-// further up (a damaged card's loops). Nothing is kept but each level's listing.
+// The card's books in the path order (Catalog::pathKey): each folder's names in byte order, a
+// folder's books met as its name comes, skipping what the library's listing skips
+// (BookHandler::listBooks): the fonts, the books' records, the hyphenation patterns, and
+// hidden names, and a folder already being read further up (a damaged card's loops). A folder
+// is read a window at a time, the next WINDOW names after the last (SDCard's windowed
+// readDirectory), each level holding one window: listed whole, 960 folders at the card's top
+// asked for 40 KB in one piece, and the library was left empty.
+static constexpr size_t WINDOW = 32;
+
+void visitWindow(const std::string &dir, const std::vector<SDCard::DirectoryEntry> &entries, std::vector<uint32_t> &above,
+                 const std::function<void(const std::string &path, uint64_t size, time_t modified)> &each);
+
 void walk(const std::string &dir, std::vector<uint32_t> &above,
           const std::function<void(const std::string &path, uint64_t size, time_t modified)> &each)
 {
     Device &dev = Device::getInstance();
+    if ((int)above.size() >= DEEPEST) return;
     uint32_t cluster = 0;
     std::vector<SDCard::DirectoryEntry> entries;
-    if ((int)above.size() >= DEEPEST || !dev.sd->readDirectory(dir, cluster, entries)) return;
-    if (cluster && std::find(above.begin(), above.end(), cluster) != above.end()) return;
-    above.push_back(cluster);
-    std::sort(entries.begin(), entries.end(),
-              [](const SDCard::DirectoryEntry &a, const SDCard::DirectoryEntry &b) { return a.name < b.name; });
+    std::string after;
+    bool first = true;
+    while (dev.sd->readDirectory(dir, cluster, after, WINDOW, entries)) {
+        if (first) {
+            if (cluster && std::find(above.begin(), above.end(), cluster) != above.end()) return;
+            above.push_back(cluster);
+            first = false;
+        }
+        if (entries.empty()) break;
+        after = entries.back().name;
+        visitWindow(dir, entries, above, each);
+        if (entries.size() < WINDOW) break;
+    }
+    if (!first) above.pop_back();
+}
+
+// A window's entries, in name order: books met, folders walked in turn.
+void visitWindow(const std::string &dir, const std::vector<SDCard::DirectoryEntry> &entries, std::vector<uint32_t> &above,
+                 const std::function<void(const std::string &path, uint64_t size, time_t modified)> &each)
+{
     for (const SDCard::DirectoryEntry &entry : entries) {
         // Hidden ones too: other firmware's caches (CrossInk's .crosspoint holds text files,
         // which would be listed as books).
@@ -225,7 +248,6 @@ void walk(const std::string &dir, std::vector<uint32_t> &above,
         } else if (checkValidFileExtension(entry.name.c_str()))
             each(path, entry.size, entry.modified);
     }
-    above.pop_back();
 }
 
 } // namespace
