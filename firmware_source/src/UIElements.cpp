@@ -6,7 +6,6 @@
 #include "menuTitle.h"
 #include <algorithm>
 #include <strings.h>
-#include <set>
 #include "esp_log.h"
 
 // Menus are laid out in the interface font at the menu text size. Each item has a line for
@@ -35,8 +34,16 @@ MenuMetrics menuMetrics(Renderer *renderer)
 static std::string fitText(Renderer *renderer, std::string text, bool bold, int pixels, int width)
 {
     if (renderer->uiTextWidth(text, bold, pixels) <= width) return text;
-    static std::set<std::string> logged;
-    if (logged.insert(text).second) ESP_LOGW("menu", "shortened to fit: %s", text.c_str());
+    // The texts logged, by their hashes, the last 32: a set of the texts themselves kept every
+    // long title the menus had shown, for as long as the firmware ran.
+    static uint32_t logged[32];
+    static unsigned nextLogged = 0;
+    uint32_t hash = 2166136261u;   // FNV-1a
+    for (unsigned char c : text) hash = (hash ^ c) * 16777619u;
+    if (std::find(std::begin(logged), std::end(logged), hash) == std::end(logged)) {
+        logged[nextLogged++ % 32] = hash;
+        ESP_LOGW("menu", "shortened to fit: %s", text.c_str());
+    }
     while (!text.empty() && renderer->uiTextWidth(text + "…", bold, pixels) > width) {
         while (!text.empty() && (text.back() & 0xC0) == 0x80) text.pop_back();
         if (!text.empty()) text.pop_back();
