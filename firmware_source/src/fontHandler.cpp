@@ -1326,7 +1326,7 @@ void FontHandler::useBook(const std::string &book)
     // Swapped with an empty list rather than cleared, so its storage goes too: kept, it held
     // the most families any book had (1.9 KB of the lasting pool) from book to book.
     decltype(embeddedFamilies)().swap(embeddedFamilies);
-    familyByName.clear();
+    decltype(familyByName)().swap(familyByName);   // and its buckets, which clear keeps
     // The choices name the last book's own families by number, which this book reuses.
     faceChoices.clear();
     // The last book's shaped words are of faces just closed, never to be asked for again;

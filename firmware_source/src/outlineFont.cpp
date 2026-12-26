@@ -696,7 +696,9 @@ void OutlineFont::clearCache()
     }
     glyphCount -= cache.size();
     glyphStats.holds(glyphBytes, glyphCount);
-    cache.clear();
+    // Swapped, as clear keeps the buckets: a face kept as a member (the book font's) held them
+    // past its glyphs, into the next mode.
+    decltype(cache)().swap(cache);
     syncGlyphs();
     // The glyph indexes stay right at any size; the advances do not.
     forgetAdvances();
