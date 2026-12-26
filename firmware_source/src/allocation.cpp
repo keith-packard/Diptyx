@@ -673,6 +673,7 @@ void Memory::report(const char *where, const char *what) noexcept
 }
 
 #ifdef DIPTYX_SIMULATOR
+extern "C" void *__libc_malloc(size_t);
 static thread_local int unfailing = 0;
 Memory::Unfailing::Unfailing() { unfailing++; }
 Memory::Unfailing::~Unfailing() { unfailing--; }
@@ -732,6 +733,16 @@ static void releaseStorm() {}
 static void *allocate(std::size_t size, void *caller)
 {
     if (size == 0) size = 1;
+#ifdef DIPTYX_SIMULATOR
+    // The simulator's own work (Unfailing: a card path mapped to the computer's, inside a C
+    // library call) is the computer's memory: in the firmware's pools, a long host path
+    // took the book's memory, and once they were full it threw through the C library's
+    // stat, which ended the simulator (Rust in Action).
+    if (unfailing) {
+        if (void *block = __libc_malloc(size)) return block;
+        throw std::bad_alloc();
+    }
+#endif
     allocated.fetch_add(1, std::memory_order_relaxed);
     if (xTaskGetCurrentTaskHandle() == mainTask) serveAsked();
     releaseStorm();
