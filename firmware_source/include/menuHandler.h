@@ -113,6 +113,11 @@ class MenuHandler
         void sentPages() { sentMenu = currentElement.get(); menuSent = renderer->epd.updates; }
         const UIElement *sentMenu = nullptr;
         unsigned menuSent = ~0u;
+        // The menu last shown, and whether a picker was open in it, for a change of screen to
+        // take the full update owed (showMenu); by address, as holding it held the menu, and
+        // its items, after the menus were let go (release).
+        const UIElement *shownElement = nullptr;
+        bool shownPicker = false;
         std::string showcasePage();
     public:
         std::shared_ptr<UIElement> currentElement;

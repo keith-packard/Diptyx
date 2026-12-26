@@ -164,6 +164,7 @@ void MenuHandler::release()
     fontPicker.reset();
     sentMenu = nullptr;
     menuSent = ~0u;
+    shownElement = nullptr;
     owed = Owed::None;
     built = false;
 }
@@ -3318,11 +3319,9 @@ void MenuHandler::showMenu()
     // each press after it waiting as long, when moving quickly through the library.
     bool hurried = drafting() && renderer->epd.hurried();
     {
-        static std::shared_ptr<UIElement> shownElement;
-        static bool shownPicker = false;
         bool picker = openPicker(std::static_pointer_cast<MenuElement>(currentElement)) != nullptr;
-        if ((currentElement != shownElement || picker != shownPicker) && !hurried) renderer->epd.takeDueRefresh();
-        shownElement = currentElement;
+        if ((currentElement.get() != shownElement || picker != shownPicker) && !hurried) renderer->epd.takeDueRefresh();
+        shownElement = currentElement.get();
         shownPicker = picker;
     }
     //this->displayIdleCallbackReturn = nullptr;
