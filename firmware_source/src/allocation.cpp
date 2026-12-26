@@ -433,6 +433,14 @@ void *Memory::Pool::allocate(size_t bytes)
 {
     if (!pageTotal || xTaskGetCurrentTaskHandle() != mainTask) return nullptr;
     if (slot < 0 && !bind()) return nullptr;
+#ifdef HAVE_TLSF
+    // The simulator's cap on a single request (tlsfHeapCap), which a pool's blocks are under
+    // as the heap's are.
+    if (tlsfHeapCapRefuses(bytes)) {
+        PoolAccess::spill(*this, bytes);
+        return nullptr;
+    }
+#endif
     Slot &s = slots[slot];
     void *block = tlsf_malloc(s.tlsf, bytes);
     // Else a page more, or a run of them for a larger block; once more after the caches

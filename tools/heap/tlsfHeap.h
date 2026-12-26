@@ -71,6 +71,13 @@ void tlsfHeapTrace(const char *path);
 // While tracing, an allocation made elsewhere (a pool's block within its pages, which the heap
 // sees only as the page), written as the heap's own are, from the stack its caller took.
 void tlsfHeapTraceNote(size_t size, void *const *frames, int depth);
+// The cap: from now on, a request of more than bytes (0 for none) is reported on standard
+// error with its call stack, once per stack (and again when larger), and with refuse it is
+// refused, as one the heap could not meet. tlsfHeapCapRefuses is the check, for the pools'
+// blocks too; tlsfHeapOverCap counts the requests over it since the cap was set.
+void tlsfHeapCap(size_t bytes, bool refuse);
+bool tlsfHeapCapRefuses(size_t size);
+long tlsfHeapOverCap();
 // Allocations by call stack, from the first call on: each stack's largest, count, and bytes,
 // written to path (a line each, then the stack as a dump gives it) and counted afresh.
 void tlsfHeapSites(const char *path);

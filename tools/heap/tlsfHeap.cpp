@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <atomic>
 #include <mutex>
+#include <new>
 #include <string>
 #include <unordered_map>
 #include <signal.h>
@@ -136,21 +137,125 @@ static void writeFrames(FILE *f, void *const *frames, int depth)
 }
 
 // Allocations by call stack (tlsfHeapSites): the largest asked for, how many, and their bytes.
+// The tables of the heap's own accounts, from glibc directly: through operator new, which
+// the firmware takes over (its pools first), they would take the firmware's own memory, and
+// under the X3's model (--tlsf x3) recording sites left books short.
+template <typename T>
+struct HostAllocator {
+    using value_type = T;
+    HostAllocator() = default;
+    template <typename U>
+    HostAllocator(const HostAllocator<U> &) {}
+    T *allocate(size_t n)
+    {
+        if (void *p = __libc_malloc(n * sizeof(T))) return static_cast<T *>(p);
+        throw std::bad_alloc();
+    }
+    void deallocate(T *p, size_t) { __libc_free(p); }
+    template <typename U>
+    bool operator==(const HostAllocator<U> &) const { return true; }
+    template <typename U>
+    bool operator!=(const HostAllocator<U> &) const { return false; }
+};
+using HostString = std::basic_string<char, std::char_traits<char>, HostAllocator<char>>;
+// A table itself, made and let go in glibc's memory too.
+template <typename T>
+static T *hostNew()
+{
+    void *p = __libc_malloc(sizeof(T));
+    if (!p) throw std::bad_alloc();
+    return new (p) T();
+}
+template <typename T>
+static void hostDelete(T *p)
+{
+    if (!p) return;
+    p->~T();
+    __libc_free(p);
+}
+template <typename V>
+using HostTable = std::unordered_map<HostString, V, std::hash<HostString>, std::equal_to<HostString>,
+                                     HostAllocator<std::pair<const HostString, V>>>;
+
+// Deep enough to pass the allocator's own layers (a pool, Memory, operator new, the
+// container) and reach the code that asked.
+static const int SITE_FRAMES = 20;
 struct Site {
     size_t most = 0, bytes = 0;
     long count = 0;
     int depth = 0;
-    void *frames[10];
+    void *frames[SITE_FRAMES];
 };
-static std::unordered_map<std::string, Site> *sites = nullptr;
+static HostTable<Site> *sites = nullptr;
+
+// The cap (tlsfHeapCap): requests over it, by call stack, each reported once as it is first
+// seen; refused too if asked.
+static size_t capBytes = 0;
+static bool capRefuses = false;
+static HostTable<size_t> *overCap = nullptr;
+static long overCapCount = 0;
+
+static void writeFrames(FILE *f, void *const *frames, int depth);
+
+// Whether a request of size, from the stack given (its first two frames the allocator's),
+// is over the cap: noted, and reported where its stack is new or its size the largest yet.
+static bool overTheCap(size_t size, void *const *frames, int depth)
+{
+    if (!capBytes || size <= capBytes || depth <= 2) return false;
+    overCapCount++;
+    int n = std::min(depth - 2, SITE_FRAMES);
+    bool was = recording;
+    recording = true;   // the table and the report are glibc's
+    if (!overCap) overCap = hostNew<HostTable<size_t>>();
+    size_t &most = (*overCap)[HostString((const char *)(frames + 2), n * sizeof(void *))];
+    if (size > most) {
+        most = size;
+        fprintf(stderr, "cap: %zu bytes asked, over %zu%s, from", size, capBytes, capRefuses ? " (refused)" : "");
+        writeFrames(stderr, frames, n + 2);
+        fputc('\n', stderr);
+    }
+    recording = was;
+    return capRefuses;
+}
+
+bool tlsfHeapCapRefuses(size_t size)
+{
+    if (!capBytes || size <= capBytes || recording) return false;
+    std::lock_guard<std::recursive_mutex> guard(lock);
+    void *frames[SITE_FRAMES + 2];
+    bool was = recording;
+    recording = true;   // backtrace's own allocations are glibc's
+    int depth = backtrace(frames, SITE_FRAMES + 2);
+    recording = was;
+    return overTheCap(size, frames, depth);
+}
+
+void tlsfHeapCap(size_t bytes, bool refuse)
+{
+    std::lock_guard<std::recursive_mutex> guard(lock);
+    capBytes = bytes;
+    capRefuses = refuse;
+    bool was = recording;
+    recording = true;
+    hostDelete(overCap);
+    overCap = nullptr;
+    recording = was;
+    overCapCount = 0;
+}
+
+long tlsfHeapOverCap()
+{
+    std::lock_guard<std::recursive_mutex> guard(lock);
+    return overCapCount;
+}
 
 static void noteSite(size_t size, void *const *frames, int depth)
 {
     if (!sites || depth <= 2) return;
-    int n = std::min(depth - 2, 10);
+    int n = std::min(depth - 2, SITE_FRAMES);
     bool was = recording;
     recording = true;   // the table is glibc's
-    Site &s = (*sites)[std::string((const char *)(frames + 2), n * sizeof(void *))];
+    Site &s = (*sites)[HostString((const char *)(frames + 2), n * sizeof(void *))];
     recording = was;
     if (!s.depth) {
         s.depth = n;
@@ -171,14 +276,14 @@ void tlsfHeapSites(const char *path)
             for (const auto &[key, s] : *sites) {
                 fprintf(f, "%zu\t%ld\t%zu", s.most, s.count, s.bytes);
                 // writeFrames skips the allocator's two frames, which the key has left out.
-                void *frames[12] = {nullptr, nullptr};
+                void *frames[SITE_FRAMES + 2] = {nullptr, nullptr};
                 memcpy(frames + 2, s.frames, s.depth * sizeof(void *));
                 writeFrames(f, frames, s.depth + 2);
                 fputc('\n', f);
             }
             fclose(f);
         }
-    if (!sites) sites = new std::unordered_map<std::string, Site>();
+    if (!sites) sites = hostNew<HostTable<Site>>();
     else sites->clear();
     recording = was;
 }
@@ -346,6 +451,10 @@ void *tlsfHeapTake(size_t size, size_t align, bool *refused)
     if (!tlsf || recording) return nullptr;
     std::lock_guard<std::recursive_mutex> guard(lock);
     AllocatorAtWork work;
+    if (tlsfHeapCapRefuses(size)) {
+        if (refused) *refused = true;
+        return nullptr;
+    }
     if (size > stats.largestAsked) {
         stats.largestAsked = size;
         recording = true;   // backtrace's own allocations are glibc's

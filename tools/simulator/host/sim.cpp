@@ -385,6 +385,19 @@ static void run(const std::string &command)
         tlsfHeapSites(command.size() > 11 ? command.c_str() + 11 : nullptr);
         printf("sites %s\n", command.size() > 11 ? command.c_str() + 11 : "started");
         fflush(stdout);
+    } else if (command.rfind("cap ", 0) == 0 || command == "cap") {
+        // "cap BYTES [refuse]": from now on, each request over BYTES reported with its call
+        // stack (and refused with "refuse"); "cap 0" ends it; "cap" alone counts them.
+        if (command.size() > 4) {
+            char mode[16] = "";
+            unsigned long bytes = 0;
+            sscanf(command.c_str() + 4, "%lu %15s", &bytes, mode);
+            tlsfHeapCap(bytes, strcmp(mode, "refuse") == 0);
+            printf("cap %lu%s\n", bytes, strcmp(mode, "refuse") == 0 ? " refusing" : "");
+        } else {
+            printf("cap: %ld requests over it\n", tlsfHeapOverCap());
+        }
+        fflush(stdout);
     } else if (command == "access tick") {
         tlsfHeapAccessTick();
     } else if (command.rfind("access dump ", 0) == 0) {
