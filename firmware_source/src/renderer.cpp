@@ -2,6 +2,7 @@
 #include "profile.h"
 #include "frame.h"
 #include "displayList.h"
+#include <climits>
 #include <cmath>
 #include "lineBreak.h"
 #include "ninep.h"
@@ -1074,9 +1075,17 @@ int Renderer::drawTextLine(int x, int baseline, const std::vector<int> &codes, c
     return x;
 }
 
+// The most characters of interface text a line is set for: more than any line holds, at the
+// smallest size. Set whole, a long text made an array of all its characters (60 bytes each),
+// 90 KB for a book's title of 1,500, and wrapping it set the rest again for each line. A
+// text's width is its first LINE_MOST's, wider than any room; what is drawn past them would
+// be past the page's edge.
+static constexpr size_t LINE_MOST = 128;
+
 int Renderer::textWidthIn(const std::string &utf8, const FontHandler::TextStyle &style)
 {
     std::vector<int> codes = utf8ToCodePoints(utf8);
+    if (codes.size() > LINE_MOST) codes.resize(LINE_MOST);
     std::vector<TextCharacter> chars;
     setText(codes, style, chars);
     return textLineWidth(chars);
@@ -1085,6 +1094,7 @@ int Renderer::textWidthIn(const std::string &utf8, const FontHandler::TextStyle 
 int Renderer::drawTextIn(int x, int baseline, const std::string &utf8, const FontHandler::TextStyle &style, bool color)
 {
     std::vector<int> codes = utf8ToCodePoints(utf8);
+    if (codes.size() > LINE_MOST) codes.resize(LINE_MOST);
     std::vector<TextCharacter> chars;
     setText(codes, style, chars);
     if (!mirroring()) return drawTextLine(x, baseline, codes, chars, color);
@@ -1114,9 +1124,12 @@ static bool cuttable(const std::vector<int> &codes, size_t i)
 std::string Renderer::fitText(const std::string &utf8, const FontHandler::TextStyle &style, int width)
 {
     std::vector<int> codes = utf8ToCodePoints(utf8);
+    // Longer than a line could be, it is cut: only its beginning is set.
+    bool longer = codes.size() > LINE_MOST;
+    if (longer) codes.resize(LINE_MOST);
     std::vector<TextCharacter> chars;
     setText(codes, style, chars);
-    if (textLineWidth(chars) <= width) return utf8;
+    if (!longer && textLineWidth(chars) <= width) return utf8;
     int ellipsis = textWidthIn("…", style);
     // The longest beginning that fits with the ellipsis after it, cut where a letter keeps
     // its marks: first by the characters' widths (a shaped word's on its first character, so
@@ -1136,9 +1149,11 @@ std::vector<std::string> Renderer::wrapText(const std::string &utf8, const FontH
     std::vector<int> codes = utf8ToCodePoints(utf8);
     size_t n = codes.size();
     std::vector<TextCharacter> chars;
-    // The width of codes[from, to), less the spaces it ends with.
+    // The width of codes[from, to), less the spaces it ends with; past LINE_MOST characters,
+    // wider than any line, unmeasured.
     auto measure = [&](size_t from, size_t to) {
         while (to > from && codes[to - 1] == ' ') to--;
+        if (to - from > LINE_MOST) return INT_MAX;
         std::vector<int> part(codes.begin() + from, codes.begin() + to);
         setText(part, style, chars);
         return textLineWidth(chars);
@@ -1160,7 +1175,7 @@ std::vector<std::string> Renderer::wrapText(const std::string &utf8, const FontH
             break;
         }
         size_t word = 0, cluster = 0;
-        for (size_t i = start + 1; i < n; i++) {
+        for (size_t i = start + 1; i < n && i <= start + LINE_MOST; i++) {
             int kind = opportunity(i);
             if (!kind) continue;
             if (measure(start, i) > width) break;
