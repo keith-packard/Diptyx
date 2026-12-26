@@ -61,7 +61,7 @@ ContentParser::ContentParser(Renderer* renderer)
         spare.lent = true;
         auto unlend = Memory::onUnwind([] { spare.lent = false; });
         {
-            Memory::Region::Use region(Memory::lasting);
+            Memory::Region::Use region(Memory::modePool());
             spare.paragraphText.reserve(BIDI_PARAGRAPH_LIMIT + 256);
             spare.textOverflowBuffer.reserve(1024);
             // A line's and a word's characters, which grew by doubling as longer ones came,

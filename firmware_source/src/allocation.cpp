@@ -177,8 +177,9 @@ static int pageOf(const void *block)
 
 // Each pool's TLSF heap, in a slot of its own, so that when a pool ends with blocks held, the
 // heap that holds them stays until they are freed (draining): the six that last (lasting,
-// kept, faces, json, xml, view), and two for arenas, which nest (a picture's within a compile).
-static const int SLOTS = 8;
+// kept, faces, json, xml, view), the mode's (menus or book), two for arenas, which nest (a
+// picture's within a compile), and one for a mode ended with blocks held.
+static const int SLOTS = 10;
 static const size_t MOST_SEGMENT = 128 * 1024;   // the most a block of a pool may hold
 struct Slot {
     alignas(8) uint8_t control[256 * sizeof(void *)];   // TLSF's control: 920 bytes, or 1,788 with 64-bit pointers
@@ -192,7 +193,7 @@ struct Slot {
 };
 static Slot slots[SLOTS];
 
-// The pool the main task's allocations come from (lasting, with none).
+// The pool the main task's allocations come from (the mode's, with none).
 static Memory::Pool *currentPool = nullptr;
 
 Memory::Pool Memory::lasting("lasting");
@@ -201,6 +202,10 @@ Memory::Pool Memory::faces("faces");
 Memory::Pool Memory::json("json");
 Memory::Pool Memory::xml("xml");
 Memory::Pool Memory::view("view");
+Memory::Pool Memory::menus("menus");
+Memory::Pool Memory::book("book");
+// The mode's pool (enterMode): lasting until the first mode.
+static Memory::Pool *modeOf = &Memory::lasting;
 
 #if defined(__linux__)
 // On a computer (the simulator), an address in the program counted from its start, as
@@ -310,7 +315,30 @@ void Memory::Pool::dumpAll(const char *dir) { dumpEachPool(dir); }
 #else
 static void recordStack(const void *, int) {}
 static void forgetStack(const void *) {}
-static void printHeld(const char *, int) {}
+// Without the simulator's stacks, each block of slot's pool held, by its size and its first
+// bytes, which mostly say what it is (a string's text, an object's vtable, a path): walked
+// through the pool's segments, the first 24.
+static void printHeld(const char *where, int slot)
+{
+    struct Walk { const char *where; int shown; } walk{where, 0};
+    for (int page = 0; page < pageTotal; page++) {
+        if (pageInfo[page].slot != slot || pageInfo[page].first != page) continue;
+        tlsf_walk_pool(pageAddress(page), [](void *block, size_t size, int used, void *user) {
+            Walk &w = *static_cast<Walk *>(user);
+            if (!used || w.shown++ >= 24) return true;
+            const uint8_t *b = static_cast<const uint8_t *>(block);
+            char hex[16 * 3 + 1], text[17];
+            for (int i = 0; i < 16; i++) {
+                uint8_t c = i < (int)size ? b[i] : 0;
+                snprintf(hex + 3 * i, 4, "%02x ", c);
+                text[i] = c >= 0x20 && c < 0x7f ? (char)c : '.';
+            }
+            text[16] = 0;
+            ESP_LOGW(TAG, "%s: held, %u bytes at %p: %s|%s|", w.where, (unsigned)size, block, hex, text);
+            return true;
+        }, &walk);
+    }
+}
 static void peakDump(const char *, int, size_t) {}
 static void failDump() {}
 #endif
@@ -381,21 +409,67 @@ struct Memory::PoolAccess {
 
 Memory::Pool::Pool(const char *name) : name(name) {}
 
-Memory::Pool::~Pool()
+Memory::Pool::~Pool() { end(); }
+
+int Memory::Pool::end()
 {
-    if (slot < 0) return;
+    if (currentPool == this) currentPool = nullptr;
+    if (slot < 0) return 0;
     Slot &s = slots[slot];
+    int held = s.blocks;
     if (s.spare >= 0) removeSegment(s, s.spare);
     if (s.blocks == 0) {
         s = Slot();
     } else {
         // Its blocks outlived it: their pages, and its heap, stay until they are freed.
         ESP_LOGW(TAG, "%s ended with %d blocks held: %d pages are kept until they are freed", name, s.blocks, s.pages);
-        static int reported = 0;   // TEMPORARY: what outlives the layout's pools
+        static int reported = 0;   // the first few pools' only, as each may log 24 blocks
         if (reported++ < 12) reportHeld("outlived its pool");
         s.pool = nullptr;
     }
-    if (currentPool == this) currentPool = nullptr;
+    slot = -1;
+    return held;
+}
+
+Memory::Pool &Memory::modePool() { return *modeOf; }
+
+int Memory::enterMode(Pool &mode)
+{
+    Pool *was = modeOf;
+    modeOf = &mode;
+    if (!pageTotal) return 0;
+    int left = 0;
+    // A mode entered again (one book after another) starts afresh too. One whose blocks are
+    // not all freed keeps its heap and their pages, its next visit going on in them, rather
+    // than draining in a slot of its own: a few blocks never freed, each left a slot draining,
+    // and once the slots ran out a book's pool had none and took from the heap.
+    if (was != &lasting) {
+        if (int held = was->held()) {
+            ESP_LOGW(TAG, "%s ends with %d blocks held, kept for its next visit", was->name, held);
+            was->reportHeld("left by its mode");
+            left += held;
+        } else {
+            was->end();
+        }
+    }
+    // The pools of no one mode: by now each mode has let go of what it put in them.
+    for (Pool *pool : {&kept, &faces, &json, &xml, &view})
+        if (int held = pool->held()) {
+            ESP_LOGW(TAG, "%s holds %d blocks as %s begins", pool->name, held, mode.name);
+            pool->reportHeld("left at a change of mode");
+            left += held;
+        }
+    // What lasts is made at startup; a change of mode adds none.
+    static int lastingHeld = -1;
+    int now = lasting.held();
+    if (lastingHeld >= 0 && now > lastingHeld) {
+        ESP_LOGW(TAG, "lasting holds %d blocks more than at the last change of mode", now - lastingHeld);
+        left += now - lastingHeld;
+    }
+    lastingHeld = now;
+    ESP_LOGI(TAG, "mode: %s, from %s, %d blocks left", mode.name, was->name, left);
+    Pool::report();
+    return left;
 }
 
 bool Memory::Pool::bind()
@@ -430,6 +504,10 @@ static void unpoison(void *, size_t) {}
 #endif
 
 static void checkPool(tlsf_t tlsf, const char *where, size_t bytes);
+
+static bool outsidePools = false;
+Memory::OutsidePools::OutsidePools() : was(outsidePools) { outsidePools = true; }
+Memory::OutsidePools::~OutsidePools() { outsidePools = was; }
 
 void *Memory::Pool::allocate(size_t bytes)
 {
@@ -493,7 +571,8 @@ Memory::Pool::Use::~Use() { currentPool = was; }
 
 void *Memory::Pool::take(size_t bytes)
 {
-    return (currentPool ? currentPool : &lasting)->allocate(bytes);
+    if (outsidePools) return nullptr;   // the heap's, as the caller then takes it from there
+    return (currentPool ? currentPool : modeOf)->allocate(bytes);
 }
 
 #ifdef DIPTYX_SIMULATOR
@@ -597,7 +676,7 @@ Memory::Arena::Arena(const char *name) : Pool(name), current(*this) { high = fal
 
 Memory::Arena::~Arena() {}
 
-Memory::Arena::Pause::Pause() : Use(lasting) {}
+Memory::Arena::Pause::Pause() : Use(*modeOf) {}
 
 // For stb_image, which is C (lib/stb_image/src/stb_image.c).
 extern "C" void *memoryAllocate(size_t bytes)

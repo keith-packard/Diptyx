@@ -1378,7 +1378,7 @@ void FontHandler::addEmbeddedFace(const std::string &book, const std::string &fa
                                   bool italic, const std::string &inBook)
 {
     // The book's faces last as long as the book is open, whatever layout's arena names them.
-    Memory::Region::Use region(Memory::lasting);
+    Memory::Region::Use region(Memory::modePool());
     std::string path = BOOK_FONT + inBook;
     useBook(book);
     auto known = std::find_if(embeddedFamilies.begin(), embeddedFamilies.end(),

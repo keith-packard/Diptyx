@@ -84,9 +84,10 @@ namespace Memory {
     // Pages and pools. Without PSRAM, the main task's memory is pages of PAGE bytes, taken from
     // the heap at startup (startPages), and each allocation comes from the pool of its
     // lifetime, which takes pages as it needs them and gives each back once nothing is left on
-    // it: what lasts as long as a book or the program (lasting), what a cache keeps from one
-    // layout pass to the next (kept), and what a bounded job, such as a chapter's layout, makes
-    // and frees (an Arena). So no lifetime's blocks are set among another's: the X3's heap,
+    // it: what lasts as long as the program (lasting), what the menus or a book keep while
+    // they are shown (the mode's, menus or book), what a cache keeps from one layout pass to
+    // the next (kept), and what a bounded job, such as a chapter's layout, makes and frees (an
+    // Arena). So no lifetime's blocks are set among another's: the X3's heap,
     // one heap for all, broke into a thousand holes between the caches' entries and the
     // layout's blocks, with 40 KB free and nothing larger than 3 KB. Within a pool, blocks are
     // kept by TLSF (components/tlsf), its pages added to it as pools; a run of pages makes a
@@ -134,6 +135,11 @@ namespace Memory {
         static bool give(void *block);
         static bool resize(void *block, size_t bytes, void *&moved);
         static size_t usable(const void *block);
+        // End it: its pages go back, and it starts afresh when next used. Blocks still held
+        // are logged (in the simulator, with their call stacks), and keep their pages until
+        // they are freed (only the first few pools ended so log them). Returns how many were
+        // held.
+        int end();
         // Its pages now and at most, its blocks' bytes at most, and its blocks held.
         int pages() const;
         int highestPages() const { return mostPages; }
@@ -165,9 +171,9 @@ namespace Memory {
         size_t largestSpilled = 0;
         bool bind();
     };
-    // What lasts as long as a book or the program; and what a cache keeps from one layout pass
-    // to the next (the glyphs, the style memo, rules read from the card's style sheets, the
-    // fonts' objects and HarfBuzz's work): the caches give way to each other.
+    // What lasts as long as the program, made at startup; and what a cache keeps from one
+    // layout pass to the next (the glyphs, the style memo, rules read from the card's style
+    // sheets, the fonts' objects and HarfBuzz's work): the caches give way to each other.
     extern Pool lasting;
     extern Pool kept;
     // FreeType's blocks: each open face's tables and its sizes' hinting, which last while it
@@ -182,12 +188,41 @@ namespace Memory {
     extern Pool xml;
     // An open book's view (View, below).
     extern Pool view;
+    // The modes' pools: what the menus make while they are shown, and what a book makes
+    // while it is read. The mode's pool is where a block comes from with no Use held (before
+    // the first mode, startup's, lasting). Each mode is ended whole as the device changes to
+    // the other, so neither depends on what the other left, nor finds its pages broken up
+    // by it: what crosses is a small record each keeps in static memory (the book's path,
+    // the menu's place), and what lasts (the settings, the fonts' index, the stash) is made
+    // once, at startup, in lasting.
+    extern Pool menus;
+    extern Pool book;
+    // Change to mode, ending the mode before it (the same mode, entered again, starts
+    // afresh). By then that mode's pool, and kept, faces, json, xml, and view, should hold
+    // no block, and lasting none more than at the change before: each block left is logged
+    // (with its call stack in the simulator, its first bytes on the device), and a mode
+    // ending with blocks keeps its pool, and their pages, for its next visit. Returns how
+    // many blocks were left.
+    int enterMode(Pool &mode);
+    // The pool of the mode the device is in (lasting, before the first).
+    Pool &modePool();
+    // While one is held, the main task's allocations with no pool named come from the heap,
+    // as the other tasks' do: for a library that keeps what it makes past any mode, as NVS
+    // keeps its entries' lists (each settings save left a block in the mode's pool, holding
+    // its page after the mode ended).
+    struct OutsidePools {
+        OutsidePools();
+        ~OutsidePools();
+        OutsidePools(const OutsidePools &) = delete;
+        OutsidePools &operator=(const OutsidePools &) = delete;
+        bool was;
+    };
     using Region = Pool;
 
     // A bounded job's pool, current from when it is made until it ends (a chapter's layout,
     // a book's reading for the catalog), so the job's blocks take pages of their own, given
-    // back as they empty. What the job keeps is made under a Pause (from lasting), or named
-    // Lasting or Kept in its type.
+    // back as they empty. What the job keeps is made under a Pause (from the mode's pool), or
+    // named Lasting or Kept in its type.
     class Arena : public Pool {
     public:
         explicit Arena(const char *name = "arena");
@@ -196,7 +231,7 @@ namespace Memory {
         bool reset() const { return held() == 0; }
         size_t peakChunks() const { return (size_t)highestPages() * PAGE; }
         size_t peakUse() const { return highestUse(); }
-        // Allocations go to lasting while one is held.
+        // Allocations go to the mode's pool while one is held.
         struct Pause : Pool::Use {
             Pause();
         };
@@ -207,8 +242,9 @@ namespace Memory {
     // Where a long-lived container's blocks come from, named in its type, so it takes them
     // from there whatever pool is current when it is changed: a book's list of picture sizes,
     // added to as a chapter is laid out, took its entries from the layout's arena and kept its
-    // pages. Lasting is the lasting pool (what lasts as long as a book or the program); Kept
-    // the kept pool (what a cache keeps from one layout pass to the next); each the heap,
+    // pages. Lasting is the lasting pool (what lasts as long as the program); Kept the kept
+    // pool (what a cache keeps from one layout pass to the next); Mode, below, the mode's
+    // pool (what lasts as long as a book, or a visit to the menus); each the heap,
     // without pages. What is left unmarked takes from the current pool, as the short-lived
     // blocks of a layout pass do. Freed through memoryFree, which finds each block's owner.
     // Both throw std::bad_alloc when there is no room, after the caches give way, as
@@ -234,12 +270,30 @@ namespace Memory {
     using Lasting = In<T, lasting>;
     template <typename T>
     using Kept = In<T, kept>;
+    // From the pool of the mode the device is in as it is changed (modePool), for what lasts
+    // as long as a book or a visit to the menus but is added to by a job (a layout).
+    template <typename T>
+    struct Mode {
+        using value_type = T;
+        template <typename U>
+        struct rebind {
+            using other = Mode<U>;
+        };
+        Mode() = default;
+        template <typename U>
+        Mode(const Mode<U> &) {}
+        T *allocate(size_t n) { return static_cast<T *>(poolAllocate(modePool(), n * sizeof(T))); }
+        void deallocate(T *p, size_t) { memoryFree(p); }
+        template <typename U>
+        bool operator==(const Mode<U> &) const { return true; }
+    };
     // What an open book's view holds (its pages' counts and starts, its bookmarks, read from
     // its record as the view opens, BookHandler::complete), apart from what lasts: let go as
     // the view closes, its pages are then free whole, for the compiler.
     template <typename T>
     using View = In<T, view>;
     using LastingString = std::basic_string<char, std::char_traits<char>, Lasting<char>>;
+    using ModeString = std::basic_string<char, std::char_traits<char>, Mode<char>>;
     using KeptString = std::basic_string<char, std::char_traits<char>, Kept<char>>;
     using XmlString = std::basic_string<char, std::char_traits<char>, In<char, xml>>;
     // Allocation for a class whose objects all live in one pool: its operator new and delete

@@ -383,7 +383,8 @@ private:
     // Faces holds a family's faces other than the book font's, by style. They are opened at
     // the book's size when first used, and at other sizes as text asks for them.
     struct Faces {
-        Memory::KeptString paths[4];
+        // The mode's: the monospace faces' are startup's, lasting; a family's, its mode's.
+        Memory::ModeString paths[4];
         std::unique_ptr<OutlineFont> styles[4];
         SizedFaces scaled;
         uint32_t used = 0;        // faceUse when last asked for, the least recent closed first

@@ -83,8 +83,8 @@ std::vector<uint8_t> Renderer::endCapture()
 }
 
 // The pictures held (holdPicture), each in the art's form, from the heap as they last while
-// a page shows them (Memory::Lasting).
-static std::vector<uint8_t, Memory::Lasting<uint8_t>> heldPictures[Renderer::HELD_PICTURES];
+// a page shows them (Memory::Mode).
+static std::vector<uint8_t, Memory::Mode<uint8_t>> heldPictures[Renderer::HELD_PICTURES];
 static int nextHeld = 0;
 
 Art::Picture Renderer::holdPicture(std::vector<uint8_t> runs)

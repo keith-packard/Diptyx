@@ -149,7 +149,7 @@ HtmlParser::HtmlParser(const char *html, int length, const std::string &base_pat
     spareText.lent = true;
     auto unlend = Memory::onUnwind([] { spareText.lent = false; });
     if (spareText.codePoints.capacity() < CODE_POINTS_RESERVED) {
-      Memory::Region::Use region(Memory::lasting);
+      Memory::Region::Use region(Memory::modePool());
       spareText.codePoints.reserve(CODE_POINTS_RESERVED);
     }
     decoded.swap(spareText.codePoints);

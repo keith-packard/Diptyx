@@ -2056,15 +2056,15 @@ const size_t PICTURE_HEADER = sizeof PICTURE_MAGIC + 8;
 // The pictures a layout left out to be converted (Image::Deferring); those a conversion
 // failed for, which are left out of this book's later layouts rather than tried at each; and
 // those the cache could not keep, which are decoded where they are drawn, as before it. Each
-// is added to as a spread is laid out and kept after it (Memory::Lasting).
-using PictureName = Memory::LastingString;
+// is added to as a spread is laid out and kept after it (Memory::Mode).
+using PictureName = Memory::ModeString;
 struct Owed {
     PictureName imagePath, basePath, file;
     ZipFile *zip;   // the book's, while it is laid out; null for the picture's own
     int w, h;
 };
-using PictureNames = std::vector<PictureName, Memory::Lasting<PictureName>>;
-std::vector<Owed, Memory::Lasting<Owed>> owedPictures;
+using PictureNames = std::vector<PictureName, Memory::Mode<PictureName>>;
+std::vector<Owed, Memory::Mode<Owed>> owedPictures;
 PictureNames unconvertible, uncached;
 static PictureName pictureName(const std::string &s) { return PictureName(s.data(), s.size()); }
 bool deferringPictures = false;

@@ -182,8 +182,8 @@ public:
     size_t size = 0;
     size_t filled = 0;                  // the bytes kept, from the start
     // Added to as the chapter is read in a layout, and kept after it, from the heap as the
-    // blocks themselves are (Memory::Lasting).
-    std::vector<uint8_t *, Memory::Lasting<uint8_t *>> blocks;
+    // blocks themselves are (Memory::Mode).
+    std::vector<uint8_t *, Memory::Mode<uint8_t *>> blocks;
     std::unique_ptr<ByteSource> rest;   // inflates on from filled, until all is kept
     uint64_t used = 0;                  // in the cache pool's order of use
     int readers = 0;

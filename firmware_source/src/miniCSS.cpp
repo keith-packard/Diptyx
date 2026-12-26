@@ -685,9 +685,9 @@ struct StyleSheet::CardSheet {
     }
     bool probe(uint32_t at, const xml::XMLElement &element, bool &contextual)
     {
-        // Kept between lookups, so made in what lasts rather than the lookup's region, whose
-        // page it would hold.
-        Memory::Region::Use region(Memory::lasting);
+        // Kept between lookups, so made in the mode's pool rather than the lookup's region,
+        // whose page it would hold.
+        Memory::Region::Use region(Memory::modePool());
         Data *&layer = CardSheet::probeLayer();
         if (!layer) layer = new Data;
         Data &probeLayer = *layer;
