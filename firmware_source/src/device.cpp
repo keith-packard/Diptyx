@@ -123,6 +123,7 @@ std::string Device::savedLanguage()
 
 void Device::saveLanguage(const std::string &tag)
 {
+    Memory::OutsidePools outside;   // NVS keeps what it makes (allocation.h)
     nvs_handle_t nvs;
     if (nvs_open("device", NVS_READWRITE, &nvs) != ESP_OK) return;
     nvs_set_str(nvs, "language", tag.substr(0, 35).c_str());
@@ -131,6 +132,7 @@ void Device::saveLanguage(const std::string &tag)
 }
 
 void Device::saveSettings() {
+    Memory::OutsidePools outside;   // NVS keeps what it makes (allocation.h)
     nvs_handle_t nvs;
     esp_err_t err = nvs_open("device", NVS_READWRITE, &nvs);
     if (err != ESP_OK) {
@@ -1093,6 +1095,7 @@ void Device::errorBlinkLED(int count)
 
 
 void Device::saveAppState() {
+    Memory::OutsidePools outside;   // NVS keeps what it makes (allocation.h)
     nvs_handle_t nvs;
     esp_err_t err = nvs_open("device", NVS_READWRITE, &nvs);
     if (err != ESP_OK) {
