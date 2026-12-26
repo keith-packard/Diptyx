@@ -101,6 +101,11 @@ struct HostSemaphore : Counter {};
 
 static thread_local HostTask *currentTask = nullptr;
 static HostTask mainTask;
+// The task the simulator's own threads are (Sim::hostThread): none of the firmware's, and
+// not the main task, which a thread not made as a task would otherwise be taken for.
+static HostTask hostTask;
+
+void Sim::hostThread() { currentTask = &hostTask; }
 
 void vTaskDelay(TickType_t ticks)
 {

@@ -429,6 +429,8 @@ static void poison(void *, size_t) {}
 static void unpoison(void *, size_t) {}
 #endif
 
+static void checkPool(tlsf_t tlsf, const char *where, size_t bytes);
+
 void *Memory::Pool::allocate(size_t bytes)
 {
     if (!pageTotal || xTaskGetCurrentTaskHandle() != mainTask) return nullptr;
@@ -442,6 +444,7 @@ void *Memory::Pool::allocate(size_t bytes)
     }
 #endif
     Slot &s = slots[slot];
+    checkPool(s.tlsf, "before making", bytes);
     void *block = tlsf_malloc(s.tlsf, bytes);
     // Else a page more, or a run of them for a larger block; once more after the caches
     // give way, which may free pages.
@@ -473,6 +476,7 @@ void *Memory::Pool::allocate(size_t bytes)
         return nullptr;
     }
     unpoison(block, tlsf_block_size(block));
+    checkPool(s.tlsf, "making", bytes);
     int first = pageInfo[pageOf(block)].first;
     pageInfo[first].blocks++;
     if (s.spare == first) s.spare = -1;
@@ -492,6 +496,20 @@ void *Memory::Pool::take(size_t bytes)
     return (currentPool ? currentPool : &lasting)->allocate(bytes);
 }
 
+#ifdef DIPTYX_SIMULATOR
+// $DUODECIMO_POOL_CHECK: a pool's heap checked whole before and after each of its blocks is
+// made or let go, stopping at the first that finds it damaged, with the call that did.
+static void checkPool(tlsf_t tlsf, const char *where, size_t bytes)
+{
+    static const bool on = getenv("DUODECIMO_POOL_CHECK") != nullptr;
+    if (!on || !tlsf || tlsf_check(tlsf) == 0) return;
+    fprintf(stderr, "pool check: damaged %s a block of %zu bytes\n", where, bytes);
+    abort();
+}
+#else
+static void checkPool(tlsf_t, const char *, size_t) {}
+#endif
+
 bool Memory::Pool::give(void *block)
 {
     if (!block) return false;
@@ -499,10 +517,12 @@ bool Memory::Pool::give(void *block)
     if (page < 0) return false;
     int first = pageInfo[page].first;
     Slot &s = slots[pageInfo[page].slot];
+    checkPool(s.tlsf, "before freeing", tlsf_block_size(block));
     forgetStack(block);
     s.use -= tlsf_block_size(block);
     poison(block, tlsf_block_size(block));
     tlsf_free(s.tlsf, block);
+    checkPool(s.tlsf, "freeing", 0);
     s.blocks--;
     // An empty page goes back at once: kept for its pool's next block, the pools' spares held
     // pages that others needed.

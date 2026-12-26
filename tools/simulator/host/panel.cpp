@@ -144,6 +144,7 @@ esp_err_t gpio_isr_handler_add(gpio_num_t pin, gpio_isr_t handler, void *argumen
     std::condition_variable startCv;
     bool joined = false;
     std::thread([&] {
+        Sim::hostThread();
         Clock::joinModel();
         {
             std::lock_guard<std::mutex> g(startLock);

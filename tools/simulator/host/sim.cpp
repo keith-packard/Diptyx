@@ -591,7 +591,10 @@ static void start()
     device.notificationHandler = notices;
     device.sd = new SDCard();
     // Pages, as the X3's main task takes them after the card (allocation.h); none with PSRAM.
-    Memory::startPages(BOARD_PAGE_RESERVE);
+    // $DUODECIMO_NO_POOLS leaves them out, so every block is the heap's own, with
+    // AddressSanitizer's red zones around it: a pool's blocks lie side by side in its pages,
+    // where a write past one's end goes unseen until something trips on it.
+    if (!getenv("DUODECIMO_NO_POOLS")) Memory::startPages(BOARD_PAGE_RESERVE);
 #if !BOARD_PSRAM
     if (Sim::deviceHeap)
         for (int i = 0; i < DRIVER_SMALL_AFTER; i++) driver = malloc(DRIVER_SMALL);
@@ -918,6 +921,7 @@ static void consoleLine(const char *line)
 
 static void readConsole()
 {
+    Sim::hostThread();
     std::string line;
     char data[256];
     while (!quitting) {
@@ -1088,6 +1092,7 @@ int main(int argc, char **argv)
     if (headless) {
         headlessPresses = true;
         std::thread([] {
+            Sim::hostThread();
             std::string line;
             while (std::getline(std::cin, line)) simCommand(line);
             simCommand("quit");

@@ -54,6 +54,11 @@ struct HostMemory {
 // A task's stack of stack bytes and its control block, taken from the heap and kept, as
 // ESP-IDF's FreeRTOS takes them (freertos.cpp).
 void takeTaskMemory(uint32_t stack);
+// The calling thread marked as the simulator's own (reading commands, watching the panel's
+// pins), so the firmware does not take it for its main task: only the main task makes blocks
+// in the memory pools, which have no lock, and a thread reading commands that was taken for
+// it corrupted them while the main task used them (books crashed one run in thirty).
+void hostThread();
 // Whether the emulated heap is the device's (--tlsf x3): its regions, and what its drivers
 // hold.
 extern bool deviceHeap;
