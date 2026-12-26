@@ -332,12 +332,15 @@ void StyleSheet::parseStream(const std::function<size_t(char *, size_t)> &read, 
     // A piece ends where a block closes at the sheet's top level, outside comments and
     // quoted strings, once it holds a kilobyte or more; or, at the most, at PIECE_MOST, so a
     // block never closed (a malformed sheet) is not gathered whole, the rule it cuts left out
-    // as malformed. Parsed into memory, without PSRAM, a sheet is read only as far as
-    // IN_MEMORY_TEXT: its rules take about as much as their text.
-    static const size_t PIECE_MOST = 8 * 1024, IN_MEMORY_TEXT = 8 * 1024;
+    // as malformed. Over both corpora the longest rule is 3.9 KB but for the Tey books' 10 KB
+    // background picture, which nothing draws. The piece is made that size at once: grown by
+    // doubling, a selector of 9 KB asked for 15 KB. Parsed into memory, without PSRAM, a
+    // sheet is read only as far as IN_MEMORY_TEXT: its rules take about as much as their text.
+    static const size_t PIECE_MOST = 4 * 1024, IN_MEMORY_TEXT = 8 * 1024;
     size_t parsedText = 0;
     bool bounded = !BOARD_PSRAM && !compiling;
     std::string piece;
+    piece.reserve(PIECE_MOST);
     char buffer[512];
     int depth = 0;
     bool comment = false;
