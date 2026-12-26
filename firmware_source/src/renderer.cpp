@@ -1748,10 +1748,15 @@ void Renderer::drawBattery(unsigned char* framebuffer,int level,bool overBook)
     // Cleared from the leftmost the items reached when last drawn on this page too: an item
     // gone (the USB mark on unplugging) moves the rest right, and the place it left would
     // otherwise keep the old drawing (a second Bluetooth rune).
-    static std::map<const unsigned char *, int> lastLeft;
-    auto last = lastLeft.find(framebuffer);
-    int clearFrom = last == lastLeft.end() ? x : std::min(x, last->second);
-    lastLeft[framebuffer] = x;
+    // By frame, in a fixed table: a map made its nodes in whichever mode first drew a page.
+    // Room for every frame (the reader's three spreads and the menus' pages).
+    static struct { const unsigned char *frame; int left; } lastLeft[8];
+    auto *last = std::find_if(std::begin(lastLeft), std::end(lastLeft), [&](const auto &l) { return l.frame == framebuffer; });
+    int clearFrom = last == std::end(lastLeft) ? x : std::min(x, last->left);
+    if (last == std::end(lastLeft))
+        last = std::find_if(std::begin(lastLeft), std::end(lastLeft), [](const auto &l) { return l.frame == nullptr; });
+    if (last == std::end(lastLeft)) last = std::begin(lastLeft);   // more frames than kept: the first's place
+    *last = {framebuffer, x};
     rectangle(clearFrom, base, EPD_HEIGHT - clearFrom, band, false);
     if (serving) drawUiText(servingX, baseline, "⇅", pixels, false);
     if (wifi) {
