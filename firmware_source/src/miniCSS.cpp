@@ -208,10 +208,15 @@ StyleSheet::StyleSheet(Defaults)
 
 // A sheet starts as the reader's defaults, which every chapter of every book shares, so they
 // are parsed once and copied.
-StyleSheet::StyleSheet()
+const StyleSheet &StyleSheet::defaultSheet()
 {
     static const StyleSheet defaults{Defaults()};
-    *this = defaults;
+    return defaults;
+}
+
+StyleSheet::StyleSheet()
+{
+    *this = defaultSheet();
 }
 
 void StyleSheet::prepareDefaults()
@@ -786,6 +791,19 @@ std::vector<std::weak_ptr<StyleSheet::CardSheet>> &StyleSheet::cardSheets()
 {
     static std::vector<std::weak_ptr<CardSheet>> sheets;
     return sheets;
+}
+
+void StyleSheet::endMode()
+{
+    if (const Data *defaults = defaultSheet().data.get()) {
+        decltype(defaults->memo)().swap(defaults->memo);
+        defaults->memoBytes = 0;
+    }
+    std::vector<std::weak_ptr<CardSheet>>().swap(cardSheets());
+    if (Data *&probe = CardSheet::probeLayer()) {
+        delete probe;
+        probe = nullptr;
+    }
 }
 
 // As memory runs short: every sheet's rules read let go, to be read again. The blocks stay,

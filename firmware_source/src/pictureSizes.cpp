@@ -110,6 +110,12 @@ void PictureSizes::close(bool discard)
     count = slots = slotsAt = end = 0;
 }
 
+void PictureSizes::endMode()
+{
+    close(false);
+    std::string().swap(book);
+}
+
 bool PictureSizes::open(const std::string &bookPath)
 {
     struct stat st;

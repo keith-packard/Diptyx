@@ -260,6 +260,11 @@ public:
     // view is closed (Reader::closeView), the book's own families still known: each opens
     // again as text next asks for it. Clears the display list, which names them.
     void closeBookFaces();
+    // Every face closed, the interface's and the book font's too, with what was kept of
+    // them (sizes, glyphs, shaped words, the font picker's previews and name pictures), as a
+    // mode ends (Memory::enterMode); Device::loadFont opens the book font again, and the rest
+    // open as text next asks for them. The fonts' index stays.
+    void closeForMode();
     // Add a face of the book's, named family in its CSS, from the font at path in the book.
     // A different book replaces the last one's fonts. The font is written out to the card
     // (BookFontCache) only when it is first needed: when a style first names its family,

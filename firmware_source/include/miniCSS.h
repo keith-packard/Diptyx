@@ -87,6 +87,11 @@ public:
     // sheet, now: at startup, so they lie at the heap's bottom rather than wherever the heap
     // had room when the first book was laid out.
     static void prepareDefaults();
+    // What the sheets keep between books let go, as a mode ends (Memory::enterMode): the
+    // defaults' memo of computed styles (a chapter with no rules of its own looks up in the
+    // defaults themselves), the card sheets' list, whose entries hold each sheet's block past
+    // its last user, and the cascade's probe.
+    static void endMode();
     // Read css, whose @font-face URLs are relative to the file at base.
     void parse(const std::string &css, const std::string &base = "");
     // A book's sheet read as it streams in, read filling a buffer and returning how much it
@@ -158,6 +163,8 @@ private:
     // The reader's defaults, parsed once; every other sheet starts as a copy of them.
     struct Defaults {};
     explicit StyleSheet(Defaults);
+    // The reader's defaults, parsed once, which every sheet starts as.
+    static const StyleSheet &defaultSheet();
     // A sheet's names (tags, classes, ids), each kept once in blocks of a kilobyte or more and
     // named by its place: a selector's compounds hold places, not strings of their own, as a
     // publisher's sheet of hundreds of rules held each name in a string, and its classes in a

@@ -1,5 +1,9 @@
 #include "cacheStats.h"
 #include "allocation.h"
+#include "compiledChapter.h"
+#include "hyphenator.h"
+#include "outlineFont.h"
+#include "pictureSizes.h"
 #include "profile.h"
 #include <algorithm>
 #include "frame.h"
@@ -166,6 +170,9 @@ void MenuHandler::release()
     menuSent = ~0u;
     shownElement = nullptr;
     owed = Owed::None;
+    // The library's top level, kept between visits, is the menus' mode's.
+    decltype(catalogTop)().swap(catalogTop);
+    catalogTopGeneration = UINT32_MAX;
     built = false;
 }
 
@@ -1145,9 +1152,208 @@ void MenuHandler::rightButtonAction()
     else middleButtonAction();
 }
 
+// What crosses between the modes (Memory::enterMode), in static memory, so a change makes
+// and keeps nothing of either: the book to open, and where the menus were left for it. The
+// place is the main menu's way down, the item entered at each level by its index and its
+// name's hash (a level made again otherwise, or no longer there, ends the way there), and
+// the item selected in the menu shown.
+namespace {
+struct Handoff {
+    static const int DEPTH = 8;
+    // A book's path, its folders and name: the card's are 100 to 200 bytes. Static memory is
+    // the X3's heap too, so a path longer than this is not opened (askChangeToBook says so).
+    char path[512] = {};
+    enum class Change : uint8_t { None, Book, Menus } owed = Change::None;
+    uint8_t depth = 0;
+    bool placed = false;   // the place is the menus' (not just the main menu)
+    uint16_t index[DEPTH] = {};
+    uint32_t hash[DEPTH] = {};
+    uint16_t selected = 0;
+};
+Handoff handoff;
+// Set while changeToBook opens the book, which is how every opening goes without PSRAM.
+bool changing = false;
+
+uint32_t nameHash(const std::string &name)
+{
+    uint32_t h = 2166136261u;   // FNV-1a
+    for (unsigned char c : name) h = (h ^ c) * 16777619u;
+    return h;
+}
+
+bool isMenuElement(const std::shared_ptr<UIElement> &element)
+{
+    return element && (element->getType() == UIElementType::Menu || element->getType() == UIElementType::Folder);
+}
+}
+
+// The place, from the menu shown up to the main menu.
+static void recordPlace(const std::shared_ptr<UIElement> &current, const std::shared_ptr<MenuElement> &top)
+{
+    handoff.placed = false;
+    handoff.depth = 0;
+    if (!isMenuElement(current) || !top) return;
+    int indexes[Handoff::DEPTH];
+    uint32_t hashes[Handoff::DEPTH];
+    int depth = 0;
+    std::shared_ptr<UIElement> element = current;
+    while (element != top) {
+        std::shared_ptr<UIElement> parent = element->getParent();
+        if (!isMenuElement(parent) || depth == Handoff::DEPTH) return;
+        auto &children = std::static_pointer_cast<MenuElement>(parent)->children;
+        int at = (int)(std::find(children.begin(), children.end(), element) - children.begin());
+        if (at == (int)children.size()) return;
+        indexes[depth] = at;
+        hashes[depth] = nameHash(element->elementName);
+        depth++;
+        element = parent;
+    }
+    for (int i = 0; i < depth; i++) {
+        handoff.index[i] = (uint16_t)indexes[depth - 1 - i];
+        handoff.hash[i] = hashes[depth - 1 - i];
+    }
+    handoff.depth = (uint8_t)depth;
+    handoff.selected = (uint16_t)std::max(0, std::static_pointer_cast<MenuElement>(current)->selectedChildIndex);
+    handoff.placed = true;
+}
+
+void MenuHandler::askChangeToBook(const std::string &path)
+{
+    if (BOARD_PSRAM) { openBookAt(path); return; }
+    if (path.size() >= sizeof handoff.path) {
+        Device::getInstance().notificationHandler->drawErrorNotification(path, _("This book could not be read."));
+        return;
+    }
+    memcpy(handoff.path, path.c_str(), path.size() + 1);
+    handoff.owed = Handoff::Change::Book;
+}
+
+void MenuHandler::askChangeToMenus()
+{
+    if (BOARD_PSRAM) return;
+    handoff.owed = Handoff::Change::Menus;
+}
+
+void MenuHandler::changeOwed()
+{
+    Handoff::Change owed = handoff.owed;
+    handoff.owed = Handoff::Change::None;
+    if (owed == Handoff::Change::Book) changeToBook(handoff.path);
+    else if (owed == Handoff::Change::Menus) changeToMenus();
+}
+
+// What either mode holds let go, as it ends: the book open (saved first), every book's
+// record, the menus' items, the caches, and every face, so the next mode finds the pages
+// as startup left them.
+static void endMode(MenuHandler &menus)
+{
+    Device &device = Device::getInstance();
+    Reader *reader = device.reader;
+    if (reader && reader->book) {
+        reader->settle();
+        device.bookHandler->saveBook(reader->book);
+        reader->close();
+    }
+    device.bookHandler->saveOwed();
+    device.bookHandler->forgetBooks(nullptr);
+    menus.release();
+    LibraryCatalog::close();
+    for (int i = 0; i < 64 && Memory::release(); i++) {}
+    device.renderer->fontHandler.closeForMode();
+    device.renderer->endMode();
+    Hyphenator::forgetAll();
+    PictureSizes::shared().endMode();
+    Compiled::endMode();
+    StyleSheet::endMode();
+    // A face left open is the next mode's dependency: named in the log (Memory::enterMode
+    // reports its blocks).
+    if (Memory::faces.held()) OutlineFont::report();
+}
+
+bool MenuHandler::changeToBook(const char *given)
+{
+    Device &device = Device::getInstance();
+    if (BOARD_PSRAM) { openBookAt(given); return device.reader && device.reader->book; }
+    // The path is the handoff's, as what given names may be freed with the mode.
+    if (given != handoff.path) {
+        size_t length = strlen(given);
+        if (length >= sizeof handoff.path) return false;
+        memcpy(handoff.path, given, length + 1);
+    }
+    if (device.state == Device::State::Menu && built && &Memory::modePool() == &Memory::menus) recordPlace(currentElement, mainMenu);
+    endMode(*this);
+    Memory::enterMode(Memory::book);
+    std::string path = handoff.path;
+    BookHandler &handler = *device.bookHandler;
+    // Its record, when it has one: indexing it afresh would load it twice.
+    Book *book = handler.openBeforeListing(path);
+    if (!book) book = handler.findBookByPath(path);
+    if (!book) {
+        handler.addBook(path);
+        book = handler.findBookByPath(path);
+    }
+    if (book) {
+        device.loadFont();
+        device.state = Device::State::Menu;
+        changing = true;
+        openBook(book);
+        changing = false;
+    }
+    if (device.reader && device.reader->book) return true;
+    // It could not be opened: its notice is shown, and the menus are where it was left.
+    ESP_LOGE("menu", "%s could not be opened", path.c_str());
+    if (!book) device.notificationHandler->drawErrorNotification(path, _("This book could not be read."));
+    changeToMenus();
+    return false;
+}
+
+void MenuHandler::enterMenusMode()
+{
+    if (BOARD_PSRAM) return;
+    endMode(*this);
+    Memory::enterMode(Memory::menus);
+    Device::getInstance().state = Device::State::Menu;
+    Device::getInstance().loadFont();
+}
+
+void MenuHandler::changeToMenus()
+{
+    if (BOARD_PSRAM) return;
+    enterMenusMode();
+    build();
+    currentElement = mainMenu;
+    // The way down, each level entered as Confirm enters it, as far as it is still there.
+    // Only the library's: the other menus that are made as they are entered start a search
+    // for networks or devices.
+    std::shared_ptr<MenuElement> menu = mainMenu;
+    for (int i = 0; handoff.placed && i < handoff.depth; i++) {
+        int at = handoff.index[i];
+        if (at >= (int)menu->children.size()) break;
+        std::shared_ptr<UIElement> child = menu->children[at];
+        if (!isMenuElement(child) || nameHash(child->elementName) != handoff.hash[i]) break;
+        bool library = child == libraryMenu || inLibrary();
+        if (!library || child == wifiMenu || child == librariesMenu || child == bluetoothMenu || (notesMenu && child == notesMenu)) break;
+        menu->selectedChildIndex = at;
+        if (child == libraryMenu) openCatalogLibrary();
+        auto entered = std::static_pointer_cast<MenuElement>(child);
+        entered->entering();
+        currentElement = entered;
+        menu = entered;
+        if (i + 1 == handoff.depth)
+            menu->selectedChildIndex = std::min<int>(handoff.selected, std::max<int>(0, (int)menu->children.size() - 1));
+    }
+    renderer->epd.forceRefresh();
+    drawMenu();
+}
+
 // Open a book in the reader, reindexing it first if the render settings changed.
 void MenuHandler::openBook(Book *book)
 {
+    // Without PSRAM, opened only by a change of mode, by its path: the Book given is the mode's.
+    if (!BOARD_PSRAM && !changing) {
+        askChangeToBook(book->path);
+        return;
+    }
     if(book->badParse)
     {
         Device::getInstance().notificationHandler->drawErrorNotification(book->title, book->parseError);
@@ -1204,8 +1410,13 @@ void MenuHandler::openBook(Book *book)
 
     renderer->epd.forceRefresh();
     Device::getInstance().state=Device::State::Reading;
-    Device::getInstance().activeBookPath = book->path;
-    Device::getInstance().recentBookPath = book->path;
+    {
+        // They outlast every mode: in what lasts (made at startup, a path's room reserved
+        // there, so a path no longer than that takes nothing more).
+        Memory::Region::Use region(Memory::lasting);
+        Device::getInstance().activeBookPath = book->path;
+        Device::getInstance().recentBookPath = book->path;
+    }
     Device::getInstance().saveAppState();
     int64_t pageFrom = esp_timer_get_time();
     reader->openPage();
@@ -2121,7 +2332,7 @@ void MenuHandler::addEntries(MenuElement &menu, const CatalogStretch &stretch, c
         std::string from = e.from, to = e.to;
         std::shared_ptr<UIElement> item;
         if (e.kind == CatalogEntry::BOOK) {
-            item = std::make_shared<ActionElement>(renderer, e.name, e.description, [this, from]() { openBookAt(from); });
+            item = std::make_shared<ActionElement>(renderer, e.name, e.description, [this, from]() { askChangeToBook(from); });
         } else {
             // Its own stretch: a range of the same kind, or an author's books, made as it is
             // entered and given up as it is left.
@@ -2146,20 +2357,18 @@ void MenuHandler::addEntries(MenuElement &menu, const CatalogStretch &stretch, c
 
 void MenuHandler::openBookAt(const std::string &path)
 {
+    // Without PSRAM, a change of mode, the menus' and any book's ended first, once the caller
+    // (the console, holding path) has returned.
+    if (!BOARD_PSRAM) {
+        bookToReturnTo = nullptr;
+        askChangeToBook(path);
+        return;
+    }
     build();   // the console opens books before the menus are first shown
     Device &device = Device::getInstance();
     BookHandler &handler = *device.bookHandler;
     if (device.state == Device::State::Reading && device.reader && device.reader->book) handler.saveBook(device.reader->book);
     Book *book = handler.findBookByPath(path);
-    if (!BOARD_PSRAM) {
-        // The reader's book is the one held, if it is this one; otherwise it is closed (its
-        // record saved) and let go with any other.
-        Reader *reader = device.reader;
-        if (reader && reader->book && reader->book->path == path) book = reader->book;
-        else if (reader && reader->book) reader->close();
-        handler.forgetBooks(book);
-        bookToReturnTo = nullptr;
-    }
     if (!book) book = handler.openBeforeListing(path);
     if (!book) {
         handler.addBook(path);

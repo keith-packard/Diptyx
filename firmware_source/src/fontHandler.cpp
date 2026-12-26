@@ -1354,6 +1354,31 @@ void FontHandler::closeBookFaces()
     mono.scaled.clear();
 }
 
+void FontHandler::closeForMode()
+{
+    closeBookFaces();
+    closeBook();
+    std::string().swap(currentBook);   // emptied, it kept the book's path's room
+    // The families tried for a script, a range, and a language: made again as a mode's text
+    // first asks (a pass over the families), rather than kept in whichever mode made them.
+    decltype(scriptFamilies)().swap(scriptFamilies);
+    decltype(partialFamilies)().swap(partialFamilies);
+    decltype(langFamilies)().swap(langFamilies);
+    for (UiFont &font : uiFonts) {
+        decltype(font.sizes)().swap(font.sizes);
+        font.base.reset();
+    }
+    outline.close();
+    decltype(previews)().swap(previews);
+    if (namePicturesChanged) saveNamePictures();
+    decltype(namePictures)().swap(namePictures);
+    namePicturesRead = false;
+    decltype(fallbacks)().swap(fallbacks);
+    OutlineFont::forgetGlyphs();
+    OutlineFont::releaseShaped();
+    forgetTextFace();
+}
+
 void FontHandler::closeBook()
 {
     useBook(std::string());

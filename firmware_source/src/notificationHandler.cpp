@@ -113,6 +113,7 @@ void NotificationHandler::endIndexing()
 {
     if (indexingBarY >= 0) ESP_LOGI(TAG, "done: opening %s", indexingTitle.c_str());
     indexingBarY = -1;
+    std::string().swap(indexingTitle);   // the book's mode's, which it would outlive
 }
 
 void NotificationHandler::drawBookOpeningNotification(std::string bookTitle, bool engraved)

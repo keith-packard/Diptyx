@@ -194,6 +194,10 @@ public:
     // after it, so a page may show the last two held.
     static const int HELD_PICTURES = 2;
     Art::Picture holdPicture(std::vector<uint8_t> runs);
+    // What the renderer keeps for the pages shown let go, as a mode ends (Memory::enterMode):
+    // the pictures held and the pages marked full-bleed. The display list, which names them,
+    // is cleared before (FontHandler::closeForMode).
+    void endMode();
     int pictureWidth(Art::Picture picture);
     int pictureHeight(Art::Picture picture);
     // What is drawn from begin to end, each pixel's ink at its darkest, kept in a rectangle

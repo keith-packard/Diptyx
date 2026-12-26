@@ -42,6 +42,9 @@ public:
     static const Hyphenator *forLanguage(int id);
     // Release the languages loaded so far, as a new book is opened.
     static void forget();
+    // That, and the language tags known: as a mode ends (Memory::enterMode), the ids given
+    // out being the mode's alone.
+    static void forgetAll();
 
     // Where a word may break: for a word of n letters (lowercase code points), sets breaks[p]
     // for each p from 1 to n-1 at which a hyphen may come before letter p.

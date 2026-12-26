@@ -63,6 +63,8 @@ public:
 
     // Whether a path names a picture the firmware decodes, by its extension, as Image does.
     static bool isPicture(const std::string &path);
+    // Its file closed and its book forgotten, as the book's mode ends (Memory::enterMode).
+    void endMode();
 
 private:
     static constexpr int HEADER = 32, SLOT = 12, BLOCK = 512;

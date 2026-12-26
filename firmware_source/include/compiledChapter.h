@@ -69,6 +69,9 @@ void enable(bool on);
 // The open book's compiled chapters forgotten, so the book is compiled afresh once it is
 // opened again (the console's "compile again", for testing the compiler on the device).
 void forget();
+// Which book's folder was checked, forgotten as the book's mode ends (Memory::enterMode), so
+// the next opening checks it again.
+void endMode();
 
 // Thrown by chapter() without PSRAM for a chapter not compiled yet: there the compiler runs
 // only with the book's view closed (Reader::closeView), never under a layout, so the reader

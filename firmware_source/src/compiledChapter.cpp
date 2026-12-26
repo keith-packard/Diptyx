@@ -118,6 +118,8 @@ void refuse(const std::string &path)
     refusals[refusalCount++ % REFUSED] = fnv(path);
 }
 
+void endMode() { std::string().swap(checked); }
+
 void forget()
 {
     if (checked.empty()) return;

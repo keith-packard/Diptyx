@@ -135,6 +135,8 @@ public:
 
     std::string activeBookPath; //active book is the book that is now opened, which can also be the manual
     std::string recentBookPath; //recent book is the book that will be displayed under 'open recent', which is never the manual
+    // The room each is given at startup without PSRAM (loadAppState).
+    static constexpr size_t PATH_ROOM = 256;
     
     volatile int buttonStates[7] = {0};
     volatile int buttonLatchedStates[7] = {0};

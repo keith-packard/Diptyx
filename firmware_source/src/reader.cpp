@@ -295,6 +295,7 @@ void Reader::close()
     fileParser.reset();
     if (book) Device::getInstance().bookHandler->release(book);
     book = nullptr;
+    std::string().swap(currentBookPath);   // the book's mode's, which the reader outlives
     Image::forgetDithered();
     // A reader made only to count a book's pages has no renderer.
     if (renderer) renderer->fontHandler.closeBook();
@@ -1157,6 +1158,12 @@ void Reader::middleButtonAction()
     openView();
     if(state==State::Reading)
     {
+        // Without PSRAM, the book's mode ends for the menus' (MenuHandler::changeToMenus),
+        // which saves and closes it, once this press returns.
+        if (!BOARD_PSRAM) {
+            Device::getInstance().menuHandler->askChangeToMenus();
+            return;
+        }
         settle();   // the position saved is the spread's, recorded as it is drawn
         Device::getInstance().state=Device::State::Menu;
         //Device::getInstance()->saveAppState();

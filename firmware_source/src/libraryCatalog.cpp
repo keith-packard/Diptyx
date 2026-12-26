@@ -260,6 +260,8 @@ static uint32_t walks = 0;
 
 void cardChanged() { upToDate = false; }
 bool current() { return upToDate; }
+
+void close() { decltype(runs)().swap(runs); }
 uint32_t generation() { return walks; }
 
 // The card walked and the catalog brought up to it; cutShort when memory ran out first.

@@ -510,33 +510,17 @@ static std::string firstBook()
     return found;
 }
 
+// The book at path opened as a mode of its own (MenuHandler::changeToBook), as any opening is;
+// failing, the menus.
 static void openBook(const std::string &path)
 {
     Device &device = Device::getInstance();
-    if (path.empty()) return;
-    // Its record, when it has one, as a start does on the Diptyx: indexing it afresh would
-    // load it twice, the first load's leavings breaking up the heap the second needs.
-    Book *book = device.bookHandler->openBeforeListing(path);
-    if (book) device.bookHandler->openedEarly = book;
-    else book = device.bookHandler->findBookByPath(path);
-    ESP_LOGI(TAG, "record: %s", device.bookHandler->openedEarly ? "read" : "none");
-    if (FILE *f = fopen(("/sdcard/book_data/" + path.substr(path.find_last_of('/') + 1) + ".json").c_str(), "r")) {
-        char head[400] = {};
-        fread(head, 1, sizeof head - 1, f);
-        fclose(f);
-        printf("record head: %s\n", head);
-    }
-    if (!book) {
-        device.bookHandler->addBook(path);
-        book = device.bookHandler->findBookByPath(path);
-    }
-    if (!book) {
+    memoryReport("before opening");
+    heapCensus("before opening");
+    if (path.empty() || !device.menuHandler->changeToBook(path.c_str())) {
         ESP_LOGE(TAG, "no book at %s", path.c_str());
         return;
     }
-    memoryReport("before opening");
-    heapCensus("before opening");
-    device.menuHandler->openBook(book);
     memoryReport("opened");
     heapCensus("opened");
     ESP_LOGI(TAG, "opened: cache pool holds %u; main stack %u bytes never used", (unsigned)CachePool::held(), (unsigned)uxTaskGetStackHighWaterMark(nullptr));
@@ -622,6 +606,8 @@ static void pass()
     device.dispatchPresses();
     device.deferDraws = false;
     readyOwed |= device.finishButtonActions();
+    // A change between the menus and a book that a press asked for, once it has returned.
+    device.menuHandler->changeOwed();
     if (device.lastPress != readiedPress) {
         readyOwed = true;
         noticeShown = false;
@@ -660,6 +646,7 @@ static void pass()
     }
     device.consoleAsked = false;
     readyOwed |= Console::serve(noticeShown);
+    device.menuHandler->changeOwed();
     if (dumpOwed.exchange(false)) dumpDisplayedScreens();
     if (facesOwed.exchange(false)) OutlineFont::report();
     if (booksOwed.exchange(false)) countBooks();
@@ -779,12 +766,9 @@ static void mainTask(void *) noexcept
             path = firstBook();
         }
         ESP_LOGI(TAG, "opening %s", path.c_str());
-        openBook(path);
-        // Without a book open, the menus, as the Diptyx starts there.
-        if (!device.reader || !device.reader->book) {
-            device.state = Device::State::Menu;
-            device.menuHandler->drawMenu();
-        }
+        // Without a book open, the menus (changeToBook, failing, has changed to them).
+        if (path.empty()) device.menuHandler->changeToMenus();
+        else openBook(path);
         Console::mainLoopRunning = true;
         xTaskCreate(stallMonitor, "stall", 2048, xTaskGetCurrentTaskHandle(), 10, nullptr);   // TEMPORARY        // A pass that throws is abandoned, as on the Diptyx (main.cpp's loop), and the loop
         // goes on; a throw that ended the task left the X3 drawn but deaf.

@@ -32,6 +32,21 @@ class MenuHandler
         // (about 12 KB of what lasts on the X3); every way into the menus builds them again,
         // as after starting. Where each menu's selection stood is not kept.
         void release();
+        // Without PSRAM, the changes between the menus and a book, each a mode of its own
+        // (Memory::enterMode): asked for here, and made by the main loop's changeOwed once the
+        // press that asked has returned, as the item whose action asked is freed by the change.
+        // To the book at path, saving and closing any open first; and back to the menus, at
+        // the place they were left for a book. On a board with PSRAM, at once, as before.
+        void askChangeToBook(const std::string &path);
+        void askChangeToMenus();
+        void changeOwed();
+        // The change to the book at path, made at once (at startup, from the console, from
+        // the main loop); whether it opened.
+        bool changeToBook(const char *path);
+        void changeToMenus();
+        // The menus' mode begun, with nothing made or drawn yet (after running out of memory,
+        // a notice is drawn instead).
+        void enterMenusMode();
 
         void middleButtonAction();
         void rightButtonAction();

@@ -75,6 +75,12 @@ void Hyphenator::forget()
     cardIndexRead = false;
 }
 
+void Hyphenator::forgetAll()
+{
+    forget();
+    decltype(tags)().swap(tags);
+}
+
 static void readCardIndex()
 {
     if (cardIndexRead) return;

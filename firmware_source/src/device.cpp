@@ -1125,6 +1125,13 @@ void Device::saveAppState() {
 }
 
 void Device::loadAppState() {
+    // Without PSRAM, room for a path in each, made at startup in what lasts, so the books
+    // opened later (MenuHandler::openBook) take nothing more for them.
+    if (!BOARD_PSRAM) {
+        Memory::Region::Use region(Memory::lasting);
+        activeBookPath.reserve(PATH_ROOM);
+        recentBookPath.reserve(PATH_ROOM);
+    }
     nvs_handle_t nvs;
     esp_err_t err = nvs_open("device", NVS_READONLY, &nvs);
     if (err != ESP_OK) return;
@@ -1207,6 +1214,8 @@ void Device::recoverFromShortage(const char *what) noexcept
         // the notice says so and waits for Close.
         bool bookClosed = device.reader && device.reader->book != nullptr;
         if (bookClosed) device.reader->close();   // saved, and its pages and caches freed
+        // Without PSRAM, the menus as a mode of their own, the book's ended.
+        if (!BOARD_PSRAM && device.menuHandler) device.menuHandler->enterMenusMode();
         device.state = State::Menu;
         device.clearButtonLatches();
         device.clearQueuedButtons();

@@ -633,15 +633,9 @@ static void start()
         menus->updateSettingsValues();
         struct stat st;
         std::string path = device.state == Device::State::Reading ? device.activeBookPath : std::string();
-        Book *book = !path.empty() && stat(path.c_str(), &st) == 0 ? books->openBeforeListing(path) : nullptr;
-        if (book) {
-            books->openedEarly = book;
-            menus->openBook(book);
-        }
-        if (!reader->book) {
-            device.state = Device::State::Menu;
-            menus->drawMenu();
-        }
+        // Each a mode of its own (MenuHandler::changeToBook), which fails to the menus.
+        if (!path.empty() && stat(path.c_str(), &st) == 0) menus->changeToBook(path.c_str());
+        else menus->changeToMenus();
         return;
     }
     books->listBooks();
@@ -710,6 +704,8 @@ static void passOnce()
     if (device.dispatchPresses()) last_interaction_time = esp_timer_get_time();
     device.deferDraws = false;
     readyOwed |= device.finishButtonActions();
+    // As the X3's loop: a change between the menus and a book a press asked for.
+    device.menuHandler->changeOwed();
     if (device.lastPress != readiedPress) {
         readyOwed = true;
         noticeShown = false;   // the press draws the screen
@@ -728,6 +724,7 @@ static void passOnce()
     if (!device.drawOwed) device.bookHandler->saveOwed();
     device.consoleAsked = false;
     readyOwed |= Console::serve(noticeShown);
+    device.menuHandler->changeOwed();
     if (!epd.updating() && !device.drawOwed && NoteEditor::instance().finishDue() == INT64_MAX) {
         epd.finishRefresh();
         if (epd.graysPending() && !device.pressWaiting()) epd.finishGrays();

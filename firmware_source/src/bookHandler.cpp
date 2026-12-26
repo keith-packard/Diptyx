@@ -851,6 +851,21 @@ void BookHandler::forgetBooks(const Book *keep)
     authorList.clear();
     folderList.clear();
     alphabeticList.clear();
+    if (!BOARD_PSRAM) {
+        // As a mode ends (MenuHandler::changeToBook), the manual too, and the lists' storage,
+        // so nothing of the mode's is left.
+        if (manual && manual != keep) {
+            release(manual);
+            delete manual;
+            manual = nullptr;
+        }
+        decltype(bookList)(bookList.begin(), bookList.end()).swap(bookList);
+        // Read again from the position file when a book is next opened.
+        if (!keep) std::string().swap(positionPath);
+        decltype(authorList)().swap(authorList);
+        decltype(folderList)().swap(folderList);
+        decltype(alphabeticList)().swap(alphabeticList);
+    }
 }
 
 static std::string parseFingerprint(const std::string &path);

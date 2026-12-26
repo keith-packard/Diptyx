@@ -49,6 +49,8 @@ int update(void (*progress)(int done, int of) = nullptr);
 void cardChanged();
 // Whether update would read the catalog as it is, without walking the card.
 bool current();
+// The runs closed, as the menus' mode ends (Memory::enterMode); update opens them again.
+void close();
 // Raised whenever update walks the card, so what was made from the catalog before is made
 // again.
 uint32_t generation();

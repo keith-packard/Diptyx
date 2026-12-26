@@ -95,6 +95,13 @@ Art::Picture Renderer::holdPicture(std::vector<uint8_t> runs)
     return Art::Picture(Art::PICTURES + slot);
 }
 
+void Renderer::endMode()
+{
+    for (auto &held : heldPictures) std::vector<uint8_t, Memory::Mode<uint8_t>>().swap(held);
+    nextHeld = 0;
+    fullBleed.clear();
+}
+
 // A picture's data, the art's or one held, and its end.
 static const uint8_t *pictureData(Art::Picture picture, const uint8_t **end)
 {
