@@ -174,6 +174,17 @@
       }
     }
 
+#if TT_STREAMED_TABLES
+    /* Diptyx: a streamed face reads its entries where they are */
+    /* (tt_face_get_location).                                  */
+    if ( !stream->base )
+    {
+      face->loca_offset = FT_STREAM_POS();
+      FT_TRACE2(( "left on the stream\n" ));
+      goto Exit;
+    }
+#endif
+
     /*
      * Extract the frame.  We don't need to decompress it since
      * we are able to parse it directly.
@@ -201,6 +212,40 @@
 
     pos1 = pos2 = 0;
 
+#if TT_STREAMED_TABLES
+    if ( gindex < ttface->num_locations && !ttface->glyph_locations )
+    {
+      /* Diptyx: a streamed face's entry and the next, read from the */
+      /* stream as the glyph's frame will be, at the same offsets.   */
+      FT_Bool   longs = ttface->header.Index_To_Loc_Format != 0;
+      FT_ULong  entry = longs ? 4 : 2;
+      FT_ULong  count = gindex + 1 < ttface->num_locations ? 2 : 1;
+      FT_Byte   bytes[8];
+
+
+      if ( FT_Stream_ReadAt( face->stream,
+                             ttface->loca_offset + gindex * entry,
+                             bytes, entry * count ) )
+      {
+        *asize = 0;
+        return 0;
+      }
+      p = bytes;
+      if ( longs )
+      {
+        pos1 = FT_NEXT_ULONG( p );
+        pos2 = count > 1 ? FT_NEXT_ULONG( p ) : pos1;
+      }
+      else
+      {
+        pos1 = FT_NEXT_USHORT( p );
+        pos2 = count > 1 ? FT_NEXT_USHORT( p ) : pos1;
+        pos1 <<= 1;
+        pos2 <<= 1;
+      }
+    }
+    else
+#endif
     if ( gindex < ttface->num_locations )
     {
       if ( ttface->header.Index_To_Loc_Format != 0 )
@@ -546,6 +591,12 @@
     FT_Byte*   p;
     FT_Byte*   limit;
 
+
+#if TT_STREAMED_TABLES
+    /* Diptyx: not loaded for a streamed face (tttypes.h). */
+    if ( !stream->base )
+      return FT_Err_Ok;
+#endif
 
     /* this table is optional */
     error = face->goto_table( face, TTAG_hdmx, stream, &table_size );

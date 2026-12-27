@@ -50,6 +50,15 @@
     FT_UInt32  avail = 0, ordered = 0;
 
 
+#if TT_STREAMED_TABLES
+    /* Diptyx: not loaded for a streamed face (tttypes.h), as if missing. */
+    if ( !stream->base )
+    {
+      error = FT_THROW( Table_Missing );
+      goto Exit;
+    }
+#endif
+
     /* the kern table is optional; exit silently if it is missing */
     error = face->goto_table( face, TTAG_kern, stream, &table_size );
     if ( error )

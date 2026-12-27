@@ -4345,6 +4345,533 @@
   )
 
 
+#if TT_STREAMED_TABLES
+
+  /*************************************************************************/
+  /*                                                                       */
+  /* Diptyx: the subtables of a streamed face's `cmap' (tttypes.h,         */
+  /* TT_STREAMED_TABLES), read where they are, a few bytes at a time as    */
+  /* each lookup needs them, through the stream (whose reads the firmware  */
+  /* caches in blocks of fixed number and size).  Formats 0, 4, 6, 12, and */
+  /* 13, which map Unicode, are read as FreeType's own classes read them   */
+  /* from memory, the format 4 quirks of tt_cmap4_char_map_binary kept;    */
+  /* the variation selectors' format 14 and the legacy formats 2, 8, and   */
+  /* 10 are left out, as if missing.  A subtable is read only within the   */
+  /* `cmap' table, as FreeType's classes bound their reads.                */
+  /*                                                                       */
+
+  typedef struct  TT_CMapStreamRec_
+  {
+    TT_CMapRec  tt;        /* `data' NULL, `flags' 0                    */
+    FT_ULong    offset;    /* the subtable's place on the stream        */
+    FT_ULong    length;    /* the bytes from there to the table's end   */
+    FT_UInt     format;
+    FT_UInt     language;
+    FT_UInt32   count;     /* segments (4), codes (0, 6), groups (12, 13) */
+    FT_UInt32   first;     /* the first code (6)                        */
+
+  } TT_CMapStreamRec, *TT_CMapStream;
+
+
+  typedef struct  TT_CMapStreamInit_
+  {
+    FT_ULong  offset;
+    FT_ULong  length;
+    FT_UInt   format;
+
+  } TT_CMapStreamInit;
+
+
+  /* Read count bytes at `at' in the subtable; false past its end or on */
+  /* a failed read.                                                     */
+  static FT_Bool
+  tt_cmap_stream_read( TT_CMapStream  c,
+                       FT_ULong       at,
+                       FT_Byte*       bytes,
+                       FT_ULong       count )
+  {
+    FT_Stream  stream = FT_CMAP_FACE( c )->stream;
+
+
+    if ( at > c->length || count > c->length - at )
+      return 0;
+    return !FT_Stream_ReadAt( stream, c->offset + at, bytes, count );
+  }
+
+
+  static FT_Bool
+  tt_cmap_stream_ushort( TT_CMapStream  c,
+                         FT_ULong       at,
+                         FT_UInt*       value )
+  {
+    FT_Byte  b[2];
+
+
+    if ( !tt_cmap_stream_read( c, at, b, 2 ) )
+      return 0;
+    *value = FT_PEEK_USHORT( b );
+    return 1;
+  }
+
+
+  FT_CALLBACK_DEF( FT_Error )
+  tt_cmap_stream_init( FT_CMap     cmap,
+                       FT_Pointer  init_data )
+  {
+    TT_CMapStream       c    = (TT_CMapStream)cmap;
+    TT_CMapStreamInit*  init = (TT_CMapStreamInit*)init_data;
+    FT_Byte             b[16];
+
+
+    c->tt.data  = NULL;
+    c->tt.flags = 0;
+    c->offset   = init->offset;
+    c->length   = init->length;
+    c->format   = init->format;
+    c->first    = 0;
+
+    switch ( c->format )
+    {
+    case 0:   /* format, length, language, then 256 glyph bytes */
+      if ( !tt_cmap_stream_read( c, 0, b, 6 ) || c->length < 6 + 256 )
+        return FT_THROW( Invalid_Table );
+      c->language = FT_PEEK_USHORT( b + 4 );
+      c->count    = 256;
+      break;
+
+    case 4:   /* format, length, language, segCountX2, 3 search fields */
+      if ( !tt_cmap_stream_read( c, 0, b, 14 ) )
+        return FT_THROW( Invalid_Table );
+      c->language = FT_PEEK_USHORT( b + 4 );
+      c->count    = FT_PEEK_USHORT( b + 6 ) >> 1;
+      if ( !c->count || c->length < 16 + 8 * (FT_ULong)c->count )
+        return FT_THROW( Invalid_Table );
+      break;
+
+    case 6:   /* format, length, language, firstCode, entryCount */
+      if ( !tt_cmap_stream_read( c, 0, b, 10 ) )
+        return FT_THROW( Invalid_Table );
+      c->language = FT_PEEK_USHORT( b + 4 );
+      c->first    = FT_PEEK_USHORT( b + 6 );
+      c->count    = FT_PEEK_USHORT( b + 8 );
+      if ( c->length < 10 + 2 * (FT_ULong)c->count )
+        return FT_THROW( Invalid_Table );
+      break;
+
+    case 12:  /* format, reserved, length, language, numGroups */
+    case 13:
+      if ( !tt_cmap_stream_read( c, 0, b, 16 ) )
+        return FT_THROW( Invalid_Table );
+      c->language = (FT_UInt)FT_PEEK_ULONG( b + 8 );
+      c->count    = (FT_UInt32)FT_PEEK_ULONG( b + 12 );
+      if ( c->count > ( c->length - 16 ) / 12 )
+        return FT_THROW( Invalid_Table );
+      break;
+
+    default:
+      return FT_THROW( Invalid_Table );
+    }
+
+    return FT_Err_Ok;
+  }
+
+
+  /* Format 4's glyph for code in segment `seg', or 0, as        */
+  /* tt_cmap4_char_map_binary finds it for a segment that holds  */
+  /* the code; *skip is set for a segment marked 0xFFFF.         */
+  static FT_UInt
+  tt_cmap_stream_seg4( TT_CMapStream  c,
+                       FT_UInt        seg,
+                       FT_UInt        start,
+                       FT_UInt        end,
+                       FT_UInt32      code,
+                       FT_Bool*       skip )
+  {
+    FT_ULong  segs2 = (FT_ULong)c->count * 2;
+    FT_ULong  at    = 16 + segs2 * 3 + seg * 2;   /* its idRangeOffset */
+    FT_UInt   udelta, offset, gindex;
+    FT_Int    delta;
+
+
+    *skip = 0;
+    if ( !tt_cmap_stream_ushort( c, 16 + segs2 * 2 + seg * 2, &udelta ) ||
+         !tt_cmap_stream_ushort( c, at, &offset )                       )
+      return 0;
+    delta = (FT_Short)udelta;
+
+    /* some fonts have an incorrect last segment; we have to catch it */
+    if ( seg >= c->count - 1 && start == 0xFFFFU && end == 0xFFFFU )
+    {
+      if ( offset && at + offset + 2 > c->length )
+      {
+        delta  = 1;
+        offset = 0;
+      }
+    }
+
+    if ( offset == 0xFFFFU )
+    {
+      *skip = 1;
+      return 0;
+    }
+
+    if ( offset )
+    {
+      if ( !tt_cmap_stream_ushort( c, at + offset + ( code - start ) * 2,
+                                   &gindex ) )
+        return 0;
+      if ( gindex )
+        gindex = (FT_UInt)( (FT_Int)gindex + delta ) & 0xFFFFU;
+    }
+    else
+      gindex = (FT_UInt)( (FT_Int)code + delta ) & 0xFFFFU;
+
+    if ( gindex >= (FT_UInt)FT_CMAP_FACE( c )->num_glyphs )
+      gindex = 0;
+    return gindex;
+  }
+
+
+  /* The group (12, 13) holding code, or the first after it when next; */
+  /* false when there is none.                                          */
+  static FT_Bool
+  tt_cmap_stream_group( TT_CMapStream  c,
+                        FT_UInt32      code,
+                        FT_Bool        next,
+                        FT_UInt32*     index,
+                        FT_UInt32*     start,
+                        FT_UInt32*     end,
+                        FT_UInt32*     glyph )
+  {
+    FT_UInt32  min = 0, max = c->count;
+    FT_Byte    b[12];
+
+
+    while ( min < max )
+    {
+      FT_UInt32  mid = ( min + max ) >> 1;
+
+
+      if ( !tt_cmap_stream_read( c, 16 + mid * 12, b, 12 ) )
+        return 0;
+      if ( code < FT_PEEK_ULONG( b ) )
+        max = mid;
+      else if ( code > FT_PEEK_ULONG( b + 4 ) )
+        min = mid + 1;
+      else
+      {
+        min = mid;
+        break;
+      }
+    }
+    if ( min >= c->count )
+      return 0;
+    if ( !tt_cmap_stream_read( c, 16 + min * 12, b, 12 ) )
+      return 0;
+    *index = min;
+    *start = (FT_UInt32)FT_PEEK_ULONG( b );
+    *end   = (FT_UInt32)FT_PEEK_ULONG( b + 4 );
+    *glyph = (FT_UInt32)FT_PEEK_ULONG( b + 8 );
+    return next || ( code >= *start && code <= *end );
+  }
+
+
+  /* Format 12's or 13's glyph for code in a group. */
+  static FT_UInt
+  tt_cmap_stream_in_group( TT_CMapStream  c,
+                           FT_UInt32      code,
+                           FT_UInt32      start,
+                           FT_UInt32      glyph )
+  {
+    if ( c->format == 13 )
+      return (FT_UInt)glyph;
+    if ( glyph > 0xFFFFFFFFUL - ( code - start ) )
+      return 0;
+    return (FT_UInt)( glyph + ( code - start ) );
+  }
+
+
+  FT_CALLBACK_DEF( FT_UInt )
+  tt_cmap_stream_char_index( FT_CMap    cmap,
+                             FT_UInt32  code )
+  {
+    TT_CMapStream  c = (TT_CMapStream)cmap;
+    FT_UInt        gindex;
+    FT_Byte        b[1];
+
+
+    switch ( c->format )
+    {
+    case 0:
+      if ( code >= 256 || !tt_cmap_stream_read( c, 6 + code, b, 1 ) )
+        return 0;
+      return b[0];
+
+    case 6:
+      if ( code < c->first || code - c->first >= c->count ||
+           !tt_cmap_stream_ushort( c, 10 + ( code - c->first ) * 2,
+                                   &gindex )                 )
+        return 0;
+      return gindex;
+
+    case 4:
+      {
+        FT_UInt  min = 0, max = c->count;
+
+
+        if ( code > 0xFFFFU )
+          return 0;
+        while ( min < max )
+        {
+          FT_UInt  mid = ( min + max ) >> 1, start, end;
+          FT_Bool  skip;
+
+
+          if ( !tt_cmap_stream_ushort( c, 14 + mid * 2, &end )                   ||
+               !tt_cmap_stream_ushort( c, 16 + c->count * 2 + mid * 2, &start ) )
+            return 0;
+          if ( code < start )
+            max = mid;
+          else if ( code > end )
+            min = mid + 1;
+          else
+            return tt_cmap_stream_seg4( c, mid, start, end, code, &skip );
+        }
+        return 0;
+      }
+
+    default:   /* 12, 13 */
+      {
+        FT_UInt32  index, start, end, glyph;
+
+
+        if ( !tt_cmap_stream_group( c, code, 0, &index, &start, &end, &glyph ) )
+          return 0;
+        return tt_cmap_stream_in_group( c, code, start, glyph );
+      }
+    }
+  }
+
+
+  /* The first code after *pcode with a glyph, which is set there, and its */
+  /* glyph; 0 when none follows.  Used to list a face's characters.        */
+  FT_CALLBACK_DEF( FT_UInt )
+  tt_cmap_stream_char_next( FT_CMap     cmap,
+                            FT_UInt32  *pcode )
+  {
+    TT_CMapStream  c         = (TT_CMapStream)cmap;
+    FT_UInt        numGlyphs = (FT_UInt)FT_CMAP_FACE( c )->num_glyphs;
+    FT_UInt32      code;
+
+
+    if ( *pcode >= 0xFFFFFFFFUL )
+      return 0;
+    code = *pcode + 1;
+
+    switch ( c->format )
+    {
+    case 0:
+    case 6:
+      for ( ; code < c->first + c->count; code++ )
+      {
+        FT_UInt  gindex = code < c->first ? 0 : tt_cmap_stream_char_index( cmap, code );
+
+
+        if ( gindex && gindex < numGlyphs )
+        {
+          *pcode = code;
+          return gindex;
+        }
+      }
+      return 0;
+
+    case 4:
+      {
+        FT_UInt  seg, start, end;
+
+
+        if ( code > 0xFFFFU )
+          return 0;
+        /* the first segment ending at or after code */
+        {
+          FT_UInt  min = 0, max = c->count;
+
+
+          while ( min < max )
+          {
+            FT_UInt  mid = ( min + max ) >> 1;
+
+
+            if ( !tt_cmap_stream_ushort( c, 14 + mid * 2, &end ) )
+              return 0;
+            if ( end < code )
+              min = mid + 1;
+            else
+              max = mid;
+          }
+          seg = min;
+        }
+        for ( ; seg < c->count; seg++ )
+        {
+          FT_Bool  skip;
+
+
+          if ( !tt_cmap_stream_ushort( c, 14 + seg * 2, &end )                   ||
+               !tt_cmap_stream_ushort( c, 16 + c->count * 2 + seg * 2, &start ) )
+            return 0;
+          if ( code < start )
+            code = start;
+          for ( ; code <= end && code <= 0xFFFFU; code++ )
+          {
+            FT_UInt  gindex = tt_cmap_stream_seg4( c, seg, start, end, code, &skip );
+
+
+            if ( skip )
+              break;
+            if ( gindex )
+            {
+              *pcode = code;
+              return gindex;
+            }
+          }
+        }
+        return 0;
+      }
+
+    default:   /* 12, 13 */
+      {
+        FT_UInt32  index, start, end, glyph;
+
+
+        if ( !tt_cmap_stream_group( c, code, 1, &index, &start, &end, &glyph ) )
+          return 0;
+        for ( ;; )
+        {
+          if ( code < start )
+            code = start;
+          for ( ; code <= end; code++ )
+          {
+            FT_UInt  gindex = tt_cmap_stream_in_group( c, code, start, glyph );
+
+
+            if ( gindex && gindex < numGlyphs )
+            {
+              *pcode = code;
+              return gindex;
+            }
+            if ( code == 0xFFFFFFFFUL )
+              return 0;
+          }
+          if ( ++index >= c->count )
+            return 0;
+          {
+            FT_Byte  b[12];
+
+
+            if ( !tt_cmap_stream_read( c, 16 + index * 12, b, 12 ) )
+              return 0;
+            start = (FT_UInt32)FT_PEEK_ULONG( b );
+            end   = (FT_UInt32)FT_PEEK_ULONG( b + 4 );
+            glyph = (FT_UInt32)FT_PEEK_ULONG( b + 8 );
+          }
+        }
+      }
+    }
+  }
+
+
+  FT_CALLBACK_DEF( FT_Error )
+  tt_cmap_stream_get_info( FT_CharMap    cmap,
+                           TT_CMapInfo  *cmap_info )
+  {
+    TT_CMapStream  c = (TT_CMapStream)cmap;
+
+
+    cmap_info->format   = (FT_Long)c->format;
+    cmap_info->language = (FT_ULong)c->language;
+    return FT_Err_Ok;
+  }
+
+
+  FT_DEFINE_TT_CMAP(
+    tt_cmap_stream_class_rec,
+
+      sizeof ( TT_CMapStreamRec ),
+
+      (FT_CMap_InitFunc)     tt_cmap_stream_init,        /* init       */
+      (FT_CMap_DoneFunc)     NULL,                       /* done       */
+      (FT_CMap_CharIndexFunc)tt_cmap_stream_char_index,  /* char_index */
+      (FT_CMap_CharNextFunc) tt_cmap_stream_char_next,   /* char_next  */
+
+      (FT_CMap_CharVarIndexFunc)    NULL,  /* char_var_index   */
+      (FT_CMap_CharVarIsDefaultFunc)NULL,  /* char_var_default */
+      (FT_CMap_VariantListFunc)     NULL,  /* variant_list     */
+      (FT_CMap_CharVariantListFunc) NULL,  /* charvariant_list */
+      (FT_CMap_VariantCharListFunc) NULL,  /* variantchar_list */
+
+    0,
+    (TT_CMap_ValidateFunc)NULL,                        /* validate      */
+    (TT_CMap_Info_GetFunc)tt_cmap_stream_get_info      /* get_cmap_info */
+  )
+
+
+  /* Diptyx: a streamed face's charmaps, each read where it is. */
+  static FT_Error
+  tt_face_build_streamed_cmaps( TT_Face  face )
+  {
+    FT_Stream  stream = face->root.stream;
+    FT_ULong   size   = face->cmap_size;
+    FT_Byte    b[8];
+    FT_UInt    n, num_cmaps;
+
+
+    if ( size < 4 || FT_Stream_ReadAt( stream, face->cmap_offset, b, 4 ) )
+      return FT_THROW( Invalid_Table );
+    num_cmaps = FT_PEEK_USHORT( b + 2 );
+
+    for ( n = 0; n < num_cmaps && 4 + (FT_ULong)n * 8 + 8 <= size; n++ )
+    {
+      FT_CharMapRec      charmap;
+      TT_CMapStreamInit  init;
+      FT_ULong           offset;
+      FT_CMap            ttcmap;
+      FT_Error           error;
+
+
+      if ( FT_Stream_ReadAt( stream, face->cmap_offset + 4 + n * 8, b, 8 ) )
+        break;
+      charmap.platform_id = FT_PEEK_USHORT( b );
+      charmap.encoding_id = FT_PEEK_USHORT( b + 2 );
+      charmap.face        = FT_FACE( face );
+      charmap.encoding    = FT_ENCODING_NONE;  /* filled later */
+      offset              = FT_PEEK_ULONG( b + 4 );
+
+      if ( !offset || offset > size - 2 ||
+           FT_Stream_ReadAt( stream, face->cmap_offset + offset, b, 2 ) )
+        continue;
+      init.format = FT_PEEK_USHORT( b );
+      init.offset = face->cmap_offset + offset;
+      init.length = size - offset;
+      if ( init.format != 0 && init.format != 4 && init.format != 6 &&
+           init.format != 12 && init.format != 13 )
+      {
+        FT_TRACE0(( "tt_face_build_cmaps:"
+                    " unsupported streamed cmap sub-table ignored\n" ));
+        continue;
+      }
+
+      error = FT_CMap_New( (FT_CMap_Class)&tt_cmap_stream_class_rec,
+                           &init, &charmap, &ttcmap );
+      if ( error && FT_ERR_EQ( error, Out_Of_Memory ) )
+        return error;
+    }
+
+    return FT_Err_Ok;
+  }
+
+#endif /* TT_STREAMED_TABLES */
+
+
   /* parse a `cmap'-shaped table and build the corresponding TT_CMap */
   /* objects in the current face                                     */
   /*                                                                 */
@@ -4472,6 +4999,11 @@
   {
     FT_Error  error;
 
+
+#if TT_STREAMED_TABLES
+    if ( !face->cmap_table && face->cmap_offset )   /* Diptyx: streamed */
+      return tt_face_build_streamed_cmaps( face );
+#endif
 
     error = tt_face_build_cmaps_from_table( face,
                                             face->cmap_table,

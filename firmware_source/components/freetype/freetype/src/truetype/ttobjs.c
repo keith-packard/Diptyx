@@ -762,7 +762,8 @@
 #endif
       {
         if ( ttface->num_fixed_sizes          &&
-             face->glyph_locations            &&
+             ( face->glyph_locations       ||
+               face->loca_offset           ) &&   /* Diptyx: streamed */
              tt_check_single_notdef( ttface ) )
         {
           FT_TRACE5(( "tt_face_init:"

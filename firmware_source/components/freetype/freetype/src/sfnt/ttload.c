@@ -1162,6 +1162,16 @@
     if ( error )
       goto Exit;
 
+#if TT_STREAMED_TABLES
+    /* Diptyx: a streamed face's subtables are read where they are */
+    /* (tt_face_build_cmaps), and it has no `DMAP'.                */
+    if ( !stream->base )
+    {
+      face->cmap_offset = FT_STREAM_POS();
+      goto Exit;
+    }
+#endif
+
     if ( FT_FRAME_EXTRACT( face->cmap_size, face->cmap_table ) )
       face->cmap_size = 0;
 
