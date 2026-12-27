@@ -194,12 +194,23 @@ const Hyphenator *Hyphenator::forLanguage(int id)
 }
 
 // The UTF-8 bytes of a code point.
-static void appendUtf8(std::string &out, int c)
+// A code point's UTF-8 bytes at out[length], which advances, if they fit in size.
+static bool putUtf8(char *out, size_t &length, size_t size, int c)
 {
-    if (c < 0x80) out += (char)c;
-    else if (c < 0x800) { out += (char)(0xC0 | (c >> 6)); out += (char)(0x80 | (c & 0x3F)); }
-    else if (c < 0x10000) { out += (char)(0xE0 | (c >> 12)); out += (char)(0x80 | ((c >> 6) & 0x3F)); out += (char)(0x80 | (c & 0x3F)); }
-    else { out += (char)(0xF0 | (c >> 18)); out += (char)(0x80 | ((c >> 12) & 0x3F)); out += (char)(0x80 | ((c >> 6) & 0x3F)); out += (char)(0x80 | (c & 0x3F)); }
+    char bytes[4];
+    size_t n;
+    if (c < 0x80) { bytes[0] = (char)c; n = 1; }
+    else if (c < 0x800) { bytes[0] = (char)(0xC0 | (c >> 6)); bytes[1] = (char)(0x80 | (c & 0x3F)); n = 2; }
+    else if (c < 0x10000) {
+        bytes[0] = (char)(0xE0 | (c >> 12)); bytes[1] = (char)(0x80 | ((c >> 6) & 0x3F)); bytes[2] = (char)(0x80 | (c & 0x3F)); n = 3;
+    } else {
+        bytes[0] = (char)(0xF0 | (c >> 18)); bytes[1] = (char)(0x80 | ((c >> 12) & 0x3F));
+        bytes[2] = (char)(0x80 | ((c >> 6) & 0x3F)); bytes[3] = (char)(0x80 | (c & 0x3F)); n = 4;
+    }
+    if (length + n > size) return false;
+    memcpy(out + length, bytes, n);
+    length += n;
+    return true;
 }
 
 // The code points in UTF-8 bytes.
@@ -418,12 +429,14 @@ bool Hyphenator::findBuiltIn(const char *key, size_t length, bool &longer, uint8
     return true;
 }
 
-bool Hyphenator::exception(const std::string &letters, std::string &marks) const
+bool Hyphenator::exception(const char *letters, size_t length, char *marks, size_t &marked) const
 {
+    marked = 0;
     if (!rawPatterns) {
-        auto found = exceptions.find(letters);
+        auto found = exceptions.find(std::string(letters, length));
         if (found == exceptions.end()) return false;
-        marks = found->second;
+        marked = std::min(found->second.size(), (size_t)WORD_MOST);
+        memcpy(marks, found->second.data(), marked);
         return true;
     }
     // "as-so-ciate": the letters, then 1 at each gap a "-" marks, as parse reads them.
@@ -434,17 +447,16 @@ bool Hyphenator::exception(const std::string &letters, std::string &marks) const
         bool same = true;
         for (const char *c = line; c < stop && same; c++) {
             if (*c == '-') continue;
-            same = matched < letters.size() && letters[matched] == *c;
+            same = matched < length && letters[matched] == *c;
             matched++;
         }
-        if (same && matched == letters.size()) {
-            marks.clear();
+        if (same && matched == length) {
             for (const char *c = line; c < stop; c++) {
                 if (*c == '-') {
-                    if (!marks.empty()) marks.back() = 1;
+                    if (marked) marks[marked - 1] = 1;
                     continue;
                 }
-                if (((unsigned char)*c & 0xC0) != 0x80) marks += (char)0;
+                if (((unsigned char)*c & 0xC0) != 0x80 && marked < (size_t)WORD_MOST) marks[marked++] = 0;
             }
             return true;
         }
@@ -453,42 +465,56 @@ bool Hyphenator::exception(const std::string &letters, std::string &marks) const
     return false;
 }
 
-void Hyphenator::breaks(const int *word, int n, std::vector<bool> &out) const
+void Hyphenator::breaks(const int *word, int n, bool *out) const
 {
-    out.assign(n + 1, false);
-    if (n < left + right) return;
-    std::string letters;
-    for (int i = 0; i < n; i++) appendUtf8(letters, word[i]);
+    for (int p = 0; p <= n && p <= WORD_MOST; p++) out[p] = false;
+    if (n < left + right || n > WORD_MOST) return;
+    // Within fixed buffers: a word of at most WORD_MOST letters, and patterns of at most
+    // KEY_MOST, as every language's are.
+    char letters[WORD_MOST * 4];
+    size_t length = 0;
+    for (int i = 0; i < n; i++)
+        if (!putUtf8(letters, length, sizeof letters, word[i])) return;
     // An exception gives the word's breaks outright.
-    std::string marks;
-    if (exception(letters, marks)) {
-        for (int p = 1; p < n && p < (int)marks.size(); p++)
+    char marks[WORD_MOST];
+    size_t marked;
+    if (exception(letters, length, marks, marked)) {
+        for (int p = 1; p < n && p < (int)marked; p++)
             out[p] = marks[p - 1] && p >= left && n - p >= right;
         return;
     }
     // Every pattern found in ".word." raises the digits in the gaps it spans; a break may come
     // where the highest digit is odd.
-    std::vector<int> s;
-    s.reserve(n + 2);
-    s.push_back('.');
-    s.insert(s.end(), word, word + n);
-    s.push_back('.');
-    std::vector<uint8_t> points(s.size() + 1, 0);
-    std::string key;
-    std::vector<uint8_t> digits(longest + 2);
-    for (size_t i = 0; i < s.size(); i++) {
-        key.clear();
-        for (size_t j = i; j < s.size() && (int)(j - i) < longest; j++) {
-            appendUtf8(key, s[j]);
+    int s[WORD_MOST + 2];
+    int size = 0;
+    s[size++] = '.';
+    for (int i = 0; i < n; i++) s[size++] = word[i];
+    s[size++] = '.';
+    uint8_t points[WORD_MOST + 3] = {};
+    char key[KEY_MOST * 4];
+    uint8_t digits[KEY_MOST + 2];
+    int span = std::min(longest, (int)KEY_MOST);
+    for (int i = 0; i < size; i++) {
+        size_t keyLength = 0;
+        for (int j = i; j < size && j - i < span; j++) {
+            if (!putUtf8(key, keyLength, sizeof key, s[j])) break;
             bool longer;
-            if (find(key.data(), key.size(), longer, digits.data()))
-                for (size_t k = 0; k <= j - i + 1; k++)
+            if (find(key, keyLength, longer, digits))
+                for (int k = 0; k <= j - i + 1; k++)
                     points[i + k] = std::max<uint8_t>(points[i + k], digits[k]);
             if (!longer) break;   // no pattern begins with these letters and goes on
         }
     }
     // A break before letter p is the gap between s[p] and s[p + 1].
     for (int p = left; p <= n - right; p++) out[p] = points[p + 1] & 1;
+}
+
+void Hyphenator::breaks(const int *word, int n, std::vector<bool> &out) const
+{
+    bool found[WORD_MOST + 1];
+    breaks(word, n, found);
+    out.assign(n + 1, false);
+    for (int p = 0; p <= n && p <= WORD_MOST; p++) out[p] = found[p];
 }
 
 bool hyphenLetter(int c)

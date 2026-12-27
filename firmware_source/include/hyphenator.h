@@ -46,8 +46,16 @@ public:
     // out being the mode's alone.
     static void forgetAll();
 
+    // The most letters a word hyphenated has, as TeX's limit is 63: a longer word has no breaks
+    // but its soft hyphens. And the most letters a pattern is searched with, beyond any
+    // language's longest.
+    static const int WORD_MOST = 64;
+    static const int KEY_MOST = 48;
     // Where a word may break: for a word of n letters (lowercase code points), sets breaks[p]
-    // for each p from 1 to n-1 at which a hyphen may come before letter p.
+    // for each p from 1 to n-1 at which a hyphen may come before letter p (breaks has room for
+    // n + 1, or WORD_MOST + 1, whichever is less). Within fixed buffers, allocating nothing.
+    void breaks(const int *word, int n, bool *breaks) const;
+    // The same, as a vector (tools/layout-check).
     void breaks(const int *word, int n, std::vector<bool> &breaks) const;
 
     int left = 2;   // the fewest letters a break may leave before it
@@ -66,8 +74,8 @@ private:
     // can match.
     bool find(const char *key, size_t length, bool &longer, uint8_t *digits) const;
     bool findBuiltIn(const char *key, size_t length, bool &longer, uint8_t *digits) const;
-    // An exception word's marks (exceptions), or false.
-    bool exception(const std::string &letters, std::string &marks) const;
+    // An exception word's marks (exceptions), up to WORD_MOST of them in marks, or false.
+    bool exception(const char *letters, size_t length, char *marks, size_t &marked) const;
     // The patterns, sorted by their letters' bytes as the file lists them: each a length byte,
     // its letters (UTF-8), and a digit a nibble for each gap, low nibble first. Every 16th
     // pattern's offset is kept, and a search finds its block, then reads along it.
