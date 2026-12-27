@@ -45,6 +45,46 @@ static Memory::Releaser releasers[8];
 static int releaserCount = 0;
 static int busy = 0;                          // Busy guards held, on the main task
 static TaskHandle_t mainTask = nullptr;
+
+// Pools' blocks freed on another task, for the main task to give back to their pools: only the
+// main task allocates from a pool (Pool::allocate), and a pool takes no lock, so a block given
+// back from another task while the main task allocated would break it (as the simulator's
+// command thread once did, 5f6d2781). No task but the main one frees a pool's block today;
+// one that does has it queued here, under a lock, and the main task gives the queue back at
+// its next allocation or free and as a mode changes. A full queue leaves the block held, its
+// page with it, until its pool ends, which is logged.
+static constexpr int DEFERRED_MOST = 16;
+static void *deferred[DEFERRED_MOST];
+static std::atomic<int> deferredCount{0};   // read without the lock only to see whether any are queued
+static int deferredLost = 0;
+static portMUX_TYPE deferredLock = portMUX_INITIALIZER_UNLOCKED;
+
+static bool deferFree(void *block)
+{
+    taskENTER_CRITICAL(&deferredLock);
+    int n = deferredCount.load();
+    bool queued = n < DEFERRED_MOST;
+    if (queued) {
+        deferred[n] = block;
+        deferredCount = n + 1;
+    } else deferredLost++;
+    taskEXIT_CRITICAL(&deferredLock);
+    return queued;
+}
+
+static void giveDeferred()
+{
+    void *taken[DEFERRED_MOST];
+    taskENTER_CRITICAL(&deferredLock);
+    int n = deferredCount.load(), lost = deferredLost;
+    memcpy(taken, deferred, n * sizeof taken[0]);
+    deferredCount = 0;
+    deferredLost = 0;
+    taskEXIT_CRITICAL(&deferredLock);
+    for (int i = 0; i < n; i++) Memory::Pool::give(taken[i]);
+    if (lost) ESP_LOGE("memory", "%d blocks freed on another task, past the queue's %d: held until their pools end", lost, DEFERRED_MOST);
+}
+
 static std::atomic<uint32_t> countdown{0};    // allocations until an injected failure
 static std::atomic<bool> mainOnly{false};
 static std::atomic<uint32_t> failed{0};
@@ -438,6 +478,7 @@ int Memory::enterMode(Pool &mode)
     Pool *was = modeOf;
     modeOf = &mode;
     if (!pageTotal) return 0;
+    giveDeferred();
     int left = 0;
     // A mode entered again (one book after another) starts afresh too. One whose blocks are
     // not all freed keeps its heap and their pages, its next visit going on in them, rather
@@ -512,6 +553,7 @@ Memory::OutsidePools::~OutsidePools() { outsidePools = was; }
 void *Memory::Pool::allocate(size_t bytes)
 {
     if (!pageTotal || xTaskGetCurrentTaskHandle() != mainTask) return nullptr;
+    if (deferredCount) giveDeferred();
     if (slot < 0 && !bind()) return nullptr;
 #ifdef HAVE_TLSF
     // The simulator's cap on a single request (tlsfHeapCap), which a pool's blocks are under
@@ -594,6 +636,11 @@ bool Memory::Pool::give(void *block)
     if (!block) return false;
     int page = pageOf(block);
     if (page < 0) return false;
+    if (mainTask && xTaskGetCurrentTaskHandle() != mainTask) {
+        deferFree(block);
+        return true;
+    }
+    if (deferredCount) giveDeferred();
     int first = pageInfo[page].first;
     Slot &s = slots[pageInfo[page].slot];
     checkPool(s.tlsf, "before freeing", tlsf_block_size(block));
