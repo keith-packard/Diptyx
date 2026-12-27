@@ -41,6 +41,4 @@ public:
   // inflated items (book_data/items), if it is not there already, so open_stream reads it
   // from there with no inflate window. Whether it is there now.
   bool cache_item(const char *filename);
-  // Return the uncompressed sizes of files in the zip file, with 0 for any not found.
-  std::vector<size_t> file_sizes(const std::vector<std::string> &filenames);
 };

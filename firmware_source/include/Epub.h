@@ -148,7 +148,8 @@ public:
   void dropFarStarts(int positionChapter);
   int renderInEstimatedChapter(int pageNumber, unsigned char *leftScreenBuffer, unsigned char *rightScreenBuffer,
                                int pageCacheIndex, int chapter) override;
-  // The spine items' sizes, for estimating their page counts.
+  // The spine items' sizes, for estimating their page counts: with PSRAM, found once for the
+  // whole spine (chapterSize).
   std::vector<size_t> m_chapterSizes;
   // The files read last, inflated, for get_item_contents to copy rather than read and inflate
   // again: a chapter's style sheets, read again with it.
@@ -225,7 +226,10 @@ public:
   // Draw every spread of a chapter with and without its resume points, as the console's
   // "resume check" asks, counting the spreads, those resumed, and those that differ.
   void checkResumes(int chapter, int &spreads, int &resumed, int &differ) override;
-  const std::vector<size_t> &chapterSizes();
+  // A spine item's size, uncompressed, 0 for one not in the zip. Without PSRAM it is looked up
+  // in the zip's directory each time, so nothing held grows with the spine: a book of 1,000
+  // chapters asked for 24 KB at once for the list of their paths, and did not open.
+  size_t chapterSize(int chapter);
   // Set a chapter's page count, moving the reading position and the bookmarks after it.
   void setChapterPages(int chapter, int pages);
   int getTOCLength() override; 
