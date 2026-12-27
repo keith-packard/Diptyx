@@ -24,6 +24,7 @@
 #include "allocation.h"
 #include "bookFontCache.h"
 #include "bookHandler.h"
+#include "bidiStored.h"
 #include "bookMarkMenuHandler.h"
 #include "cacheStats.h"
 #include "catalog.h"
@@ -74,6 +75,103 @@ static volatile bool catalogBenchRequested = false;
 // "toc": the open book's table of contents, an entry a line: its index, spine item, page as
 // counted so far (no chapter is counted for it), and title.
 static volatile bool tocRequested = false;
+
+#if defined(DIPTYX_SIMULATOR) && !BOARD_PSRAM
+// "bidi check DIR" (the simulator's X3): Unicode's conformance tests' inputs (DIR's
+// BidiTest.txt, every tenth line, and BidiCharacterTest.txt) resolved on the card (Bidi::Stored) and in memory
+// (Bidi::resolve, which passes them: tools/layout-check's bidi-check), each level compared;
+// then paragraphs of 400 of BidiCharacterTest's inputs each, long enough to be on the card.
+static std::string bidiCheckRequested;
+
+// The simulator's (tools/simulator/host/sim.h): while one lives, this thread's allocations are
+// the host's, outside the device's heap.
+namespace Sim {
+struct HostMemory {
+    HostMemory();
+    ~HostMemory();
+};
+}
+
+static void bidiStoredCheck(const std::string &dir)
+{
+    // The check's own arrays are the host's: a joined paragraph's, in memory, is 16 KB.
+    Sim::HostMemory host;
+    static const char *const NAMES[] = {"L", "R", "AL", "EN", "ES", "ET", "AN", "CS", "NSM", "BN", "B", "S",
+                                        "WS", "ON", "LRE", "LRO", "RLE", "RLO", "PDF", "LRI", "RLI", "FSI", "PDI"};
+    Bidi::Stored stored;
+    BookArray<uint8_t> out(BookArrays::bidi);
+    long cases = 0, differ = 0;
+    auto one = [&](const std::vector<Bidi::Class> &classes, const std::vector<uint32_t> *text, int direction) {
+        size_t n = classes.size();
+        std::vector<uint8_t> levels(n);
+        int expected = Bidi::resolve(classes.data(), text ? text->data() : nullptr, n, direction, levels.data());
+        // Gathered after a few characters of another paragraph, so the window is not at 0,
+        // and resolved into the levels past a few others.
+        stored.clear();
+        for (int i = 0; i < 3; i++) stored.add('(');
+        for (size_t i = 0; i < n; i++) {
+            if (text) stored.add((*text)[i]);
+            else stored.addClass(classes[i]);
+        }
+        out.clear();
+        int got = stored.resolve(3, n, direction, out, 5);
+        bool same = got == expected;
+        for (size_t i = 0; same && i < n; i++) same = (uint8_t)out[5 + i] == levels[i];
+        cases++;
+        if (!same && differ++ < 10) printf("bidi check: case %ld of %u characters differs\n", cases, (unsigned)n);
+    };
+    // Every tenth of BidiTest's lines: through the stash, all of them took over a quarter hour.
+    FILE *f = fopen((dir + "/BidiTest.txt").c_str(), "r");
+    char line[2048];
+    long lines = 0;
+    while (f && fgets(line, sizeof line, f)) {
+        if (line[0] == '#' || line[0] == '@' || line[0] == '\n' || lines++ % 10) continue;
+        char *semi = strchr(line, ';');
+        if (!semi) continue;
+        *semi = 0;
+        std::vector<Bidi::Class> classes;
+        for (char *w = strtok(line, " \t"); w; w = strtok(nullptr, " \t"))
+            for (int c = 0; c < (int)(sizeof NAMES / sizeof NAMES[0]); c++)
+                if (strcmp(w, NAMES[c]) == 0) classes.push_back((Bidi::Class)c);
+        int bits = atoi(semi + 1);
+        if (bits & 1) one(classes, nullptr, -1);
+        if (bits & 2) one(classes, nullptr, 0);
+        if (bits & 4) one(classes, nullptr, 1);
+    }
+    if (f) fclose(f);
+    long first = cases;
+    f = fopen((dir + "/BidiCharacterTest.txt").c_str(), "r");
+    std::vector<uint32_t> joined;
+    std::vector<Bidi::Class> joinedClasses;
+    int joinedCount = 0;
+    while (f && fgets(line, sizeof line, f)) {
+        if (line[0] == '#' || line[0] == '\n') continue;
+        char *semi = strchr(line, ';');
+        if (!semi) continue;
+        *semi = 0;
+        std::vector<uint32_t> text;
+        std::vector<Bidi::Class> classes;
+        for (char *w = strtok(line, " \t"); w; w = strtok(nullptr, " \t")) {
+            text.push_back((uint32_t)strtoul(w, nullptr, 16));
+            classes.push_back(Bidi::classOf(text.back()));
+        }
+        int direction = atoi(semi + 1);
+        one(classes, &text, direction == 2 ? -1 : direction);
+        joined.insert(joined.end(), text.begin(), text.end());
+        joinedClasses.insert(joinedClasses.end(), classes.begin(), classes.end());
+        if (++joinedCount == 400) {
+            for (int d : {-1, 0, 1}) one(joinedClasses, &joined, d);
+            joined.clear();
+            joinedClasses.clear();
+            joinedCount = 0;
+        }
+    }
+    if (f) fclose(f);
+    printf("bidi check: %ld of BidiTest's cases and %ld of BidiCharacterTest's and the joined; %ld differ\n", first,
+           cases - first, differ);
+    fflush(stdout);
+}
+#endif
 
 // "catalog bench": the library's books written as a run of the catalog (catalog.h), on the
 // card, then read back a screen of ten at a time in the author order, timed, before the
@@ -192,6 +290,13 @@ bool Console::line(const char *line)
         tocRequested = true;
         return true;
     }
+#if defined(DIPTYX_SIMULATOR) && !BOARD_PSRAM
+    if(strncmp(line, "bidi check ", 11) == 0)
+    {
+        bidiCheckRequested = line + 11;
+        return true;
+    }
+#endif
     // "compile on|off": whether chapters are laid out from their compiled copies
     // (compiledChapter.h), for checking them; reopen the book after, as chapters read
     // already are kept as they were read. "compile again" forgets the open book's compiled
@@ -551,6 +656,14 @@ bool Console::serve(bool &noticeShown)
         catalogBenchRequested = false;
         catalogBench();
     }
+#if defined(DIPTYX_SIMULATOR) && !BOARD_PSRAM
+    if(!bidiCheckRequested.empty())
+    {
+        std::string dir;
+        dir.swap(bidiCheckRequested);
+        bidiStoredCheck(dir);
+    }
+#endif
     if(tocRequested)
     {
         tocRequested = false;
