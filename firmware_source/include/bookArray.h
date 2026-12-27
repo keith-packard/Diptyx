@@ -54,15 +54,20 @@ using BookArray = std::vector<T, Memory::View<T>>;
 #else
 
 namespace BookArrays {
-// Space for bytes in the scratch file, at at; false if the file cannot be had.
-bool take(uint32_t bytes, uint32_t &at);
-// Bytes read from or written to the file; a read that fails gives zeros.
-void read(uint32_t at, void *out, uint32_t length);
-void write(uint32_t at, const void *in, uint32_t length);
-// A block of the view's pool for an array, counted, and given back: the last given back
-// closes the file, so the next is made afresh.
-void *made(size_t bytes);
-void given(void *block);
+// A scratch file and the arrays in it, each begun afresh once its arrays are gone: the book's
+// (arrays.tmp), and a paragraph's resolving by the bidirectional algorithm (bidi.tmp), whose
+// arrays come and go with each layout.
+struct Arena;
+extern Arena book, bidi;
+// Space for bytes in an arena's file, at at; false if the file cannot be had.
+bool take(Arena &arena, uint32_t bytes, uint32_t &at);
+// Bytes read from or written to it; a read that fails gives zeros.
+void read(Arena &arena, uint32_t at, void *out, uint32_t length);
+void write(Arena &arena, uint32_t at, const void *in, uint32_t length);
+// A block of the view's pool for an array, counted, and given back: the last of an arena's
+// given back closes its file, so the next is made afresh.
+void *made(Arena &arena, size_t bytes);
+void given(Arena &arena, void *block);
 } // namespace BookArrays
 
 template <typename T>
@@ -75,6 +80,7 @@ class BookArray {
     };
     Block *block = nullptr;
     uint32_t count = 0;
+    BookArrays::Arena *arena = &BookArrays::book;
 
     // Element i's place in the file (i at least HEAD), its extent made if make.
     bool place(uint32_t i, bool make, uint32_t &at)
@@ -83,7 +89,7 @@ class BookArray {
         while (k < EXTENTS && j >= (HEAD << k)) j -= HEAD << k, k++;
         if (k == EXTENTS) return false;
         if (block->extents[k] == NONE) {
-            if (!make || !BookArrays::take((HEAD << k) * sizeof(T), block->extents[k])) return false;
+            if (!make || !BookArrays::take(*arena, (HEAD << k) * sizeof(T), block->extents[k])) return false;
         }
         at = block->extents[k] + j * sizeof(T);
         return true;
@@ -92,15 +98,17 @@ class BookArray {
     void made()
     {
         if (block) return;
-        block = static_cast<Block *>(BookArrays::made(sizeof(Block)));
+        block = static_cast<Block *>(BookArrays::made(*arena, sizeof(Block)));
         for (uint32_t &e : block->extents) e = NONE;
     }
 
 public:
     using value_type = T;
     BookArray() = default;
-    ~BookArray() { BookArrays::given(block); }
-    BookArray(const BookArray &other) { *this = other; }
+    // An array in another arena than the book's.
+    explicit BookArray(BookArrays::Arena &in) : arena(&in) {}
+    ~BookArray() { BookArrays::given(*arena, block); }
+    BookArray(const BookArray &other) : arena(other.arena) { *this = other; }
     BookArray(BookArray &&other) noexcept { swap(other); }
     BookArray &operator=(const BookArray &other)
     {
@@ -118,6 +126,7 @@ public:
     {
         std::swap(block, other.block);
         std::swap(count, other.count);
+        std::swap(arena, other.arena);
     }
 
     size_t size() const { return count; }
@@ -130,7 +139,7 @@ public:
         if (i < HEAD) return block->held[i];
         T v{};
         uint32_t at;
-        if (place(i, at)) BookArrays::read(at, &v, sizeof v);
+        if (place(i, at)) BookArrays::read(*arena, at, &v, sizeof v);
         return v;
     }
     void set(uint32_t i, const T &v)
@@ -140,7 +149,7 @@ public:
             return;
         }
         uint32_t at;
-        if (place(i, true, at)) BookArrays::write(at, &v, sizeof v);
+        if (place(i, true, at)) BookArrays::write(*arena, at, &v, sizeof v);
     }
     void push_back(const T &v)
     {

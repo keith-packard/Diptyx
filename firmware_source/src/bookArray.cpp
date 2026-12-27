@@ -21,7 +21,8 @@
  */
 
 
-// The scratch file of an open book's arrays, without PSRAM (bookArray.h).
+// The scratch files of an open book's arrays and of a paragraph's resolving, without PSRAM
+// (bookArray.h).
 #include "bookArray.h"
 
 #if !BOARD_PSRAM
@@ -31,72 +32,81 @@
 #include <stdio.h>
 
 static const char *TAG = "arrays";
-static const char ARRAYS_PATH[] = "/sdcard/book_data/arrays.tmp";
-
-namespace {
-// The file, made in static memory as the first array's block is, and destroyed as the last is
-// given back, so nothing of it (its path among them) outlives the mode its arrays were made in.
-alignas(Stash::File) unsigned char fileSpace[sizeof(Stash::File)];
-Stash::File *file = nullptr;
-uint32_t used = 0;     // the file's bytes taken
-uint32_t blocks = 0;   // the arrays' blocks not given back
-bool warned = false;
-
-Stash::File *opened()
-{
-    if (file) return file;
-    file = new (fileSpace) Stash::File();
-    // Afresh: what an earlier book left there is its record's, saved.
-    remove(ARRAYS_PATH);
-    if (!file->open(ARRAYS_PATH, true, true) && !warned) {
-        ESP_LOGW(TAG, "%s not made: arrays past their first elements are lost", ARRAYS_PATH);
-        warned = true;
-    }
-    used = 0;
-    return file;
-}
-}
 
 namespace BookArrays {
 
-bool take(uint32_t bytes, uint32_t &at)
+// An arena: its file, made in static memory as its first array's block is, and destroyed as
+// the last is given back, so nothing of it (its path among them) outlives the mode its arrays
+// were made in; and the pool its arrays' blocks come from.
+struct Arena {
+    const char *path;
+    bool viewPool;   // the view's pool, else the mode's
+    alignas(Stash::File) unsigned char fileSpace[sizeof(Stash::File)];
+    Stash::File *file = nullptr;
+    uint32_t used = 0;     // the file's bytes taken
+    uint32_t blocks = 0;   // the arrays' blocks not given back
+    bool warned = false;
+
+    Arena(const char *path, bool viewPool) : path(path), viewPool(viewPool) {}
+
+    Stash::File *opened()
+    {
+        if (file) return file;
+        file = new (fileSpace) Stash::File();
+        // Afresh: what an earlier book or layout left there is spent (a book's arrays are its
+        // record's, saved).
+        remove(path);
+        if (!file->open(path, true, true) && !warned) {
+            ESP_LOGW(TAG, "%s not made: arrays past their first elements are lost", path);
+            warned = true;
+        }
+        used = 0;
+        return file;
+    }
+};
+
+// The book's arrays last with its view; a paragraph's resolving, a layout.
+Arena book("/sdcard/book_data/arrays.tmp", true);
+Arena bidi("/sdcard/book_data/bidi.tmp", false);
+
+bool take(Arena &arena, uint32_t bytes, uint32_t &at)
 {
-    Stash::File *f = opened();
+    Stash::File *f = arena.opened();
     if (!f->isOpen() || f->failed()) return false;
-    at = used;
-    used += bytes;
+    at = arena.used;
+    arena.used += bytes;
     return true;
 }
 
-void read(uint32_t at, void *out, uint32_t length)
+void read(Arena &arena, uint32_t at, void *out, uint32_t length)
 {
-    if (!file || !file->read(at, out, length)) memset(out, 0, length);
+    if (!arena.file || !arena.file->read(at, out, length)) memset(out, 0, length);
 }
 
-void write(uint32_t at, const void *in, uint32_t length)
+void write(Arena &arena, uint32_t at, const void *in, uint32_t length)
 {
-    if (file && !file->write(at, in, length) && !warned) {
-        ESP_LOGW(TAG, "%s: a write failed", ARRAYS_PATH);
-        warned = true;
+    if (arena.file && !arena.file->write(at, in, length) && !arena.warned) {
+        ESP_LOGW(TAG, "%s: a write failed", arena.path);
+        arena.warned = true;
     }
 }
 
-void *made(size_t bytes)
+void *made(Arena &arena, size_t bytes)
 {
-    void *block = Memory::poolAllocate(Memory::view, bytes);
-    blocks++;
+    void *block = Memory::poolAllocate(arena.viewPool ? Memory::view : Memory::modePool(), bytes);
+    arena.blocks++;
     return block;
 }
 
-void given(void *block)
+void given(Arena &arena, void *block)
 {
     if (!block) return;
     memoryFree(block);
-    if (--blocks || !file) return;
-    file->close();
-    file->~File();
-    file = nullptr;
-    used = 0;
+    if (--arena.blocks || !arena.file) return;
+    arena.file->close();
+    arena.file->~File();
+    arena.file = nullptr;
+    arena.used = 0;
 }
 
 } // namespace BookArrays
