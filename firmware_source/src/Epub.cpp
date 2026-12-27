@@ -1428,41 +1428,74 @@ bool EpubParser::renderChapterPages(int pageNumber, unsigned char *leftScreenBuf
             Device::getInstance().renderer->clearScreenBuffer(leftScreenBuffer);
             Device::getInstance().renderer->clearScreenBuffer(rightScreenBuffer);
         }
-        HtmlParser *parser = nullptr;
         Style::bookLanguage = m_language;
-        if(resume)
+        // A parser of the spread, read from reading (the chapter, or from the resume point),
+        // set as both passes need it.
+        auto makeParser = [&](ChapterReader &reading, ResumeReader &resumeReading) {
+          HtmlParser *made;
+          if(resume)
+          {
+              made = new HtmlParser(ResumeReader::read, &resumeReading, reading.size(), currentChapterPath,currentPageInChapter,this,leftScreenBuffer,rightScreenBuffer);
+              made->resuming = true;
+              made->offsetShift = resume->offset - resume->bodyOffset - (long long)resume->reopen.size();
+          }
+          else
+              made = new HtmlParser(ChapterReader::read, &reading, reading.size(), currentChapterPath,currentPageInChapter,this,leftScreenBuffer,rightScreenBuffer);
+          made->parseInPlace = true;
+          made->startSide = chapterStartSide(currentChapter);
+          made->contentParser->lastPage = chapterLastPage(currentChapter);
+          made->singlePage = single;
+          if(start)
+          {
+              made->previewElement = start->element;
+              made->previewOffset = start->offset;
+              made->previewForcedBreak = start->forced;
+              // Laid out on from the start to the page drawn; a single page stops after it.
+              made->previewSpread = true;
+              made->previewFirstLetter = start->firstLetter;
+              made->previewLeadingSpace = start->leadingSpace;
+              made->previewBidi = start->bidi;
+              made->previewParagraph = start->paragraph;
+              if(startPage != currentPageInChapter) made->previewPage = startPage;
+          }
+          made->zip = &(this->zip);
+          made->abandonOnInput = giveWayToInput;
+          return made;
+        };
+        // Without PSRAM, the spread is first laid out measuring, drawing nothing, its lines
+        // recorded (ContentParser::LineTable), so the drawing sets each character in its place
+        // as it comes and keeps no line's characters.
+        static ContentParser::LineTable lineTable;
+        bool measured = false;
+        if(!BOARD_PSRAM)
         {
-            resumeStats.hit();
-            parser = new HtmlParser(ResumeReader::read, &resuming, text.size(), currentChapterPath,currentPageInChapter,this,leftScreenBuffer,rightScreenBuffer);
-            parser->resuming = true;
-            parser->offsetShift = resume->offset - resume->bodyOffset - (long long)resume->reopen.size();
+            ChapterReader measureText(this, currentChapterPath);
+            ResumeReader measureResuming{&measureText, resume};
+            if(measureText.ok())
+            {
+                std::unique_ptr<HtmlParser> measuring(makeParser(measureText, measureResuming));
+                lineTable = ContentParser::LineTable();
+                lineTable.page = currentPageInChapter;
+                lineTable.frames[0] = leftScreenBuffer;
+                lineTable.frames[1] = single ? nullptr : rightScreenBuffer;
+                measuring->measuringLines = true;
+                measuring->contentParser->keepCharacters = false;
+                measuring->contentParser->recordLines = &lineTable;
+                measuring->parse();
+                if(measuring->abandoned) return false;
+                measured = !resume || measuring->resumed;
+            }
         }
-        else
-        {
-            if(start) resumeStats.miss();
-            parser = new HtmlParser(ChapterReader::read, &text, text.size(), currentChapterPath,currentPageInChapter,this,leftScreenBuffer,rightScreenBuffer);
-        }
+        if(resume) resumeStats.hit();
+        else if(start) resumeStats.miss();
+        HtmlParser *parser = makeParser(text, resuming);
         auto unwindParser = Memory::onUnwind([&] { delete parser; });
-        parser->parseInPlace = true;
-        parser->startSide = chapterStartSide(currentChapter);
-        parser->contentParser->lastPage = chapterLastPage(currentChapter);
-        parser->singlePage = single;
-        if(start)
+        if(measured)
         {
-            parser->previewElement = start->element;
-            parser->previewOffset = start->offset;
-            parser->previewForcedBreak = start->forced;
-            // Laid out on from the start to the page drawn; a single page stops after it.
-            parser->previewSpread = true;
-            parser->previewFirstLetter = start->firstLetter;
-            parser->previewLeadingSpace = start->leadingSpace;
-            parser->previewBidi = start->bidi;
-            parser->previewParagraph = start->paragraph;
-            if(startPage != currentPageInChapter) parser->previewPage = startPage;
+            parser->contentParser->keepCharacters = false;
+            parser->contentParser->placeLines = &lineTable;
         }
-        parser->zip = &(this->zip);
         Device::getInstance().renderer->imagePixels = 0;
-        parser->abandonOnInput = giveWayToInput;
         // The pages' starts passed on the way to the page are places a later reading may
         // resume.
         std::vector<Book::Resume> found;

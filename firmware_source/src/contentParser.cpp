@@ -17,14 +17,15 @@ static const char *TAG = "contentParser";
 
 namespace {
 // Without PSRAM, a layout's text buffers, made once, in what lasts, and lent to each layout's
-// parser: made for each, a line's characters alone took 5.6 KB in one piece, which on the X3,
-// once the heap had broken up, a layout could fail to have before it set a word. A buffer
+// parser: made for each, a word's characters, and a paragraph's text, were asked for in one
+// piece, which on the X3, once the heap had broken up, a layout could fail to have. A buffer
 // that grew in a layout moved into its arena, and is let go rather than kept; the next layout
 // makes it again, in what lasts. A parser made while the buffers are lent (one within
-// another's layout) makes its own.
+// another's layout) makes its own. A line keeps no characters, but for one drawn as it ends
+// (a line held for its paragraph's resolution, or reordered), which grows to its length.
 struct TextBuffers {
     std::vector<uint32_t> paragraphText;
-    std::vector<TextCharacter> line, word;
+    std::vector<TextCharacter> word;
     bool lent = false;
 } spare;
 
@@ -32,10 +33,9 @@ struct TextBuffers {
 // their 16 KB were two of the X3's pages that a book's opening then lacked.
 bool releaseSpare()
 {
-    if (spare.lent || (!spare.line.capacity() && !spare.word.capacity() && !spare.paragraphText.capacity()))
+    if (spare.lent || (!spare.word.capacity() && !spare.paragraphText.capacity()))
         return false;
     std::vector<uint32_t>().swap(spare.paragraphText);
-    std::vector<TextCharacter>().swap(spare.line);
     std::vector<TextCharacter>().swap(spare.word);
     return true;
 }
@@ -60,20 +60,15 @@ ContentParser::ContentParser(Renderer* renderer)
         {
             Memory::Region::Use region(Memory::modePool());
             spare.paragraphText.reserve(BIDI_PARAGRAPH_LIMIT + 256);
-            // A line's and a word's characters, which grew by doubling as longer ones came,
-            // until a line of Programming Rust's code needed 5.6 KB in one piece late in a
-            // chapter, where none was left.
-            spare.line.reserve(LINE_RESERVED);
-            spare.word.reserve(LINE_RESERVED / 2);
+            // A word's characters, which grew by doubling as longer ones came.
+            spare.word.reserve(WORD_RESERVED);
         }
         paragraphText.swap(spare.paragraphText);
-        line.swap(spare.line);
         word.swap(spare.word);
         borrowed = true;
     } else if (!BOARD_PSRAM) {
         paragraphText.reserve(BIDI_PARAGRAPH_LIMIT + 256);
-        line.reserve(LINE_RESERVED);
-        word.reserve(LINE_RESERVED / 2);
+        word.reserve(WORD_RESERVED);
     }
 }
 
@@ -88,8 +83,7 @@ ContentParser::~ContentParser()
         theirs.swap(mine);
     };
     giveBack(paragraphText, spare.paragraphText, BIDI_PARAGRAPH_LIMIT + 256);
-    giveBack(line, spare.line, LINE_RESERVED);
-    giveBack(word, spare.word, LINE_RESERVED / 2);
+    giveBack(word, spare.word, WORD_RESERVED);
     spare.lent = false;
 }
 
@@ -97,7 +91,7 @@ ContentParser::~ContentParser()
 // line being set as the whole lines they reach into.
 int ContentParser::linesUsed() const
 {
-    int extra = line.empty() ? 0 : std::max(0, lineHeight - fontHeight);
+    int extra = lineEmpty() ? 0 : std::max(0, lineHeight - fontHeight);
     // Floats at the page's foot keep their height from the lines.
     return currentLine + (pageSpacing + extra + footReserved + fontHeight - 1) / fontHeight;
 }
@@ -320,8 +314,8 @@ bool ContentParser::pictureNeedsNextPage() const
     int ascender = pendingStrutAscent, descender = pendingStrutDescent;
     int h = pendingPicture->height, rise = pendingPictureRise;
     bool boxAligned = pendingPicture->lineAlign != 0;
-    int above = std::max({line.empty() ? 0 : lineAscent, ascender, boxAligned ? 0 : h + rise});
-    int below = std::max({line.empty() ? 0 : lineDescent, -descender, boxAligned ? 0 : -rise});
+    int above = std::max({lineEmpty() ? 0 : lineAscent, ascender, boxAligned ? 0 : h + rise});
+    int below = std::max({lineEmpty() ? 0 : lineDescent, -descender, boxAligned ? 0 : -rise});
     int tall = std::max({above + below, boxAligned ? h : 0, lineTopTall, lineBottomTall});
     // Something above it on this page, and its line would reach past the page's foot.
     bool setAbove = currentLine > 0 || lineTop() > verticalMargin() || !floats.empty();
@@ -420,52 +414,226 @@ void ContentParser::addCharacter(const Character &c)
         lineDescent = std::max(lineDescent, -c.rise);
     }
     lineHeight = std::max(0, lineAscent + lineDescent);
-    line.push_back(c);
-    lineBufferWidth += characterWidth(c);
+    // Whether the line is drawn as it is set is settled by its first character: its record,
+    // where the measuring found it, says so.
+    if (lineAdds == 0) {
+        const LineRecord *record = placeLines ? lineRecord(const_cast<LineTable *>(placeLines)) : nullptr;
+        drawingLine = record && record->known && record->streamed ? record : nullptr;
+    }
+    if (drawingLine) {
+        // Drawn now, placed as drawLine would place it, if it is one that stays on the line.
+        const LineRecord &r = *drawingLine;
+        if (lineAdds >= r.first && lineAdds < r.first + r.end) {
+            if (lineAdds == r.first) {
+                drawX = r.x;
+                drawSpaces = 0;
+            }
+            // In its page's frame, which the HTML parser may not have moved to yet.
+            unsigned char *framebuffer = renderer->framebuffer;
+            renderer->framebuffer = placeLines->frames[linePage - placeLines->page];
+            if (c.picture) {
+                int rise = c.picture->lineAlign == 1 ? r.ascent - c.picture->height : c.picture->lineAlign == 2 ? -r.descent : c.rise;
+                drawInlinePicture(*c.picture, drawX, r.baseline + rise);
+            }
+            drawX += renderer->text.draw(drawX, r.baseline, c, false);
+            if (c.index == ' ' && r.spaces) {
+                drawX += r.extra / r.spaces + (drawSpaces < r.extra % r.spaces);
+                drawSpaces++;
+            }
+            renderer->framebuffer = framebuffer;
+        }
+    } else if (keepCharacters || (placeLines && linePage >= placeLines->page - 1)) {
+        // Kept to be drawn as it ends: drawing, a line of the spread no measuring recorded, or
+        // begun on the page before it.
+        line.push_back(c);
+    }
+    lineAdds++;
+    int width = characterWidth(c);
+    lineBufferWidth += width;
+    noteCharacter(c, width);
     if (c.index != ' ') lineHasText = true;
     lineOnlyMarker = false;
 }
+
+ContentParser::LineRecord *ContentParser::lineRecord(LineTable *table) const
+{
+    if (!table) return nullptr;
+    int page = linePage - table->page;
+    // Only the pages drawn: a single page's layout lays the next out only up to where it ends.
+    if (page < 0 || page >= BOARD_PAGES || !table->frames[page] || currentLine < 0 || currentLine >= LINES_MOST) return nullptr;
+    return &table->lines[page][currentLine];
+}
+
+void ContentParser::noteCharacter(const Character &c, int width)
+{
+    bool space = c.index == ' ';
+    // A word begins after a space, at the line's start, or where the line may break before
+    // it: the line as it was is kept, for the word carried away.
+    if (!space && (track.count == 0 || track.last == ' ' || breakBetween(track.last, c.index))) {
+        tailAt = track;
+        tailCount = 0;
+        tailOverflowed = false;
+    }
+    if (space) {
+        tailCount = 0;
+        tailOverflowed = false;
+    } else if (tailCount < TAIL_MOST) {
+        tail[tailCount++] = c;
+    } else {
+        tailOverflowed = true;
+    }
+    track.count++;
+    track.last = c.index;
+    track.width += width;
+    if (space) {
+        track.trailing++;
+        track.trailingWidth += width;
+        track.spaces++;
+    } else {
+        track.trailing = 0;
+        track.trailingWidth = 0;
+        track.lastSpacing = c.spacing;
+    }
+    Bidi::Class k = Bidi::classOf(c.index);
+    track.resolving |= Bidi::needsResolving(k);
+    // The first strong letter outside isolates, as Bidi::firstStrongLevel finds it.
+    if (track.firstStrong == -1) {
+        if (k == Bidi::LRI || k == Bidi::RLI || k == Bidi::FSI) track.firstIsolates++;
+        else if (k == Bidi::PDI) {
+            if (track.firstIsolates > 0) track.firstIsolates--;
+        } else if (k == Bidi::B) track.firstStrong = -2;
+        else if (track.firstIsolates == 0) {
+            if (k == Bidi::L) track.firstStrong = 0;
+            else if (k == Bidi::R || k == Bidi::AL) track.firstStrong = 1;
+        }
+    }
+    // The last strong letter outside embeddings and isolates, as finishLine finds it.
+    if ((k >= Bidi::LRE && k <= Bidi::RLO) || (k >= Bidi::LRI && k <= Bidi::FSI)) track.lastDepth++;
+    else if ((k == Bidi::PDF || k == Bidi::PDI) && track.lastDepth > 0) track.lastDepth--;
+    else if (track.lastDepth == 0 && (k == Bidi::L || k == Bidi::R || k == Bidi::AL)) track.lastStrong = k;
+}
+
+void ContentParser::clearLineTrack()
+{
+    track = LineTrack();
+    tailAt = LineTrack();
+    tailCount = 0;
+    tailOverflowed = false;
+    lineAdds = lineFirst = 0;
+    drawingLine = nullptr;
+}
+
+#ifdef DIPTYX_SIMULATOR
+void ContentParser::checkLineTrack(const char *where) const
+{
+    size_t end = line.size();
+    int trailingWidth = 0;
+    while (end > 0 && line[end - 1].index == ' ') trailingWidth += characterWidth(line[--end]);
+    int spaces = 0, lastStrong = -1, depth = 0;
+    bool resolving = false;
+    std::vector<uint8_t> classes(line.size());
+    for (size_t i = 0; i < line.size(); i++) {
+        Bidi::Class c = Bidi::classOf(line[i].index);
+        classes[i] = c;
+        resolving |= Bidi::needsResolving(c);
+        if (i < end) {
+            spaces += line[i].index == ' ';
+            if ((c >= Bidi::LRE && c <= Bidi::RLO) || (c >= Bidi::LRI && c <= Bidi::FSI)) depth++;
+            else if ((c == Bidi::PDF || c == Bidi::PDI) && depth > 0) depth--;
+            else if (depth == 0 && (c == Bidi::L || c == Bidi::R || c == Bidi::AL)) lastStrong = c;
+        }
+    }
+    int first = Bidi::firstStrongLevel(reinterpret_cast<const Bidi::Class *>(classes.data()), 0, end, -1);
+    int tracked = track.firstStrong >= 0 ? track.firstStrong : -1;
+    bool same = (int)line.size() == track.count && (int)end == track.count - track.trailing &&
+                trailingWidth == track.trailingWidth && (end == 0 || line[end - 1].spacing == track.lastSpacing) &&
+                spaces == track.spaces - track.trailing && lastStrong == track.lastStrong && first == tracked &&
+                (line.empty() || line.back().index == track.last) &&
+                // The bidirectional algorithm's characters other than the trailing spaces: none.
+                resolving == track.resolving;
+    if (same) return;
+    fprintf(stderr, "linetrack %s: count %zu/%d end %zu/%d trailing %d/%d spaces %d/%d last %d/%d first %d/%d resolving %d/%d\n",
+            where, line.size(), track.count, end, track.count - track.trailing, trailingWidth, track.trailingWidth, spaces,
+            track.spaces - track.trailing, lastStrong, track.lastStrong, first, tracked, resolving, track.resolving);
+    abort();
+}
+#endif
 
 
 void ContentParser::finishLine(bool draw, int align, bool wrapped)
 {
     ProfileSpan span(PROFILE_LINE);
+#ifdef DIPTYX_SIMULATOR
+    // Where the line's characters were kept, what was tracked of them is what they say.
+    if ((int)line.size() == track.count) checkLineTrack("finishLine");
+#endif
     // A line's trailing spaces are not set.
-    int width = lineBufferWidth;
-    size_t end = line.size();
-    while (end > 0 && line[end - 1].index == ' ') width -= characterWidth(line[--end]);
+    int width = lineBufferWidth - track.trailingWidth;
+    size_t end = track.count - track.trailing;
     // No letter-spacing ends a line (CSS Text).
-    if (end > 0) width -= line[end - 1].spacing;
+    if (end > 0) width -= track.lastSpacing;
     // Pictures aligned to the line box's top or bottom: the line grows below its other
     // content to hold the tallest at its top, and above it for the tallest at its foot.
     if (lineTopTall > lineAscent + lineDescent) lineDescent = lineTopTall - lineAscent;
     if (lineBottomTall > lineAscent + lineDescent) lineAscent = lineBottomTall - lineDescent;
     lineHeight = std::max(0, lineAscent + lineDescent);
     // A line taller or shorter than one of the book font moves the lines after it.
-    if (!line.empty()) pageSpacing += lineHeight - fontHeight;
+    if (!lineEmpty()) pageSpacing += lineHeight - fontHeight;
     // A paragraph of direction auto takes it from its first strong letter (rules P2 and P3),
     // whichever line that is on, and keeps it; one with none on its first lines sets them
     // left to right, as P3 would were there none at all. (Resolved whole, the paragraph
     // takes it from its first strong letter wherever it is.)
-    if (lineDirection == DIRECTION_AUTO && bidiParagraph < 0 && end > 0) {
-        bidiClasses.resize(end);
-        for (size_t i = 0; i < end; i++) bidiClasses[i] = Bidi::classOf(line[i].index);
-        bidiParagraph = Bidi::firstStrongLevel(reinterpret_cast<const Bidi::Class *>(bidiClasses.data()), 0, end, -1);
-    }
+    if (lineDirection == DIRECTION_AUTO && bidiParagraph < 0 && end > 0)
+        bidiParagraph = track.firstStrong >= 0 ? track.firstStrong : -1;
     // The line's last strong letter outside embeddings and isolates begins the next line's
     // resolution, for a paragraph resolved a line at a time.
-    int lastStrong = bidiBefore, depth = 0;
-    for (size_t i = 0; i < end; i++) {
-        Bidi::Class c = Bidi::classOf(line[i].index);
-        if ((c >= Bidi::LRE && c <= Bidi::RLO) || (c >= Bidi::LRI && c <= Bidi::FSI)) depth++;
-        else if ((c == Bidi::PDF || c == Bidi::PDI) && depth > 0) depth--;
-        else if (depth == 0 && (c == Bidi::L || c == Bidi::R || c == Bidi::AL)) lastStrong = c;
-    }
+    int lastStrong = track.lastStrong >= 0 ? track.lastStrong : bidiBefore;
     if (end > 0) {
         widestLine = std::max(widestLine, lineLeft + std::max(0, lineIndent) + width);
         lastBaselineRow = (currentLine + 1) * fontHeight + pageSpacing - lineDescent;
     }
-    if(draw && end > 0)
+    // Its record, as the measuring keeps it for the drawing: where drawLine would place it,
+    // for a line it draws in order, neither held for its paragraph nor reordered.
+    if (recordLines || placeLines) {
+        LineRecord record;
+        record.known = true;
+        int left = horizontalMargin() + lineLeft, room = EPD_HEIGHT - left - horizontalMargin() - lineRight;
+        int level = lineDirection == DIRECTION_RTL ? 1 : lineDirection == DIRECTION_AUTO ? std::max(bidiParagraph, 0) : 0;
+        bool held = paragraphLength > 0 && paragraphFits() && (lineDirection != DIRECTION_LTR || paragraphBidi);
+        bool reordered = level == 1 || bidiBefore == Bidi::R || bidiBefore == Bidi::AL || track.resolving;
+        record.streamed = !held && !reordered && end <= 0xFFFF && lineFirst <= 0xFFFF;
+        int x = std::max(horizontalMargin(), left + lineIndent);
+        if (align == RIGHT_ALIGN) x = left + room - width;
+        if (align == CENTERED) x = left + (room - width) / 2;
+        int spaces = 0, extra = 0;
+        if (align == JUSTIFIED && wrapped) {
+            spaces = track.spaces - track.trailing;
+            extra = std::max(0, room - width);
+            if (extra > room / 3) spaces = 0;   // too loose: leave it ragged
+        }
+        record.x = (int16_t)x;
+        record.baseline = (int16_t)(EPD_WIDTH - (currentLine + 1) * fontHeight - pageSpacing + lineDescent);
+        record.ascent = (int16_t)lineAscent;
+        record.descent = (int16_t)lineDescent;
+        record.extra = (int16_t)extra;
+        record.spaces = (uint16_t)spaces;
+        record.first = (uint16_t)lineFirst;
+        record.end = (uint16_t)end;
+        if (LineRecord *kept = lineRecord(recordLines)) *kept = record;
+#ifdef DIPTYX_SIMULATOR
+        // Drawing, the line is the one the measuring recorded.
+        if (const LineRecord *measured = lineRecord(const_cast<LineTable *>(placeLines)); measured && measured->known &&
+            !(*measured == record)) {
+            fprintf(stderr, "linetable: page %d line %d drawn otherwise than measured: x %d/%d baseline %d/%d first %d/%d end %d/%d streamed %d/%d ascent %d/%d descent %d/%d; spacing %d\n",
+                    linePage, currentLine, measured->x, record.x, measured->baseline, record.baseline, measured->first, record.first,
+                    measured->end, record.end, measured->streamed, record.streamed, measured->ascent, record.ascent,
+                    measured->descent, record.descent, pageSpacing);
+            abort();
+        }
+#endif
+    }
+    // A line drawn as it was set is drawn already.
+    if(draw && end > 0 && !drawingLine)
     {
         HeldLine held;
         held.end = end;
@@ -500,8 +668,10 @@ void ContentParser::finishLine(bool draw, int align, bool wrapped)
     bidiAfter = -1;
     this->currentLine++;
     line.clear();
-    // A line's characters, at 60 bytes each: without PSRAM, room for a typical line, not a long one.
-    line.reserve(BOARD_PSRAM ? 100 : 64);
+    clearLineTrack();
+    // A line's characters, at 60 bytes each: with PSRAM, room for a typical line. Without it, a
+    // line keeps its characters only to be drawn as it ends, and grows to its length.
+    if (BOARD_PSRAM) line.reserve(100);
     lineBufferWidth=0;
     lineIndent=0;
     lineHeight = 0;
@@ -771,7 +941,7 @@ void ContentParser::followedBy(const Character *chars, size_t n)
 void ContentParser::finishBlock(bool draw, int align)
 {
     if(lineOnlyMarker) return; // a list item's marker begins the line of the block in it
-    if(!line.empty()) finishLine(draw, align);
+    if(!lineEmpty()) finishLine(draw, align);
     lineStarted = false;
     endBidiParagraph(true);
 }
@@ -784,7 +954,7 @@ int ContentParser::lineRoom(const Style &style) const
 void ContentParser::tabTo(int x, const Style &style, bool fresh)
 {
     if(fresh && !lineStarted) startLine(style, false);
-    if((!fresh && line.empty()) || lineBufferWidth >= x) return;
+    if((!fresh && lineEmpty()) || lineBufferWidth >= x) return;
     bool wordStart = false;
     Character tab = character('\t', style, wordStart);
     tab.advance = x - lineBufferWidth;
@@ -825,6 +995,7 @@ void ContentParser::finishParagraph()
 
 void ContentParser::finishPage(bool draw)
 {
+    linePage++;
     currentLine = 0;
     pageSpacing = 0;
     topFloats = footReserved = 0;
@@ -1015,7 +1186,7 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
     if(this->currentLine<0) this->currentLine=0;
     int textBlockSize = to < 0 ? (int)textBlock.size() : to;
     bool pre = style.whiteSpace != WHITE_SPACE_NORMAL;
-    if(textBlockSize > from && line.empty()) startLine(style, newLine);
+    if(textBlockSize > from && lineEmpty()) startLine(style, newLine);
     if(linesUsed()>=maxLines)
     {
         if(textBlockSize > from) //only create a new page if there is actually content on the current line
@@ -1028,7 +1199,7 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
     }
 
     int lineWidth = EPD_HEIGHT - 2 * horizontalMargin() - lineLeft - lineRight;
-    bool wordStart = line.empty() || line.back().index == ' ';
+    bool wordStart = lineEmpty() || track.last == ' ';
     int textBlockIndex = from;
     // Where a phrase too long for a line, in a script written without spaces, was cut to
     // begin another word; and a <wbr> before this text, which lets the line break before it.
@@ -1064,7 +1235,7 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
             wordStart = true;
             continue;
         }
-        if(index == ' ' && line.empty() && !pre) // a line begins with its first word
+        if(index == ' ' && lineEmpty() && !pre) // a line begins with its first word
         {
             textBlockIndex++;
             wordStart = true;
@@ -1074,8 +1245,8 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
 
         // A word starts after a space, at a line's start, and where East Asian text may
         // break between two characters.
-        int previous = textBlockIndex > from ? textBlock[textBlockIndex - 1] : (line.empty() ? ' ' : line.back().index);
-        bool startsWord = index != ' ' && (wordStart || line.empty() || breakBetween(previous, index) ||
+        int previous = textBlockIndex > from ? textBlock[textBlockIndex - 1] : (lineEmpty() ? ' ' : track.last);
+        bool startsWord = index != ' ' && (wordStart || lineEmpty() || breakBetween(previous, index) ||
                                            textBlockIndex == clusterBreak);
         bool capitalize = wordStart;
         Character c;
@@ -1154,6 +1325,7 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
                     // as it began, a paragraph's first line keeping its indent, as a line
                     // begun on a full page does.
                     line.clear();
+                    clearLineTrack();
                     lineBufferWidth = lineIndent;
                     this->finishPage();
                     setOverflow(textBlock, textBlockIndex, base);
@@ -1198,20 +1370,57 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
             }
             // A word begun in an earlier text node ("<a>Sheet</a>s") moves to the next line
             // whole, rather than breaking where this node begins.
-            std::vector<Character> carried;
-            if(!startsWord)
+            // It is the word the line ends with (tail), unless that is the whole line, or
+            // longer than the tail holds, which stays where it is.
+            // With PSRAM the line's characters are all kept, and the word is read from them,
+            // however long.
+            std::vector<Character> carriedWhole;
+            if(BOARD_PSRAM && !startsWord)
             {
                 size_t start = line.size();
                 while(start > 0 && line[start - 1].index != ' ' &&
                       !(start < line.size() && breakBetween(line[start - 1].index, line[start].index))) start--;
                 if(start > 0 && start < line.size())
                 {
-                    carried.assign(line.begin() + start, line.end());
-                    for(const Character &c : carried) lineBufferWidth -= characterWidth(c);
+                    carriedWhole.assign(line.begin() + start, line.end());
+                    for(const Character &c : carriedWhole) lineBufferWidth -= characterWidth(c);
                     line.resize(start);
+                    track = tailAt;
+                    tailCount = 0;
                 }
             }
-            followedBy(carried.data(), carried.size());
+            Character carried[BOARD_PSRAM ? 1 : TAIL_MOST];
+            int carriedCount = 0;
+            if(!BOARD_PSRAM && !startsWord && !tailOverflowed && tailCount > 0 && tailAt.count > 0)
+            {
+#ifdef DIPTYX_SIMULATOR
+                if((int)line.size() == track.count)
+                {
+                    checkLineTrack("carried");
+                    size_t start = line.size();
+                    while(start > 0 && line[start - 1].index != ' ' &&
+                          !(start < line.size() && breakBetween(line[start - 1].index, line[start].index))) start--;
+                    if(start != (size_t)tailAt.count || line.size() - start != (size_t)tailCount)
+                    {
+                        fprintf(stderr, "linetrack carried: start %zu/%d, word %zu/%d\n", start, tailAt.count, line.size() - start, tailCount);
+                        abort();
+                    }
+                }
+#endif
+                for(int k = 0; k < tailCount; k++)
+                {
+                    carried[k] = tail[k];
+                    lineBufferWidth -= characterWidth(carried[k]);
+                }
+                carriedCount = tailCount;
+                // A line whose characters are kept loses them too.
+                if((int)line.size() == track.count) line.resize(line.size() - tailCount);
+                track = tailAt;
+                tailCount = 0;
+            }
+            const Character *moved = BOARD_PSRAM ? carriedWhole.data() : carried;
+            int movedCount = BOARD_PSRAM ? (int)carriedWhole.size() : carriedCount;
+            followedBy(moved, movedCount);
             followedBy(&c, 1);
             if(startsWord) followedBy(word.data(), word.size());
             finishLine(draw, style.align, true);
@@ -1219,7 +1428,7 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
             {
                 // The word carried begins the next page.
                 this->finishPage();
-                for(const Character &c : carried) addCharacter(c);
+                for(int k = 0; k < movedCount; k++) addCharacter(moved[k]);
                 setOverflow(textBlock, textBlockIndex, base);
                 return;
             }
@@ -1227,8 +1436,8 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
             lineWidth = EPD_HEIGHT - 2 * horizontalMargin() - lineLeft - lineRight;
             // The word begins the new line, which floats may narrow, so it is laid out
             // again there, moving down past them if it does not fit beside them.
-            if(carried.empty() && lineNarrowed) continue;
-            for(const Character &c : carried) addCharacter(c);
+            if(!movedCount && lineNarrowed) continue;
+            for(int k = 0; k < movedCount; k++) addCharacter(moved[k]);
         }
         if(startsWord) wordCount++;
         c.bidiIndex = base < 0 ? -1 : base + textBlockIndex;
@@ -1247,28 +1456,59 @@ void ContentParser::placePageFloats(bool draw)
     // Page floats take the page's top, above what has begun its first line: the start of a
     // word carried over from the page before (an opening quote before an italic word), which
     // is set again beside them.
-    std::vector<Character> begun;
-    if (currentLine == 0 && !line.empty()) {
-        begun.swap(line);
-        for (const Character &c : begun) lineBufferWidth -= characterWidth(c);
+    // It is the line's one word (tail); a line of more, or of a word longer than the tail
+    // holds, stays where it is.
+    // With PSRAM the line's characters are all kept, and are all set again.
+    std::vector<Character> begunWhole;
+    Character begunTail[BOARD_PSRAM ? 1 : TAIL_MOST];
+    Character *begun = begunTail;
+    int begunCount = 0;
+    if (BOARD_PSRAM && currentLine == 0 && !lineEmpty()) {
+        begunWhole.swap(line);
+        for (const Character &c : begunWhole) lineBufferWidth -= characterWidth(c);
+        begun = begunWhole.data();
+        begunCount = (int)begunWhole.size();
+        clearLineTrack();
         lineHeight = lineAscent = lineDescent = 0;
         lineTopTall = lineBottomTall = 0;
+    } else if (currentLine == 0 && !lineEmpty()) {
+        if (tailOverflowed || tailAt.count != 0 || tailCount != track.count) {
+#ifdef DIPTYX_SIMULATOR
+            fprintf(stderr, "linetrack begun: line %d, word from %d, %d characters%s: left in place\n", track.count, tailAt.count,
+                    tailCount, tailOverflowed ? ", overflowed" : "");
+#endif
+        } else {
+            begunCount = tailCount;
+            for (int k = 0; k < begunCount; k++) {
+                begun[k] = tail[k];
+                lineBufferWidth -= characterWidth(begun[k]);
+            }
+            // The line begins again: what was added so far leaves it, and is added again.
+            int adds = lineAdds;
+            const LineRecord *streamed = drawingLine;
+            clearLineTrack();
+            lineAdds = lineFirst = adds;
+            drawingLine = streamed;
+            line.clear();
+            lineHeight = lineAscent = lineDescent = 0;
+            lineTopTall = lineBottomTall = 0;
+        }
     }
     // As parseTextBlock sets a word, the line moves down past the floats until the word fits
     // beside them, in a gap of four ems or more.
     auto setBegun = [&] {
-        if (begun.empty()) return;
+        if (!begunCount) return;
         int width = lineBufferWidth;
-        for (const Character &c : begun) width += characterWidth(c);
+        for (int k = 0; k < begunCount; k++) width += characterWidth(begun[k]);
         for (fitLine(); lineNarrowed;) {
             int room = EPD_HEIGHT - 2 * horizontalMargin() - lineLeft - lineRight;
-            if (width <= room && room >= 4 * begun.front().style.pixels) break;
+            if (width <= room && room >= 4 * begun[0].style.pixels) break;
             int top = lineTop(), next = floatsOpen();
             if (next == INT_MAX || next <= top) break;
             pageSpacing += next - top;
             fitLine();
         }
-        for (const Character &c : begun) addCharacter(c);
+        for (int k = 0; k < begunCount; k++) addCharacter(begun[k]);
     };
     for (PageFloat &pending : waiting) {
         // One deferred (float-defer) waits its pages out.
@@ -1295,7 +1535,7 @@ void ContentParser::placePageFloats(bool draw)
             else if (draw && pending.boxSource && owedBoxes)
                 owedBoxes->push_back({pending.boxSource, x, y, renderer->framebuffer});
             // A line begun before it, with nothing set on it yet, runs beside it.
-            if (lineStarted && line.empty()) fitLine();
+            if (lineStarted && lineEmpty()) fitLine();
             continue;
         }
         Image image(pending.imagePath, pending.basePath);
@@ -1330,7 +1570,7 @@ int ContentParser::floatsOpen() const
 
 int ContentParser::blockTop() const
 {
-    int used = lineTop() + (line.empty() ? 0 : std::max(fontHeight, lineHeight));
+    int used = lineTop() + (lineEmpty() ? 0 : std::max(fontHeight, lineHeight));
     for (const FloatBox &f : floats) used = std::max(used, f.bottom);
     return used;
 }
@@ -1348,7 +1588,7 @@ int ContentParser::snapSide(Image &image, const Style &style)
     if (!cssLength(style.snapLength.empty() ? "2em" : style.snapLength, style.pixels, EPD_WIDTH, distance)) distance = 2 * style.pixels;
     int top = topFloats ? topFloats : verticalMargin();
     int used = blockTop();
-    bool empty = currentLine == 0 && line.empty() && floats.empty() && lineTop() <= top;
+    bool empty = currentLine == 0 && lineEmpty() && floats.empty() && lineTop() <= top;
     bool fits = empty || used + outerH <= textBottom();
     int fromTop = fits ? used - top : 0;
     int fromFoot = fits ? textBottom() - (used + outerH) : INT_MAX;
@@ -1428,7 +1668,7 @@ void ContentParser::parseBlockFloat(Image &image, Style &style, bool draw, const
         offset = std::max(0, offset);
     int outerH = h + style.marginTop + style.marginBottom + offset;
     int used = blockTop();
-    bool empty = currentLine == 0 && line.empty() && floats.empty() && lineTop() <= top;
+    bool empty = currentLine == 0 && lineEmpty() && floats.empty() && lineTop() <= top;
     int side = style.floatSide;
     if (!empty && used + outerH > textBottom()) {
         pageFloats.push_back({image.path(), image.base(), image.zip, given});
@@ -1486,7 +1726,7 @@ void ContentParser::fitLine()
 
 int ContentParser::floatTop()
 {
-    if (line.empty()) {
+    if (lineEmpty()) {
         applySpace();
         return lineTop();
     }
@@ -1498,6 +1738,12 @@ int ContentParser::pageTop() const { return verticalMargin(); }
 
 void ContentParser::beginBox(int top)
 {
+    // A box's lines, numbered from its own top, are not the page's: kept and drawn as each
+    // ends, as without a measuring. The HTML parser puts the page's layout back after it
+    // (HtmlParser::restore), its line table with it.
+    recordLines = nullptr;
+    placeLines = nullptr;
+    keepCharacters = true;
     updateMetrics();
     currentLine = 0;
     pageSpacing = top;
@@ -1505,6 +1751,7 @@ void ContentParser::beginBox(int top)
     floats.clear();
     topFloats = 0;
     line.clear();
+    clearLineTrack();
     lineBufferWidth = 0;
     lineIndent = 0;
     lineHeight = lineAscent = lineDescent = 0;
@@ -1529,7 +1776,7 @@ void ContentParser::beginBox(int top)
 
 int ContentParser::boxBottom() const
 {
-    int bottom = lineTop() + (line.empty() ? 0 : std::max(fontHeight, lineHeight)) + pendingSpace;
+    int bottom = lineTop() + (lineEmpty() ? 0 : std::max(fontHeight, lineHeight)) + pendingSpace;
     for (const FloatBox &f : floats) bottom = std::max(bottom, f.bottom);
     return bottom;
 }
@@ -1539,7 +1786,7 @@ bool ContentParser::placeBox(bool right, int width, int height, int containerLef
     updateMetrics();
     int top = floatTop();
     if (placeFloat(right, width, height, containerLeft, containerRight, top, x, y)) return true;
-    if (currentLine > 0 || !line.empty() || !floats.empty()) return false;
+    if (currentLine > 0 || !lineEmpty() || !floats.empty()) return false;
     // At the top of a page with nothing set on it, it is set however tall it is.
     y = top;
     x = right ? EPD_HEIGHT - horizontalMargin() - containerRight - width : horizontalMargin() + containerLeft;
@@ -1905,7 +2152,7 @@ void ContentParser::clearFloats(int sides)
     for (const FloatBox &f : floats)
         if ((f.right ? CLEAR_RIGHT : CLEAR_LEFT) & sides) bottom = std::max(bottom, f.bottom);
     if (bottom > top) pageSpacing += bottom - top;
-    if (lineStarted && line.empty()) fitLine();
+    if (lineStarted && lineEmpty()) fitLine();
 }
 
 ContentParser::FloatResult ContentParser::parseFloatText(const std::vector<int> &text, const Style &style, bool draw, const Style *around)
@@ -1987,7 +2234,7 @@ ContentParser::FloatResult ContentParser::parseFloatText(const std::vector<int> 
     int x, y;
     int top = floatTop();
     if (!placeFloat(style.floatSide == FLOAT_RIGHT, outerW, outerH, containerLeft, containerRight, top, x, y)) {
-        if (currentLine > 0 || !line.empty()) return FLOAT_NO_ROOM;
+        if (currentLine > 0 || !lineEmpty()) return FLOAT_NO_ROOM;
         y = top; // alone on its page, it is set however tall it is
         x = style.floatSide == FLOAT_RIGHT ? EPD_HEIGHT - horizontalMargin() - containerRight - outerW
                                            : horizontalMargin() + containerLeft;
@@ -1999,7 +2246,7 @@ ContentParser::FloatResult ContentParser::parseFloatText(const std::vector<int> 
         for (const Character &c : characters)
             px += c.advance >= 0 ? c.advance : renderer->drawTextCharacter(px, baseline + c.rise, c.index, c.style);
     }
-    if (lineStarted && line.empty()) fitLine();
+    if (lineStarted && lineEmpty()) fitLine();
     return FLOAT_PLACED;
 }
 
@@ -2020,7 +2267,7 @@ void ContentParser::parseFloatImage(Image &image, Style &style, bool draw)
         // At the top of its page, if nothing is set on it yet; else of the next, whichever
         // side that is: break-before applies to blocks in the flow (CSS Fragmentation), so a
         // float's asks for no side.
-        bool pageEmpty = currentLine == 0 && line.empty() && floats.empty() && pageSpacing <= verticalMargin();
+        bool pageEmpty = currentLine == 0 && lineEmpty() && floats.empty() && pageSpacing <= verticalMargin();
         if (!pageEmpty) {
             pageFloats.push_back({image.path(), image.base(), image.zip, style});
             image.imageWidth = image.imageHeight = 0; // nothing is placed here
@@ -2047,7 +2294,7 @@ void ContentParser::parseFloatImage(Image &image, Style &style, bool draw)
     // Empty of text and floats, page floats at its top and foot included: on a page holding
     // only a page float, one that does not fit below it waits for the next page rather than
     // being set over the page's foot.
-    bool empty = currentLine == 0 && line.empty() && floats.empty() && !topFloats && !footReserved;
+    bool empty = currentLine == 0 && lineEmpty() && floats.empty() && !topFloats && !footReserved;
     if (!fits && !empty && w > 0 && h > 0) {
         // It goes to the top of the next page, whole, and the text after it goes on filling
         // this one, as CSS pushes a float that does not fit to the next page, where it waits
@@ -2078,7 +2325,7 @@ void ContentParser::parseFloatImage(Image &image, Style &style, bool draw)
         image.imageWidth = w;
         image.imageHeight = h;
     }
-    if (lineStarted && line.empty()) fitLine();
+    if (lineStarted && lineEmpty()) fitLine();
 }
 
 // Where a word that does not fit may break: after a soft hyphen, and, where hyphenation is on,
