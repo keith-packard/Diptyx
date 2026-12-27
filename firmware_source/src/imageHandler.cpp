@@ -886,25 +886,33 @@ struct StbRows {
     Image *image;
     int targetW, targetH;
     std::unique_ptr<RowResampler> resampler;
+    bool failed = false;   // a read that gave nothing before the file's end
 };
 
 static int stbRead(void *user, char *data, int size)
 {
-    return (int)static_cast<StbRows *>(user)->source->read(reinterpret_cast<uint8_t *>(data), size);
+    auto *rows = static_cast<StbRows *>(user);
+    size_t got = rows->source->read(reinterpret_cast<uint8_t *>(data), size);
+    if (!got && size > 0) rows->failed = true;
+    return (int)got;
 }
 static void stbSkip(void *user, int n)
 {
     ByteSource *s = static_cast<StbRows *>(user)->source;
     s->seek(s->tell() + n);
 }
+// At the end too once a read failed: a source whose inflating ran out of memory reads
+// nothing more, short of its end, and stb_image looked for a JPEG's next marker forever.
 static int stbEof(void *user)
 {
-    ByteSource *s = static_cast<StbRows *>(user)->source;
-    return s->tell() >= s->size();
+    auto *rows = static_cast<StbRows *>(user);
+    return rows->failed || rows->source->tell() >= rows->source->size();
 }
 static int stbRewind(void *user)
 {
-    return static_cast<StbRows *>(user)->source->seek(0);
+    auto *rows = static_cast<StbRows *>(user);
+    rows->failed = false;   // read again from its start
+    return rows->source->seek(0);
 }
 
 // stb_image decodes within this many bytes. Every picture of both corpora fits in one pass at
