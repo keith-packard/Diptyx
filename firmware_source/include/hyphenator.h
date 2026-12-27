@@ -21,8 +21,10 @@
  */
 
 #pragma once
+#include <memory>
 #include <unordered_map>
 #include <stdint.h>
+#include "stash.h"
 #include <string>
 #include <vector>
 
@@ -64,11 +66,26 @@ public:
 private:
     struct Source;
     bool parse(Source &source);
-    // A built-in file, read where it is, in flash: its patterns' lines are searched as they
-    // are, and its exceptions read along, so it takes no memory (useBuiltIn).
+    // A file read where it is: its patterns' lines are searched as they are, and its
+    // exceptions read along, so it takes no memory. A built-in one, in flash (useBuiltIn); and
+    // without PSRAM, one on the card, read through the stash (useCard), in place of a table
+    // of its patterns as large as they are (German's 342 KB).
     bool useBuiltIn(const char *begin, const char *end);
-    const char *rawPatterns = nullptr, *rawPatternsEnd = nullptr;
-    const char *rawExceptions = nullptr, *rawExceptionsEnd = nullptr;
+    bool useCard(const std::string &path);
+    bool raw = false;
+    const char *rawMemory = nullptr;
+    std::unique_ptr<Stash::File> rawFile;
+    size_t rawSize = 0;
+    size_t rawPatterns = 0, rawPatternsEnd = 0;
+    size_t rawExceptions = 0, rawExceptionsEnd = 0;
+    // The file's bytes from at (at most n) into out, and how many; where the line after the
+    // one at at begins, at most end; where the line holding at begins, at least floor; and
+    // the line at at, up to its newline or end, into out (at most size bytes), its length, or
+    // -1 when it is longer.
+    size_t rawBytes(size_t at, char *out, size_t n) const;
+    size_t rawLineAfter(size_t at, size_t end) const;
+    size_t rawLineStart(size_t at, size_t floor) const;
+    int rawLine(size_t at, size_t end, char *out, size_t size) const;
     // Whether a pattern has these letters, its digits (one a gap, from before its first
     // letter) then in digits; and whether a longer pattern begins with them, so a longer key
     // can match.
