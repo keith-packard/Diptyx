@@ -34,6 +34,23 @@
 FT_BEGIN_HEADER
 
 
+  /* Diptyx: without PSRAM, a face read from a stream (a file on the     */
+  /* card) rather than from memory leaves its tables that grow with its  */
+  /* glyphs on the stream: `loca' is read an entry at a time as glyphs   */
+  /* are loaded, `cmap' a few bytes at a time as characters are looked   */
+  /* up (ttcmap.c), and `kern' and `hdmx', which the firmware never asks */
+  /* for (it neither kerns through FreeType nor uses hinted advances),   */
+  /* are not loaded at all.  Arial Unicode MS, embedded in a book, had   */
+  /* 200 KB of `loca' and 300 KB of `hdmx' loaded whole.                 */
+#if !defined( TT_STREAMED_TABLES )
+#if defined( DIPTYX_BOARD_X3 )
+#define TT_STREAMED_TABLES  1
+#else
+#define TT_STREAMED_TABLES  0
+#endif
+#endif
+
+
   /*************************************************************************/
   /*************************************************************************/
   /*************************************************************************/
@@ -1514,6 +1531,8 @@ FT_BEGIN_HEADER
 
     FT_Byte*              cmap_table;   /* extracted `cmap' table */
     FT_ULong              cmap_size;
+    FT_ULong              cmap_offset;  /* Diptyx: where `cmap' is, read */
+                                        /* in place when streamed        */
 
     FT_Byte*              dmap_table;   /* extracted 'DMAP' table */
     FT_ULong              dmap_size;
@@ -1651,6 +1670,9 @@ FT_BEGIN_HEADER
 
     FT_ULong              num_locations; /* up to 0xFFFFFF + 1 */
     FT_Byte*              glyph_locations;
+    FT_ULong              loca_offset;   /* Diptyx: where `loca' is, */
+                                         /* read in place when streamed */
+                                         /* (TT_STREAMED_TABLES)        */
 
     FT_Byte*              hdmx_table;
     FT_ULong              hdmx_table_size;
