@@ -1612,8 +1612,9 @@ size_t EpubParser::chapterSize(int chapter)
     if(m_chapterSizes.empty())
     {
         m_chapterSizes.resize(get_spine_items_count(), 0);
+        for(int i=0;i<get_spine_items_count();i++) m_chapterSizes[i] = lookUp(i);
     }
-    return m_chapterSizes;
+    return m_chapterSizes[chapter];
 }
 
 // Two pages per so many bytes; a readable chapter has at least one spread.
@@ -1669,10 +1670,9 @@ void EpubParser::beginIndexing()
     activeBook->tocPages.assign(m_index.tocCount(), -1);
     activeBook->totalPageCount = 0;
     activeBook->chapterCount = get_spine_items_count();
-    const std::vector<size_t> &sizes = chapterSizes();
     for(int i=0;i<get_spine_items_count();i++)
     {
-        int pages = estimatePages(sizes[i], ESTIMATED_BYTES_PER_SPREAD);
+        int pages = estimatePages(chapterSize(i), ESTIMATED_BYTES_PER_SPREAD);
         activeBook->chapterPageCounts.push_back(pages);
         activeBook->chapterEstimated.push_back(true);
         activeBook->totalPageCount += pages;
@@ -1862,21 +1862,25 @@ bool EpubParser::countChapter(int chapter, bool abandonOnInput)
     }
     // The chapters still estimated are estimated again, at the pages per byte of those
     // counted, which follows the book and the font and size it is set in.
-    const std::vector<size_t> &sizes = chapterSizes();
     size_t countedBytes = 0;
     int countedPages = 0;
     bool remaining = false;
-    for(size_t i = 0; i < book->chapterEstimated.size() && i < sizes.size(); i++)
+    size_t spine = (size_t)get_spine_items_count();
+    for(size_t i = 0; i < book->chapterEstimated.size() && i < spine; i++)
     {
         if(book->chapterEstimated[i]) remaining = true;
-        else if(sizes[i] && book->chapterPageCounts[i]) { countedBytes += sizes[i]; countedPages += book->chapterPageCounts[i]; }
+        else if(book->chapterPageCounts[i])
+        {
+            size_t size = chapterSize(i);
+            if(size) { countedBytes += size; countedPages += book->chapterPageCounts[i]; }
+        }
     }
     if(!remaining) book->chapterEstimated.clear();
     else if(countedPages)
     {
         double bytesPerSpread = 2.0 * countedBytes / countedPages;
-        for(size_t i = 0; i < book->chapterEstimated.size() && i < sizes.size(); i++)
-            if(book->chapterEstimated[i]) setChapterPages(i, estimatePages(sizes[i], bytesPerSpread));
+        for(size_t i = 0; i < book->chapterEstimated.size() && i < spine; i++)
+            if(book->chapterEstimated[i]) setChapterPages(i, estimatePages(chapterSize(i), bytesPerSpread));
     }
     return true;
 }
@@ -2006,7 +2010,7 @@ int EpubParser::renderInEstimatedChapter(int pageNumber, unsigned char *leftScre
     endedAtLeftPage = false;
     bool drawn = renderSpread(pageNumber, leftScreenBuffer, rightScreenBuffer, pageCacheIndex);
     ESP_LOGI(TAG, "spread at page %d: chapter %d, page %d of it, estimated %d pages: %s%s", pageNumber, chapter, pageNumber - start,
-             book->chapterPageCounts[chapter], drawn ? "drawn" : "not drawn", endedAtLeftPage ? ", the chapter ended first" : "");
+             (int)book->chapterPageCounts[chapter], drawn ? "drawn" : "not drawn", endedAtLeftPage ? ", the chapter ended first" : "");
     if(!drawn) return giveWayToInput && Device::getInstance().inputPending() ? -1 : 0;
     if(endedAtLeftPage)
     {
