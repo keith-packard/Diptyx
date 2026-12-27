@@ -131,6 +131,14 @@ bool TextSetter::clusterBoundary(int a, int b)
     return true;
 }
 
+bool TextSetter::needsShaping(const std::vector<int> &text, int from, int to)
+{
+    hb_unicode_funcs_t *unicode = hb_unicode_funcs_get_default();
+    for (int k = from; k < to; k++)
+        if (FontHandler::shapedScript(hb_unicode_script(unicode, text[k]))) return true;
+    return false;
+}
+
 bool TextSetter::shapeWord(const std::vector<int> &text, int from, int to, const TextContext &context, TextCharacter &first,
                            std::vector<TextCharacter> &rest) const
 {

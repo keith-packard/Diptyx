@@ -235,6 +235,12 @@ ContentParser::Character ContentParser::character(int index, const Style &style,
 
 ContentParser::Character ContentParser::character(int index, const Style &style, bool &wordStart, int family) const
 {
+    return character(index, style, wordStart, family, textContext(style));
+}
+
+ContentParser::Character ContentParser::character(int index, const Style &style, bool &wordStart, int family,
+                                                  const TextContext &context) const
+{
     Character c;
     c.style.pixels = style.pixels;
     c.style.bold = style.bold;
@@ -261,7 +267,7 @@ ContentParser::Character ContentParser::character(int index, const Style &style,
     }
     wordStart = space;
     c.index = index;
-    renderer->text.chooseFace(c, textContext(style));
+    renderer->text.chooseFace(c, context);
     renderer->text.finish(c);
     if (index == 0xFFFC && pendingPicture) {
         c.picture = pendingPicture;
@@ -929,6 +935,15 @@ void ContentParser::setBidiState(int state)
     bidiBefore = before[(state >> 2) & 3];
 }
 
+void ContentParser::followedByText(const std::vector<int> &text, int from, int to)
+{
+    for (int i = from; i < to && bidiAfter < 0; i++) {
+        Bidi::Class c = Bidi::classOf(text[i]);
+        if (c == Bidi::L) bidiAfter = Bidi::L;
+        else if (c == Bidi::R || c == Bidi::AL || c == Bidi::EN || c == Bidi::AN) bidiAfter = Bidi::R;
+    }
+}
+
 void ContentParser::followedBy(const Character *chars, size_t n)
 {
     for (size_t i = 0; i < n && bidiAfter < 0; i++) {
@@ -966,17 +981,21 @@ void ContentParser::parseMarker(const std::vector<int> &marker, const Style &sty
     updateMetrics();
     finishBlock(draw, style.align);
     startLine(style, false);
+    // Measured, then made again as it is set, from the same state, rather than kept.
+    const TextContext context = textContext(style);
+    int family = renderer->fontHandler.runFamily(style.fontClass, style.namedFamily, style.bodyClass,
+                                                 Device::getInstance().renderSettings.fontUsage);
     bool wordStart = true;
-    std::vector<Character> characters;
+    int carry = spacingCarry;
     int width = 0;
-    for(int index : marker)
-    {
-        characters.push_back(character(index, style, wordStart));
-        width += characterWidth(characters.back());
-    }
+    for(int index : marker) width += characterWidth(character(index, style, wordStart, family, context));
+    int measured = spacingCarry;
+    spacingCarry = carry;
+    wordStart = true;
     lineIndent = -width;
     lineBufferWidth = lineIndent;
-    for(const Character &c : characters) addCharacter(c);
+    for(int index : marker) addCharacter(character(index, style, wordStart, family, context));
+    spacingCarry = measured;
     lineOnlyMarker = true;
 }
 
@@ -1209,9 +1228,65 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
     // word's characters are made and measured once, when its width is found, then added.
     int family = renderer->fontHandler.runFamily(style.fontClass, style.namedFamily, style.bodyClass,
                                                  Device::getInstance().renderSettings.fontUsage);
+    // The word's characters after its first, from wordFrom up to wordEnd. Without PSRAM an
+    // unshaped word's are not kept: each is made again as it is set (wordChar), from the state
+    // its making was in as the word was measured and in the context it was measured in, so it
+    // comes out as it was measured. A shaped word's, which shaping changes, are kept (word), as
+    // every word's are with PSRAM.
     std::vector<Character> &word = this->word; // kept between blocks, so it is rarely allocated
     word.clear();
-    int wordFrom = 0; // the text block index of word's first character
+#ifdef DIPTYX_SIMULATOR
+    // The simulator's check of what is made again: static, in the simulator's own memory, so
+    // it takes nothing from the device's heap it models.
+    static Character measuredWord[256];
+    int measuredCount = 0;
+#endif
+    int wordFrom = 0, wordEnd = 0;
+    bool wordKept = true;
+    TextContext wordContext;
+    bool chainStart = false;     // the making's state before the word's second character
+    int chainCarry = 0;
+    int cursor = -1, cursorCarry = 0;   // the character made last, and the state after it
+    bool cursorStart = false;
+    Character cursorChar;
+    auto wordChar = [&](int k) -> Character {
+        if (wordKept) return word[k - wordFrom];
+        if (cursor != k) {
+            int i = wordFrom, carry = chainCarry;
+            bool start = chainStart;
+            if (cursor >= wordFrom && cursor < k) {
+                i = cursor + 1;
+                carry = cursorCarry;
+                start = cursorStart;
+            }
+            // Made with the word's own letter-spacing carry, leaving the layout's as the
+            // measuring left it.
+            int saved = spacingCarry;
+            for (; i <= k; i++) {
+                spacingCarry = carry;
+                cursorChar = character(textBlock[i], style, start, family, wordContext);
+                carry = spacingCarry;
+            }
+            spacingCarry = saved;
+            cursor = k;
+            cursorCarry = carry;
+            cursorStart = start;
+        }
+#ifdef DIPTYX_SIMULATOR
+        // Made again, it is what the measuring made.
+        if (k - wordFrom < measuredCount) {
+            const Character &m = measuredWord[k - wordFrom];
+            if (m.index != cursorChar.index || !(m.style == cursorChar.style) || m.width != cursorChar.width ||
+                m.advance != cursorChar.advance || m.spacing != cursorChar.spacing || m.rise != cursorChar.rise ||
+                m.lineHeight != cursorChar.lineHeight || m.picture != cursorChar.picture) {
+                fprintf(stderr, "wordchar: U+%04X made otherwise than measured: width %d/%d spacing %d/%d\n", m.index, m.width,
+                        cursorChar.width, m.spacing, cursorChar.spacing);
+                abort();
+            }
+        }
+#endif
+        return cursorChar;
+    };
     while(textBlockIndex < textBlockSize)
     {
         int index = textBlock[textBlockIndex];
@@ -1250,11 +1325,11 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
                                            textBlockIndex == clusterBreak);
         bool capitalize = wordStart;
         Character c;
-        if(!startsWord && textBlockIndex >= wordFrom && textBlockIndex < wordFrom + (int)word.size())
+        if(!startsWord && textBlockIndex >= wordFrom && textBlockIndex < wordEnd)
         {
-            // Made when the word's width was found. As character() does, a no-break space,
+            // Made as when the word's width was found. As character() does, a no-break space,
             // which a word may hold, starts a word after it.
-            c = word[textBlockIndex - wordFrom];
+            c = wordChar(textBlockIndex);
             capitalize = index == ' ' || index == 0x00A0;
         }
         else c = character(index, style, capitalize, family);
@@ -1266,9 +1341,19 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
         {
             bool nextWordStart = capitalize;
             word.clear();
+#ifdef DIPTYX_SIMULATOR
+            measuredCount = 0;
+#endif
             wordFrom = textBlockIndex + 1;
+            wordKept = BOARD_PSRAM;
+            wordContext = textContext(style);
+            chainStart = nextWordStart;
+            chainCarry = spacingCarry;
+            cursor = -1;
             int lastCluster = -1, widthAtCluster = 0;
-            for(int i = textBlockIndex + 1; i < textBlockSize && textBlock[i] != ' ' && textBlock[i] != '\n' &&
+            int i = textBlockIndex + 1;
+            wordEnd = -1;
+            for(; i < textBlockSize && textBlock[i] != ' ' && textBlock[i] != '\n' &&
                     !breakBetween(textBlock[i - 1], textBlock[i]); i++)
             {
                 if(TextSetter::clusterBoundary(textBlock[i - 1], textBlock[i])) { lastCluster = i; widthAtCluster = wordWidth; }
@@ -1278,7 +1363,8 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
                 // cluster that fits it, and the rest begins another word.
                 if(lastCluster > textBlockIndex && wordWidth + characterWidth(next) > lineWidth)
                 {
-                    word.resize(lastCluster - wordFrom);
+                    if(wordKept) word.resize(lastCluster - wordFrom);
+                    wordEnd = lastCluster;
                     wordWidth = widthAtCluster;
                     clusterBreak = lastCluster;
                     break;
@@ -1292,10 +1378,21 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
                     clusterBreak = i;
                     break;
                 }
-                word.push_back(next);
-                wordWidth += characterWidth(word.back());
+                if(wordKept) word.push_back(next);
+#ifdef DIPTYX_SIMULATOR
+                if (measuredCount < 256) measuredWord[measuredCount++] = next;
+#endif
+                wordWidth += characterWidth(next);
             }
-            if(renderer->text.shapeWord(textBlock, textBlockIndex, wordFrom + (int)word.size(), textContext(style), c, word))
+            if(wordEnd < 0) wordEnd = i;
+            // A word in a script that needs shaping has its characters kept, as shaping
+            // changes them.
+            if(!wordKept && TextSetter::needsShaping(textBlock, textBlockIndex, wordEnd))
+            {
+                for(int k = wordFrom; k < wordEnd; k++) word.push_back(wordChar(k));
+                wordKept = true;
+            }
+            if(wordKept && renderer->text.shapeWord(textBlock, textBlockIndex, wordFrom + (int)word.size(), textContext(style), c, word))
             {
                 wordWidth = width = characterWidth(c);
                 for(const Character &w : word) wordWidth += characterWidth(w);
@@ -1338,7 +1435,10 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
         {
             // A word that does not fit may be hyphenated: its first part and a hyphen end this
             // line, and the rest begins the next as a word of its own.
-            int split = startsWord && !c.shaped ? hyphenation(c, word, lineWidth - lineBufferWidth, style, family) : 0;
+            int split = startsWord && !c.shaped
+                            ? hyphenation(c, 1 + wordEnd - wordFrom, [&](int k) { return wordChar(wordFrom + k); },
+                                          lineWidth - lineBufferWidth, style, family)
+                            : 0;
             if(split > 0)
             {
                 wordCount++;
@@ -1346,15 +1446,16 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
                 addCharacter(c);
                 for(int k = 0; k < split - 1; k++)
                 {
-                    word[k].bidiIndex = base < 0 ? -1 : base + wordFrom + k;
-                    addCharacter(word[k]);
+                    Character part = wordChar(wordFrom + k);
+                    part.bidiIndex = base < 0 ? -1 : base + wordFrom + k;
+                    addCharacter(part);
                 }
                 bool hyphenStart = false;
                 Character hyphen = character('-', style, hyphenStart, family);
                 // It goes with the letter before it.
                 hyphen.bidiIndex = base < 0 ? -1 : base + wordFrom + split - 2;
                 addCharacter(hyphen);
-                followedBy(word.data() + split - 1, word.size() - (split - 1));
+                followedByText(textBlock, wordFrom + split - 1, wordEnd);
                 finishLine(draw, style.align, true);
                 textBlockIndex += split;
                 wordStart = false;
@@ -1422,7 +1523,7 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
             int movedCount = BOARD_PSRAM ? (int)carriedWhole.size() : carriedCount;
             followedBy(moved, movedCount);
             followedBy(&c, 1);
-            if(startsWord) followedBy(word.data(), word.size());
+            if(startsWord) followedByText(textBlock, wordFrom, wordEnd);
             finishLine(draw, style.align, true);
             if(linesUsed()>=maxLines)
             {
@@ -2337,40 +2438,43 @@ void ContentParser::parseFloatImage(Image &image, Style &style, bool draw)
 // Words broken across lines, worked out afresh at each layout.
 static CacheStats::Counter hyphenStats("words hyphenated");
 
-int ContentParser::hyphenation(const Character &first, const std::vector<Character> &rest, int room, const Style &style, int family)
+template <typename At>
+int ContentParser::hyphenation(const Character &first, int n, At rest, int room, const Style &style, int family)
 {
     ProfileSpan span(PROFILE_HYPHEN);
     hyphenStats.miss();
     int setting = Device::getInstance().renderSettings.hyphenation;
     if (setting == HYPHENATE_OFF || style.hyphens == HYPHENS_NONE) return 0;
     bool patterns = setting == HYPHENATE_ALWAYS || style.hyphens == HYPHENS_AUTO;
-    int n = 1 + (int)rest.size();
-    if (n < 2) return 0;
-    auto at = [&](int i) -> const Character & { return i == 0 ? first : rest[i - 1]; };
+    // A word of more characters than the hyphenator takes letters is not hyphenated, as TeX
+    // hyphenates none longer than 63: within fixed buffers, allocating nothing.
+    const int most = Hyphenator::WORD_MOST;
+    if (n < 2 || n > most) return 0;
+    auto at = [&](int i) -> Character { return i == 0 ? first : rest(i - 1); };
     // Breaks before character b, for b from 1 to n - 1.
-    std::vector<bool> can(n, false);
+    bool can[most + 1] = {};
     for (int b = 1; b < n; b++) can[b] = at(b - 1).index == 0x00AD;
     const Hyphenator *hyphenator = patterns ? Hyphenator::forLanguage(style.language) : nullptr;
     if (hyphenator) {
         // Each run of letters, soft hyphens skipped, is hyphenated on its own.
+        int letters[most], positions[most];   // a run's letters, lowercase, and the character each is
+        bool letterBreaks[most + 1];
         int i = 0;
-        std::vector<int> positions; // the character each letter of the run is
         while (i < n) {
-            letters.clear();
-            positions.clear();
+            int count = 0;
             while (i < n && (hyphenLetter(at(i).index) || at(i).index == 0x00AD)) {
                 if (at(i).index != 0x00AD) {
-                    letters.push_back(hyphenLower(at(i).index));
-                    positions.push_back(i);
+                    letters[count] = hyphenLower(at(i).index);
+                    positions[count++] = i;
                 }
                 i++;
             }
-            if ((int)letters.size() >= hyphenator->left + hyphenator->right) {
-                hyphenator->breaks(letters.data(), letters.size(), letterBreaks);
-                for (size_t p = 1; p < letters.size(); p++)
+            if (count >= hyphenator->left + hyphenator->right) {
+                hyphenator->breaks(letters, count, letterBreaks);
+                for (int p = 1; p < count; p++)
                     if (letterBreaks[p]) can[positions[p]] = true;
             }
-            if (letters.empty()) i++;
+            if (!count) i++;
         }
     }
     bool hyphenStart = false;

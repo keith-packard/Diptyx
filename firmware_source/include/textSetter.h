@@ -113,6 +113,9 @@ public:
     // them as they were, when nothing in the word was shaped.
     bool shapeWord(const std::vector<int> &text, int from, int to, const TextContext &context, TextCharacter &first,
                    std::vector<TextCharacter> &rest) const;
+    // Whether text from from up to to has a character in a script that needs shaping, as
+    // shapeWord asks first: a word without one is not shaped.
+    static bool needsShaping(const std::vector<int> &text, int from, int to);
     // Draw a character with its baseline at baseline, mirrored (rule L4) when it is at an odd
     // bidirectional level; returns how far the pen moves.
     int draw(int x, int baseline, const TextCharacter &c, bool mirrored, bool color = true) const;

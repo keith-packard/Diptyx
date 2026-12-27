@@ -266,6 +266,8 @@ public:
     void setBidiState(int state);
     // Set bidiAfter from characters that follow the line, unless an earlier call has.
     void followedBy(const Character *chars, size_t n);
+    // The same, from text's code points from from up to to.
+    void followedByText(const std::vector<int> &text, int from, int to);
     bool afterHeading = false; // the next block follows a heading, so its paragraph is not indented
     int currentTextBlockIndex;
     Renderer *renderer = nullptr;
@@ -281,10 +283,15 @@ private:
     Character character(int index, const Style &style, bool &wordStart) const;
     // The same, with the family runFamily gives the style, which a text block works out once.
     Character character(int index, const Style &style, bool &wordStart, int family) const;
-    std::vector<Character> word; // parseTextBlock's characters of the word being laid out, after its first
-    // How many of a word's characters (first, then rest) end a line when it is hyphenated to
-    // fit room, with a hyphen after them; 0 when it may not be broken so.
-    int hyphenation(const Character &first, const std::vector<Character> &rest, int room, const Style &style, int family);
+    // The same, its faces chosen in context, as they were when its word was measured.
+    Character character(int index, const Style &style, bool &wordStart, int family, const TextContext &context) const;
+    // parseTextBlock's characters of a shaped word being laid out, after its first. Without
+    // PSRAM an unshaped word's are not kept but made again as they are set (WordChars).
+    std::vector<Character> word;
+    // How many of a word's n characters (first, then those at gives, from 0) end a line when
+    // it is hyphenated to fit room, with a hyphen after them; 0 when it may not be broken so.
+    template <typename At>
+    int hyphenation(const Character &first, int n, At at, int room, const Style &style, int family);
     // The context TextSetter chooses a style's faces by: the book's own family, the
     // language, the font class, and the line's direction.
     const TextContext &textContext(const Style &style) const;
@@ -292,8 +299,6 @@ private:
     mutable TextContext lastContext;
     mutable int lastContextLanguage = -2, lastContextNamed = -2, lastContextClass = -2, lastContextDirection = -2,
                 lastContextParagraph = -2;
-    std::vector<int> letters;          // hyphenation's scratch: a run of a word's letters, lowercase
-    std::vector<bool> letterBreaks;    // and where the run may break
     void addCharacter(const Character &c);
     // Keep what the line needs of a character added to it, width wide (track, tail).
     void noteCharacter(const Character &c, int width);
