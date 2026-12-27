@@ -32,6 +32,11 @@
 #define hb_realloc_impl memoryKeptReallocate
 #define hb_free_impl memoryFree
 
+/* What HarfBuzz makes once at its first use, freed at exit there, is recorded instead, so a
+ * change of mode can free it all and leave none of HarfBuzz's memory (hb-diptyx.h). */
+#include "hb-diptyx.h"
+#define hb_atexit(function) hb_diptyx_atexit(function)
+
 /* HB_LEAN's HB_NO_ERRNO stands a thread-local of HarfBuzz's own in for errno, which picolibc
  * declares otherwise; the C library's errno serves. */
 #undef HB_NO_ERRNO

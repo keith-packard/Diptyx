@@ -137,6 +137,10 @@ public:
     // Forget every shaped word kept, freeing their block: when the book changes, as the
     // words are of its faces.
     static void releaseShaped();
+    // Free what FreeType and HarfBuzz make for themselves, once a mode's fonts are closed:
+    // the shaping buffer, HarfBuzz's tables made at first use and the language tags it was
+    // given, and FreeType's library with its modules. The next mode makes what it uses again.
+    static void endMode();
     // Forget every glyph of every font, the cache pool's least share too, and the maps'
     // buckets: when the book changes without PSRAM, so the kept pool's pages, each held by
     // a few glyphs, come back for the next book.

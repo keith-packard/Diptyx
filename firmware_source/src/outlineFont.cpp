@@ -52,6 +52,7 @@
 
 #include <hb.h>
 #include <hb-ot.h>
+#include <hb-diptyx.h>
 
 static const char *TAG = "outlineFont";
 
@@ -116,10 +117,13 @@ static uint8_t *glyphBits(size_t bytes)
     return static_cast<uint8_t *>(heap_caps_malloc(bytes, MALLOC_CAP_CONTENT));
 }
 
+// FreeType's library and its modules, made by a mode's first face and freed as it ends
+// (OutlineFont::endMode).
+static FT_Library ftLibrary = nullptr;
+
 static FT_Library library()
 {
     static FT_MemoryRec_ memory = { nullptr, psramAlloc, psramFree, psramRealloc };
-    static FT_Library ftLibrary = nullptr;
     if (ftLibrary) return ftLibrary;
     if (FT_New_Library(&memory, &ftLibrary) != 0)
     {
@@ -1080,6 +1084,7 @@ uint8_t *shapedBlock = nullptr;   // the index, then the two halves
 uint32_t *shapedIndex = nullptr;  // each slot a word's offset from shapedWords plus 1, or 0
 uint8_t *shapedWords = nullptr;
 int shapedHalf = 0;               // the half being filled
+hb_buffer_t *shapingBuffer = nullptr;   // shapes every word missed, until the mode ends
 size_t shapedUsed[2] = {0, 0};    // bytes used in each half
 size_t shapedCount[2] = {0, 0};   // words in each half
 
@@ -1145,6 +1150,23 @@ void OutlineFont::releaseShaped()
     releaseShapedWords();
 }
 
+void OutlineFont::endMode()
+{
+    if (shapingBuffer) {
+        hb_buffer_destroy(shapingBuffer);
+        shapingBuffer = nullptr;
+    }
+    hb_diptyx_free_statics();
+    // A font still open would be closed under its owner: the library stays, and the change
+    // of mode's report names the face's blocks.
+    for (OutlineFont *f = first; f; f = f->next)
+        if (f->face) return;
+    if (ftLibrary) {
+        FT_Done_Library(ftLibrary);
+        ftLibrary = nullptr;
+    }
+}
+
 bool OutlineFont::shape(const std::vector<int> &text, int contextFrom, int contextTo, int from, int to, uint32_t script,
                         bool rightToLeft, const char *language, std::vector<Shaped> &glyphs)
 {
@@ -1194,7 +1216,8 @@ bool OutlineFont::shape(const std::vector<int> &text, int contextFrom, int conte
     }
     shapedStats.miss();
     // One buffer serves every run, as only the main task lays out text.
-    static hb_buffer_t *buffer = hb_buffer_create();
+    if (!shapingBuffer) shapingBuffer = hb_buffer_create();
+    hb_buffer_t *buffer = shapingBuffer;
     hb_buffer_clear_contents(buffer);
     hb_buffer_add_codepoints(buffer, reinterpret_cast<const hb_codepoint_t *>(text.data() + contextFrom),
                              contextTo - contextFrom, from - contextFrom, to - from);

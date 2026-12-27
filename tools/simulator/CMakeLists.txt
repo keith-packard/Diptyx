@@ -108,7 +108,7 @@ add_library(sim-freetype STATIC ${FREETYPE_SOURCES})
 target_compile_definitions(sim-freetype PRIVATE FT2_BUILD_LIBRARY)
 target_link_libraries(sim-freetype PUBLIC sim-settings)
 
-add_library(sim-harfbuzz STATIC "${FW}/components/harfbuzz/src/harfbuzz.cc")
+add_library(sim-harfbuzz STATIC "${FW}/components/harfbuzz/hb-diptyx.cc")   # HarfBuzz and ours
 target_include_directories(sim-harfbuzz PUBLIC "${FW}/components/harfbuzz/src" "${FW}/components/harfbuzz")
 target_compile_definitions(sim-harfbuzz PUBLIC HB_TINY "HB_CONFIG_OVERRIDE_H=\"hb-diptyx-config.h\"")
 target_link_libraries(sim-harfbuzz PUBLIC sim-settings)

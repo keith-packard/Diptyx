@@ -1,8 +1,9 @@
 # HarfBuzz 15.2.0 (Old MIT), the text shaper: joining, conjuncts, reordering, and marks for
 # scripts that need them, through the fonts' OpenType tables. src/ holds the release's files
-# that src/harfbuzz.cc, its single-file build, includes; hb-diptyx-config.h is ours.
+# that src/harfbuzz.cc, its single-file build, includes; hb-diptyx-config.h and hb-diptyx.cc are ours.
+# hb-diptyx.cc compiles src/harfbuzz.cc, naming the configuration, so a change to it rebuilds.
 idf_component_register(
-    SRCS "src/harfbuzz.cc"
+    SRCS "hb-diptyx.cc"
     INCLUDE_DIRS "src" "."
 )
 # HB_TINY leaves out what a reader has no use for (variable fonts, vertical text, AAT, the

@@ -105,7 +105,12 @@ add_dependencies(diptyx-freetype firmware-headers)
 # plain text and comic parsers), and the few functions of Book and Device the layout needs.
 # HarfBuzz, configured as the firmware's component configures it.
 if(EXISTS "${FW}/components/harfbuzz/src/harfbuzz.cc")
-    add_library(diptyx-harfbuzz STATIC "${FW}/components/harfbuzz/src/harfbuzz.cc")
+    # Where hb-diptyx.cc is, it compiles HarfBuzz itself.
+    if(EXISTS "${FW}/components/harfbuzz/hb-diptyx.cc")
+        add_library(diptyx-harfbuzz STATIC "${FW}/components/harfbuzz/hb-diptyx.cc")
+    else()
+        add_library(diptyx-harfbuzz STATIC "${FW}/components/harfbuzz/src/harfbuzz.cc")
+    endif()
     target_include_directories(diptyx-harfbuzz PUBLIC "${FW}/components/harfbuzz/src" "${FW}/components/harfbuzz")
     target_compile_definitions(diptyx-harfbuzz PUBLIC HB_TINY "HB_CONFIG_OVERRIDE_H=\"hb-diptyx-config.h\"")
     target_link_libraries(diptyx-harfbuzz PUBLIC host-settings)
