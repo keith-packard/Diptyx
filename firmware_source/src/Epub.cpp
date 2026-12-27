@@ -118,57 +118,12 @@ static std::string publicationDate(const std::vector<xml::XMLElement *> &dates)
   return found;
 }
 
+// Where the package is, from container.xml read as it streams (ContainerStream, below).
+static bool findRootfile(ZipFile &zip, std::string &content_opf_file);
+
 bool EpubParser::find_content_opf_file(std::string &content_opf_file)
 {
-  // open up the meta data to find where the content.opf file lives
-  char *meta_info = (char *)zip.read_file_to_memory("META-INF/container.xml");
-  auto unwindMeta_info = Memory::onUnwind([&] { memoryFree(meta_info); });
-  if (!meta_info)
-  {
-    ESP_LOGE(TAG, "Could not find META-INF/container.xml");
-    return false;
-    
-  }
-  // parse the meta data
-  xml::XMLDocument meta_data_doc;
-  auto result = meta_data_doc.Parse(meta_info);
-  // finished with the data as it's been parsed
-  memoryFree(meta_info); meta_info = nullptr;
-  if (result != xml::XML_SUCCESS)
-  {
-    ESP_LOGE(TAG, "Could not parse META-INF/container.xml");
-    return false;
-  }
-  auto container = meta_data_doc.FirstChildElementIgnoreNamespace("container");
-  if (!container)
-  {
-    ESP_LOGE(TAG, "Could not find container element in META-INF/container.xml");
-    return false;
-  }
-  auto rootfiles = container->FirstChildElementIgnoreNamespace("rootfiles");
-  if (!rootfiles)
-  {
-    ESP_LOGE(TAG, "Could not find rootfiles element in META-INF/container.xml");
-    return false;
-  }
-  // find the root file that has the media-type="application/oebps-package+xml"
-  auto rootfile = rootfiles->FirstChildElementIgnoreNamespace("rootfile");
-  while (rootfile)
-  {
-    const char *media_type = rootfile->Attribute("media-type");
-    if (media_type && strcmp(media_type, "application/oebps-package+xml") == 0)
-    {
-      const char *full_path = rootfile->Attribute("full-path");
-      if (full_path)
-      {
-        content_opf_file = full_path;
-        return true;
-      }
-    }
-    rootfile = rootfile->NextSiblingElementIgnoreNamespace("rootfile");
-  }
-  ESP_LOGE(TAG, "Could not get path to content.opf file");
-  return false;
+  return findRootfile(zip, content_opf_file);
 }
 
 std::string normalise_path(const std::string &path)
@@ -236,6 +191,135 @@ static const char *localName(const char *name)
 {
   const char *colon = strchr(name, ':');
   return colon ? colon + 1 : name;
+}
+
+namespace {
+// The book's small XML files about itself (container.xml, rights.xml, encryption.xml), read as
+// they stream past, as the tree's walk read them, holding only what is read: they are as long
+// as the book makes them (encryption.xml lists every file a scheme covers). Each element's
+// children are visited only where they are read, so only a few elements are open at once.
+
+// container.xml: the first rootfile, of its container's first rootfiles, that is a package
+// (its media-type application/oebps-package+xml) and names its full-path.
+struct ContainerStream : xml::XMLVisitor {
+  int depth = 0;
+  bool container = false, rootfiles = false, found = false;
+  std::string fullPath;
+  bool VisitEnter(const xml::XMLElement &element, const xml::XMLAttribute *) override
+  {
+    const char *name = localName(element.Name());
+    depth++;
+    bool enter = false;
+    if (depth == 1) enter = container = strcmp(name, "container") == 0;
+    else if (depth == 2 && !rootfiles && strcmp(name, "rootfiles") == 0) enter = rootfiles = true;
+    else if (depth == 3 && !found && strcmp(name, "rootfile") == 0) {
+      const char *type = element.Attribute("media-type"), *path = element.Attribute("full-path");
+      if (type && strcmp(type, "application/oebps-package+xml") == 0 && path) {
+        fullPath = path;
+        found = true;
+      }
+    }
+    return enter;
+  }
+  bool VisitExit(const xml::XMLElement &) override
+  {
+    depth--;
+    return true;
+  }
+};
+
+// rights.xml: its root element's name.
+struct RootNameStream : xml::XMLVisitor {
+  bool seen = false;
+  std::string name;
+  bool VisitEnter(const xml::XMLElement &element, const xml::XMLAttribute *) override
+  {
+    if (!seen) name = element.Name(), seen = true;
+    return false;
+  }
+};
+
+// encryption.xml: each child of its root element, with its first EncryptionMethod's Algorithm
+// and its first CipherData's first CipherReference's URI (either null when it has none), given
+// to entry as the child closes.
+struct EncryptionStream : xml::XMLVisitor {
+  std::function<void(const char *algorithm, const char *uri)> entry;
+  int depth = 0;
+  bool method = false, cipher = false, inCipher = false, reference = false;
+  bool hasAlgorithm = false, hasUri = false;
+  std::string algorithm, uri;
+  bool VisitEnter(const xml::XMLElement &element, const xml::XMLAttribute *) override
+  {
+    const char *name = localName(element.Name());
+    depth++;
+    if (depth == 1) return true;
+    if (depth == 2) {
+      method = cipher = inCipher = reference = hasAlgorithm = hasUri = false;
+      return true;
+    }
+    if (depth == 3) {
+      if (!method && strcmp(name, "EncryptionMethod") == 0) {
+        method = true;
+        if (const char *a = element.Attribute("Algorithm")) algorithm = a, hasAlgorithm = true;
+      } else if (!cipher && strcmp(name, "CipherData") == 0) {
+        cipher = inCipher = true;
+        return true;
+      }
+      return false;
+    }
+    if (depth == 4 && inCipher && !reference && strcmp(name, "CipherReference") == 0) {
+      reference = true;
+      if (const char *u = element.Attribute("URI")) uri = u, hasUri = true;
+    }
+    return false;
+  }
+  bool VisitExit(const xml::XMLElement &) override
+  {
+    if (depth == 3) inCipher = false;
+    if (depth == 2 && entry) entry(hasAlgorithm ? algorithm.c_str() : nullptr, hasUri ? uri.c_str() : nullptr);
+    depth--;
+    return true;
+  }
+};
+}
+
+// One of the book's files read through visitor as it streams; whether it was there and read
+// whole, well formed.
+static bool readStreamed(ZipFile &zip, const char *path, xml::XMLVisitor &visitor)
+{
+  std::unique_ptr<ByteSource> stream = zip.open_stream(path);
+  if (!stream) return false;
+  xml::XMLDocument doc;
+  xml::XMLError result = doc.ParseVisiting(readByteSource, stream.get(), &visitor);
+  throwIfShort(doc, result, path);
+  return result == xml::XML_SUCCESS;
+}
+
+static bool findRootfile(ZipFile &zip, std::string &content_opf_file)
+{
+  ContainerStream container;
+  if (!readStreamed(zip, "META-INF/container.xml", container))
+  {
+    ESP_LOGE(TAG, "Could not read META-INF/container.xml");
+    return false;
+  }
+  if (!container.container)
+  {
+    ESP_LOGE(TAG, "Could not find container element in META-INF/container.xml");
+    return false;
+  }
+  if (!container.rootfiles)
+  {
+    ESP_LOGE(TAG, "Could not find rootfiles element in META-INF/container.xml");
+    return false;
+  }
+  if (!container.found)
+  {
+    ESP_LOGE(TAG, "Could not get path to content.opf file");
+    return false;
+  }
+  content_opf_file = container.fullPath;
+  return true;
 }
 
 // The package's children other than its metadata: the manifest and spine, read as a stream
@@ -742,7 +826,6 @@ bool EpubParser::parse_content_opf(std::string &content_opf_file)
     if (m_uniqueIdentifier.empty() || (uniqueId && id && strcmp(id, uniqueId) == 0)) m_uniqueIdentifier = text;
     if (strncasecmp(text, "urn:uuid:", 9) == 0 && m_uuid.empty()) m_uuid = text + 9;
   }
-  m_encryptionRead = false;
 
   // Find the title as the book says it sorts. That is the EPUB 2 file-as attribute, an
   // EPUB 3 file-as meta refining the title, or Calibre's title_sort.
@@ -1028,16 +1111,8 @@ bool EpubParser::content_encrypted()
   // or white space).
   if (zip.has_file("META-INF/rights.xml")) return true;
   if (zip.has_file("rights.xml") && m_index.spineCount() > 0) {
-    size_t length = 0;
-    char *rights = (char *)zip.read_file_to_memory("rights.xml", &length);
-    auto unwindRights = Memory::onUnwind([&] { memoryFree(rights); });
-    bool kobo = false;
-    if (rights) {
-      xml::XMLDocument doc;
-      kobo = doc.Parse(rights, length) == xml::XML_SUCCESS && doc.RootElement() &&
-             strcmp(doc.RootElement()->Name(), "kdrm") == 0;
-      memoryFree(rights); rights = nullptr;
-    }
+    RootNameStream root;
+    bool kobo = readStreamed(zip, "rights.xml", root) && root.seen && root.name == "kdrm";
     if (kobo) {
       // Its first bytes alone, streamed: the document read whole was as large as the chapter.
       std::string first = normalise_path(m_index.href(0));
@@ -1059,29 +1134,18 @@ bool EpubParser::content_encrypted()
     }
   }
   if (!zip.has_file("META-INF/encryption.xml")) return false;
-  size_t size = 0;
-  char *xml = (char *)zip.read_file_to_memory("META-INF/encryption.xml", &size);
-  auto unwindXml = Memory::onUnwind([&] { memoryFree(xml); });
-  if (!xml) return false;
   bool encrypted = false;
-  xml::XMLDocument doc;
-  if (doc.Parse(xml, size) == xml::XML_SUCCESS && doc.RootElement())
-    for (auto data = doc.RootElement()->FirstChildElement(); data && !encrypted; data = data->NextSiblingElement())
-    {
-      auto method = data->FirstChildElementIgnoreNamespace("EncryptionMethod");
-      auto cipher = data->FirstChildElementIgnoreNamespace("CipherData");
-      auto reference = cipher ? cipher->FirstChildElementIgnoreNamespace("CipherReference") : nullptr;
-      const char *algorithm = method ? method->Attribute("Algorithm") : nullptr;
-      const char *uri = reference ? reference->Attribute("URI") : nullptr;
-      if (!algorithm || !uri || strcmp(algorithm, "http://www.idpf.org/2008/embedding") == 0 ||
-          strcmp(algorithm, "http://ns.adobe.com/pdf/enc#RC") == 0)
-        continue;
-      std::string path = normalise_path(decodePercent20(uri));
-      for (int i = 0; i < m_index.spineCount() && !encrypted; i++)
-        if (normalise_path(m_index.href(i)) == path) encrypted = true;
-    }
-  memoryFree(xml); xml = nullptr;
-  return encrypted;
+  EncryptionStream entries;
+  entries.entry = [&](const char *algorithm, const char *uri) {
+    if (encrypted || !algorithm || !uri || strcmp(algorithm, "http://www.idpf.org/2008/embedding") == 0 ||
+        strcmp(algorithm, "http://ns.adobe.com/pdf/enc#RC") == 0)
+      return;
+    std::string path = normalise_path(decodePercent20(uri));
+    for (int i = 0; i < m_index.spineCount() && !encrypted; i++)
+      if (normalise_path(m_index.href(i)) == path) encrypted = true;
+  };
+  // An entry read before the file turns out malformed counts for nothing, as before.
+  return readStreamed(zip, "META-INF/encryption.xml", entries) && encrypted;
 }
 
 bool EpubParser::load(Book *activeBook)
@@ -2215,35 +2279,23 @@ const std::string &EpubParser::get_cover_image_item()
 // other algorithm is encryption, which the reader cannot undo.
 bool EpubParser::font_obfuscation(const std::string &path, size_t &length, std::vector<uint8_t> &key)
 {
-  if (!m_encryptionRead)
-  {
-    m_encryptionRead = true;
-    m_obfuscated.clear();
-    size_t xmlSize = 0;
-    // Most books have no encryption.xml; look before reading, which logs a missing file.
-    char *xml = zip.has_file("META-INF/encryption.xml")
-                    ? (char *)zip.read_file_to_memory("META-INF/encryption.xml", &xmlSize) : nullptr;
-    if (xml)
-    {
-      xml::XMLDocument doc;
-      if (doc.Parse(xml, xmlSize) == xml::XML_SUCCESS && doc.RootElement())
-        for (auto data = doc.RootElement()->FirstChildElement(); data; data = data->NextSiblingElement())
-        {
-          auto method = data->FirstChildElementIgnoreNamespace("EncryptionMethod");
-          auto cipher = data->FirstChildElementIgnoreNamespace("CipherData");
-          auto reference = cipher ? cipher->FirstChildElementIgnoreNamespace("CipherReference") : nullptr;
-          const char *algorithm = method ? method->Attribute("Algorithm") : nullptr;
-          const char *uri = reference ? reference->Attribute("URI") : nullptr;
-          if (algorithm && uri) m_obfuscated.push_back({normalise_path(uri), algorithm});
-        }
-      memoryFree(xml);
-    }
-  }
   length = 0;
   key.clear();
-  for (const auto &[obfuscated, algorithm] : m_obfuscated)
+  // The first entry of encryption.xml naming the font, read as the file streams, once a font
+  // (cache_font keeps what it found): the list may name every file of the book. Most books
+  // have no encryption.xml; look before reading, which logs a missing file.
+  std::string algorithm;
+  bool listed = false;
+  if (zip.has_file("META-INF/encryption.xml"))
   {
-    if (obfuscated != path) continue;
+    EncryptionStream entries;
+    entries.entry = [&](const char *method, const char *uri) {
+      if (!listed && method && uri && normalise_path(uri) == path) algorithm = method, listed = true;
+    };
+    if (!readStreamed(zip, "META-INF/encryption.xml", entries)) listed = false;
+  }
+  if (listed)
+  {
     if (algorithm == "http://www.idpf.org/2008/embedding")
     {
       std::string id;

@@ -35,12 +35,10 @@ private:
   std::string m_title;
   std::string m_uniqueIdentifier; // the identifier the package names unique, the IDPF font key
   std::string m_uuid;             // a urn:uuid identifier, the Adobe font key
-  bool m_encryptionRead = false;
   std::unordered_map<std::string, std::pair<std::string, int>> m_cachedFonts; // cache_font's results, by font
   // Find how a file is obfuscated: its first length bytes are XORed with key, repeated; a
   // length of 0 means it is not obfuscated. This returns false when it is encrypted.
   bool font_obfuscation(const std::string &path, size_t &length, std::vector<uint8_t> &key);
-  std::vector<std::pair<std::string, std::string>> m_obfuscated; // files encryption.xml lists, and their algorithms
   std::string m_sortTitle; // empty when the book gives none
   std::string m_sortAuthor; // likewise
   std::string m_series;     // the series the book belongs to, or empty
