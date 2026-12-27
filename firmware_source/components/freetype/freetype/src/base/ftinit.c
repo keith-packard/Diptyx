@@ -73,6 +73,15 @@
     0
   };
 
+  /* Diptyx: the firmware's module list (FT_CONFIG_MODULES_H, set in  */
+  /* platformio.ini) named where PlatformIO's build sees it, in a     */
+  /* block the preprocessor skips.  That build finds what a file      */
+  /* depends on in its #include lines, not through the macro, so a    */
+  /* change to the list left this object as it was.                   */
+#if 0
+#include "diptyx_ftmodule.h"
+#endif
+
 
   /* documentation is in ftmodapi.h */
 
