@@ -175,7 +175,9 @@ private:
       ContentParser content;
     };
     State save() const;
-    void restore(const State &state);
+    // Put the layout back as save left it, its containers moved out of state, which is left
+    // emptied: the restore allocates nothing, as it may be done while an exception unwinds.
+    void restore(State &state);
     bool breakPending = false; // a block asked for a page break after it
     int currentPage = 0;
     int targetPage = 0;

@@ -20,6 +20,15 @@ public:
 
     ContentParser(Renderer* renderer);
     ~ContentParser();
+    // Copied for a layout's saved state (HtmlParser::save), and moved back, allocating
+    // nothing, as it is restored.
+    ContentParser(const ContentParser &) = default;
+    ContentParser &operator=(const ContentParser &) = default;
+    ContentParser(ContentParser &&) = default;
+    ContentParser &operator=(ContentParser &&) = default;
+    // Become saved, moved from it, but keeping this parser's text buffers (lent to it,
+    // contentParser.cpp), the saved text copied into them.
+    void restoreFrom(ContentParser &saved);
     // The pictures' shapes kept for the book let go, as its mode ends (Memory::enterMode).
     static void forgetPictureShapes();
     // Lay out textBlock's characters from from up to to (its end when -1). base is the place of
