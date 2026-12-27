@@ -110,13 +110,22 @@ int Access::claim(File &file, uint32_t number)
     stats.miss(BLOCK);
     uint32_t start = number * BLOCK;
     s.length = start < file.length ? std::min(BLOCK, file.length - start) : 0;
+    // A block within the file's length may be past its end on the card, where a later block
+    // was written back before it ever was: what was never written there reads as zeros.
+    uint32_t got = 0;
     if (s.length) {
-        if (fseek(file.file, (long)start, SEEK_SET) != 0 || fread(s.bytes, 1, s.length, file.file) != s.length) {
+        clearerr(file.file);
+        if (fseek(file.file, (long)start, SEEK_SET) != 0) {
+            file.broken = true;
+            return -1;
+        }
+        got = (uint32_t)fread(s.bytes, 1, s.length, file.file);
+        if (got < s.length && ferror(file.file)) {
             file.broken = true;
             return -1;
         }
     }
-    memset(s.bytes + s.length, 0, BLOCK - s.length);
+    memset(s.bytes + got, 0, BLOCK - got);
     s.owner = &file;
     s.number = number;
     s.pins = 1;
