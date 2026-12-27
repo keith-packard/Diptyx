@@ -2000,6 +2000,10 @@ int HtmlParser::measureFigure(const xml::XMLElement &element, int imageLimit, in
   // the restore below puts back.
   contentParser->recordLines = nullptr;
   contentParser->placeLines = nullptr;
+#if !BOARD_PSRAM
+  contentParser->recordBidi = nullptr;
+  contentParser->placeBidi = nullptr;
+#endif
   contentParser->imageHeightLimit = imageLimit;
   contentParser->images = 0;
   visitWhole(element);
@@ -2059,8 +2063,14 @@ void HtmlParser::fitFigure(const xml::XMLElement &element)
 
 void HtmlParser::parse()
 {
-  // Counting pages draws nothing, so without PSRAM no line keeps its characters.
-  if (!BOARD_PSRAM && indexingMode) contentParser->keepCharacters = false;
+  // Counting pages draws nothing, so without PSRAM no line keeps its characters, and no
+  // paragraph's text is gathered to be resolved.
+#if !BOARD_PSRAM
+  if (indexingMode) {
+    contentParser->keepCharacters = false;
+    contentParser->gatherText = false;
+  }
+#endif
   xml::XMLDocument doc(false, xml::PEDANTIC_WHITESPACE);
   doc.resuming = resuming;
   // Expat gives every chapter's text as UTF-8, converted from the encoding it declares.

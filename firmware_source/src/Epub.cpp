@@ -1467,6 +1467,10 @@ bool EpubParser::renderChapterPages(int pageNumber, unsigned char *leftScreenBuf
         // as it comes and keeps no line's characters.
         static ContentParser::LineTable lineTable;
         bool measured = false;
+#if !BOARD_PSRAM
+        // And the levels of its paragraphs that the drawing would hold lines for.
+        ContentParser::BidiLog bidiLog;
+#endif
         if(!BOARD_PSRAM)
         {
             ChapterReader measureText(this, currentChapterPath);
@@ -1481,6 +1485,9 @@ bool EpubParser::renderChapterPages(int pageNumber, unsigned char *leftScreenBuf
                 measuring->measuringLines = true;
                 measuring->contentParser->keepCharacters = false;
                 measuring->contentParser->recordLines = &lineTable;
+#if !BOARD_PSRAM
+                measuring->contentParser->recordBidi = &bidiLog;
+#endif
                 measuring->parse();
                 if(measuring->abandoned) return false;
                 measured = !resume || measuring->resumed;
@@ -1494,6 +1501,9 @@ bool EpubParser::renderChapterPages(int pageNumber, unsigned char *leftScreenBuf
         {
             parser->contentParser->keepCharacters = false;
             parser->contentParser->placeLines = &lineTable;
+#if !BOARD_PSRAM
+            parser->contentParser->placeBidi = &bidiLog;
+#endif
         }
         Device::getInstance().renderer->imagePixels = 0;
         // The pages' starts passed on the way to the page are places a later reading may

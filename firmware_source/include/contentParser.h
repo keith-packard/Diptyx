@@ -1,7 +1,9 @@
 #pragma once
 #include <stdlib.h>
+#include <memory>
 #include <vector>
 #include "board.h"
+#include "bookArray.h"
 #include "renderer.h"
 #include "styleHandler.h"
 #include "imageHandler.h"
@@ -161,6 +163,29 @@ public:
     };
     LineTable *recordLines = nullptr;       // measuring
     const LineTable *placeLines = nullptr;  // drawing
+#if !BOARD_PSRAM
+    // The bidirectional levels of the paragraphs whose lines the drawing would hold for them,
+    // resolved as the measuring ends each (reading on past the spread's last page to there),
+    // so the drawing draws each such line as it ends: an entry a paragraph, by where it begins
+    // (its first text node, and where in that node's text), and its levels, on the card.
+    // A paragraph the drawing finds no entry for (one in a box read again) is held as before.
+    struct BidiLog {
+        struct Entry {
+            int32_t node = -1, offset = 0;
+            uint32_t at = 0, length = 0;   // its levels' place, and how many
+            int8_t level = 0;              // the paragraph's level, resolved whole
+            bool whole = false;            // resolved whole, else a line at a time (bidiLine)
+        };
+        BookArray<Entry> entries{BookArrays::bidi};
+        BookArray<uint8_t> levels{BookArrays::bidi};
+        bool find(int node, int offset, Entry &found) const;
+    };
+    BidiLog *recordBidi = nullptr;        // measuring
+    const BidiLog *placeBidi = nullptr;   // drawing
+    // Whether paragraphs' text is gathered (bidiStored.h): not while counting, which draws
+    // nothing, and so resolves nothing.
+    bool gatherText = true;
+#endif
     // The page being laid out, as the HTML parser numbers it: one more at each page's end
     // (finishPage), as the word carried to the next page is set before the HTML parser moves on.
     int linePage = 0;
@@ -204,10 +229,30 @@ public:
     // drawn the same however it is reached: drawn from its start (Book::PageStart), the text
     // of its paragraph before it is decoded and gathered from paragraphNode, the text node
     // where the paragraph began.
-    // Without PSRAM, a paragraph's text is kept to 768 characters, in an array made as the
-    // parser is (its 4 KB, later, is often not to be had in one piece).
-    static const int BIDI_PARAGRAPH_LIMIT = BOARD_PSRAM ? 65536 : 768;
+    // Without PSRAM, a paragraph's text is gathered on the card, whatever its length (bidiStored.h,
+    // gathered): each character's class and the brackets' code points, from paragraphFrom on,
+    // and resolved whole there. Its lines are held only where the measuring left no levels for
+    // them (recordBidi, placeBidi). The store is shared by the parser's copies (a layout's
+    // saved states), and only added to while any is kept, so a state restored drops what was
+    // gathered after it (restoreFrom); with none kept, it is emptied as each paragraph ends.
+    static const int BIDI_PARAGRAPH_LIMIT = BOARD_PSRAM ? 65536 : 0x7fffffff;
     std::vector<uint32_t> paragraphText;
+#if !BOARD_PSRAM
+    struct Gathered;
+    std::shared_ptr<Gathered> gathered;
+    size_t paragraphFrom = 0;   // where the paragraph's text begins among what is gathered
+    int paragraphOffset = 0;    // where it begins in paragraphNode's text
+    int collectedBase = 0;      // the place in the paragraph of collectedNode's first character
+    // Measuring, a paragraph the drawing would hold lines of, to resolve as it ends; and its
+    // direction.
+    bool paragraphHeld = false;
+    int heldDirection = 0;
+    void noteClass(int c);
+    // A line's levels and visual order (bidiLevels, bidiOrder), from its paragraph's levels
+    // in levels from at on (length of them).
+    void bidiLineFromLevels(const std::vector<Character> &chars, size_t end, int paragraph,
+                            const BookArray<uint8_t> &levels, size_t at, size_t length);
+#endif
     int paragraphLength = 0;  // characters gathered, past the limit too
     int paragraphDropped = 0; // of them, the first not kept, once past the limit
     int paragraphNode = -1;   // the text node it began in
@@ -236,7 +281,12 @@ public:
         unsigned char *framebuffer;
     };
     std::vector<HeldLine> heldLines;
+#if BOARD_PSRAM
     bool holdingLines() const { return !heldLines.empty(); }
+#else
+    // Measuring, a paragraph to be resolved is read to its end as one with lines held is.
+    bool holdingLines() const { return !heldLines.empty() || (recordBidi && paragraphHeld); }
+#endif
     // Draw the held lines: resolving their paragraph whole when it fits the limit, else each
     // line on its own.
     void releaseHeldLines(bool whole);

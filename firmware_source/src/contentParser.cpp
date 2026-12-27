@@ -4,6 +4,7 @@
 #include "contentParser.h"
 #include "hyphenator.h"
 #include "bidi.h"
+#include "bidiStored.h"
 #include "orthography.h"
 #include <hb.h>
 #include "esp_log.h"
@@ -16,30 +17,49 @@
 static const char *TAG = "contentParser";
 
 namespace {
-// Without PSRAM, a layout's text buffers, made once, in what lasts, and lent to each layout's
-// parser: made for each, a word's characters, and a paragraph's text, were asked for in one
-// piece, which on the X3, once the heap had broken up, a layout could fail to have. A buffer
-// that grew in a layout moved into its arena, and is let go rather than kept; the next layout
-// makes it again, in what lasts. A parser made while the buffers are lent (one within
-// another's layout) makes its own. A line keeps no characters, but for one drawn as it ends
-// (a line held for its paragraph's resolution, or reordered), which grows to its length.
+// Without PSRAM, a layout's text buffer, made once, in what lasts, and lent to each layout's
+// parser: made for each, a word's characters were asked for in one piece, which on the X3,
+// once the heap had broken up, a layout could fail to have. A buffer that grew in a layout
+// moved into its arena, and is let go rather than kept; the next layout makes it again, in
+// what lasts. A parser made while the buffer is lent (one within another's layout) makes its
+// own. A paragraph's text is gathered on the card (ContentParser::Gathered). A line keeps no
+// characters, but for one drawn as it ends (a line held for its paragraph's resolution, or
+// reordered), which grows to its length.
 struct TextBuffers {
-    std::vector<uint32_t> paragraphText;
     std::vector<TextCharacter> word;
     bool lent = false;
 } spare;
 
-// While no layout has them, they give way as the caches do: kept in what lasts between books,
-// their 16 KB were two of the X3's pages that a book's opening then lacked.
+// While no layout has it, it gives way as the caches do: kept in what lasts between books,
+// the buffers' 16 KB were two of the X3's pages that a book's opening then lacked.
 bool releaseSpare()
 {
-    if (spare.lent || (!spare.word.capacity() && !spare.paragraphText.capacity()))
-        return false;
-    std::vector<uint32_t>().swap(spare.paragraphText);
+    if (spare.lent || !spare.word.capacity()) return false;
     std::vector<TextCharacter>().swap(spare.word);
     return true;
 }
 } // namespace
+
+#if !BOARD_PSRAM
+// A layout's paragraphs' text gathered on the card, shared by its parser and the parser's
+// copies, and the levels of a paragraph whose lines were held, resolved as it ends.
+struct ContentParser::Gathered {
+    Bidi::Stored text;
+    BookArray<uint8_t> levels{BookArrays::bidi};
+};
+
+bool ContentParser::BidiLog::find(int node, int offset, Entry &found) const
+{
+    for (size_t i = entries.size(); i-- > 0;) {
+        Entry e = entries[i];
+        if (e.node == node && e.offset == offset) {
+            found = e;
+            return true;
+        }
+    }
+    return false;
+}
+#endif
 
 ContentParser::ContentParser(Renderer* renderer)
 {
@@ -50,24 +70,21 @@ ContentParser::ContentParser(Renderer* renderer)
         static bool registered = false;
         if (!registered) Memory::onShortage(releaseSpare);
         registered = true;
-        // Lent before they are made: making one may make memory short, and the caches giving
-        // way (releaseSpare among them) took back those just made, freeing even the one being
+        // Lent before it is made: making it may make memory short, and the caches giving way
+        // (releaseSpare among them) took back buffers just made, freeing even the one being
         // made, from under its own reserve; Cats in Space's parsers then gathered paragraphs
-        // in arrays that grew, and 1,123 chapters were left short. Made, they are kept lent
-        // unless making them fails.
+        // in arrays that grew, and 1,123 chapters were left short. Made, it is kept lent
+        // unless making it fails.
         spare.lent = true;
         auto unlend = Memory::onUnwind([] { spare.lent = false; });
         {
             Memory::Region::Use region(Memory::modePool());
-            spare.paragraphText.reserve(BIDI_PARAGRAPH_LIMIT + 256);
             // A word's characters, which grew by doubling as longer ones came.
             spare.word.reserve(WORD_RESERVED);
         }
-        paragraphText.swap(spare.paragraphText);
         word.swap(spare.word);
         borrowed = true;
     } else if (!BOARD_PSRAM) {
-        paragraphText.reserve(BIDI_PARAGRAPH_LIMIT + 256);
         word.reserve(WORD_RESERVED);
     }
 }
@@ -83,6 +100,10 @@ void ContentParser::restoreFrom(ContentParser &saved)
     characters.assign(word.begin(), word.end());
     paragraphText.swap(text);
     word.swap(characters);
+#if !BOARD_PSRAM
+    // What was gathered after the state was saved is dropped, as the layout after it is.
+    if (gathered) gathered->text.truncate(paragraphFrom + paragraphLength);
+#endif
 }
 
 ContentParser::~ContentParser()
@@ -95,7 +116,6 @@ ContentParser::~ContentParser()
         mine.clear();
         theirs.swap(mine);
     };
-    giveBack(paragraphText, spare.paragraphText, BIDI_PARAGRAPH_LIMIT + 256);
     giveBack(word, spare.word, WORD_RESERVED);
     spare.lent = false;
 }
@@ -651,6 +671,14 @@ void ContentParser::finishLine(bool draw, int align, bool wrapped)
         }
 #endif
     }
+#if !BOARD_PSRAM
+    // Measuring, the paragraph of a line the drawing will hold is resolved as it ends, the
+    // HTML parser reading on to there (holdingLines).
+    if (recordBidi && end > 0 && !paragraphHeld && paragraphLength > 0 && (lineDirection != DIRECTION_LTR || paragraphBidi)) {
+        paragraphHeld = true;
+        heldDirection = lineDirection;
+    }
+#endif
     // A line drawn as it was set is drawn already.
     if(draw && end > 0 && !drawingLine)
     {
@@ -674,13 +702,23 @@ void ContentParser::finishLine(bool draw, int align, bool wrapped)
         // lines of a left-to-right paragraph before its first right-to-left letter, Arabic
         // number, or formatting character need not: resolved whole, none of them can be
         // anything but left to right, as nothing before them is.
-        if (paragraphLength > 0 && paragraphFits() && (lineDirection != DIRECTION_LTR || paragraphBidi))
+        bool holds = paragraphLength > 0 && paragraphFits() && (lineDirection != DIRECTION_LTR || paragraphBidi);
+#if !BOARD_PSRAM
+        // Its paragraph resolved by the measuring, it is drawn now, from the levels logged.
+        BidiLog::Entry logged;
+        if (holds && placeBidi && placeBidi->find(paragraphNode, paragraphOffset, logged)) {
+            holds = false;
+            if (logged.whole) {
+                bidiLineFromLevels(line, end, logged.level, placeBidi->levels, logged.at, logged.length);
+                drawLine(held, line, logged.level);            } else drawLine(held, line, bidiLine(held, line));
+        } else
+#endif
+        if (holds)
         {
             held.chars = std::move(line);
             // Without PSRAM, held at its own length: a paragraph's lines wait together.
             if (!BOARD_PSRAM) held.chars.shrink_to_fit();
-            heldLines.push_back(std::move(held));
-        }
+            heldLines.push_back(std::move(held));        }
         else drawLine(held, line, bidiLine(held, line));
     }
     bidiBefore = lastStrong;
@@ -746,6 +784,206 @@ void ContentParser::drawLine(const HeldLine &held, const std::vector<Character> 
     renderer->framebuffer = framebuffer;
 }
 
+#if !BOARD_PSRAM
+#ifdef DIPTYX_SIMULATOR
+// The simulator's (tools/simulator/host/sim.h): while one lives, this thread's allocations are
+// the host's, outside the device's heap.
+namespace Sim {
+struct HostMemory {
+    HostMemory();
+    ~HostMemory();
+};
+}
+// The simulator's check of a paragraph resolved on the card: resolved again in memory (the
+// host's, not the modeled heap's), from what was gathered, each level the same.
+static void checkResolved(const Bidi::Stored &text, size_t from, size_t n, int base, const BookArray<uint8_t> &out,
+                          size_t at, int level)
+{
+    Sim::HostMemory host;
+    Bidi::Class *classes = static_cast<Bidi::Class *>(malloc(n + 1));
+    uint32_t *codes = static_cast<uint32_t *>(malloc(4 * n + 4));
+    uint8_t *levels = static_cast<uint8_t *>(malloc(n + 1));
+    for (size_t i = 0; i < n; i++) {
+        classes[i] = (Bidi::Class)(uint8_t)text.classes[from + i];
+        codes[i] = 0;
+    }
+    for (size_t i = 0; i < text.brackets.size(); i++) {
+        Bidi::Stored::Bracket b = text.brackets[i];
+        if (b.at >= from && b.at < from + n) codes[b.at - from] = b.code;
+    }
+    int expected = Bidi::resolve(classes, codes, n, base, levels);
+    bool same = expected == level;
+    size_t i = 0;
+    for (; same && i < n; i++) same = levels[i] == (uint8_t)out[at + i];
+    if (!same) {
+        fprintf(stderr, "bidi: a paragraph of %u resolved on the card differs from memory's, level %d/%d, at %u\n", (unsigned)n,
+                level, expected, (unsigned)i);
+        abort();
+    }
+    free(classes);
+    free(codes);
+    free(levels);
+}
+#endif
+
+void ContentParser::noteClass(int c)
+{
+    paragraphBidi |= Bidi::needsResolving((Bidi::Class)c);
+    paragraphLeft |= c == Bidi::L;
+    paragraphExplicit |= c >= Bidi::LRE && c <= Bidi::PDI;
+}
+
+int ContentParser::collectText(int node, const std::vector<int> &text, bool skipped)
+{
+    if (paragraphLength == 0) {
+        paragraphNode = node;
+        paragraphOffset = 0;
+    }
+    collectedNode = node;
+    int base = paragraphLength;
+    collectedBase = base;
+    if (gatherText && !gathered) gathered = std::make_shared<Gathered>();
+    if (gatherText) {
+        // The store is the paragraph's from paragraphFrom on: what follows it there was dropped
+        // by a state restored, or is the end of a layout tried and not kept.
+        gathered->text.truncate(paragraphFrom + paragraphLength);
+        for (int c : text) {
+            gathered->text.add((uint32_t)c);
+            noteClass(Bidi::classOf((uint32_t)c));
+        }
+    } else
+        for (int c : text) noteClass(Bidi::classOf((uint32_t)c));
+    paragraphLength += text.size();
+    if (skipped)
+        for (size_t i = text.size(); i-- > 0;)
+            if (text[i] == '\n') {
+                base -= endBidiParagraph(false, base + i + 1);
+                break;
+            }
+    return base;
+}
+
+int ContentParser::endBidiParagraph(bool block, int keepFrom)
+{
+    releaseHeldLines(true);
+    bidiBefore = -1;
+    if (block) bidiParagraph = -1;
+    int moved = 0;
+    if (keepFrom >= 0 && keepFrom <= paragraphLength) {
+        // What follows keepFrom begins the next paragraph, in the node gathered last.
+        paragraphFrom += keepFrom;
+        paragraphLength -= keepFrom;
+        moved = keepFrom;
+        paragraphNode = collectedNode;
+        paragraphOffset = keepFrom - collectedBase;
+        collectedBase -= keepFrom;
+    } else {
+        paragraphFrom += paragraphLength;
+        paragraphLength = 0;
+    }
+    // With no saved state sharing it, what was gathered is spent once no paragraph is open.
+    // (Paragraphs begun one after another in a preformatted block's lines leave it to grow
+    // with what the layout reads, on the card.)
+    if (gathered && gathered.use_count() == 1 && paragraphLength == 0) {
+        gathered->text.clear();
+        paragraphFrom = 0;
+    }
+    paragraphBidi = paragraphLeft = paragraphExplicit = false;
+    if (gathered && gatherText)
+        for (int i = 0; i < paragraphLength; i++) noteClass(gathered->text.classes[paragraphFrom + i]);
+    return moved;
+}
+
+void ContentParser::releaseHeldLines(bool whole)
+{
+    bool measured = recordBidi && paragraphHeld;
+    if (heldLines.empty() && !measured) return;
+    ProfileSpan span(PROFILE_BIDI);
+    int direction = measured ? heldDirection : heldLines.front().direction;
+    // A right-to-left paragraph whose strong letters are all right to left, without explicit
+    // formatting, resolves a line at a time as it does whole: its neutrals lie between right-
+    // to-left letters, numbers (which rule N1 counts as such), or the paragraph's own
+    // direction, and its numbers are at level 2 either way. It is spared resolving whole.
+    if (whole && direction != DIRECTION_LTR && !paragraphLeft && !paragraphExplicit) whole = false;
+    whole = whole && gathered && gatherText;
+    int base = direction == DIRECTION_RTL ? 1 : direction == DIRECTION_AUTO ? -1 : 0;
+    if (measured) {
+        // Measuring, the paragraph's levels are logged for the drawing, which draws its lines
+        // as they end.
+        paragraphHeld = false;
+        BidiLog::Entry entry;
+        entry.node = paragraphNode;
+        entry.offset = paragraphOffset;
+        entry.whole = whole;
+        entry.at = (uint32_t)recordBidi->levels.size();
+        entry.length = (uint32_t)paragraphLength;
+        if (whole) {
+            entry.level = (int8_t)gathered->text.resolve(paragraphFrom, (size_t)paragraphLength, base, recordBidi->levels, entry.at);
+#ifdef DIPTYX_SIMULATOR
+            checkResolved(gathered->text, paragraphFrom, (size_t)paragraphLength, base, recordBidi->levels, entry.at, entry.level);
+#endif
+        }
+        recordBidi->entries.push_back(entry);        if (heldLines.empty()) return;
+    }
+    if (whole) {
+        int paragraph = gathered->text.resolve(paragraphFrom, (size_t)paragraphLength, base, gathered->levels, 0);
+#ifdef DIPTYX_SIMULATOR
+        checkResolved(gathered->text, paragraphFrom, (size_t)paragraphLength, base, gathered->levels, 0, paragraph);
+#endif
+        for (const HeldLine &held : heldLines) {
+            bidiLineFromLevels(held.chars, held.end, paragraph, gathered->levels, 0, (size_t)paragraphLength);
+            drawLine(held, held.chars, paragraph);
+        }
+    } else
+        for (const HeldLine &held : heldLines) drawLine(held, held.chars, bidiLine(held, held.chars));
+    heldLines.clear();
+}
+
+void ContentParser::bidiLineFromLevels(const std::vector<Character> &chars, size_t end, int paragraph,
+                                       const BookArray<uint8_t> &levels, size_t at, size_t length)
+{
+    // Each character takes its level in the paragraph. A run of characters the layout added
+    // (a list marker, a tab) is resolved alone, at the paragraph's level, as a marker is
+    // outside the paragraph's text.
+    bidiClasses.resize(end);
+    bidiLevels.resize(end);
+    for (size_t i = 0; i < end; i++) bidiClasses[i] = Bidi::classOf(chars[i].index);
+    for (size_t i = 0; i < end;) {
+        int place = chars[i].bidiIndex;
+        if (place >= 0 && place < (int)length) {
+            bidiLevels[i] = levels[at + place];
+#ifdef __LINUX__
+            // On the host, each character must be of the class its place's has, or a hyphen
+            // that a line break added after it.
+            bool hyphen = i > 0 && chars[i].bidiIndex == chars[i - 1].bidiIndex;
+            if (!hyphen && gathered && gatherText && paragraphFrom + place < gathered->text.size() &&
+                (int)gathered->text.classes[paragraphFrom + place] != (int)bidiClasses[i]) {
+                fprintf(stderr, "bidi: character U+%04X at %d is not of its paragraph's class there\n", chars[i].index,
+                        place);
+                abort();
+            }
+#endif
+            i++;
+            continue;
+        }
+#ifdef __LINUX__
+        if (place >= 0) {
+            fprintf(stderr, "bidi: character U+%04X at %d is outside its paragraph's text\n", chars[i].index, place);
+            abort();
+        }
+#endif
+        size_t from = i;
+        while (i < end && chars[i].bidiIndex < 0) i++;
+        bidiText.resize(i - from);
+        for (size_t k = from; k < i; k++) bidiText[k - from] = chars[k].index;
+        Bidi::resolve(reinterpret_cast<const Bidi::Class *>(bidiClasses.data()) + from, bidiText.data(), i - from, paragraph,
+                      bidiLevels.data() + from);
+    }
+    const Bidi::Class *classes = reinterpret_cast<const Bidi::Class *>(bidiClasses.data());
+    Bidi::lineLevels(classes, 0, end, paragraph, bidiLevels.data());
+    Bidi::visualOrder(bidiLevels.data(), 0, end, bidiOrder);
+}
+#else
 int ContentParser::collectText(int node, const std::vector<int> &text, bool skipped)
 {
     if (paragraphLength == 0) paragraphNode = node;
@@ -846,6 +1084,7 @@ void ContentParser::releaseHeldLines(bool whole)
         for (const HeldLine &held : heldLines) drawLine(held, held.chars, bidiLine(held, held.chars));
     heldLines.clear();
 }
+#endif
 
 void ContentParser::bidiLineFromParagraph(const std::vector<Character> &chars, size_t end, int paragraph,
                                           const std::vector<uint8_t> &levels)
@@ -1857,6 +2096,13 @@ void ContentParser::beginBox(int top)
     // (HtmlParser::restore), its line table with it.
     recordLines = nullptr;
     placeLines = nullptr;
+#if !BOARD_PSRAM
+    // Its paragraphs neither logged nor drawn from a log: their lines are held as without a
+    // measuring, and their text gathered after what is there, which the layout put back keeps.
+    recordBidi = nullptr;
+    placeBidi = nullptr;
+    paragraphHeld = false;
+#endif
     keepCharacters = true;
     updateMetrics();
     currentLine = 0;
@@ -1877,6 +2123,10 @@ void ContentParser::beginBox(int top)
     clearOverflow();
     forcedBreak = false;
     paragraphText.clear();
+#if !BOARD_PSRAM
+    paragraphFrom = gathered ? gathered->text.size() : 0;
+    paragraphOffset = collectedBase = 0;
+#endif
     paragraphLength = paragraphDropped = 0;
     paragraphNode = collectedNode = -1;
     paragraphBidi = paragraphLeft = paragraphExplicit = false;
