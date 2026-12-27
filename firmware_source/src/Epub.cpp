@@ -1597,15 +1597,20 @@ bool EpubParser::renderPreview(int chapter, int element, int offset, bool forced
 // default font size. Only the order of the estimates matters much: no page is drawn from one.
 static const size_t ESTIMATED_BYTES_PER_SPREAD = 4096;
 
-const std::vector<size_t> &EpubParser::chapterSizes()
+size_t EpubParser::chapterSize(int chapter)
 {
-    if(m_chapterSizes.empty() && get_spine_items_count() > 0)
+    // Through the archive held open: the book's name may hold a new file, written over the
+    // open book by a host (Ninep::replaced).
+    auto lookUp = [&](int i) {
+        uint32_t crc;
+        size_t size = 0;
+        if(!zip.file_info(normalise_path(get_spine_item(i)).c_str(), crc, size)) size = 0;
+        return size;
+    };
+    if(chapter < 0 || chapter >= get_spine_items_count()) return 0;
+    if(!BOARD_PSRAM) return lookUp(chapter);
+    if(m_chapterSizes.empty())
     {
-        std::vector<std::string> paths;
-        for(int i=0;i<get_spine_items_count();i++) paths.push_back(normalise_path(get_spine_item(i)));
-        // Through the archive held open: the book's name may hold a new file, written over the
-        // open book by a host (Ninep::replaced).
-        m_chapterSizes = zip.file_sizes(paths);
         m_chapterSizes.resize(get_spine_items_count(), 0);
     }
     return m_chapterSizes;
