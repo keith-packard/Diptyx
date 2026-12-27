@@ -24,7 +24,6 @@ namespace {
 // another's layout) makes its own.
 struct TextBuffers {
     std::vector<uint32_t> paragraphText;
-    std::vector<int> textOverflowBuffer;
     std::vector<TextCharacter> line, word;
     bool lent = false;
 } spare;
@@ -33,11 +32,9 @@ struct TextBuffers {
 // their 16 KB were two of the X3's pages that a book's opening then lacked.
 bool releaseSpare()
 {
-    if (spare.lent || (!spare.line.capacity() && !spare.word.capacity() && !spare.paragraphText.capacity() &&
-                       !spare.textOverflowBuffer.capacity()))
+    if (spare.lent || (!spare.line.capacity() && !spare.word.capacity() && !spare.paragraphText.capacity()))
         return false;
     std::vector<uint32_t>().swap(spare.paragraphText);
-    std::vector<int>().swap(spare.textOverflowBuffer);
     std::vector<TextCharacter>().swap(spare.line);
     std::vector<TextCharacter>().swap(spare.word);
     return true;
@@ -63,7 +60,6 @@ ContentParser::ContentParser(Renderer* renderer)
         {
             Memory::Region::Use region(Memory::modePool());
             spare.paragraphText.reserve(BIDI_PARAGRAPH_LIMIT + 256);
-            spare.textOverflowBuffer.reserve(1024);
             // A line's and a word's characters, which grew by doubling as longer ones came,
             // until a line of Programming Rust's code needed 5.6 KB in one piece late in a
             // chapter, where none was left.
@@ -71,13 +67,11 @@ ContentParser::ContentParser(Renderer* renderer)
             spare.word.reserve(LINE_RESERVED / 2);
         }
         paragraphText.swap(spare.paragraphText);
-        textOverflowBuffer.swap(spare.textOverflowBuffer);
         line.swap(spare.line);
         word.swap(spare.word);
         borrowed = true;
     } else if (!BOARD_PSRAM) {
         paragraphText.reserve(BIDI_PARAGRAPH_LIMIT + 256);
-        textOverflowBuffer.reserve(1024);
         line.reserve(LINE_RESERVED);
         word.reserve(LINE_RESERVED / 2);
     }
@@ -94,7 +88,6 @@ ContentParser::~ContentParser()
         theirs.swap(mine);
     };
     giveBack(paragraphText, spare.paragraphText, BIDI_PARAGRAPH_LIMIT + 256);
-    giveBack(textOverflowBuffer, spare.textOverflowBuffer, 1024);
     giveBack(line, spare.line, LINE_RESERVED);
     giveBack(word, spare.word, LINE_RESERVED / 2);
     spare.lent = false;
@@ -842,7 +835,7 @@ void ContentParser::finishPage(bool draw)
     lineLeft = blockLeft;
     lineRight = blockRight;
     lineNarrowed = false;
-    textOverflowBuffer.clear(); //should be cleared already, but why not
+    clearOverflow(); //should be cleared already, but why not
 }
 
 bool ContentParser::parseRule(const Style &style, bool draw)
@@ -1013,33 +1006,33 @@ void ContentParser::parseOverflowedImage(Style style,bool draw)
 }
 
 // Set a text node's characters in lines, breaking them at spaces (or within a word too
-// long for a line), and at line breaks in preformatted text. When the page fills, the
-// rest goes to textOverflowBuffer for the next page.
-void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLine, const Style &style, bool draw, int base)
+// long for a line), and at line breaks in preformatted text. When the page fills, where the
+// rest begins is the overflow, for the next page.
+void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLine, const Style &style, bool draw, int base,
+                                   int from, int to)
 {
     updateMetrics();
     if(this->currentLine<0) this->currentLine=0;
-    int textBlockSize = textBlock.size();
+    int textBlockSize = to < 0 ? (int)textBlock.size() : to;
     bool pre = style.whiteSpace != WHITE_SPACE_NORMAL;
-    if(textBlockSize && line.empty()) startLine(style, newLine);
+    if(textBlockSize > from && line.empty()) startLine(style, newLine);
     if(linesUsed()>=maxLines)
     {
-        if(textBlockSize!=0) //only create a new page if there is actually content on the current line
+        if(textBlockSize > from) //only create a new page if there is actually content on the current line
         {
             this->finishPage();
-            flushToOVerflowBuffer(textBlock,0);
-            overflowBase = base;
+            setOverflow(textBlock, from, base);
         }
-        else textOverflowBuffer.clear();
+        else clearOverflow();
         return;
     }
 
     int lineWidth = EPD_HEIGHT - 2 * horizontalMargin() - lineLeft - lineRight;
     bool wordStart = line.empty() || line.back().index == ' ';
-    int textBlockIndex = 0;
+    int textBlockIndex = from;
     // Where a phrase too long for a line, in a script written without spaces, was cut to
     // begin another word; and a <wbr> before this text, which lets the line break before it.
-    int clusterBreak = breakOpportunity ? 0 : -1;
+    int clusterBreak = breakOpportunity ? from : -1;
     breakOpportunity = false;
     // The block's characters share its style, so its family is worked out once, and each
     // word's characters are made and measured once, when its width is found, then added.
@@ -1064,8 +1057,7 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
             if(linesUsed()>=maxLines && textBlockIndex < textBlockSize)
             {
                 this->finishPage();
-                flushToOVerflowBuffer(textBlock,textBlockIndex);
-                overflowBase = base < 0 ? -1 : base + textBlockIndex;
+                setOverflow(textBlock, textBlockIndex, base);
                 return;
             }
             startLine(style, false);
@@ -1082,7 +1074,7 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
 
         // A word starts after a space, at a line's start, and where East Asian text may
         // break between two characters.
-        int previous = textBlockIndex > 0 ? textBlock[textBlockIndex - 1] : (line.empty() ? ' ' : line.back().index);
+        int previous = textBlockIndex > from ? textBlock[textBlockIndex - 1] : (line.empty() ? ' ' : line.back().index);
         bool startsWord = index != ' ' && (wordStart || line.empty() || breakBetween(previous, index) ||
                                            textBlockIndex == clusterBreak);
         bool capitalize = wordStart;
@@ -1164,8 +1156,7 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
                     line.clear();
                     lineBufferWidth = lineIndent;
                     this->finishPage();
-                    flushToOVerflowBuffer(textBlock, textBlockIndex);
-                    overflowBase = base < 0 ? -1 : base + textBlockIndex;
+                    setOverflow(textBlock, textBlockIndex, base);
                     return;
                 }
                 continue;
@@ -1198,8 +1189,7 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
                 if(linesUsed()>=maxLines)
                 {
                     this->finishPage();
-                    flushToOVerflowBuffer(textBlock,textBlockIndex);
-                overflowBase = base < 0 ? -1 : base + textBlockIndex;
+                    setOverflow(textBlock, textBlockIndex, base);
                     return;
                 }
                 startLine(style, false);
@@ -1230,8 +1220,7 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
                 // The word carried begins the next page.
                 this->finishPage();
                 for(const Character &c : carried) addCharacter(c);
-                flushToOVerflowBuffer(textBlock,textBlockIndex);
-                overflowBase = base < 0 ? -1 : base + textBlockIndex;
+                setOverflow(textBlock, textBlockIndex, base);
                 return;
             }
             startLine(style, false);
@@ -1524,7 +1513,7 @@ void ContentParser::beginBox(int top)
     lineLeft = blockLeft = 0;
     lineRight = blockRight = 0;
     heldLines.clear();
-    textOverflowBuffer.clear();
+    clearOverflow();
     forcedBreak = false;
     paragraphText.clear();
     paragraphLength = paragraphDropped = 0;
@@ -2148,8 +2137,11 @@ int ContentParser::hyphenation(const Character &first, const std::vector<Charact
     return best;
 }
 
-void ContentParser::flushToOVerflowBuffer(const std::vector<int> &textBlock,int textBlockIndex)
+void ContentParser::setOverflow(const std::vector<int> &text, int from, int base)
 {
-    if (textBlockIndex < (int)textBlock.size())
-        textOverflowBuffer.insert(textOverflowBuffer.end(), textBlock.begin() + std::max(textBlockIndex, 0), textBlock.end());
+    from = std::max(from, 0);
+    if (from >= (int)text.size()) return;
+    overflowText = &text;
+    overflowFrom = from;
+    overflowBase = base;
 }

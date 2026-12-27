@@ -22,9 +22,12 @@ public:
     ~ContentParser();
     // The pictures' shapes kept for the book let go, as its mode ends (Memory::enterMode).
     static void forgetPictureShapes();
-    // base is the place of textBlock's first character in its paragraph's text (collectText),
-    // or -1 for text the layout adds.
-    void parseTextBlock(const std::vector<int> &textBlock, bool newLine, const Style &style, bool draw, int base = -1);
+    // Lay out textBlock's characters from from up to to (its end when -1). base is the place of
+    // textBlock's first character in its paragraph's text (collectText), or -1 for text the
+    // layout adds. Text a page's end leaves is not copied: the overflow names where in
+    // textBlock it begins (setOverflow), so textBlock must stay as it is until that is laid out.
+    void parseTextBlock(const std::vector<int> &textBlock, bool newLine, const Style &style, bool draw, int base = -1,
+                        int from = 0, int to = -1);
     void parseImage(Image& image, Style& style,bool draw);
     // Set a floated element's text (a drop cap, say) in a box at the side of the lines, which
     // the following lines run beside. Returns FLOAT_PLACED, FLOAT_NO_ROOM when the page has no
@@ -47,7 +50,6 @@ public:
     // End a block's last line, if it has anything on it.
     void finishBlock(bool draw, int align=LEFT_ALIGN);
     void finishPage(bool draw=false);
-    void flushToOVerflowBuffer(const std::vector<int> &textBlock,int textBlockIndex);
     void finishParagraph();
     // Whether the reader's paragraph spacing replaces paragraphs' CSS margins, rather than "As book".
     static bool readerSpacesParagraphs();
@@ -70,8 +72,18 @@ public:
     // Set a horizontal rule as a line of its own. Returns false, drawing nothing, when this
     // page already has lines and no room for it.
     bool parseRule(const Style &style, bool draw);
-    std::vector <int> textOverflowBuffer;
-    int overflowBase = -1; // the place of textOverflowBuffer's first character in its paragraph's text
+    // The text a page's end left for the next, by where it is rather than copied: the rest of
+    // overflowText from overflowFrom on, overflowText's first character at overflowBase in its
+    // paragraph's text (or -1). The array is the caller's, laid out from there before it
+    // changes.
+    const std::vector<int> *overflowText = nullptr;
+    int overflowFrom = 0;
+    int overflowBase = -1;
+    bool overflowing() const { return overflowText != nullptr; }
+    int overflowRemaining() const { return overflowText ? (int)overflowText->size() - overflowFrom : 0; }
+    // The rest of text from from on goes to the next page, when there is any.
+    void setOverflow(const std::vector<int> &text, int from, int base);
+    void clearOverflow() { overflowText = nullptr; overflowFrom = 0; }
     Image *imageOverflowBuffer = nullptr;
     // A block image is no taller than this, in pixels, when it is above 0 (a figure's picture
     // shrunk so its caption fits on the page with it); images counts the block images set,

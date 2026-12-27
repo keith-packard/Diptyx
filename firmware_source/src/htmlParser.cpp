@@ -493,15 +493,14 @@ void HtmlParser::setInlineCharacter(const Style &style)
   {
     // Its line, and what is begun on it, goes on at the next page's top.
     contentParser->finishPage();
-    contentParser->textOverflowBuffer = text;
-    contentParser->overflowBase = -1;
+    contentParser->setOverflow(text, 0, -1);
     nextPage(1);
     emptyTextOverflow();
   }
   else contentParser->parseTextBlock(text, false, styleHierarchy.back(), drawPage, -1);
-  if(contentParser->textOverflowBuffer.size())
+  if(contentParser->overflowing())
   {
-    nextPage(contentParser->textOverflowBuffer.size());
+    nextPage(contentParser->overflowRemaining());
     emptyTextOverflow();
   }
   this->styleHierarchy.pop_back();
@@ -715,9 +714,9 @@ void HtmlParser::layoutFloat()
   if (!onlySpace) contentParser->parseTextBlock(captured.text, newLine, captured.block ? captured.flow : styleHierarchy.back(), drawPage);
   isNewLine = captured.block;
   afterBreak = false;
-  if(contentParser->textOverflowBuffer.size())
+  if(contentParser->overflowing())
   {
-    nextPage(contentParser->textOverflowBuffer.size());
+    nextPage(contentParser->overflowRemaining());
     emptyTextOverflow();
   }
   if (captured.block)
@@ -1086,7 +1085,9 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
           }
           else contentParser->tabTo(x, style);
         }
-        else contentParser->parseTextBlock({0x2003}, false, style, drawPage);
+        else {
+          contentParser->parseTextBlock(emSpace, false, style, drawPage);
+        }
         precedingWhiteSpace = false;
       }
       if (table) tableColumns.push_back(measureColumns(element, style));
@@ -1313,29 +1314,30 @@ bool HtmlParser::visitText(std::string_view textValue)
   }
 
   bool drawPage = drawingPage();
+  int from = 0; // past a first letter, laid out on its own
   if(firstLetterBlock && std::any_of(intArray.begin(), intArray.end(), [](int c) { return c != ' ' && c != '\n'; }))
   {
-    layoutFirstLetter(intArray, newLine, drawPage, base);
+    layoutFirstLetter(intArray, newLine, drawPage, base, from);
     newLine = false;
-    if(contentParser->textOverflowBuffer.size())
+    if(contentParser->overflowing())
     {
-      // The page ended at the letter; the rest of the text follows it on the next.
-      contentParser->textOverflowBuffer.insert(contentParser->textOverflowBuffer.end(), intArray.begin(), intArray.end());
+      // The page ended at the letter; the rest of the text follows it on the next, as the
+      // overflow runs on from the letter to the text's end.
       this->isNewLine = false;
       this->afterBreak = false;
-      nextPage(contentParser->textOverflowBuffer.size());
+      nextPage(contentParser->overflowRemaining());
       this->emptyTextOverflow();
       return !doneParsing;
     }
     drawPage = drawingPage();
   }
-  this->contentParser->parseTextBlock(intArray,newLine,styleHierarchy.back(),drawPage,base);
-  
+  this->contentParser->parseTextBlock(intArray,newLine,styleHierarchy.back(),drawPage,base,from);
+
   this->isNewLine = false;
   this->afterBreak = false;
-  if(contentParser->textOverflowBuffer.size()) 
+  if(contentParser->overflowing())
   {
-    nextPage(contentParser->textOverflowBuffer.size());
+    nextPage(contentParser->overflowRemaining());
     this->emptyTextOverflow();
   }
   if(doneParsing) return false;
@@ -1349,7 +1351,7 @@ static bool firstLetterCharacter(int c)
   return c > ' ' && !(c >= 0x2000 && c <= 0x200F) && c != 0x00A0;
 }
 
-void HtmlParser::layoutFirstLetter(std::vector<int> &text, bool newLine, bool draw, int &base)
+void HtmlParser::layoutFirstLetter(const std::vector<int> &text, bool newLine, bool draw, int base, int &from)
 {
   firstLetterBlock = nullptr;
   size_t start = 0;
@@ -1358,61 +1360,32 @@ void HtmlParser::layoutFirstLetter(std::vector<int> &text, bool newLine, bool dr
   while (end < text.size() && firstLetterCharacter(text[end]) && !iswalnum(text[end])) end++;
   if (end < text.size() && firstLetterCharacter(text[end])) end++;
   if (end == start) return;
-  std::vector<int> letter(text.begin() + start, text.begin() + end);
-  text.erase(text.begin(), text.begin() + end);
-  int letterBase = base + start;
-  base += end;
+  // The text goes on after the letter; what is before it, white space, is passed over.
+  from = end;
   if (firstLetterStyle.floatSide != FLOAT_NONE)
   {
     // A drop cap. Should the page have no room left for it, it is set in the line.
+    std::vector<int> letter(text.begin() + start, text.begin() + end);
     if (contentParser->parseFloatText(letter, firstLetterStyle, draw, styleHierarchy.empty() ? nullptr : &styleHierarchy.back()) == ContentParser::FLOAT_PLACED) return;
   }
-  contentParser->parseTextBlock(letter, newLine, firstLetterStyle, draw, letterBase);
+  // Laid out in the text's own array, so a page ending in the letter leaves an overflow that
+  // runs on from there to the text's end.
+  contentParser->parseTextBlock(text, newLine, firstLetterStyle, draw, base, start, end);
 }
 
 void HtmlParser::emptyTextOverflow()
 {
-  // The text past a page's end is laid out from the text node's own array (decoded), whose
-  // text is done with by now, the two arrays changing places at each page rather than the
-  // overflow copied: a copy asked for up to 4 KB at every page's end, which the X3 often
-  // lacked (A Dangerous Place lost seven chapters' ends so). Each is put back in its own
-  // array at the end, as each is given back to its spare set only as it was reserved.
-  struct Swapped {
-    HtmlParser &p;
-    bool odd = false;
-    void swap()
-    {
-      p.decoded.swap(p.contentParser->textOverflowBuffer);
-      odd = !odd;
-    }
-    ~Swapped()
-    {
-      if (!odd) return;
-      p.decoded.swap(p.contentParser->textOverflowBuffer);
-      p.contentParser->textOverflowBuffer.clear();
-    }
-  } swapped{*this};
-  // A parser that did not borrow the spare arrays has made its decoded array only as large as
-  // its text: as large as the overflow's, so once changing places the overflow's still holds
-  // a page's end, once for the parser rather than at each page.
-  if (decoded.capacity() < contentParser->textOverflowBuffer.capacity())
-    decoded.reserve(contentParser->textOverflowBuffer.capacity());
-  bool textOverFlowRemaining = true;
-  while(textOverFlowRemaining)
+  // The text past a page's end is laid out from where it is in its own array, page after
+  // page, rather than copied: a copy asked for up to 4 KB at every page's end, which the X3
+  // often lacked (A Dangerous Place lost seven chapters' ends so).
+  while(contentParser->overflowing())
   {
     bool drawPage = drawingPage();
-    swapped.swap();
-    contentParser->textOverflowBuffer.clear();
-    int base = contentParser->overflowBase;
-    this->contentParser->parseTextBlock(decoded,false,styleHierarchy.back(),drawPage,base);
-    if(contentParser->textOverflowBuffer.size())
-    {
-      nextPage(contentParser->textOverflowBuffer.size());
-    }
-    else
-    {
-      textOverFlowRemaining = false;
-    }
+    const std::vector<int> &text = *contentParser->overflowText;
+    int from = contentParser->overflowFrom, base = contentParser->overflowBase;
+    contentParser->clearOverflow();
+    this->contentParser->parseTextBlock(text,false,styleHierarchy.back(),drawPage,base,from);
+    if(contentParser->overflowing()) nextPage(contentParser->overflowRemaining());
   }
 }
 

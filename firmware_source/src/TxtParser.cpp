@@ -164,15 +164,16 @@ int TxtParser::parseTxtFile(char* content, size_t contentLength,int targetPage, 
         intArray = utf8ToCodePoints(lineString);
         contentParser->parseTextBlock(intArray,isNewLine,style,drawPage);
         isNewLine = false;
-        while(contentParser->textOverflowBuffer.size()) 
+        while(contentParser->overflowing())
         {
             currentPage++;
             if(currentPage==targetPage+1) Device::getInstance().renderer->framebuffer=rightScreenBuffer;
             if(currentPage>targetPage+1 && !indexingMode) doneParsing = true;
                 drawPage = (currentPage==targetPage)||(currentPage==targetPage+1);
-                std::vector <int> textOverflowBufferCopy = contentParser->textOverflowBuffer;
-                contentParser->textOverflowBuffer.clear();
-                this->contentParser->parseTextBlock(textOverflowBufferCopy,false,style,drawPage);
+                // The line's text goes on from where the page ended, in its own array.
+                int from = contentParser->overflowFrom, base = contentParser->overflowBase;
+                contentParser->clearOverflow();
+                this->contentParser->parseTextBlock(intArray,false,style,drawPage,base,from);
         }
         contentParser->finishLine(drawPage,style.align);
 

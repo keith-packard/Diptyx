@@ -128,7 +128,9 @@ private:
     // removing them from text.
     // base is the text's place in its paragraph's text (ContentParser::collectText), moved
     // past the letter.
-    void layoutFirstLetter(std::vector<int> &text, bool newLine, bool draw, int &base);
+    // Lay out text's first letter in the first letter's style, setting from to where the rest
+    // of text begins.
+    void layoutFirstLetter(const std::vector<int> &text, bool newLine, bool draw, int base, int &from);
     void layoutFloat();
     // Lay out an image of the chapter, at the size and place its style gives it.
     void layoutImage(const std::string &imagePath, Style style);
@@ -202,6 +204,10 @@ public:
     // Buffers for text nodes, kept between them so they are rarely allocated.
     std::string textValue;
     std::vector<int> decoded, expanded;
+    // The em space set between a row's cells where it has no columns, kept as long as the
+    // parser, as a page's end may leave it to the next page as its overflow: a function's
+    // static, made at its first use in a layout's arena, outlived it, its page held to the end.
+    const std::vector<int> emSpace{0x2003};
     // A text's code points, references decoded, in decoded, for measuring a table's cells
     // (as a table is entered, when no text node is being visited): two arrays made for each
     // text, as long as it (up to 4 KB each), found the X3's heap without them.
