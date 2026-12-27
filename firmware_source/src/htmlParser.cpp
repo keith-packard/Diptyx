@@ -1077,7 +1077,7 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
           }
           // A cell whose column the line has passed (a long title before its page number)
           // begins a new line of the row, there, as print sets a list's wrapped entries.
-          if (!contentParser->line.empty() && contentParser->lineBufferWidth > x - style.pixels / 4)
+          if (!contentParser->lineEmpty() && contentParser->lineBufferWidth > x - style.pixels / 4)
           {
             int align = styleHierarchy.back().align;
             contentParser->finishLine(drawingPage(), align == JUSTIFIED ? LEFT_ALIGN : align);
@@ -1221,7 +1221,7 @@ bool HtmlParser::visitText(std::string_view textValue)
     textNodeIndex++;
     textNodeLength = 0;   // read only by a page's start, which none before the preview's records
     bool blank = std::all_of(textValue.begin(), textValue.end(), [](char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; });
-    if(contentParser->line.empty() && blank) return true;
+    if(contentParser->lineEmpty() && blank) return true;
     if(breakPending) breakPage();
     if(!tocPending.empty() && !measuring) placeTocEntries();
     firstLetterBlock = nullptr;
@@ -1270,6 +1270,7 @@ bool HtmlParser::visitText(std::string_view textValue)
       if(!previewFirstLetter) firstLetterBlock = nullptr;
       currentPage = previewPage >= 0 ? previewPage : targetPage;
       contentParser->finishPage();
+      contentParser->linePage = currentPage;
       contentParser->setBidiState(previewBidi);
     }
     floatCapture.text.insert(floatCapture.text.end(), intArray.begin(), intArray.end());
@@ -1283,7 +1284,7 @@ bool HtmlParser::visitText(std::string_view textValue)
   int base = contentParser->collectText(textNodeIndex, intArray, skipped || finishingParagraph);
   if(finishingParagraph) return true;
   // White space between blocks sets nothing.
-  if(!keepSpaces && contentParser->line.empty() && std::all_of(intArray.begin(), intArray.end(), [](int c) { return c == ' '; }))
+  if(!keepSpaces && contentParser->lineEmpty() && std::all_of(intArray.begin(), intArray.end(), [](int c) { return c == ' '; }))
     return true;
 
   if(breakPending) breakPage();
@@ -1305,6 +1306,7 @@ bool HtmlParser::visitText(std::string_view textValue)
     if(!previewFirstLetter) firstLetterBlock = nullptr;
     currentPage = previewPage >= 0 ? previewPage : targetPage;
     contentParser->finishPage();
+    contentParser->linePage = currentPage;
     contentParser->forcedBreak = previewForcedBreak;
     contentParser->setBidiState(previewBidi);
     int offset = std::min<int>(previewOffset, intArray.size());
@@ -1991,6 +1993,10 @@ int HtmlParser::measureFigure(const xml::XMLElement &element, int imageLimit, in
 {
   State before = save();
   measuring = true;
+  // Its lines are tried, not set: neither recorded nor placed by the spread's line table, which
+  // the restore below puts back.
+  contentParser->recordLines = nullptr;
+  contentParser->placeLines = nullptr;
   contentParser->imageHeightLimit = imageLimit;
   contentParser->images = 0;
   visitWhole(element);
@@ -2050,6 +2056,8 @@ void HtmlParser::fitFigure(const xml::XMLElement &element)
 
 void HtmlParser::parse()
 {
+  // Counting pages draws nothing, so without PSRAM no line keeps its characters.
+  if (!BOARD_PSRAM && indexingMode) contentParser->keepCharacters = false;
   xml::XMLDocument doc(false, xml::PEDANTIC_WHITESPACE);
   doc.resuming = resuming;
   // Expat gives every chapter's text as UTF-8, converted from the encoding it declares.
@@ -2109,6 +2117,7 @@ void HtmlParser::nextPage(int remaining)
 {
   this->currentPage++;
   contentParser->pageIndex = currentPage;
+  contentParser->linePage = currentPage;
   // Measuring only counts pages: what a figure would do is undone after.
   if (measuring)
   {
@@ -2129,7 +2138,7 @@ void HtmlParser::nextPage(int remaining)
     start.leadingSpace = nodeLeadingSpace;
     start.bidi = contentParser->bidiState();
     start.paragraph = contentParser->paragraphStart();
-    start.usable = remaining >= 0 && remaining <= textNodeLength && contentParser->line.empty() &&
+    start.usable = remaining >= 0 && remaining <= textNodeLength && contentParser->lineEmpty() &&
                    contentParser->pageFloats.empty() && !contentParser->hasFloats() && !settingCapturedFloat &&
                    !settingInlinePicture && !blockifiedInlineBlock;
     if(passing && passedInto)
@@ -2151,7 +2160,7 @@ void HtmlParser::nextPage(int remaining)
   {
     // A preview is one page, or a spread. Before it starts, the pages skipped are not
     // counted.
-    if(!previewStarted) { currentPage = previewPage >= 0 ? previewPage : targetPage; return; }
+    if(!previewStarted) { currentPage = previewPage >= 0 ? previewPage : targetPage; contentParser->linePage = currentPage; return; }
     if(!previewSpread)
     {
       if(!indexingMode) endLayout();
@@ -2192,7 +2201,7 @@ std::string HtmlParser::resumeStateHere(const xml::XMLElement &element) const
   if (resuming && !resumed) return std::string();
   const xml::XMLDocument *doc = element.GetDocument();
   if (floatCapture.element || firstLetterBlock || boxFloatElement || blockifiedInlineBlock || settingCapturedFloat ||
-      settingInlinePicture || figure || breakPending || !tableColumns.empty() || !contentParser->line.empty() ||
+      settingInlinePicture || figure || breakPending || !tableColumns.empty() || !contentParser->lineEmpty() ||
       !doc || doc->SiblingsComplete() || doc->Utf16() || element.StartOffset() < 0)
     return std::string();
   char state[160];
@@ -2357,6 +2366,7 @@ bool HtmlParser::pageDrawn(int page) const
 
 bool HtmlParser::drawingPage() const
 {
+  if(measuringLines) return false;
   if(drawingAhead) return true;
   if(measuring) return false;
   if(singlePage) return currentPage == targetPage && (previewElement < 0 || previewStarted);

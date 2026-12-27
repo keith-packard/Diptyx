@@ -57,7 +57,7 @@ public:
     // collapse into the largest, as CSS margins do.
     void addSpace(int pixels);
     // Return whether anything is set on this page yet.
-    bool pageHasContent() const { return currentLine > 0 || !line.empty() || !floats.empty(); }
+    bool pageHasContent() const { return currentLine > 0 || track.count > 0 || !floats.empty(); }
     // Whether floats set beside the lines are still in place.
     bool hasFloats() const { return !floats.empty(); }
     // Return the width of the lines of a block in a style.
@@ -91,9 +91,79 @@ public:
     int imageHeightLimit = 0;
     int images = 0, imageHeight = 0;
     std::vector<Character> line;
-    // Without PSRAM, the characters a line has room for as the parser is made: a line of
-    // monospace code at the X3's smallest size, with room to spare.
-    static const size_t LINE_RESERVED = 128;
+    // Without PSRAM, the characters a word has room for as the parser is made.
+    static const size_t WORD_RESERVED = 64;
+    // What the line's end (finishLine) and a word carried to the next line need of the line,
+    // kept as each character is added (addCharacter) rather than read from its characters:
+    // how many it has and the last, its trailing spaces and their width, the letter-spacing
+    // of the last character before them, its spaces, the first strong letter outside
+    // isolates (rules P2 and P3), the last outside embeddings and isolates, and whether any
+    // character needs the bidirectional algorithm.
+    struct LineTrack {
+        int count = 0;
+        int last = ' ';
+        int trailing = 0, trailingWidth = 0, lastSpacing = 0;
+        int spaces = 0;
+        int firstIsolates = 0, firstStrong = -1; // -1 none yet, -2 none before a separator
+        int lastDepth = 0, lastStrong = -1;
+        bool resolving = false;
+        int width = 0;   // lineBufferWidth's share from the characters added
+    };
+    LineTrack track;
+    // The word the line ends with, since the last space or break between characters: the
+    // characters a word begun in an earlier text node takes to the next line when it does
+    // not fit (parseTextBlock), or that page floats set again below them (placePageFloats);
+    // tailAt is the line as it was before the word began. A word of more characters than
+    // TAIL_MOST (marks or joiners, which take no room) stays on its line instead.
+    static const int TAIL_MOST = 32;
+    Character tail[TAIL_MOST];
+    int tailCount = 0;
+    bool tailOverflowed = false;
+    LineTrack tailAt;
+    bool lineEmpty() const { return track.count == 0; }
+    // Forget the line's characters (finishLine, or a line begun anew).
+    void clearLineTrack();
+
+    // Without PSRAM, a spread is laid out twice (EpubParser::renderChapterPages): measuring,
+    // each line of its two pages is recorded as it ends; then drawing, each character of a
+    // line is drawn as it is set, placed by its line's record, so a line keeps no characters.
+    // A line held for its paragraph's bidirectional resolution, or reordered, is still kept
+    // and drawn as it ends, as is a line no measuring recorded (a preview, a box read again).
+    struct LineRecord {
+        int16_t x = 0;            // where its first character is drawn
+        int16_t baseline = 0;
+        int16_t ascent = 0, descent = 0;
+        int16_t extra = 0;        // justification's pixels, shared among its spaces
+        uint16_t spaces = 0;      // the spaces sharing them, 0 for none
+        uint16_t first = 0;       // of the characters added to it, the first that stays
+        uint16_t end = 0;         // how many stay, before its trailing spaces
+        bool streamed = false;    // drawn as it is set
+        bool known = false;
+        bool operator==(const LineRecord &) const = default;
+    };
+    // Lines a page may have beyond which the rest are kept and drawn as they end.
+    static const int LINES_MOST = 128;
+    // A spread's pages, each where it is drawn: on a board of one page, the one (its static
+    // memory is the board's, and the X3's heap is carved into pages after it).
+    struct LineTable {
+        int page = -1;            // the spread's first page in its chapter
+        unsigned char *frames[2] = {nullptr, nullptr};   // where each page is drawn
+        LineRecord lines[BOARD_PAGES][LINES_MOST];
+    };
+    LineTable *recordLines = nullptr;       // measuring
+    const LineTable *placeLines = nullptr;  // drawing
+    // The page being laid out, as the HTML parser numbers it: one more at each page's end
+    // (finishPage), as the word carried to the next page is set before the HTML parser moves on.
+    int linePage = 0;
+    // Whether a line's characters are kept: not while measuring or counting, where nothing is
+    // drawn (keepCharacters false), nor for a line drawn as it is set.
+    bool keepCharacters = true;
+    int lineAdds = 0;     // characters added to the line, those that left it too
+    int lineFirst = 0;    // the first of them that stays on it, after a line begun anew
+    const LineRecord *drawingLine = nullptr;   // the line drawn as it is set, its record
+    int drawX = 0, drawSpaces = 0;
+    // The record of the line being set, on the spread's pages, or null.
+    LineRecord *lineRecord(LineTable *table) const;
     // Without PSRAM, whether its text buffers are the ones lent to every layout's parser
     // (contentParser.cpp), given back as it ends. A parser's own, never a copy's: a copy (a
     // layout's saved state, HtmlParser::State) holds copies of the buffers, and ending, it
@@ -225,6 +295,12 @@ private:
     std::vector<int> letters;          // hyphenation's scratch: a run of a word's letters, lowercase
     std::vector<bool> letterBreaks;    // and where the run may break
     void addCharacter(const Character &c);
+    // Keep what the line needs of a character added to it, width wide (track, tail).
+    void noteCharacter(const Character &c, int width);
+#ifdef DIPTYX_SIMULATOR
+    // The simulator's check that track and tail say what the line's characters do.
+    void checkLineTrack(const char *where) const;
+#endif
     int characterWidth(const Character &c) const;
 public:
     // The page began at a forced break (a chapter's start, or break-before), so the space

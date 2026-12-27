@@ -272,6 +272,9 @@ public:
     // 200 paragraphs asked for its text in one piece.
     bool floatTooTall = false;
     bool drawingAhead = false; // a box drawn ahead, for a page float on a page drawn later
+    // The spread laid out measuring, its lines recorded and nothing drawn, before it is laid
+    // out again drawing (EpubParser::renderChapterPages).
+    bool measuringLines = false;
     // The side the chapter's first page is on (0 left, 1 right: chapters begin on the next
     // page), whether its layout depended on its pages' sides, and whether only targetPage is
     // drawn (a spread whose pages are two chapters').
