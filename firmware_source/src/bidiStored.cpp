@@ -38,7 +38,7 @@ namespace {
 // paragraph's first; the code points there, of brackets alone (0 for the others, which pair
 // nothing), found by their places; and the levels written from a place on.
 struct Classes {
-    const BookArray<uint8_t> &all;
+    const BookArray<uint8_t, Stored::KEPT> &all;
     size_t from;
     uint8_t operator[](size_t i) const { return all[from + i]; }
 };

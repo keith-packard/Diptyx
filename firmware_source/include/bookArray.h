@@ -48,7 +48,7 @@
 
 #if BOARD_PSRAM
 
-template <typename T>
+template <typename T, uint32_t = 32>
 using BookArray = std::vector<T, Memory::View<T>>;
 
 #else
@@ -70,10 +70,12 @@ void *made(Arena &arena, size_t bytes);
 void given(Arena &arena, void *block);
 } // namespace BookArrays
 
-template <typename T>
+// HEAD elements are kept in the block; more, for an array most often longer than 32 (a
+// paragraph's classes), keeps those in memory.
+template <typename T, uint32_t HEAD = 32>
 class BookArray {
     static_assert(std::is_trivially_copyable<T>::value, "kept as bytes");
-    static constexpr uint32_t HEAD = 32, EXTENTS = 16, NONE = UINT32_MAX;
+    static constexpr uint32_t EXTENTS = 16, NONE = UINT32_MAX;
     struct Block {
         T held[HEAD];
         uint32_t extents[EXTENTS];   // extent k: HEAD << k elements, at this place in the file

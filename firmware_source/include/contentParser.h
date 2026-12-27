@@ -247,7 +247,15 @@ public:
     // direction.
     bool paragraphHeld = false;
     int heldDirection = 0;
+    // Whether paragraphs are gathered now: not counting, nor drawing where the measuring logged
+    // their levels (placeBidi), as a paragraph the measuring did not log needs none; but in a
+    // box, which turns the log off. And whether the paragraph being laid out is.
+    bool gathering() const { return gatherText && !placeBidi; }
+    bool paragraphGathered = false;
     void noteClass(int c);
+    // A paragraph's flags (paragraphBidi and the others) from the rest of a node's text, from
+    // from on, where a preformatted line break in it began the paragraph (endBidiParagraph).
+    void noteRest(const std::vector<int> &text, size_t from);
     // A line's levels and visual order (bidiLevels, bidiOrder), from its paragraph's levels
     // in levels from at on (length of them).
     void bidiLineFromLevels(const std::vector<Character> &chars, size_t end, int paragraph,

@@ -45,7 +45,9 @@ struct Stored {
     struct Bracket {
         uint32_t at, code;
     };
-    BookArray<uint8_t> classes;
+    // A layout's paragraphs, of which most are shorter than this, kept in memory to there.
+    static constexpr uint32_t KEPT = 1024;
+    BookArray<uint8_t, KEPT> classes;
     BookArray<Bracket> brackets;
     size_t size() const { return classes.size(); }
     // A character gathered; a class gathered alone (with no code point, pairing nothing).

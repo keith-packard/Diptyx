@@ -838,12 +838,13 @@ int ContentParser::collectText(int node, const std::vector<int> &text, bool skip
     if (paragraphLength == 0) {
         paragraphNode = node;
         paragraphOffset = 0;
+        paragraphGathered = gathering();
     }
     collectedNode = node;
     int base = paragraphLength;
     collectedBase = base;
-    if (gatherText && !gathered) gathered = std::make_shared<Gathered>();
-    if (gatherText) {
+    if (paragraphGathered && !gathered) gathered = std::make_shared<Gathered>();
+    if (paragraphGathered) {
         // The store is the paragraph's from paragraphFrom on: what follows it there was dropped
         // by a state restored, or is the end of a layout tried and not kept.
         gathered->text.truncate(paragraphFrom + paragraphLength);
@@ -858,9 +859,16 @@ int ContentParser::collectText(int node, const std::vector<int> &text, bool skip
         for (size_t i = text.size(); i-- > 0;)
             if (text[i] == '\n') {
                 base -= endBidiParagraph(false, base + i + 1);
+                noteRest(text, i + 1);
                 break;
             }
     return base;
+}
+
+void ContentParser::noteRest(const std::vector<int> &text, size_t from)
+{
+    if (paragraphGathered) return;   // noted from what was gathered (endBidiParagraph)
+    for (size_t i = from; i < text.size(); i++) noteClass(Bidi::classOf((uint32_t)text[i]));
 }
 
 int ContentParser::endBidiParagraph(bool block, int keepFrom)
@@ -889,8 +897,11 @@ int ContentParser::endBidiParagraph(bool block, int keepFrom)
         paragraphFrom = 0;
     }
     paragraphBidi = paragraphLeft = paragraphExplicit = false;
-    if (gathered && gatherText)
+    // The flags of what follows keepFrom: from what was gathered, else from the node's text
+    // (noteRest, which the callers call after this).
+    if (gathered && paragraphGathered)
         for (int i = 0; i < paragraphLength; i++) noteClass(gathered->text.classes[paragraphFrom + i]);
+    if (paragraphLength == 0) paragraphGathered = false;
     return moved;
 }
 
@@ -905,7 +916,9 @@ void ContentParser::releaseHeldLines(bool whole)
     // to-left letters, numbers (which rule N1 counts as such), or the paragraph's own
     // direction, and its numbers are at level 2 either way. It is spared resolving whole.
     if (whole && direction != DIRECTION_LTR && !paragraphLeft && !paragraphExplicit) whole = false;
-    whole = whole && gathered && gatherText;
+    // Resolved whole only from its text gathered; a paragraph not gathered (drawing, where the
+    // measuring should have logged it) is resolved a line at a time.
+    whole = whole && gathered && paragraphGathered;
     int base = direction == DIRECTION_RTL ? 1 : direction == DIRECTION_AUTO ? -1 : 0;
     if (measured) {
         // Measuring, the paragraph's levels are logged for the drawing, which draws its lines
@@ -956,7 +969,7 @@ void ContentParser::bidiLineFromLevels(const std::vector<Character> &chars, size
             // On the host, each character must be of the class its place's has, or a hyphen
             // that a line break added after it.
             bool hyphen = i > 0 && chars[i].bidiIndex == chars[i - 1].bidiIndex;
-            if (!hyphen && gathered && gatherText && paragraphFrom + place < gathered->text.size() &&
+            if (!hyphen && gathered && paragraphGathered && paragraphFrom + place < gathered->text.size() &&
                 (int)gathered->text.classes[paragraphFrom + place] != (int)bidiClasses[i]) {
                 fprintf(stderr, "bidi: character U+%04X at %d is not of its paragraph's class there\n", chars[i].index,
                         place);
@@ -1548,6 +1561,9 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
             // The text after it begins the next paragraph.
             int moved = endBidiParagraph(false, base < 0 ? -1 : base + textBlockIndex + 1);
             if(base >= 0) base -= moved;
+#if !BOARD_PSRAM
+            if(base >= 0) noteRest(textBlock, textBlockIndex + 1);
+#endif
             textBlockIndex++;
             // A full page ends here only with text left to carry to the next one, since
             // only that tells the HTML parser the page ended. Otherwise what follows
@@ -2126,6 +2142,7 @@ void ContentParser::beginBox(int top)
 #if !BOARD_PSRAM
     paragraphFrom = gathered ? gathered->text.size() : 0;
     paragraphOffset = collectedBase = 0;
+    paragraphGathered = false;
 #endif
     paragraphLength = paragraphDropped = 0;
     paragraphNode = collectedNode = -1;
