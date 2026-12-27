@@ -72,6 +72,19 @@ ContentParser::ContentParser(Renderer* renderer)
     }
 }
 
+void ContentParser::restoreFrom(ContentParser &saved)
+{
+    // The buffers lent to this parser keep their storage, which is as large as the saved text
+    // can be, so nothing is allocated.
+    std::vector<uint32_t> text = std::move(paragraphText);
+    std::vector<Character> characters = std::move(word);
+    *this = std::move(saved);
+    text.assign(paragraphText.begin(), paragraphText.end());
+    characters.assign(word.begin(), word.end());
+    paragraphText.swap(text);
+    word.swap(characters);
+}
+
 ContentParser::~ContentParser()
 {
     if (!borrowed) return;

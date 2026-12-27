@@ -1974,7 +1974,10 @@ HtmlParser::State HtmlParser::save() const
                *contentParser};
 }
 
-void HtmlParser::restore(const State &s)
+// The containers are moved back, not copied, so putting the layout back allocates nothing: it is
+// done as an exception unwinds too (drawBoxAgain's Kept), where an allocation that failed, in
+// memory just run out, ended the program (The Eye of the Bedlam Bride on the X3's simulator).
+void HtmlParser::restore(State &s)
 {
   currentPage = s.currentPage; pageReturn = s.pageReturn; currentElementIndex = s.currentElementIndex;
   textNodeIndex = s.textNodeIndex; textNodeLength = s.textNodeLength; nodeLeadingSpace = s.nodeLeadingSpace;
@@ -1983,10 +1986,10 @@ void HtmlParser::restore(const State &s)
   breakPending = s.breakPending; rightPageForced = s.rightPageForced; previewStarted = s.previewStarted;
   previewFirstLetter = s.previewFirstLetter; preColumn = s.preColumn; rightPageElement = s.rightPageElement;
   rightPageOffset = s.rightPageOffset; rightPageBidi = s.rightPageBidi; rightPageParagraph = s.rightPageParagraph; firstLetterBlock = s.firstLetterBlock; firstLetterStyle = s.firstLetterStyle;
-  floatCapture = s.floatCapture; styleHierarchy = s.styleHierarchy; openElements = s.openElements;
-  listCounters = s.listCounters; tableColumns = s.tableColumns; bookMarks = s.bookMarks;
+  floatCapture = std::move(s.floatCapture); styleHierarchy = std::move(s.styleHierarchy); openElements = std::move(s.openElements);
+  listCounters = std::move(s.listCounters); tableColumns = std::move(s.tableColumns); bookMarks = std::move(s.bookMarks);
   renderer->framebuffer = s.framebuffer;
-  *contentParser = s.content;
+  contentParser->restoreFrom(s.content);
 }
 
 int HtmlParser::measureFigure(const xml::XMLElement &element, int imageLimit, int &images, int &imageHeight)
