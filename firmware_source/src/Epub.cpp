@@ -2010,7 +2010,7 @@ int EpubParser::renderInEstimatedChapter(int pageNumber, unsigned char *leftScre
     endedAtLeftPage = false;
     bool drawn = renderSpread(pageNumber, leftScreenBuffer, rightScreenBuffer, pageCacheIndex);
     ESP_LOGI(TAG, "spread at page %d: chapter %d, page %d of it, estimated %d pages: %s%s", pageNumber, chapter, pageNumber - start,
-             book->chapterPageCounts[chapter], drawn ? "drawn" : "not drawn", endedAtLeftPage ? ", the chapter ended first" : "");
+             (int)book->chapterPageCounts[chapter], drawn ? "drawn" : "not drawn", endedAtLeftPage ? ", the chapter ended first" : "");
     if(!drawn) return giveWayToInput && Device::getInstance().inputPending() ? -1 : 0;
     if(endedAtLeftPage)
     {

@@ -362,7 +362,7 @@ Book *BookRecord::read(const std::string &path)
         }
         if (!anyEstimated) book->chapterEstimated.clear();
         // Sides and last pages only where some chapter has one, as before.
-        auto unknown = [](const ViewArray<int> &v) { return std::all_of(v.begin(), v.end(), [](int x) { return x < 0; }); };
+        auto unknown = [](const BookArray<int> &v) { return std::all_of(v.begin(), v.end(), [](int x) { return x < 0; }); };
         if (unknown(book->chapterSides)) book->chapterSides.clear();
         if (unknown(book->chapterLastPages)) book->chapterLastPages.clear();
         in.seek(at[STARTS]);

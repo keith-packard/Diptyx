@@ -5,6 +5,7 @@
 #include <memory>
 #include <vector>
 #include "allocation.h"
+#include "bookArray.h"
 #include <string.h>
 #include <dirent.h>
 #include "esp_log.h"
@@ -108,21 +109,22 @@ public:
     std::string fileFingerprint;
     bool favorite = false;
     int wordCount = 0;
-    ViewArray<int> chapterPageCounts;
+    // These four and tocPages grow with the book's chapters and its contents (bookArray.h).
+    BookArray<int> chapterPageCounts;
     // Which chapters' page counts are estimates, made from their sizes when the book is
     // paginated, until each is laid out in the background (EpubParser::countChapter); empty
     // once every count is real. A record stores an estimate negated.
-    ViewArray<bool> chapterEstimated;
+    BookArray<bool> chapterEstimated;
     bool pagesEstimated() const { return !chapterEstimated.empty(); }
     // The side each counted chapter began on when its layout depended on its pages' sides
     // (break-before: left or right, a page float for one side, its spine's page-spread): 0
     // left, 1 right; -1 when it did not, or is not counted. A chapter whose side changes as
     // the counts before it change is counted again. Empty when none did.
-    ViewArray<int> chapterSides;
+    BookArray<int> chapterSides;
     // The last page of each counted chapter whose layout deferred a page float from its last
     // page (float-defer: last), which laying it out needs before it ends; -1 otherwise. Empty
     // when none did.
-    ViewArray<int> chapterLastPages;
+    BookArray<int> chapterLastPages;
     // Where each page of each counted chapter begins: its first text node, the characters of
     // it on the page before, and whether a forced break began it. A page is drawn from its
     // start, rather than by laying out its chapter from the beginning. Saved with the book's
@@ -209,7 +211,7 @@ public:
     // The page within its chapter of each entry of the table of contents, found while the
     // chapter is counted: -1 not yet looked for, -2 its element not found (its chapter's
     // start stands for it). Saved with the page starts, and made again with them.
-    ViewArray<int> tocPages;
+    BookArray<int> tocPages;
     // A spread known to exist in a chapter not yet counted: where opening found the reading
     // position, laying out its chapter only that far. -1 when none. Not saved.
     int locatedPage = -1;
