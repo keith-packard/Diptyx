@@ -128,7 +128,9 @@ private:
     // removing them from text.
     // base is the text's place in its paragraph's text (ContentParser::collectText), moved
     // past the letter.
-    void layoutFirstLetter(std::vector<int> &text, bool newLine, bool draw, int &base);
+    // Lay out text's first letter in the first letter's style, setting from to where the rest
+    // of text begins.
+    void layoutFirstLetter(const std::vector<int> &text, bool newLine, bool draw, int base, int &from);
     void layoutFloat();
     // Lay out an image of the chapter, at the size and place its style gives it.
     void layoutImage(const std::string &imagePath, Style style);
