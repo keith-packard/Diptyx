@@ -56,6 +56,11 @@
 // Fonts from the card and from books are for later (decided 2026-12-19): the built-in Vera
 // faces alone, read in place from flash.
 #define BOARD_CARD_FONTS 0
+// No shaping (decided 2026-12-27): HarfBuzz reads a face's GSUB and GPOS only whole, in
+// memory, and they are as large as the font makes them (EB Garamond's GPOS is 86 KB). Text in
+// the scripts that need it is set a character at a time, as Latin is, until HarfBuzz reads
+// its tables through a fixed cache.
+#define BOARD_SHAPING 0
 // The caches of content share this (cachePool.h), each up to its own cap, the glyphs keeping
 // a page's.
 #define BOARD_CACHE_POOL (10 * 1024)
@@ -113,6 +118,8 @@
 #define BOARD_PSRAM  1
 // Fonts from the card's fonts folder, and books' own.
 #define BOARD_CARD_FONTS 1
+// The scripts that need it shaped by HarfBuzz (textSetter.cpp).
+#define BOARD_SHAPING 1
 // The caches of content share this (cachePool.h): their caps together (chapters 1 MB, items
 // 256 KB, dithered pictures 3 MB, glyphs 1 MB), so none takes from another.
 #define BOARD_CACHE_POOL ((1024 + 256 + 3 * 1024 + 1024) * 1024)

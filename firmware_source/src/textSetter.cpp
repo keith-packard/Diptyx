@@ -133,6 +133,7 @@ bool TextSetter::clusterBoundary(int a, int b)
 
 bool TextSetter::needsShaping(const std::vector<int> &text, int from, int to)
 {
+    if (!BOARD_SHAPING) return false;
     hb_unicode_funcs_t *unicode = hb_unicode_funcs_get_default();
     for (int k = from; k < to; k++)
         if (FontHandler::shapedScript(hb_unicode_script(unicode, text[k]))) return true;
@@ -143,7 +144,8 @@ bool TextSetter::shapeWord(const std::vector<int> &text, int from, int to, const
                            std::vector<TextCharacter> &rest) const
 {
     // Only a word with a character in a script that needs shaping is shaped, and only those
-    // parts of it.
+    // parts of it; on a board without shaping, none (BOARD_SHAPING).
+    if (!BOARD_SHAPING) return false;
     hb_unicode_funcs_t *unicode = hb_unicode_funcs_get_default();
     int n = to - from;
     std::vector<hb_script_t> scripts(n);
