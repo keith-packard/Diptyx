@@ -101,6 +101,13 @@ private:
     size_t count = 0;
     std::unordered_map<std::string, std::string> exceptions; // each word's letters, to 1 after each letter it breaks after
     int longest = 0;                     // the most letters in a pattern
+    // Where a word may break, as breaks gives it.
+    void found(const int *word, int n, bool *breaks) const;
+#ifdef DIPTYX_SIMULATOR
+    // The simulator's check of a card file read in place: the same file parsed whole, in the
+    // host's memory, each word's breaks the same from both.
+    std::unique_ptr<Hyphenator> parsedCopy;
+#endif
 };
 
 // Whether a code point is a letter, for finding the word to hyphenate; and its lowercase,

@@ -32,6 +32,17 @@
 #include "esp_log.h"
 
 static const char *TAG = "Hyphenator";
+
+#ifdef DIPTYX_SIMULATOR
+// The simulator's (tools/simulator/host/sim.h): while one lives, this thread's allocations are
+// the host's, outside the device's heap.
+namespace Sim {
+struct HostMemory {
+    HostMemory();
+    ~HostMemory();
+};
+}
+#endif
 static const char *FOLDER = "/sdcard/hyphenation";
 
 // US and British English, built in.
@@ -168,6 +179,20 @@ const Hyphenator *Hyphenator::forLanguage(int id)
             if (candidate->useCard(std::string(FOLDER) + "/" + file->second + ".hyph")) {
                 ESP_LOGI(TAG, "%s: %s.hyph from the card, %u bytes, read in place", tags[id].c_str(), file->second.c_str(),
                          (unsigned)candidate->rawSize);
+#ifdef DIPTYX_SIMULATOR
+                {
+                    Sim::HostMemory host;
+                    Memory::OutsidePools outside;
+                    Source source;
+                    source.file = fopen((std::string(FOLDER) + "/" + file->second + ".hyph").c_str(), "rb");
+                    auto copy = std::make_unique<Hyphenator>();
+                    if (source.file && copy->parse(source)) {
+                        ESP_LOGI(TAG, "%s: checked against a copy parsed whole, %u patterns", tags[id].c_str(), (unsigned)copy->count);
+                        candidate->parsedCopy = std::move(copy);
+                    }
+                    if (source.file) fclose(source.file);
+                }
+#endif
                 hyphenator = std::move(candidate);
                 break;
             }
@@ -583,6 +608,22 @@ bool Hyphenator::exception(const char *letters, size_t length, char *marks, size
 }
 
 void Hyphenator::breaks(const int *word, int n, bool *out) const
+{
+    found(word, n, out);
+#ifdef DIPTYX_SIMULATOR
+    if (parsedCopy) {
+        bool expected[WORD_MOST + 1];
+        parsedCopy->found(word, n, expected);
+        for (int p = 0; p <= n && p <= WORD_MOST; p++)
+            if (expected[p] != out[p]) {
+                fprintf(stderr, "hyphenation: a word of %d letters breaks otherwise read in place than parsed, at %d\n", n, p);
+                abort();
+            }
+    }
+#endif
+}
+
+void Hyphenator::found(const int *word, int n, bool *out) const
 {
     for (int p = 0; p <= n && p <= WORD_MOST; p++) out[p] = false;
     if (n < left + right || n > WORD_MOST) return;
