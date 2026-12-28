@@ -459,7 +459,9 @@ static const char CARD_MAGIC[8] = {'D', 'X', 'C', 'S', 'S', ' ', '2', '\n'};   /
 static const uint32_t CARD_HEADER = 32, HEADS = 256;
 // The rules read from a sheet on the card are kept in memory up to this, then forgotten to
 // begin again, as are the memo's computed styles.
-static const size_t LOADED_BUDGET = 8 * 1024;
+// Without PSRAM, a part of the caches' pool (POOL_CAPS' kept: two pages, with the glyphs and
+// the memo below), so the whole fits.
+static const size_t LOADED_BUDGET = BOARD_PSRAM ? 8 * 1024 : 4 * 1024;
 static CacheStats::Counter cardStats("css rules read"), cardBlockStats("css blocks");
 
 // The card's sheets' bytes are read through the stash's blocks (stash.h), a block at a time,
@@ -830,8 +832,20 @@ void StyleSheet::endMode()
 
 // As memory runs short: every sheet's rules read let go, to be read again. The blocks stay,
 // where they were made at the start.
+// A lookup under way (computed, firstLetter): the rules it reads are not let go, and the
+// other caches may give way meanwhile. (The whole of Memory held still, Memory::Busy, the
+// glyphs could not give way to the cascade's own blocks in the caches' pool.)
+static int cascading = 0;
+namespace {
+struct Cascading {
+    Cascading() { cascading++; }
+    ~Cascading() { cascading--; }
+};
+}
+
 bool StyleSheet::releaseCardSheets()
 {
+    if (cascading) return false;
     bool any = false;
     for (const auto &w : cardSheets())
         if (auto sheet = w.lock()) {
@@ -1343,14 +1357,14 @@ static CacheStats::Counter memoStats("cascade"), contextStats("cascade unremembe
 // The most the memo holds, emptied to begin again when an entry would pass it, and at most
 // 512 entries. Without PSRAM it is a cost the opening of a book bears at its lowest: in the
 // X3's simulator, Programming Rust's memo held 53 KB, its keys an element's id among them.
-static const size_t MEMO_BUDGET = BOARD_PSRAM ? SIZE_MAX : 8 * 1024;
+static const size_t MEMO_BUDGET = BOARD_PSRAM ? SIZE_MAX : 4 * 1024;
 // An entry's own share: its node, key, and computed styles' vector.
 static const size_t MEMO_ENTRY = 64;
 
 const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
 {
     ProfileSpan span(PROFILE_STYLE);
-    Memory::Busy busy;   // the card's rules read here are not let go while they are matched
+    Cascading busy;   // the card's rules read here are not let go while they are matched
     // The memo's entries, the rules read from the card, and the work buffers they are made
     // with are kept apart from the layout's blocks (Memory::kept).
     Memory::Region::Use region(Memory::kept);
@@ -1483,7 +1497,7 @@ void StyleSheet::fold(StyleMap &styles, std::vector<uint64_t> &ranks, const Styl
 
 const StyleMap &StyleSheet::firstLetter(const xml::XMLElement &element) const
 {
-    Memory::Busy busy;   // as computed's
+    Cascading busy;   // as computed's
     Memory::Region::Use region(Memory::kept);
     StyleMap &styles = work.firstLetter;
     std::vector<uint64_t> &ranks = work.ranks;
