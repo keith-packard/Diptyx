@@ -10,8 +10,44 @@
 #include "board.h"
 #include "device.h"
 #include <cstdio>
+#include <cstring>
 #include "styleHandler.h"
 #include "esp_timer.h"
+#include "byteSource.h"
+
+namespace {
+long readByteSource(void *source, char *buffer, size_t size)
+{
+    return (long)static_cast<ByteSource *>(source)->read(reinterpret_cast<uint8_t *>(buffer), size);
+}
+
+// ComicInfo.xml: the text of its root's Title and Writer children.
+struct ComicInfoStream : xml::XMLVisitor {
+    int depth = 0;
+    std::string *into = nullptr;
+    std::string title, writer;
+    bool VisitEnter(const xml::XMLElement &element, const xml::XMLAttribute *) override
+    {
+        depth++;
+        if (depth == 1) return strcmp(element.Name(), "ComicInfo") == 0;
+        into = nullptr;
+        if (depth == 2 && strcmp(element.Name(), "Title") == 0) into = &title;
+        else if (depth == 2 && strcmp(element.Name(), "Writer") == 0) into = &writer;
+        return into != nullptr;
+    }
+    bool VisitExit(const xml::XMLElement &) override
+    {
+        if (depth == 2) into = nullptr;
+        depth--;
+        return true;
+    }
+    bool Visit(const xml::XMLText &text) override
+    {
+        if (into && depth == 2) *into += text.Value();
+        return true;
+    }
+};
+}
 
 #define TAG "CBZ"
 
@@ -82,42 +118,21 @@ bool CbzParser::load(Book *activeBook)
         activeBook->chapterPageCounts.push_back(2);
     }
 
-        char *meta_info = (char *)zip.read_file_to_memory("ComicInfo.xml");
-    if (!meta_info)
+    // ComicInfo.xml's Title and Writer, read as it streams: whole, it took memory for as
+    // long as the file, and it was looked for under a root named container (container.xml's),
+    // so no comic's title or writer was ever read.
+    std::unique_ptr<ByteSource> stream = zip.open_stream("ComicInfo.xml");
+    if (!stream)
     {
-    ESP_LOGE(TAG, "Could not find ComicInfo.xml");
-    return true;
-    }
-    
-
-    xml::XMLDocument comicInfoDoc;
-    auto result = comicInfoDoc.Parse(meta_info);
-    // finished with the data as it's been parsed
-    memoryFree(meta_info);
-    if (result != xml::XML_SUCCESS)
-    {
-        ESP_LOGE(TAG, "Could not parse META-INF/container.xml");
+        ESP_LOGI(TAG, "No ComicInfo.xml");
         return true;
     }
-    auto comicInfoElement = comicInfoDoc.FirstChildElement("container");
-    if (!comicInfoElement)
-    {
-        ESP_LOGE(TAG, "Could not find container element in META-INF/container.xml");
-        return true;
-    }
-
-    auto title = comicInfoElement->FirstChildElement("Title");
-    if (title)
-    {
-        activeBook->title = title->GetText();
-    }
-
-    auto writer = comicInfoElement->FirstChildElement("Writer");
-    if (writer)
-    {
-        activeBook->author = writer->GetText();
-    }
-
+    ComicInfoStream info;
+    xml::XMLDocument doc;
+    if (doc.ParseVisiting(readByteSource, stream.get(), &info) != xml::XML_SUCCESS)
+        ESP_LOGE(TAG, "Could not parse ComicInfo.xml (%s)", doc.ErrorStr());
+    if (!info.title.empty()) activeBook->title = info.title;
+    if (!info.writer.empty()) activeBook->author = info.writer;
     return true;
 }
 
