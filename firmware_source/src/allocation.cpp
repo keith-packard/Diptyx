@@ -312,10 +312,19 @@ void dumpPool(int slot, const char *path)
 void peakDump(const char *name, int slot, size_t use)
 {
     static const char *dir = getenv("POOL_PEAK_DUMP");
-    static size_t dumped[SLOTS];
+    // By pool name, not slot: a job's arena is made anew in whatever slot is free, and its
+    // smaller peak rewrote the file of a larger one before it.
+    static const char *names[SLOTS * 2];
+    static size_t dumped[SLOTS * 2];
     static bool dumping = false;   // writing the file may allocate
-    if (!dir || dumping || use < dumped[slot] + 4096) return;
-    dumped[slot] = use;
+    if (!dir || dumping) return;
+    int at = -1;
+    for (int i = 0; i < SLOTS * 2 && at < 0; i++)
+        if (!names[i] || !strcmp(names[i], name)) at = i;
+    if (at < 0) return;
+    names[at] = name;
+    if (use < dumped[at] + 4096) return;
+    dumped[at] = use;
     dumping = true;
     char path[512];
     snprintf(path, sizeof path, "%s/%s.tsv", dir, name);
