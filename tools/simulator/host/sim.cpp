@@ -370,6 +370,12 @@ static void run(const std::string &command)
         tlsfHeapTrace(command.size() > 11 ? command.c_str() + 11 : nullptr);
         printf("heap trace %s\n", command.size() > 11 ? command.c_str() + 11 : "stopped");
         fflush(stdout);
+    } else if (command == "pools report") {
+        // The pages each pool holds, and (the budget survey) each kind's most, logged.
+        Sim::HostMemory host;
+        Memory::Pool::report();
+        printf("pools reported\n");
+        fflush(stdout);
     } else if (command.rfind("pools dump ", 0) == 0) {
         // Each pool's blocks, with their call stacks, to DIR/NAME.tsv: what is held now; and
         // the pages each holds, logged.

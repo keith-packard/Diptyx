@@ -433,17 +433,61 @@ static void removeSegment(Slot &slot, int first)
     if (slot.spare == first) slot.spare = -1;
 }
 
+#ifdef DIPTYX_SIMULATOR
+// The simulator's budget survey (Memory::Pool::report): each kind of pool's most pages and
+// bytes and what it spilled, by name, over the whole run (a layout's arena is made anew for
+// each, so a pool's own counts are not enough); and every kind's pages at the moment the
+// fewest pages were free, which is what a budget table must fit within.
+namespace {
+struct Survey {
+    const char *name;
+    int mostPages;
+    size_t mostUse;
+    uint32_t spills;
+    int pagesAtFullest;
+};
+Survey surveys[24];
+int surveyCount = 0;
+int fewestFree = 1 << 30;
+Survey &surveyOf(const char *name)
+{
+    for (int i = 0; i < surveyCount; i++)
+        if (!strcmp(surveys[i].name, name)) return surveys[i];
+    if (surveyCount < 24) {
+        surveys[surveyCount] = {name, 0, 0, 0, 0};
+        return surveys[surveyCount++];
+    }
+    return surveys[23];
+}
+}
+#endif
+
 struct Memory::PoolAccess {
     static Slot *slotOf(const Pool &pool) { return pool.slot >= 0 ? &slots[pool.slot] : nullptr; }
     static void used(Pool &pool, const Slot &s)
     {
         pool.mostPages = std::max(pool.mostPages, s.pages);
         pool.mostUse = std::max(pool.mostUse, s.use);
+#ifdef DIPTYX_SIMULATOR
+        Survey &survey = surveyOf(pool.name);
+        survey.mostPages = std::max(survey.mostPages, s.pages);
+        survey.mostUse = std::max(survey.mostUse, s.use);
+        int free = Pool::freePages();
+        if (free < fewestFree) {
+            fewestFree = free;
+            for (int i = 0; i < surveyCount; i++) surveys[i].pagesAtFullest = 0;
+            for (const Slot &t : slots)
+                if (t.inUse) surveyOf(t.pool ? t.pool->name : "(ended, draining)").pagesAtFullest += t.pages;
+        }
+#endif
     }
     static void spill(Pool &pool, size_t bytes)
     {
         pool.spilled++;
         pool.largestSpilled = std::max(pool.largestSpilled, bytes);
+#ifdef DIPTYX_SIMULATOR
+        surveyOf(pool.name).spills++;
+#endif
     }
 };
 
@@ -547,6 +591,17 @@ static void unpoison(void *, size_t) {}
 static void checkPool(tlsf_t tlsf, const char *where, size_t bytes);
 
 static bool outsidePools = false;
+#ifdef DIPTYX_SIMULATOR
+// The simulator's spill survey (tools/simulator/host/heap.cpp): whether an allocation now
+// belongs to a pool, made on the main task while the pages run, outside OutsidePools.
+extern "C" bool memorySpillWatched(void)
+{
+    return pageTotal && !outsidePools && mainTask && xTaskGetCurrentTaskHandle() == mainTask;
+}
+#endif
+#if defined(DIPTYX_SIMULATOR) && defined(HAVE_TLSF)
+extern "C" void tlsfSpillReport(void);
+#endif
 Memory::OutsidePools::OutsidePools() : was(outsidePools) { outsidePools = true; }
 Memory::OutsidePools::~OutsidePools() { outsidePools = was; }
 
@@ -717,6 +772,15 @@ void Memory::Pool::report()
     for (Pool *pool : {&lasting, &kept})
         ESP_LOGI(TAG, "pool %s: at most %d pages, %u bytes of blocks; %u spilled, the largest %u", pool->name,
                  pool->mostPages, (unsigned)pool->mostUse, (unsigned)pool->spilled, (unsigned)pool->largestSpilled);
+#ifdef DIPTYX_SIMULATOR
+#ifdef HAVE_TLSF
+    tlsfSpillReport();
+#endif
+    ESP_LOGI(TAG, "budget survey: the fewest pages free %d", fewestFree);
+    for (int i = 0; i < surveyCount; i++)
+        ESP_LOGI(TAG, "budget survey: %s at most %d pages, %u bytes; %u spilled; %d pages at the fullest", surveys[i].name,
+                 surveys[i].mostPages, (unsigned)surveys[i].mostUse, (unsigned)surveys[i].spills, surveys[i].pagesAtFullest);
+#endif
 }
 
 Memory::Arena::Arena(const char *name) : Pool(name), current(*this) { high = false; }

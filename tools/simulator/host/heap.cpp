@@ -27,6 +27,7 @@
 // the allocation fails, as the device's would.
 #if defined(HAVE_TLSF)
 #include "tlsfHeap.h"
+#include <algorithm>
 #include <execinfo.h>
 #include <malloc.h>
 #include <stdio.h>
@@ -42,9 +43,79 @@ void __libc_free(void *);
 // Within a Sim::HostMemory, the simulator's own work (a screenshot's encoding), not the device's.
 static thread_local int hostOnly = 0;
 
+// The firmware's (allocation.cpp): whether an allocation now, made on the main task while its
+// pages run and outside OutsidePools, belongs to a pool, so one taken from this heap instead
+// is a spill: memory no component's budget holds.
+extern "C" bool memorySpillWatched(void);
+
+// Each spill's call site (its callers, past this file's frames), with its count and bytes,
+// reported with the pools (tlsfSpillReport) so every allocation may be given a component.
+namespace {
+struct SpillSite {
+    void *frames[6];
+    unsigned long long bytes;
+    unsigned count;
+};
+SpillSite spillSites[1024];
+int spillSiteCount = 0;
+unsigned long long spillBytes = 0, spillCount = 0;
+thread_local bool tracking = false;
+
+void trackSpill(size_t size)
+{
+    if (tracking || !memorySpillWatched()) return;
+    tracking = true;
+    void *frames[9] = {};
+    int n = backtrace(frames, 9);
+    spillBytes += size;
+    spillCount++;
+    // frames 0 to 2 are this, take, and malloc (or its kin).
+    void *key[6] = {};
+    for (int i = 0; i < 6 && 3 + i < n; i++) key[i] = frames[3 + i];
+    int at = -1;
+    for (int i = 0; i < spillSiteCount && at < 0; i++)
+        if (!memcmp(spillSites[i].frames, key, sizeof key)) at = i;
+    if (at < 0 && spillSiteCount < 1024) {
+        at = spillSiteCount++;
+        memcpy(spillSites[at].frames, key, sizeof key);
+        spillSites[at].bytes = 0;
+        spillSites[at].count = 0;
+    }
+    if (at >= 0) {
+        spillSites[at].bytes += size;
+        spillSites[at].count++;
+    }
+    tracking = false;
+}
+}
+
+extern "C" void tlsfSpillReport(void)
+{
+    hostOnly++;
+    fprintf(stderr, "spills: %llu allocations, %llu bytes, outside every pool, from %d sites\n", spillCount, spillBytes,
+            spillSiteCount);
+    int order[1024];
+    for (int i = 0; i < spillSiteCount; i++) order[i] = i;
+    std::sort(order, order + spillSiteCount, [](int a, int b) { return spillSites[a].bytes > spillSites[b].bytes; });
+    for (int k = 0; k < spillSiteCount && k < 40; k++) {
+        const SpillSite &site = spillSites[order[k]];
+        fprintf(stderr, "spill site: %u allocations, %llu bytes:", site.count, site.bytes);
+        char **names = backtrace_symbols(site.frames, 6);
+        for (int i = 0; i < 6 && site.frames[i]; i++) {
+            const char *name = names ? names[i] : "?";
+            const char *plus = strrchr(name, '(');
+            fprintf(stderr, " %s", plus ? plus : name);
+        }
+        fprintf(stderr, "\n");
+        free(names);
+    }
+    hostOnly--;
+}
+
 static void *take(size_t size, size_t align)
 {
     if (hostOnly) return align > 8 ? __libc_memalign(align, size) : __libc_malloc(size);
+    trackSpill(size);
     bool refused;
     if (void *p = tlsfHeapTake(size, align, &refused)) return p;
     if (refused && tlsfHeapIsStrict()) return nullptr;
