@@ -1635,6 +1635,10 @@ bool EpubParser::renderChapterPages(int pageNumber, unsigned char *leftScreenBuf
         bool ended = single ? BOARD_PAGES == 1 && parser->pageReached() < currentPageInChapter
                             : parser->pageReached() <= currentPageInChapter;
         endedAtLeftPage = ended && currentChapter < (int)activeBook->chapterEstimated.size() && activeBook->chapterEstimated[currentChapter];
+        // Or it went on past the spread's last page, which a smaller estimate would turn from
+        // into the next chapter: Magic for Beginners' contents, estimated at one page, lost
+        // its second on the X3.
+        continuedPastSpread = parser->pageReached() > currentPageInChapter + (single || BOARD_PAGES == 1 ? 0 : 1);
         delete parser; parser = nullptr;
         return true;
     }
@@ -2081,8 +2085,10 @@ int EpubParser::renderInEstimatedChapter(int pageNumber, unsigned char *leftScre
     if(book->chapterPageCounts[chapter] < pageNumber - start + BOARD_PAGES) setChapterPages(chapter, pageNumber - start + BOARD_PAGES);
     if(getCurrentChapter(pageNumber) != chapter || getCurrentChapter(pageNumber + BOARD_PAGES - 1) != chapter) return 0;
     pageRightChapter[pageCacheIndex] = -1;
-    endedAtLeftPage = false;
+    endedAtLeftPage = continuedPastSpread = false;
     bool drawn = renderSpread(pageNumber, leftScreenBuffer, rightScreenBuffer, pageCacheIndex);
+    if(drawn && continuedPastSpread && book->chapterPageCounts[chapter] < pageNumber - start + BOARD_PAGES + 1)
+      setChapterPages(chapter, pageNumber - start + BOARD_PAGES + 1);
     ESP_LOGI(TAG, "spread at page %d: chapter %d, page %d of it, estimated %d pages: %s%s", pageNumber, chapter, pageNumber - start,
              (int)book->chapterPageCounts[chapter], drawn ? "drawn" : "not drawn", endedAtLeftPage ? ", the chapter ended first" : "");
     if(!drawn) return giveWayToInput && Device::getInstance().inputPending() ? -1 : 0;

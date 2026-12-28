@@ -126,6 +126,7 @@ public:
   // The spread just drawn ended its chapter at its left page while the chapter's count was
   // an estimate: its right page belongs to the next chapter.
   bool endedAtLeftPage = false;
+  bool continuedPastSpread = false; // the spread just drawn: its chapter went on past it
   bool renderPreview(int chapter, int element, int offset, bool forced, int bidi, int paragraph, unsigned char *buffer) override;
   bool indexChapters() override;
   void beginIndexing() override;
