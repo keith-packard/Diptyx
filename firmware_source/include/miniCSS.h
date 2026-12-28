@@ -269,10 +269,11 @@ private:
     void makeDefaults();
     // The reader's defaults, parsed once, which every sheet starts as.
     static const StyleSheet &defaultSheet();
-    // A sheet's names (tags, classes, ids), each kept once in blocks of a kilobyte or more and
-    // named by its place: a selector's compounds hold places, not strings of their own, as a
-    // publisher's sheet of hundreds of rules held each name in a string, and its classes in a
-    // vector, of every rule. A copy shares the blocks written so far, and writes into new ones.
+    // A sheet's names (tags, classes, ids), each kept once in blocks (from 128 bytes, growing to
+    // a kilobyte, or as long as a name) and named by its place: a selector's compounds hold
+    // places, not strings of their own, as a publisher's sheet of hundreds of rules held each
+    // name in a string, and its classes in a vector, of every rule. A copy shares the blocks
+    // written so far, and writes into new ones.
     struct NamePool {
         static constexpr uint32_t NONE = UINT32_MAX;
         std::vector<std::shared_ptr<char[]>> blocks;

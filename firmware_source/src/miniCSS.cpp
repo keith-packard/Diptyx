@@ -444,7 +444,10 @@ uint32_t StyleSheet::NamePool::add(const std::string &text)
     std::string name = text.size() < 1000 ? text : text.substr(0, 1000);
     uint32_t need = (uint32_t)name.size() + 1;
     if (blocks.empty() || used == UINT32_MAX || used + need > sizes.back()) {
-        uint32_t size = std::max<uint32_t>(1024, need);
+        // From 128 bytes, each block twice the last, to a kilobyte: a sheet's names began with a
+        // kilobyte, mostly empty, for each sheet linked and the probe, 2 to 3 KB of the kept
+        // pool's 16 when the cascade ran out.
+        uint32_t size = std::max<uint32_t>(blocks.empty() ? 128 : std::min<uint32_t>(1024, 2 * sizes.back()), need);
         blocks.push_back(std::shared_ptr<char[]>(new char[size]));
         sizes.push_back(size);
         used = 0;
