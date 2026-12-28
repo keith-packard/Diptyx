@@ -1001,9 +1001,30 @@ void ContentParser::bidiLineFromLevels(const LineChars &chars, size_t end, int p
     Bidi::lineLevelsOf([&](size_t i) { return Bidi::classOf(chars[i].index); }, 0, end, paragraph, bidiLevels);
 }
 
+ContentParser::LineChars &ContentParser::LineChars::operator=(const LineChars &other)
+{
+    if (this == &other) return *this;
+    chars.clear();
+    parked.clear();
+    for (size_t i = 0; i < other.size(); i++) parked.push_back(other.isParked ? other.parked[i] : other.chars[i]);
+    isParked = true;
+    pictures = other.pictures;
+    shapedWords = other.shapedWords;
+    return *this;
+}
+
+void ContentParser::LineChars::unpark()
+{
+    if (!isParked) return;
+    chars.clear();
+    for (size_t i = 0; i < parked.size(); i++) chars.push_back(parked[i]);
+    parked.clear();
+    isParked = false;
+}
+
 ContentParser::Character ContentParser::LineChars::operator[](size_t i) const
 {
-    Packed p = chars[i];
+    Packed p = isParked ? parked[i] : chars[i];
     Character c;
     c.index = p.index;
     c.bidiIndex = p.bidiIndex;
@@ -1030,11 +1051,13 @@ void ContentParser::LineChars::push_back(const Character &c)
         p.shaped = (int16_t)shapedWords.size();
         shapedWords.push_back(c.shaped);
     }
+    unpark();
     chars.push_back(p);
 }
 
 void ContentParser::LineChars::resize(size_t n)
 {
+    unpark();
     // The lists lose what the characters left out held: theirs are the lists' last.
     for (size_t i = n; i < chars.size(); i++) {
         Packed p = chars[i];
@@ -1047,6 +1070,8 @@ void ContentParser::LineChars::resize(size_t n)
 void ContentParser::LineChars::clear()
 {
     chars.clear();
+    parked.clear();
+    isParked = false;
     pictures.clear();
     shapedWords.clear();
 }

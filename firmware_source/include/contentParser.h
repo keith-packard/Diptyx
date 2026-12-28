@@ -106,15 +106,23 @@ public:
     // paragraph). Without PSRAM, its first HEAD in memory and the rest on the card
     // (BookArrays::line), each as its bytes, its picture or shaped glyphs kept by their place
     // in a list beside, so a line of any length, combining marks and all, is kept in the
-    // memory of a few; a character is read back by value.
+    // memory of a few; a character is read back by value. A copy (the layout's state saved
+    // before measuring, HtmlParser::save) is parked: all of it on the card, its block a few
+    // bytes rather than HEAD characters, and brought back into memory when it is changed (once
+    // the state is put back).
 #if BOARD_PSRAM
     using LineChars = std::vector<Character>;
 #else
     class LineChars {
     public:
         static constexpr uint32_t HEAD = 64;
-        size_t size() const { return chars.size(); }
-        bool empty() const { return chars.empty(); }
+        LineChars() = default;
+        LineChars(const LineChars &other) { *this = other; }
+        LineChars(LineChars &&other) noexcept = default;
+        LineChars &operator=(const LineChars &other);
+        LineChars &operator=(LineChars &&other) noexcept = default;
+        size_t size() const { return isParked ? parked.size() : chars.size(); }
+        bool empty() const { return size() == 0; }
         Character operator[](size_t i) const;
         Character back() const { return (*this)[size() - 1]; }
         void push_back(const Character &c);
@@ -132,6 +140,10 @@ public:
             bool shapedPart;
         };
         BookArray<Packed, HEAD> chars{BookArrays::line};
+        BookArray<Packed, 1> parked{BookArrays::line};
+        bool isParked = false;
+        // Its characters in memory again, when parked.
+        void unpark();
         std::vector<std::shared_ptr<const InlinePicture>> pictures;
         std::vector<std::shared_ptr<const std::vector<OutlineFont::Shaped>>> shapedWords;
     };
