@@ -257,10 +257,12 @@ FT_BEGIN_HEADER
 #endif
 #endif
   /* Diptyx: how many sizes keep their bytecode state at once, about   */
-  /* 3 KB each: with one, a page's text and its status line took turns */
-  /* releasing it, and the font program and CVT program ran again at   */
-  /* every switch, about 120 times a page turn.                        */
-#define TT_HINTED_KEPT  4
+  /* 5 KB each with its context and twilight zone: with one, a page's  */
+  /* text and its status line took turns releasing it, and the font    */
+  /* program and CVT program ran again at every switch, about 120      */
+  /* times a page turn.  Two, so FreeType's pool fits its budget       */
+  /* (allocation.cpp's POOL_CAPS); the glyph cache spares most runs.   */
+#define TT_HINTED_KEPT  2
 
   typedef struct  TT_DriverRec_
   {

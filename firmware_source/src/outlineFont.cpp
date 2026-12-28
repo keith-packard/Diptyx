@@ -40,6 +40,7 @@
 #include FT_SIZES_H
 #include FT_TRUETYPE_TABLES_H
 #include FT_OUTLINE_H
+#include <freetype/internal/ftobjs.h>   // ft_glyphslot_free_bitmap, as FreeType is built with the firmware
 #include <freetype/internal/ftobjs.h>    // a slot's glyph loader, and a face's name table (trimFace)
 #include <freetype/internal/ftgloadr.h>
 #include <freetype/internal/sfnt.h>
@@ -636,7 +637,8 @@ static size_t glyphsHeld() { return glyphBytes + glyphCount * GLYPH_ENTRY_BYTES;
 // as a glyph's bitmap is counted when it is rendered, after its entry is made.
 static void syncGlyphs();
 static struct GlyphMember : CachePool::Member {
-    GlyphMember() : CachePool::Member(glyphStats, BOARD_PSRAM ? 0 : 8 * 1024) {}
+    // Without PSRAM, its floor a part of the caches' pool (POOL_CAPS' kept).
+    GlyphMember() : CachePool::Member(glyphStats, BOARD_PSRAM ? 0 : 4 * 1024) {}
     uint64_t oldest() override { return glyphsUsed.size() > 1 ? glyphsUsed.back().used : UINT64_MAX; }
     void evictOldest() override
     {
@@ -983,6 +985,7 @@ const OutlineFont::Glyph &OutlineFont::render(int key, uint32_t index, bool gray
                 int level = (slot->bitmap.buffer[r * stride + c] * 3 + 127) / 255;
                 glyph.bits[r * glyph.pitch + c / 4] |= level << (6 - 2 * (c & 3));
             }
+        ft_glyphslot_free_bitmap(slot);   // copied: not kept in the slot until the next glyph
         return glyph;
     }
     // A bitmap strike's advance is its own; an outline's is outlineAdvance's.
@@ -1003,6 +1006,9 @@ const OutlineFont::Glyph &OutlineFont::render(int key, uint32_t index, bool gray
         }
     }
     if (!glyph.bits) glyph.width = glyph.rows = 0;
+    // Copied, the slot's bitmap is let go rather than kept until the face's next glyph: each
+    // face's held its last, 6 KB of FreeType's pool for a book's four faces.
+    ft_glyphslot_free_bitmap(slot);
     return glyph;
 }
 
