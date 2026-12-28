@@ -191,7 +191,7 @@ StyleSheet::Data &StyleSheet::writable()
         // A book's first rule: a layer of its own over the defaults, shared, not copied.
         auto layer = std::make_shared<Data>();
         layer->base = data;
-        layer->baseRules = data->rules.size();
+        layer->baseRules = data->baseRules + data->ordered;
         data = layer;
     } else if (data.use_count() > 1) data = std::make_shared<Data>(*data);
     Data &sheet = const_cast<Data &>(*data);
@@ -200,11 +200,7 @@ StyleSheet::Data &StyleSheet::writable()
     return sheet;
 }
 
-StyleSheet::StyleSheet(Defaults)
-{
-    parse(USER_AGENT_CSS, ORIGIN_READER, "");
-    writable().defaults = true;
-}
+StyleSheet::StyleSheet(Defaults) { makeDefaults(); }
 
 // A sheet starts as the reader's defaults, which every chapter of every book shares, so they
 // are parsed once and copied.
@@ -521,6 +517,9 @@ StyleSheet::LentBlocks::~LentBlocks()
 struct StyleSheet::CardSheet {
     std::string path;
     Stash::File file;   // read alone: compiled once, it never changes
+    // Or the sheet in flash (the reader's defaults, src/defaultSheet.h), read in place.
+    const uint8_t *image = nullptr;
+    uint32_t imageSize = 0;
     uint32_t rules = 0, headsAt = 0, firstLetterHead = 0, facesAt = 0, faceCount = 0, size = 0;
     // The rules read so far, as a layer of their own that matching reads as it reads any
     // other's; by where each was in the file; and their declarations, by where they were.
@@ -538,6 +537,11 @@ struct StyleSheet::CardSheet {
     bool read(uint32_t at, void *buffer, uint32_t length)
     {
         uint8_t *out = static_cast<uint8_t *>(buffer);
+        if (image) {
+            if (at > imageSize || length > imageSize - at) return false;
+            memcpy(out, image + at, length);
+            return true;
+        }
         while (length) {
             uint32_t number = at / BLOCK;
             uint32_t offset = at - number * BLOCK;
@@ -609,8 +613,20 @@ struct StyleSheet::CardSheet {
     {
         path = name;
         if (!file.open(path)) return false;
+        return openHeader(faces, file.size());
+    }
+    // The sheet in flash at bytes, of size bytes.
+    bool openImage(const char *name, const uint8_t *bytes, uint32_t size, FontFaces &faces)
+    {
+        path = name;
+        image = bytes;
+        imageSize = size;
+        return openHeader(faces, size);
+    }
+    bool openHeader(FontFaces &faces, uint32_t fileSize)
+    {
         uint8_t h[CARD_HEADER];
-        if (!file.read(0, h, sizeof h) || memcmp(h, CARD_MAGIC, sizeof CARD_MAGIC) != 0) return false;
+        if (!read(0, h, sizeof h) || memcmp(h, CARD_MAGIC, sizeof CARD_MAGIC) != 0) return false;
         auto get = [&](int i) { return h[i] | h[i + 1] << 8 | h[i + 2] << 16 | (uint32_t)h[i + 3] << 24; };
         rules = get(8);
         headsAt = get(12);
@@ -619,7 +635,7 @@ struct StyleSheet::CardSheet {
         faceCount = get(24);
         size = get(28);
         // Whole: as long as its header says, as one cut short in its writing is not.
-        if (file.size() != size || headsAt + HEADS * 4 > size) return false;
+        if (fileSize != size || headsAt + HEADS * 4 > size) return false;
         uint32_t at = facesAt;
         for (uint32_t i = 0; i < faceCount && !failed; i++) {
             FontFace face;
@@ -1489,3 +1505,63 @@ const StyleMap &StyleSheet::firstLetter(const xml::XMLElement &element) const
     }
     return styles;
 }
+
+// The reader's defaults: parsed into memory with PSRAM, else read from flash (below CardSheet
+// and Compiler, which they need).
+#if !BOARD_PSRAM
+#include "defaultSheet.h"
+#endif
+
+void StyleSheet::makeDefaults()
+{
+#if BOARD_PSRAM
+    parse(USER_AGENT_CSS, ORIGIN_READER, "");
+#else
+    // Without PSRAM, read from flash as a sheet on the card is read, a rule at a time as the
+    // cascade asks, the rules read kept within the card sheets' budget: parsed into memory,
+    // the defaults held 9 KB of what lasts for as long as the firmware ran.
+    auto card = std::make_shared<CardSheet>();
+    FontFaces faces;
+    if (card->openImage("builtin:defaults", DEFAULT_SHEET, sizeof DEFAULT_SHEET, faces)) {
+        Data &sheet = writable();
+        for (FontFace &face : faces) addFace(sheet.fontFaces, std::move(face));
+        sheet.cards.push_back({card, 0});
+        sheet.ordered += card->rules;
+    } else {
+        ESP_LOGE("css", "the built-in defaults could not be read; parsed instead");
+        parse(USER_AGENT_CSS, ORIGIN_READER, "");
+    }
+#endif
+    writable().defaults = true;
+}
+
+bool StyleSheet::compileDefaults(const std::string &path)
+{
+    auto compiler = std::make_unique<Compiler>();
+    if (!compiler->begin(path)) return false;
+    StyleSheet sheet{Bare()};
+    sheet.compiling = compiler.release();
+    sheet.parse(USER_AGENT_CSS, ORIGIN_READER, "");
+    std::unique_ptr<Compiler> done(sheet.compiling);
+    sheet.compiling = nullptr;
+    return done->finish();
+}
+
+bool StyleSheet::defaultsCurrent()
+{
+#if BOARD_PSRAM
+    return true;
+#else
+    const char *path = "/sdcard/book_data/defaults-check.css";
+    if (!compileDefaults(path)) return false;
+    FILE *f = fopen(path, "rb");
+    if (!f) return false;
+    bool same = true;
+    size_t at = 0;
+    for (int c; same && (c = fgetc(f)) != EOF; at++) same = at < sizeof DEFAULT_SHEET && DEFAULT_SHEET[at] == (uint8_t)c;
+    fclose(f);
+    remove(path);
+    return same && at == sizeof DEFAULT_SHEET;
+#endif
+}
+

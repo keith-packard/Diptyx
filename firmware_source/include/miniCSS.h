@@ -105,6 +105,15 @@ public:
     // defaults themselves), the card sheets' list, whose entries hold each sheet's block past
     // its last user, and the cascade's probe.
     static void endMode();
+    // Compile the reader's defaults as a sheet for the card is compiled, at the reader's
+    // origin, into the file at path (under /sdcard): src/defaultSheet.h is made from it at
+    // build time (tools/default-sheet), so that without PSRAM the defaults are read from
+    // flash rather than parsed into memory. Whether it was written.
+    static bool compileDefaults(const std::string &path);
+    // Whether the defaults built in (src/defaultSheet.h) are those compileDefaults makes now:
+    // the simulator's check at startup that the header was made again after the defaults
+    // changed.
+    static bool defaultsCurrent();
     // Read css, whose @font-face URLs are relative to the file at base.
     void parse(const std::string &css, const std::string &base = "");
     // A book's sheet read as it streams in, read filling a buffer and returning how much it
@@ -176,6 +185,10 @@ private:
     // The reader's defaults, parsed once; every other sheet starts as a copy of them.
     struct Defaults {};
     explicit StyleSheet(Defaults);
+    // A sheet of nothing, not even the defaults (compileDefaults').
+    struct Bare {};
+    explicit StyleSheet(Bare) {}
+    void makeDefaults();
     // The reader's defaults, parsed once, which every sheet starts as.
     static const StyleSheet &defaultSheet();
     // A sheet's names (tags, classes, ids), each kept once in blocks of a kilobyte or more and

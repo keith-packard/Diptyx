@@ -57,6 +57,7 @@
 #endif
 #include "systemFonts.h"
 #include "sim.h"
+#include "miniCSS.h"
 #include "clock.h"
 #include "cardModel.h"
 #include "response.h"
@@ -369,6 +370,15 @@ static void run(const std::string &command)
         // Each allocation from now on, with its call stack, to the file named; none stops.
         tlsfHeapTrace(command.size() > 11 ? command.c_str() + 11 : nullptr);
         printf("heap trace %s\n", command.size() > 11 ? command.c_str() + 11 : "stopped");
+        fflush(stdout);
+    } else if (command.rfind("defaults write ", 0) == 0) {
+        // The reader's defaults compiled as a sheet for the card, to PATH (under /sdcard), for
+        // tools/default-sheet to make src/defaultSheet.h of.
+        bool written = StyleSheet::compileDefaults(command.substr(15));
+        printf("defaults %s\n", written ? "written" : "not written");
+        fflush(stdout);
+    } else if (command == "defaults check") {
+        printf("defaults %s\n", StyleSheet::defaultsCurrent() ? "current" : "stale: make src/defaultSheet.h again (tools/default-sheet)");
         fflush(stdout);
     } else if (command == "pools report") {
         // The pages each pool holds, and (the budget survey) each kind's most, logged.
