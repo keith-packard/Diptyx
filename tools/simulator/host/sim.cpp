@@ -645,8 +645,9 @@ static void start()
     device.loadFont();
     if (!BOARD_PSRAM) {
         // As the X3 starts (x3Main.cpp): the library is not listed, its menu read from the
-        // catalog when entered; the book read last is opened from its record.
-        menus->updateSettingsValues();
+        // catalog when entered; the book read last is opened from its record. The menus are
+        // made when the menus' mode is entered, in its pool, as the device makes them: their
+        // settings' values set here, before either mode, made them in what lasts.
         struct stat st;
         std::string path = device.state == Device::State::Reading ? device.activeBookPath : std::string();
         // Each a mode of its own (MenuHandler::changeToBook), which fails to the menus.
