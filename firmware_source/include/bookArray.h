@@ -65,8 +65,9 @@ bool take(Arena &arena, uint32_t bytes, uint32_t &at);
 // Bytes read from or written to it; a read that fails gives zeros.
 void read(Arena &arena, uint32_t at, void *out, uint32_t length);
 void write(Arena &arena, uint32_t at, const void *in, uint32_t length);
-// A block of the view's pool for an array, counted, and given back: the last of an arena's
-// given back closes its file, so the next is made afresh.
+// A block for an array (the view's pool's for the book's, else the current
+// pool's), counted, and given back: the last of an arena's given back closes its file, so the
+// next is made afresh.
 void *made(Arena &arena, size_t bytes);
 void given(Arena &arena, void *block);
 } // namespace BookArrays

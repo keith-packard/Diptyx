@@ -40,7 +40,10 @@ namespace BookArrays {
 // were made in; and the pool its arrays' blocks come from.
 struct Arena {
     const char *path;
-    bool viewPool;   // the view's pool, else the mode's
+    // The view's pool, for the book's arrays; else the current one, the layout's arena for a
+    // layout's arrays, so their blocks, which come and go with each layout, are not mixed
+    // with the book's.
+    bool viewPool;
     alignas(Stash::File) unsigned char fileSpace[sizeof(Stash::File)];
     Stash::File *file = nullptr;
     uint32_t used = 0;     // the file's bytes taken
@@ -95,7 +98,7 @@ void write(Arena &arena, uint32_t at, const void *in, uint32_t length)
 
 void *made(Arena &arena, size_t bytes)
 {
-    void *block = Memory::poolAllocate(arena.viewPool ? Memory::view : Memory::modePool(), bytes);
+    void *block = arena.viewPool ? Memory::poolAllocate(Memory::view, bytes) : ::operator new(bytes);
     arena.blocks++;
     return block;
 }
