@@ -39,9 +39,11 @@
 // as written to the default handler, which also has what lies outside the root (white space,
 // the DOCTYPE). Attribute values are always decoded and their white space made spaces.
 //
-// Malformed documents are not its care (decided 2026-12-28): it stops at what it cannot read
-// (a tag never closed, an end tag that matches no open element) and says so, but does not
-// check everything XML forbids.
+// It mends the commonest mistakes as a browser's parser does, rather than stopping there: an
+// end tag that matches an element further up closes those within it, one that matches none
+// is left out, HTML's void elements (<meta>, <br>) are empty in a chapter whether closed or
+// not, and HTML's named entities (htmlEntities.h) are read where XML has none. Otherwise it
+// stops at what it cannot read and says so, and it does not check everything XML forbids.
 
 #include "tokenBound.h"
 #include <stddef.h>

@@ -24,6 +24,7 @@
 
 // Our own reader of XML's tokens (xmlScan.h).
 #include "xmlScan.h"
+#include "htmlEntities.h"
 #include <algorithm>
 #include <string.h>
 #include <strings.h>
@@ -403,6 +404,18 @@ void Scanner::referenceEnd()
         }
         return;
     }
+    // HTML's names, which XML lacks but books use (Pirate Cinema's &pound; in its contents),
+    // read as a browser reads them, rather than left as written.
+    if (int code = htmlEntity(r); code >= 0) {
+        char out[4];
+        size_t k = 0;
+        put((uint32_t)code, out, k, sizeof out);
+        for (size_t j = 0; j < k; j++) {
+            if (textLength >= TEXT_PIECE) flushText();
+            text[textLength++] = out[j];
+        }
+        return;
+    }
     flushText();
     if (depth > 0 && handlers.skippedEntity && !stopped) handlers.skippedEntity(user, r, 0);
 }
@@ -445,6 +458,8 @@ size_t Scanner::decode(const char *from, size_t n, char *to, size_t most, bool a
                 size_t room = to == from ? end + 1 - w : most;
                 for (size_t k = 0; *v && w + 1 < most && k < room; v++, k++) to[w++] = *v;
                 continue;
+            } else if (int html = htmlEntity(name); html >= 0) {
+                code = (uint32_t)html;   // HTML's, as a browser reads it (never longer than written)
             } else
                 continue;
             char out[4];
@@ -522,6 +537,15 @@ void Scanner::startTag()
         count++;
     }
     attributes[count * 2] = nullptr;
+    // In a chapter (read as written, an HTML document), HTML's void elements are empty whether
+    // closed or not, as a browser takes them: Altus Metrum's <meta ...> left open held the rest
+    // of its head, and its document failed at </head>.
+    if (!empty && !processEntities) {
+        static const char *const VOID_ELEMENTS[] = {"area", "base", "br", "col", "embed", "hr", "img", "input",
+                                                    "link", "meta", "param", "source", "track", "wbr"};
+        for (const char *v : VOID_ELEMENTS)
+            if (!strcasecmp(name, v)) empty = true;
+    }
     if (rootClosed) {
         fail("junk after document element");
         return;
@@ -544,14 +568,20 @@ void Scanner::endTag()
     size_t n = length;
     while (n > 0 && space(token[n - 1])) n--;
     token[n] = 0;
-    if (depth == 0 || (depth <= DEPTH && (open[depth - 1].length != std::min(n, NAME - 1) ||
-                                          open[depth - 1].hash != nameHash(token, std::min(n, NAME - 1))))) {
-        fail("mismatched tag");
-        return;
-    }
+    // An end tag that matches an element further up closes those within it first, and one that
+    // matches no open element is left out, as a browser's parser does (Pirate Cinema's <div>
+    // never closed before </body>, Psmith in the City's stray </div>).
+    size_t length = std::min(n, NAME - 1);
+    uint32_t hash = nameHash(token, length);
+    unsigned match = depth;
+    for (unsigned i = std::min(depth, DEPTH); i > 0 && match == depth; i--)
+        if (open[i - 1].length == length && open[i - 1].hash == hash) match = i - 1;
+    if (match == depth) return;   // no open element of the name: left out
     eventAt = tokenAt;
-    depth--;
-    if (handlers.endElement) handlers.endElement(user, token);
+    while (depth > match && !stopped && !failed) {
+        depth--;
+        if (handlers.endElement) handlers.endElement(user, depth == match ? token : "");
+    }
     if (depth == 0) rootClosed = true;
 }
 

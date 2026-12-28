@@ -10,6 +10,7 @@
 #include "bluetooth.h"
 #include <map>
 #include "renderer.h"
+#include "htmlEntities.h"
 #include "bidi.h"
 #include "translation.h"
 #include "reader.h"
@@ -357,6 +358,13 @@ static const struct {
     {"diams",  0x2666}, // ♦  Diamonds
 };
 
+int htmlEntity(const char *name)
+{
+    for (const auto &named : htmlEntities)
+        if (!strcmp(name, named.name)) return named.codepoint;
+    return -1;
+}
+
 int utf8ToCodePoints(const char* utf8, int* out, int maxOutLen) {
     int i = 0;  // Index in utf8 input
     int j = 0;  // Index in output array
@@ -458,12 +466,7 @@ void decodeHtmlEntities(const std::vector<int>& input, std::vector<int>& output,
                     }
                 } else {
                     // Named entity
-                    for (const auto &named : htmlEntities) {
-                        if (entity == named.name) {
-                            codepoint = named.codepoint;
-                            break;
-                        }
-                    }
+                    codepoint = htmlEntity(entity.c_str());
                 }
 
                 if (codepoint != -1) {
