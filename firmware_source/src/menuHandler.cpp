@@ -1287,7 +1287,9 @@ bool MenuHandler::changeToBook(const char *given)
     if (device.state == Device::State::Menu && built && &Memory::modePool() == &Memory::menus) recordPlace(currentElement, mainMenu);
     endMode(*this);
     Memory::enterMode(Memory::book);
-    std::string path = handoff.path;
+    // The handoff's own path, which lasts: a copy made in the book's mode was still held as
+    // a refused book (DRM) changed back to the menus, a block left by the mode.
+    const char *path = handoff.path;
     BookHandler &handler = *device.bookHandler;
     // Its record, when it has one: indexing it afresh would load it twice.
     Book *book = handler.openBeforeListing(path);
@@ -1305,7 +1307,7 @@ bool MenuHandler::changeToBook(const char *given)
     }
     if (device.reader && device.reader->book) return true;
     // It could not be opened: its notice is shown, and the menus are where it was left.
-    ESP_LOGE("menu", "%s could not be opened", path.c_str());
+    ESP_LOGE("menu", "%s could not be opened", path);
     if (!book) device.notificationHandler->drawErrorNotification(path, _("This book could not be read."));
     changeToMenus();
     return false;
@@ -1362,7 +1364,10 @@ void MenuHandler::openBook(Book *book)
     {
         Device::getInstance().notificationHandler->drawErrorNotification(book->title, book->parseError);
         vTaskDelay(500);
-        drawMenu();
+        // Changing to the book's mode (without PSRAM), the menus are drawn again as changeToBook
+        // returns to theirs: drawn here, they were built in the book's pool beside what the
+        // failed open left there, and a DRM book's refusal ran the pool out.
+        if (!changing) drawMenu();
         return;
     }
     Device::getInstance().bookHandler->complete(book); // its page counts, from its record
@@ -1408,7 +1413,7 @@ void MenuHandler::openBook(Book *book)
         Device::getInstance().notificationHandler->endIndexing();
         Device::getInstance().notificationHandler->drawErrorNotification(book->title, book->parseError);
         vTaskDelay(500);
-        drawMenu();
+        if (!changing) drawMenu();   // as above: changeToBook draws them in their own mode
         return;
     }
 
