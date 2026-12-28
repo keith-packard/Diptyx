@@ -1,5 +1,6 @@
 #pragma once
 #include <stdlib.h>
+#include <functional>
 #include <memory>
 #include <vector>
 #include "board.h"
@@ -440,6 +441,60 @@ private:
         std::vector<std::pair<int, int>> shape{};
         int shapeMargin = 0;
     };
+    // The floats set beside the lines of the page: without PSRAM the first KEPT in memory and
+    // the rest on the card (BookArrays::floats), each a record with its shape's points in an
+    // array beside, so a page of any number of floats is laid out in the memory of a few. A
+    // float the lines have passed is let go (passed), as one is set no higher than the line
+    // it is reached in, and nothing below its bottom looks at it again; whether any were set
+    // on the page (empty) counts those let go. With PSRAM, all are kept in memory.
+    class SideFloats {
+    public:
+        static constexpr size_t KEPT = 4;
+        SideFloats();
+        ~SideFloats();
+        SideFloats(const SideFloats &other);
+        SideFloats &operator=(const SideFloats &other);
+        SideFloats(SideFloats &&other) noexcept;
+        SideFloats &operator=(SideFloats &&other) noexcept;
+        // Whether none was set on the page.
+        bool empty() const { return set == 0; }
+        // The floats not yet passed.
+        size_t size() const;
+        void push_back(const FloatBox &box);
+        FloatBox last() const { return get(size() - 1); }
+        void setLast(const FloatBox &box) { put(size() - 1, box); }
+        // Each float not passed, in the order set; the box visited is a copy for one stored.
+        template <typename F> void each(F f) const
+        {
+            for (const FloatBox &box : kept) f(box);
+#if !BOARD_PSRAM
+            if (stored) eachStored([&](FloatBox &box) { f((const FloatBox &)box); return false; });
+#endif
+        }
+        // Each float, changed in place.
+        template <typename F> void change(F f)
+        {
+            for (FloatBox &box : kept) f(box);
+#if !BOARD_PSRAM
+            if (stored) eachStored([&](FloatBox &box) { f(box); return true; });
+#endif
+        }
+        // Let go of the floats whose bottoms are at or above top.
+        void passed(int top);
+        void clear();
+
+    private:
+        FloatBox get(size_t i) const;
+        void put(size_t i, const FloatBox &box);
+        std::vector<FloatBox> kept;
+        size_t set = 0;   // set on the page, those let go among them
+#if !BOARD_PSRAM
+        struct Stored;
+        std::unique_ptr<Stored> stored;   // made when a float first passes KEPT
+        // Visit each stored float, writing it back when f returns true.
+        void eachStored(const std::function<bool(FloatBox &)> &f) const;
+#endif
+    };
     // Give the float just placed the shape its style gives it (shape-outside: polygon()).
     void shapeFloat(const Style &style, FloatBox &box);
     // The edge a float's text runs up to, from where a picture is opaque past the threshold:
@@ -450,7 +505,7 @@ private:
     // rightmost point there for a left float, its leftmost for a right one. Returns false
     // when the shape does not reach those lines.
     static bool shapeReach(const FloatBox &box, int top, int bottom, int &x);
-    std::vector<FloatBox> floats;
+    SideFloats floats;
     int blockLeft = 0, blockRight = 0; // the line's block margins, before floats narrow it
     bool lineNarrowed = false;          // a float narrows the line
     int lineTop() const { return currentLine * fontHeight + pageSpacing; }

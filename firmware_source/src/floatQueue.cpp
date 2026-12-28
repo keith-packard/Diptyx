@@ -25,6 +25,7 @@
 // the first few kept on the card.
 #include "contentParser.h"
 #include "htmlParser.h"
+#include <algorithm>
 
 #if !BOARD_PSRAM
 namespace {
@@ -231,6 +232,187 @@ void ContentParser::FloatQueue::clear()
 {
     kept.clear();
     forRoom = 0;
+#if !BOARD_PSRAM
+    stored.reset();
+#endif
+}
+
+#if !BOARD_PSRAM
+namespace {
+// A float beside the lines, as bytes: its shape's points are count of the array's from at.
+struct Point {
+    int x, y;
+};
+struct SideRecord {
+    bool right;
+    int x, top, width, bottom, shapeMargin;
+    uint32_t at, count;
+};
+}
+
+struct ContentParser::SideFloats::Stored {
+    BookArray<SideRecord, 8> records{BookArrays::floats};
+    BookArray<Point, 32> points{BookArrays::floats};
+
+    SideRecord record(const FloatBox &box)
+    {
+        SideRecord r{box.right, box.x, box.top, box.width, box.bottom, box.shapeMargin, (uint32_t)points.size(),
+                     (uint32_t)box.shape.size()};
+        for (const auto &point : box.shape) points.push_back({point.first, point.second});
+        return r;
+    }
+    void box(const SideRecord &r, FloatBox &box) const
+    {
+        box.right = r.right;
+        box.x = r.x;
+        box.top = r.top;
+        box.width = r.width;
+        box.bottom = r.bottom;
+        box.shapeMargin = r.shapeMargin;
+        box.shape.clear();
+        for (uint32_t i = 0; i < r.count; i++) {
+            Point point = points[r.at + i];
+            box.shape.push_back({point.x, point.y});
+        }
+    }
+};
+
+void ContentParser::SideFloats::eachStored(const std::function<bool(FloatBox &)> &f) const
+{
+    FloatBox box;
+    for (size_t i = 0; i < stored->records.size(); i++) {
+        SideRecord r = stored->records[i];
+        stored->box(r, box);
+        FloatBox before = box;
+        if (!f(box)) continue;
+        // Written back as changed: its points in place when as many, else after the rest.
+        SideRecord changed{box.right, box.x, box.top, box.width, box.bottom, box.shapeMargin, r.at, r.count};
+        if (box.shape.size() == r.count) {
+            for (uint32_t k = 0; k < r.count; k++)
+                if (box.shape[k] != before.shape[k]) stored->points.set(r.at + k, {box.shape[k].first, box.shape[k].second});
+        } else {
+            changed = stored->record(box);
+        }
+        stored->records.set(i, changed);
+    }
+}
+#endif
+
+ContentParser::SideFloats::SideFloats() = default;
+ContentParser::SideFloats::~SideFloats() = default;
+ContentParser::SideFloats::SideFloats(SideFloats &&other) noexcept
+{
+    kept.swap(other.kept);
+    std::swap(set, other.set);
+#if !BOARD_PSRAM
+    stored.swap(other.stored);
+#endif
+}
+
+ContentParser::SideFloats &ContentParser::SideFloats::operator=(SideFloats &&other) noexcept
+{
+    kept.swap(other.kept);
+    std::swap(set, other.set);
+#if !BOARD_PSRAM
+    stored.swap(other.stored);
+#endif
+    return *this;
+}
+
+ContentParser::SideFloats::SideFloats(const SideFloats &other) { *this = other; }
+
+ContentParser::SideFloats &ContentParser::SideFloats::operator=(const SideFloats &other)
+{
+    if (this == &other) return *this;
+    clear();
+    other.each([&](const FloatBox &box) { push_back(box); });
+    set = other.set;
+    return *this;
+}
+
+size_t ContentParser::SideFloats::size() const
+{
+#if !BOARD_PSRAM
+    if (stored) return kept.size() + stored->records.size();
+#endif
+    return kept.size();
+}
+
+void ContentParser::SideFloats::push_back(const FloatBox &box)
+{
+    set++;
+#if !BOARD_PSRAM
+    if (kept.size() >= KEPT || (stored && stored->records.size())) {
+        if (!stored) stored = std::make_unique<Stored>();
+        stored->records.push_back(stored->record(box));
+        return;
+    }
+#endif
+    kept.push_back(box);
+}
+
+ContentParser::FloatBox ContentParser::SideFloats::get(size_t i) const
+{
+#if !BOARD_PSRAM
+    if (i >= kept.size()) {
+        FloatBox box;
+        stored->box(stored->records[i - kept.size()], box);
+        return box;
+    }
+#endif
+    return kept[i];
+}
+
+void ContentParser::SideFloats::put(size_t i, const FloatBox &box)
+{
+#if !BOARD_PSRAM
+    if (i >= kept.size()) {
+        SideRecord r = stored->records[i - kept.size()];
+        if (box.shape.size() == r.count) {
+            for (uint32_t k = 0; k < r.count; k++) stored->points.set(r.at + k, {box.shape[k].first, box.shape[k].second});
+            stored->records.set(i - kept.size(), {box.right, box.x, box.top, box.width, box.bottom, box.shapeMargin, r.at, r.count});
+        } else {
+            stored->records.set(i - kept.size(), stored->record(box));
+        }
+        return;
+    }
+#endif
+    kept[i] = box;
+}
+
+void ContentParser::SideFloats::passed(int top)
+{
+    // Dropped in place: done as each line begins, it allocates nothing unless one stored is
+    // let go.
+    kept.erase(std::remove_if(kept.begin(), kept.end(), [top](const FloatBox &box) { return box.bottom <= top; }),
+               kept.end());
+#if !BOARD_PSRAM
+    if (!stored) return;
+    bool any = false;
+    for (size_t i = 0; i < stored->records.size() && !any; i++) any = SideRecord(stored->records[i]).bottom <= top;
+    if (!any && kept.size() == KEPT) return;
+    // The stored ones still beside or below the lines fill the memory first, in order, the
+    // rest kept on the card in fresh arrays.
+    std::unique_ptr<Stored> from;
+    from.swap(stored);
+    for (size_t i = 0; i < from->records.size(); i++) {
+        SideRecord r = from->records[i];
+        if (r.bottom <= top) continue;
+        FloatBox box;
+        from->box(r, box);
+        if (kept.size() < KEPT && !stored) kept.push_back(std::move(box));
+        else {
+            if (!stored) stored = std::make_unique<Stored>();
+            stored->records.push_back(stored->record(box));
+        }
+    }
+#endif
+}
+
+void ContentParser::SideFloats::clear()
+{
+    kept.clear();
+    set = 0;
 #if !BOARD_PSRAM
     stored.reset();
 #endif

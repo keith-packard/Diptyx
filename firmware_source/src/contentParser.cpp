@@ -1439,7 +1439,9 @@ void ContentParser::parseOverflowedImage(Style style,bool draw)
                                               : horizontalMargin() + style.left - style.ownLeft;
             floats.push_back({style.floatSide == FLOAT_RIGHT, x, y, outerW, y + outerH});
         }
-        shapeFloat(style, floats.back());
+        FloatBox placed = floats.last();
+        shapeFloat(style, placed);
+        floats.setLast(placed);
         if (draw) image.draw(*renderer, x + style.ownLeft, y + style.marginTop, w, h, false);
         this->imageOverflowBuffer = nullptr;
         return;
@@ -1929,19 +1931,19 @@ void ContentParser::placePageFloats(bool draw)
 int ContentParser::floatsOpen() const
 {
     int top = lineTop(), next = INT_MAX;
-    for (const FloatBox &f : floats) {
-        if (f.top >= top + fontHeight || f.bottom <= top) continue;
+    floats.each([&](const FloatBox &f) {
+        if (f.top >= top + fontHeight || f.bottom <= top) return;
         next = std::min(next, f.bottom);
         for (const auto &point : f.shape)
             if (point.second > top) next = std::min(next, point.second + 1);
-    }
+    });
     return next;
 }
 
 int ContentParser::blockTop() const
 {
     int used = lineTop() + (lineEmpty() ? 0 : std::max(fontHeight, lineHeight));
-    for (const FloatBox &f : floats) used = std::max(used, f.bottom);
+    floats.each([&](const FloatBox &f) { used = std::max(used, f.bottom); });
     return used;
 }
 
@@ -1993,11 +1995,11 @@ int ContentParser::snapInlineSide(Image &image, const Style &style, bool inLine)
 void ContentParser::moveDown(int from, int rows, bool draw)
 {
     pageSpacing += rows;
-    for (FloatBox &f : floats) {
+    floats.change([&](FloatBox &f) {
         f.top += rows;
         f.bottom += rows;
         for (auto &point : f.shape) point.second += rows;
-    }
+    });
     for (HeldLine &held : heldLines) held.baseline -= rows;
     if (draw) renderer->moveRowsDown(from, textBottom() - rows, rows);
 }
@@ -2078,20 +2080,21 @@ void ContentParser::fitLine()
     lineRight = blockRight;
     lineNarrowed = false;
     int top = lineTop(), margin = horizontalMargin();
-    for (const FloatBox &f : floats) {
-        if (f.bottom <= top || f.top >= top + fontHeight) continue;
+    floats.passed(top);
+    floats.each([&](const FloatBox &f) {
+        if (f.bottom <= top || f.top >= top + fontHeight) return;
         int left = f.x, right = f.x + f.width;
         if (!f.shape.empty()) {
             // The line runs up to the shape, beyond the margin around it.
             int reach;
-            if (!shapeReach(f, top, top + fontHeight, reach)) continue;
+            if (!shapeReach(f, top, top + fontHeight, reach)) return;
             if (f.right) left = reach - f.shapeMargin;
             else right = reach + f.shapeMargin;
         }
         if (f.right) lineRight = std::max(lineRight, EPD_HEIGHT - margin - left);
         else lineLeft = std::max(lineLeft, right - margin);
         lineNarrowed = true;
-    }
+    });
 }
 
 int ContentParser::floatTop()
@@ -2159,7 +2162,7 @@ void ContentParser::beginBox(int top)
 int ContentParser::boxBottom() const
 {
     int bottom = lineTop() + (lineEmpty() ? 0 : std::max(fontHeight, lineHeight)) + pendingSpace;
-    for (const FloatBox &f : floats) bottom = std::max(bottom, f.bottom);
+    floats.each([&](const FloatBox &f) { bottom = std::max(bottom, f.bottom); });
     return bottom;
 }
 
@@ -2185,12 +2188,12 @@ bool ContentParser::placeFloat(bool right, int width, int height, int containerL
     // them to end, and so on.
     for (size_t tries = 0; tries <= floats.size(); tries++) {
         int leftEdge = columnLeft, rightEdge = columnRight, next = INT_MAX;
-        for (const FloatBox &f : floats) {
-            if (f.bottom <= y || f.top >= y + height) continue;
+        floats.each([&](const FloatBox &f) {
+            if (f.bottom <= y || f.top >= y + height) return;
             if (f.right) rightEdge = std::min(rightEdge, f.x);
             else leftEdge = std::max(leftEdge, f.x + f.width);
             next = std::min(next, f.bottom);
-        }
+        });
         if (rightEdge - leftEdge >= width || next == INT_MAX) {
             x = right ? std::max(leftEdge, rightEdge - width) : leftEdge;
             break;
@@ -2531,8 +2534,9 @@ void ContentParser::clearFloats(int sides)
     updateMetrics();
     applySpace();
     int top = lineTop(), bottom = top;
-    for (const FloatBox &f : floats)
+    floats.each([&](const FloatBox &f) {
         if ((f.right ? CLEAR_RIGHT : CLEAR_LEFT) & sides) bottom = std::max(bottom, f.bottom);
+    });
     if (bottom > top) pageSpacing += bottom - top;
     if (lineStarted && lineEmpty()) fitLine();
 }
@@ -2696,9 +2700,11 @@ void ContentParser::parseFloatImage(Image &image, Style &style, bool draw)
     if (!style.floatOffset.empty() && cssLength(style.floatOffset, style.pixels, column, offset)) {
         offset = std::clamp(offset, 0, std::max(0, column - outerW()));
         x += right ? -offset : offset;
-        floats.back().x = x;
     }
-    shapeFloat(style, floats.back());
+    FloatBox placed = floats.last();
+    placed.x = x;
+    shapeFloat(style, placed);
+    floats.setLast(placed);
     style.width = w;
     style.height = h;
     if (draw && w > 0 && h > 0) {
