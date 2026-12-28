@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -11,6 +12,82 @@
 #include <vector>
 
 namespace xml { class XMLElement; }
+
+// A sequence kept in chunks of N, as a deque keeps it, so it never asks for one block that
+// doubles as it grows; but which, unlike libstdc++'s deque (a 512-byte node and its map made
+// with it), takes nothing until its first element: a style sheet's layer of rules, empty or
+// nearly, cost 1.5 KB for its four.
+template <typename T, size_t N = 16>
+class Chunks {
+public:
+    Chunks() = default;
+    Chunks(const Chunks &other) { *this = other; }
+    Chunks(Chunks &&other) noexcept : chunks(std::move(other.chunks)), count(other.count) { other.count = 0; }
+    Chunks &operator=(const Chunks &other)
+    {
+        if (this == &other) return *this;
+        clear();
+        for (size_t i = 0; i < other.count; i++) push_back(other[i]);
+        return *this;
+    }
+    Chunks &operator=(Chunks &&other) noexcept
+    {
+        chunks = std::move(other.chunks);
+        count = other.count;
+        other.count = 0;
+        return *this;
+    }
+    size_t size() const { return count; }
+    bool empty() const { return count == 0; }
+    T &operator[](size_t i) { return (*chunks[i / N])[i % N]; }
+    const T &operator[](size_t i) const { return (*chunks[i / N])[i % N]; }
+    T &back() { return (*this)[count - 1]; }
+    const T &back() const { return (*this)[count - 1]; }
+    void push_back(const T &v)
+    {
+        if (count == chunks.size() * N) chunks.push_back(std::make_unique<std::array<T, N>>());
+        (*this)[count++] = v;
+    }
+    void push_back(T &&v)
+    {
+        if (count == chunks.size() * N) chunks.push_back(std::make_unique<std::array<T, N>>());
+        (*this)[count++] = std::move(v);
+    }
+    void pop_back()
+    {
+        (*this)[--count] = T();
+        if (count % N == 0) chunks.pop_back();
+    }
+    void clear()
+    {
+        chunks.clear();
+        count = 0;
+    }
+    template <typename Self, typename V>
+    struct Iterator {
+        Self *of;
+        size_t i;
+        V &operator*() const { return (*of)[i]; }
+        V *operator->() const { return &(*of)[i]; }
+        Iterator &operator++()
+        {
+            ++i;
+            return *this;
+        }
+        bool operator==(const Iterator &o) const { return i == o.i; }
+        bool operator!=(const Iterator &o) const { return i != o.i; }
+    };
+    using iterator = Iterator<Chunks, T>;
+    using const_iterator = Iterator<const Chunks, const T>;
+    iterator begin() { return {this, 0}; }
+    iterator end() { return {this, count}; }
+    const_iterator begin() const { return {this, 0}; }
+    const_iterator end() const { return {this, count}; }
+
+private:
+    std::vector<std::unique_ptr<std::array<T, N>>> chunks;
+    size_t count = 0;
+};
 
 // A StyleMap holds a declaration block's properties, with shorthands expanded into the
 // properties they set: a short array of each property and its value, in the order they were
@@ -168,7 +245,7 @@ public:
     // A sheet's faces: a deque, so a few are an allocation (What If?'s 26, kept as one array,
     // asked for 2.7 KB in one piece that the X3 lacked), and at most FACES_MOST of them, the
     // same face twice kept once. Over 960 books the most a sheet has is 26 (16 families).
-    using FontFaces = std::deque<FontFace>;
+    using FontFaces = Chunks<FontFace, 4>;
     static constexpr size_t FACES_MOST = 64;
     // Adds face to faces unless it is there already or they are full; whether it did.
     static bool addFace(FontFaces &faces, FontFace &&face);
@@ -284,14 +361,14 @@ private:
         std::vector<Card> cards;
         bool defaults = false;   // this is the reader's defaults
         FontFaces fontFaces;
-        std::deque<Rule> rules;   // in blocks of a few, not one that doubles as it grows
-        std::deque<Compound> compounds;
-        std::deque<uint32_t> classNames;
+        Chunks<Rule> rules;   // in blocks of a few, not one that doubles as it grows
+        Chunks<Compound> compounds;
+        Chunks<uint32_t, 64> classNames;
         NamePool names;
         // Rules by a hash of their last compound's key (its id, first class, or tag): sorted
         // pairs of the hash and the rule's index. A hash that two keys share only adds
         // candidates, which matching then sets aside.
-        std::deque<std::pair<uint32_t, uint32_t>> index;
+        std::vector<std::pair<uint32_t, uint32_t>> index;
         std::vector<int> firstLetterRules;
         // Computed declarations by an element's name, id, classes, and style attribute, for
         // elements no rule with a combinator could match, whose context then does not matter.
