@@ -354,6 +354,7 @@ bool Reader::renderPages(unsigned char* leftPageFrameBuffer,unsigned char* right
 
 bool Reader::renderPagesOnce(unsigned char* leftPageFrameBuffer,unsigned char* rightPageFrameBuffer,int pageCacheIndex,int offset)
 {
+    Memory::NoAllocation noAllocation("present");
     // Each spread's layout is timed, for measuring opening and turning (tools/cache-test).
     int64_t from = esp_timer_get_time();
     // A spread laid out ahead gives way to a press waiting, even before its chapter is counted.
@@ -542,6 +543,7 @@ void Reader::drawOwed()
 
 void Reader::showPage()
 {
+    Memory::NoAllocation noAllocation("present");
     openView();
     shownStale = false;
     Device::getInstance().clearButtonLatches();

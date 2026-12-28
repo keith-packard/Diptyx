@@ -710,12 +710,19 @@ extern "C" bool memorySpillWatched(void) { return !Memory::heapAllowed(); }
 #if defined(DIPTYX_SIMULATOR) && defined(HAVE_TLSF)
 extern "C" void tlsfSpillReport(void);
 #endif
+// Each block taken within a no-allocation scope, counted (Memory::NoAllocation, below).
+#ifdef DIPTYX_SIMULATOR
+static void noteNoAllocation(size_t bytes);
+#else
+static void noteNoAllocation(size_t) {}
+#endif
 Memory::OutsidePools::OutsidePools() : was(outsidePools) { outsidePools = true; }
 Memory::OutsidePools::~OutsidePools() { outsidePools = was; }
 
 void *Memory::Pool::allocate(size_t bytes, bool giveWay)
 {
     if (!pageTotal || xTaskGetCurrentTaskHandle() != mainTask) return nullptr;
+    noteNoAllocation(bytes);
     if (deferredCount) giveDeferred();
     if (slot < 0 && !bind()) return nullptr;
 #ifdef HAVE_TLSF
@@ -1003,6 +1010,108 @@ static void *computerMalloc(size_t size)
 static thread_local int unfailing = 0;
 Memory::Unfailing::Unfailing() { unfailing++; }
 Memory::Unfailing::~Unfailing() { unfailing--; }
+
+// The no-allocation scopes (Memory::NoAllocation): the innermost's name, and each call stack
+// that took a block within one, in a fixed table of the simulator's own.
+static const char *noAllocationScope = nullptr;
+Memory::NoAllocation::NoAllocation(const char *what) : was(noAllocationScope)
+{
+    if (xTaskGetCurrentTaskHandle() == mainTask) noAllocationScope = what;
+}
+Memory::NoAllocation::~NoAllocation()
+{
+    if (xTaskGetCurrentTaskHandle() == mainTask) noAllocationScope = was;
+}
+#if defined(__linux__)
+namespace {
+struct NoAllocationSite {
+    uint32_t hash = 0;   // 0: empty
+    const char *scope = nullptr;
+    int depth = 0;
+    void *frames[16] = {};
+    size_t most = 0;
+    unsigned long long bytes = 0;
+    unsigned long count = 0;
+};
+constexpr unsigned NO_ALLOCATION_SITES = 4096;
+NoAllocationSite noAllocationSites[NO_ALLOCATION_SITES];
+unsigned long noAllocationCount = 0, noAllocationLost = 0;
+unsigned noAllocationSiteCount = 0;
+thread_local bool noting = false;   // backtrace's own first allocation, say
+}
+
+static void noAllocationDump()
+{
+    ESP_LOGI(TAG, "no allocation: %lu blocks taken within the scopes, at %u call stacks%s", noAllocationCount,
+             noAllocationSiteCount, noAllocationLost ? " (the table full, some not counted)" : "");
+    const char *path = getenv("DUODECIMO_NO_ALLOCATION_DUMP");
+    FILE *f = path ? fopen(path, "w") : nullptr;
+    if (!f) return;
+    for (const NoAllocationSite &s : noAllocationSites) {
+        if (!s.hash) continue;
+        fprintf(f, "%zu\t%lu\t%llu\t%s", s.most, s.count, s.bytes, s.scope);
+        for (int i = 0; i < s.depth; i++)
+            fprintf(f, "\tduodecimo-simulator+%#lx", (unsigned long)((uintptr_t)s.frames[i] - (uintptr_t)&__executable_start));
+        fputc('\n', f);
+    }
+    fclose(f);
+}
+
+// A block of bytes taken on the main task: within a scope, counted by its call stack (past
+// this and the allocator's entry), or with $DUODECIMO_NO_ALLOCATION=strict, the run stopped.
+static void noteNoAllocation(size_t bytes)
+{
+    if (!noAllocationScope || noting || xTaskGetCurrentTaskHandle() != mainTask) return;
+    noting = true;
+    void *frames[18];
+    int depth = backtrace(frames, 18);
+    int skip = std::min(depth, 2);
+    static const char *mode = getenv("DUODECIMO_NO_ALLOCATION");
+    if (mode && !strcmp(mode, "strict")) {
+        char line[18 * 12 + 1], *at = line;
+        line[0] = 0;
+        for (int i = skip; i < depth; i++)
+            at += snprintf(at, line + sizeof line - at, " %#lx", (unsigned long)((uintptr_t)frames[i] - (uintptr_t)&__executable_start));
+        ESP_LOGE(TAG, "no allocation: %u bytes taken within %s, from:%s", (unsigned)bytes, noAllocationScope, line);
+        abort();
+    }
+    static bool registered = false;
+    if (!registered) {
+        registered = true;
+        atexit(noAllocationDump);
+    }
+    uint32_t hash = 2166136261u;
+    for (int i = skip; i < depth; i++) hash = (hash ^ (uint32_t)(uintptr_t)frames[i]) * 16777619u;
+    hash |= 1;
+    noAllocationCount++;
+    for (unsigned n = 0, i = hash % NO_ALLOCATION_SITES; n < NO_ALLOCATION_SITES; n++, i = (i + 1) % NO_ALLOCATION_SITES) {
+        NoAllocationSite &s = noAllocationSites[i];
+        if (s.hash == hash) {
+            s.most = std::max(s.most, bytes);
+            s.bytes += bytes;
+            s.count++;
+            noting = false;
+            return;
+        }
+        if (s.hash) continue;
+        s.hash = hash;
+        s.scope = noAllocationScope;
+        s.depth = std::min(depth - skip, 16);
+        memcpy(s.frames, frames + skip, s.depth * sizeof(void *));
+        s.most = s.bytes = bytes;
+        s.count = 1;
+        noAllocationSiteCount++;
+        noting = false;
+        return;
+    }
+    noAllocationLost++;
+    noting = false;
+}
+#else
+static void noteNoAllocation(size_t) {}
+#endif
+// The heap model's (tools/simulator/host/heap.cpp), for each block it gives.
+extern "C" void memoryNoteAllocation(size_t bytes) { noteNoAllocation(bytes); }
 // Every Nth allocation on the main task fails, of any size or of size bytes alone, from when
 // it is asked (the simulator's "fail every N [SIZE]", once startup, which has no paths for
 // running out, is done).

@@ -2126,6 +2126,7 @@ void HtmlParser::fitFigure(const xml::XMLElement &element)
 
 void HtmlParser::parse()
 {
+  Memory::NoAllocation noAllocation("parse");
   // Counting pages draws nothing, so without PSRAM no line keeps its characters, and no
   // paragraph's text is gathered to be resolved.
 #if !BOARD_PSRAM

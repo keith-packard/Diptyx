@@ -47,6 +47,9 @@ static thread_local int hostOnly = 0;
 // pages run and outside OutsidePools, belongs to a pool, so one taken from this heap instead
 // is a spill: memory no component's budget holds.
 extern "C" bool memorySpillWatched(void);
+// The firmware's (allocation.cpp): each block given, counted if a no-allocation scope is held
+// (Memory::NoAllocation).
+extern "C" void memoryNoteAllocation(size_t bytes);
 
 // Each spill's call site (its callers, past this file's frames), with its count and bytes,
 // reported with the pools (tlsfSpillReport) so every allocation may be given a component.
@@ -115,6 +118,7 @@ extern "C" void tlsfSpillReport(void)
 static void *take(size_t size, size_t align)
 {
     if (hostOnly) return align > 8 ? __libc_memalign(align, size) : __libc_malloc(size);
+    memoryNoteAllocation(size);
     trackSpill(size);
     bool refused;
     if (void *p = tlsfHeapTake(size, align, &refused)) return p;

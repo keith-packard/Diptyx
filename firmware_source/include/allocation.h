@@ -230,6 +230,23 @@ namespace Memory {
         bool was;
     };
     using Region = Pool;
+    // The static memory plan's rule (reports/2026-12-28-static-memory-plan.md): no allocation
+    // inside a parse or a presentation. While one is held on the main task, each block taken
+    // there, from a pool or the heap, is counted by its call stack in the simulator, under the
+    // innermost scope's name; $DUODECIMO_NO_ALLOCATION=strict stops at the first, with its
+    // stack, and $DUODECIMO_NO_ALLOCATION_DUMP=FILE writes the sites as the simulator ends.
+    // Nothing on the device.
+    struct NoAllocation {
+#ifdef DIPTYX_SIMULATOR
+        explicit NoAllocation(const char *what);
+        ~NoAllocation();
+        const char *was;
+#else
+        explicit NoAllocation(const char *) {}
+#endif
+        NoAllocation(const NoAllocation &) = delete;
+        NoAllocation &operator=(const NoAllocation &) = delete;
+    };
 
     // A bounded job's pool, current from when it is made until it ends (a chapter's layout,
     // a book's reading for the catalog), so the job's blocks take pages of their own, given

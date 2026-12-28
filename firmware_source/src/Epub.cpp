@@ -1197,6 +1197,7 @@ bool EpubParser::content_encrypted()
 
 bool EpubParser::load(Book *activeBook)
 {
+  Memory::NoAllocation noAllocation("parse");
   ESP_LOGI(TAG, "loading EPUB: %s", m_path.c_str());
   // Nothing is drawn while the package and table of contents are read: their inflating
   // takes its windows from the frame on a board without PSRAM.
