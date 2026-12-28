@@ -388,6 +388,13 @@ private:
 // its CRC-32 and size, so a book's chapters, once inflated, are read from the card as files.
 static const char ITEM_CACHE[] = "/sdcard/book_data/items";
 
+// An item's stat, as cache_item and open_stream make it.
+static std::unique_ptr<mz_zip_archive_file_stat> madeStat()
+{
+  Memory::Region::Use region(Memory::modePool());
+  return std::make_unique<mz_zip_archive_file_stat>();
+}
+
 static std::string itemCachePath(const mz_zip_archive_file_stat &stat)
 {
   char name[40];
@@ -399,8 +406,11 @@ bool ZipFile::cache_item(const char *filename)
 {
   if (BOARD_PSRAM) return false;
   mz_uint32 index;
-  // In the heap, as locate's name: its name and comment fields take 1 KB.
-  auto statHeld = std::make_unique<mz_zip_archive_file_stat>();
+  // Not on the stack, as locate's name: its name and comment fields take 1 KB. In the mode's
+  // pool, the book's, whatever pool is current: in kept (a linked style sheet opened as a
+  // chapter's sheet is made), a block of 1 KB that comes and goes is one kept's caches, at
+  // their cap, may have no room for.
+  std::unique_ptr<mz_zip_archive_file_stat> statHeld = madeStat();
   mz_zip_archive_file_stat &stat = *statHeld;
   if (!locate(m_zip_archive, filename, index) || !mz_zip_reader_file_stat(&m_zip_archive, index, &stat)) return false;
   if (stat.m_method == 0 || stat.m_uncomp_size <= INFLATE_HEAP) return false;   // read in place, or whole
@@ -430,7 +440,7 @@ bool ZipFile::cache_item(const char *filename)
 std::unique_ptr<ByteSource> ZipFile::open_stream(const char *filename)
 {
   mz_uint32 index;
-  auto statHeld = std::make_unique<mz_zip_archive_file_stat>();   // as cache_item's
+  std::unique_ptr<mz_zip_archive_file_stat> statHeld = madeStat();   // as cache_item's
   mz_zip_archive_file_stat &stat = *statHeld;
   if (!locate(m_zip_archive, filename, index) || !mz_zip_reader_file_stat(&m_zip_archive, index, &stat))
     return nullptr;
