@@ -1819,7 +1819,7 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
 void ContentParser::placePageFloats(bool draw)
 {
     if (pageFloats.empty()) return;
-    std::vector<PageFloat> waiting;
+    FloatQueue waiting;
     waiting.swap(pageFloats);
     updateMetrics();
     // Page floats take the page's top, above what has begun its first line: the start of a
@@ -1879,7 +1879,8 @@ void ContentParser::placePageFloats(bool draw)
         }
         for (int k = 0; k < begunCount; k++) addCharacter(begun[k]);
     };
-    for (PageFloat &pending : waiting) {
+    for (size_t waitingAt = 0; waitingAt < waiting.size(); waitingAt++) {
+        PageFloat pending = waiting.get(waitingAt);
         // One deferred (float-defer) waits its pages out.
         if (pending.defer > 0) {
             pending.defer--;

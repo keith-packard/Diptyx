@@ -68,6 +68,7 @@ struct Arena {
 // The book's arrays last with its view; a paragraph's resolving, a layout.
 Arena book("/sdcard/book_data/arrays.tmp", true);
 Arena bidi("/sdcard/book_data/bidi.tmp", false);
+Arena floats("/sdcard/book_data/floats.tmp", false);
 
 bool take(Arena &arena, uint32_t bytes, uint32_t &at)
 {

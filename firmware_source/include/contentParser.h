@@ -497,6 +497,40 @@ public:
         // Or, without PSRAM, where to read it again, to lay it out where it lands.
         std::shared_ptr<const BoxSource> boxSource{};
     };
+    // The page floats waiting, in the order they came: without PSRAM the first KEPT in memory
+    // and the rest on the card (BookArrays::floats), each a record of its style's values and
+    // its box's, its strings (paths, the style's, the box source's) in a text array beside,
+    // so any number wait in the memory of a few; a float's pixels drawn ahead (when its box
+    // source could not be had) are kept in memory, by their place in a list of them. Placing
+    // them takes the queue whole (swap) and walks it, pushing those still waiting onto a new
+    // one. With PSRAM, all are kept in memory.
+    class FloatQueue {
+    public:
+        static constexpr size_t KEPT = 4;
+        FloatQueue();
+        ~FloatQueue();
+        FloatQueue(const FloatQueue &other);
+        FloatQueue &operator=(const FloatQueue &other);
+        FloatQueue(FloatQueue &&other) noexcept;
+        FloatQueue &operator=(FloatQueue &&other) noexcept;
+        size_t size() const;
+        bool empty() const { return size() == 0; }
+        void push_back(const PageFloat &f);
+        // The float i places from the front.
+        PageFloat get(size_t i) const;
+        void swap(FloatQueue &other) noexcept;
+        void clear();
+        // Whether one waits for want of room rather than by float-defer (earlierWaiting).
+        bool anyForRoom() const { return forRoom > 0; }
+
+    private:
+        std::vector<PageFloat> kept;
+        size_t forRoom = 0;
+#if !BOARD_PSRAM
+        struct Stored;
+        std::unique_ptr<Stored> stored;   // made when a float first passes KEPT
+#endif
+    };
     // A box to lay out again from its chapter where it is drawn (HtmlParser::drawOwedBoxes),
     // at (x, y) in that framebuffer: drawing a line, or placing a page float, cannot lay it
     // out itself, as laying out a box saves and restores this parser, whose line is being
@@ -513,16 +547,11 @@ public:
     // The part of a pixel of letter-spacing carried to the next character, within a word.
     mutable int spacingCarry = 0;
     bool usedLast = false;
-    std::vector<PageFloat> pageFloats;
+    FloatQueue pageFloats;
     // Set the page floats waiting, at the top of the page just begun.
     void placePageFloats(bool draw);
     // Whether a float waits for a later page for want of room: the floats after it in the
     // book then wait behind it, as no float may be set above one before it (CSS 2.1's fifth
     // float rule), which across pages keeps them in order.
-    bool earlierWaiting() const
-    {
-        for (const PageFloat &f : pageFloats)
-            if (!f.byDefer) return true;
-        return false;
-    }
+    bool earlierWaiting() const { return pageFloats.anyForRoom(); }
 };
