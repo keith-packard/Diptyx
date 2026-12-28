@@ -1251,6 +1251,10 @@ bool EpubParser::load(Book *activeBook)
   if (!metadataOnly)
   {
     PictureSizes::shared().measure([this](const std::string &path, int &width, int &height) {
+      // A deflated picture inflated onto the card now too, while the frame is lent for the
+      // window, so its master is decoded from a file: inflated later, under a compile, its
+      // window came from the pools, a second window beside a PNG's own.
+      if (!BOARD_PSRAM) zip.cache_item(path.c_str());
       Image image(path, m_path);
       image.zip = &zip;
       try {

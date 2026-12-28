@@ -10,6 +10,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include "ZipFile.h"
+#include "inflater.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -63,7 +64,8 @@ static bool locate(mz_zip_archive &zip, const char *filename, mz_uint32 &index)
 static void *zipAlloc(void *, size_t items, size_t size)
 {
   size_t bytes = items * size;
-  if (bytes >= 4096)
+  // The inflate window's pieces, from the frame while it is lent (not from the pools').
+  if (bytes >= INFLATER_PIECE)
     if (void *lent = FrameLoan::take(bytes)) return lent;
   return memoryAllocate(bytes);
 }
