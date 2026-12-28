@@ -205,7 +205,6 @@ StyleSheet::Data &StyleSheet::writable()
     } else if (data.use_count() > 1) data = std::make_shared<Data>(*data);
     Data &sheet = const_cast<Data &>(*data);
     sheet.memo.clear();
-    sheet.memoBytes = 0;
     return sheet;
 }
 
@@ -845,8 +844,8 @@ std::vector<std::weak_ptr<StyleSheet::CardSheet>> &StyleSheet::cardSheets()
 void StyleSheet::endMode()
 {
     if (const Data *defaults = defaultSheet().data.get()) {
-        decltype(defaults->memo)().swap(defaults->memo);
-        defaults->memoBytes = 0;
+        defaults->memo.clear();
+        decltype(defaults->memo.entries)().swap(defaults->memo.entries);
     }
     std::vector<std::weak_ptr<CardSheet>>().swap(cardSheets());
     if (Data *&probe = CardSheet::probeLayer()) {
@@ -1382,6 +1381,68 @@ static const size_t MEMO_ENTRY = 64;
 // The longest key memoized, without PSRAM.
 static const size_t MEMO_KEY_MOST = 256;
 
+// Every sheet's memo, listed as it is made, so that as memory runs short each gives up what
+// it holds but the entries in use (Memo::release): 5 KB of the kept pool's 16 when the cascade
+// ran out of it in Turn on the Heat, with nothing to free it.
+StyleSheet::Data::Memo *StyleSheet::Data::Memo::live = nullptr;
+
+bool StyleSheet::Data::Memo::releaseAll()
+{
+    bool any = false;
+    for (Memo *m = live; m; m = m->next) any |= m->release();
+    return any;
+}
+
+StyleSheet::Data::Memo::Memo()
+{
+    static bool registered = false;
+    if (!registered) {
+        registered = true;
+        Memory::onShortage(releaseAll);
+    }
+    next = live;
+    if (next) next->prev = this;
+    live = this;
+}
+
+StyleSheet::Data::Memo::Memo(const Memo &) : Memo() {}
+
+StyleSheet::Data::Memo &StyleSheet::Data::Memo::operator=(const Memo &)
+{
+    clear();
+    return *this;
+}
+
+StyleSheet::Data::Memo::~Memo()
+{
+    if (prev) prev->next = next;
+    else live = next;
+    if (next) next->prev = prev;
+}
+
+void StyleSheet::Data::Memo::clear()
+{
+    entries.clear();
+    bytes = 0;
+    filling = answer = nullptr;
+}
+
+bool StyleSheet::Data::Memo::release()
+{
+    size_t before = entries.size();
+    for (auto e = entries.begin(); e != entries.end();)
+        if (&e->second == filling || &e->second == answer) ++e;
+        else {
+            size_t share = MEMO_ENTRY + e->first.size() + e->second.styles.bytes();
+            bytes -= std::min(bytes, share);
+            e = entries.erase(e);
+        }
+    if (entries.size() == before) return false;
+    memoStats.evicted((uint32_t)(before - entries.size()));
+    memoStats.holds(bytes, entries.size());
+    return true;
+}
+
 const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
 {
     ProfileSpan span(PROFILE_STYLE);
@@ -1400,32 +1461,40 @@ const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
     for (const char *part : {id, classes, attribute, role}) keyLength += 1 + (part ? strlen(part) : 0);
     bool memoize = BOARD_PSRAM || keyLength <= MEMO_KEY_MOST;
     std::string &memoKey = work.memoKey;
-    auto memoized = data->memo.end();
+    auto &memo = data->memo;
+    auto memoized = memo.entries.end();
+    // The entry being made is in use until the lookup ends (Memo::release).
+    struct Filling {
+        Data::Memo &memo;
+        ~Filling() { memo.filling = nullptr; }
+    } filling{memo};
     if (memoize) {
         memoKey = element.Name();
         for (const char *part : {id, classes, attribute, role}) {
             memoKey += '\0';
             if (part) memoKey += part;
         }
-        memoized = data->memo.find(memoKey);
-        if (memoized != data->memo.end() && memoized->second.contextFree) {
+        memoized = memo.entries.find(memoKey);
+        if (memoized != memo.entries.end() && memoized->second.contextFree) {
             memoStats.hit();
+            memo.answer = &memoized->second;
             return memoized->second.styles;
         }
+        if (memoized != memo.entries.end()) memo.filling = &memoized->second;
     }
     memoStats.miss();
 
     // The rules whose last compound could match: by id, by each class, by tag, and any. Each
     // layer's: the book's, and the defaults below them. Each that matches is folded into the
     // style as it is found (fold), by its rank, so none is kept.
-    if (memoize && memoized == data->memo.end()) {
-        if (data->memo.size() >= 512 || data->memoBytes >= MEMO_BUDGET) {
-            memoStats.evicted(data->memo.size());
-            data->memo.clear();
-            data->memoBytes = 0;
+    if (memoize && memoized == memo.entries.end()) {
+        if (memo.entries.size() >= 512 || memo.bytes >= MEMO_BUDGET) {
+            memoStats.evicted(memo.entries.size());
+            memo.clear();
         }
-        memoized = data->memo.emplace(memoKey, Data::Computed{}).first;
-        data->memoBytes += MEMO_ENTRY + memoKey.size();
+        memoized = memo.entries.emplace(memoKey, Data::Computed{}).first;
+        memo.filling = &memoized->second;
+        memo.bytes += MEMO_ENTRY + memoKey.size();
     }
     StyleMap &folding = work.styles;
     std::vector<uint64_t> &ranks = work.ranks;
@@ -1514,8 +1583,9 @@ const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
     StyleMap &styles = memoized->second.styles;
     styles = folding;
     styles.shrink();
-    data->memoBytes += styles.bytes();
-    memoStats.holds(data->memoBytes, data->memo.size());
+    memo.bytes += styles.bytes();
+    memoStats.holds(memo.bytes, memo.entries.size());
+    memo.answer = &memoized->second;
     return styles;
 }
 

@@ -381,8 +381,28 @@ private:
             bool contextFree;
             StyleMap styles;
         };
-        mutable std::unordered_map<std::string, Computed> memo;
-        mutable size_t memoBytes = 0;   // about what the memo's entries hold (MEMO_BUDGET)
+        // The memo, listed with every sheet's so that as memory runs short each gives up its
+        // entries but those in use (releaseMemos): the one a lookup is making, and the one
+        // computed returned last, which its caller reads until it asks again. A copy of a
+        // sheet starts with an empty memo.
+        struct Memo {
+            std::unordered_map<std::string, Computed> entries;
+            size_t bytes = 0;                    // about what its entries hold (MEMO_BUDGET)
+            const Computed *filling = nullptr;   // the entry a lookup is making
+            const Computed *answer = nullptr;    // the entry computed returned last
+            Memo *prev = nullptr, *next = nullptr;
+            Memo();
+            Memo(const Memo &);
+            Memo &operator=(const Memo &);
+            ~Memo();
+            void clear();
+            // Its entries but those in use given up; whether any were.
+            bool release();
+            // Every memo's, as memory runs short (Memory::onShortage).
+            static bool releaseAll();
+            static Memo *live;   // every memo, listed as it is made (no allocation)
+        };
+        mutable Memo memo;
     };
     std::shared_ptr<const Data> data;
     Data &writable();
