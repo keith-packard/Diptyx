@@ -51,8 +51,14 @@
 #define BOARD_TITLE_EM_SMALL 30
 #define BOARD_TITLE_EM_LARGE 45
 // An ESP32-C3: about 250 KB of RAM in all, and no PSRAM, so caches of content keep little or
-// nothing.
+// nothing. (The simulator's reference board, DIPTYX_X3_REFERENCE, is the X3's page, fonts, and
+// shaping laid out with PSRAM's ways and memory, nothing bounded: what the X3 is to show,
+// computed without its bounds, for comparing with it. Its memory settings are below.)
+#if defined(DIPTYX_X3_REFERENCE)
+#define BOARD_PSRAM  1
+#else
 #define BOARD_PSRAM  0
+#endif
 // Fonts from the card and from books are for later (decided 2026-12-19): the built-in Vera
 // faces alone, read in place from flash.
 #define BOARD_CARD_FONTS 0
@@ -106,6 +112,19 @@
 #endif
 #define EPD_WIDTH    792
 #define EPD_HEIGHT   528
+// The reference board's memory: the Diptyx's caches, no pages, both planes kept.
+#if defined(DIPTYX_X3_REFERENCE)
+#undef BOARD_CACHE_POOL
+#define BOARD_CACHE_POOL ((1024 + 256 + 3 * 1024 + 1024) * 1024)
+#undef BOARD_PAGE_RESERVE
+#define BOARD_PAGE_RESERVE 0
+#undef BOARD_KEPT_PAGES
+#define BOARD_KEPT_PAGES 0
+#undef BOARD_FACE_PAGES
+#define BOARD_FACE_PAGES 0
+#undef BOARD_ONE_PLANE
+#define BOARD_ONE_PLANE 0
+#endif
 
 #else
 

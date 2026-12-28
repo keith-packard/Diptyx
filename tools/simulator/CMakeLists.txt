@@ -31,10 +31,12 @@ option(SANITIZE "Build with AddressSanitizer and UBSan" OFF)
 # -D DIPTYX_PROFILE build gives them, for --model's predictions.
 option(PROFILE "Build with the firmware's profile and per-press accounts" OFF)
 # The board simulated (firmware_source/include/board.h): diptyx, or x3 for the Xteink X3.
-set(BOARD "diptyx" CACHE STRING "The board simulated: diptyx or x3")
-set_property(CACHE BOARD PROPERTY STRINGS diptyx x3)
-if(NOT BOARD MATCHES "^(diptyx|x3)$")
-    message(FATAL_ERROR "BOARD must be diptyx or x3, not ${BOARD}")
+# x3ref: the X3's page laid out with PSRAM's ways and memory, unbounded (board.h's
+# DIPTYX_X3_REFERENCE), a reference to compare the X3 with.
+set(BOARD "diptyx" CACHE STRING "The board simulated: diptyx, x3, or x3ref")
+set_property(CACHE BOARD PROPERTY STRINGS diptyx x3 x3ref)
+if(NOT BOARD MATCHES "^(diptyx|x3|x3ref)$")
+    message(FATAL_ERROR "BOARD must be diptyx, x3, or x3ref, not ${BOARD}")
 endif()
 if(WIN32)
     # SDL3's MinGW release (SDL3-devel-*-mingw), its x86_64-w64-mingw32 folder; HTTP is
@@ -88,6 +90,8 @@ if(PROFILE)
 endif()
 if(BOARD STREQUAL "x3")
     target_compile_definitions(sim-settings INTERFACE DIPTYX_BOARD_X3)
+elseif(BOARD STREQUAL "x3ref")
+    target_compile_definitions(sim-settings INTERFACE DIPTYX_BOARD_X3 DIPTYX_X3_REFERENCE)
 endif()
 if(WIN32)
     # MinGW's gaps in POSIX (windows/compat.h), read first everywhere, and the headers it
