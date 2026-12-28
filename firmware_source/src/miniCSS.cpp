@@ -1401,6 +1401,11 @@ const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
     std::vector<uint64_t> &ranks = work.ranks;
     folding.clear();
     ranks.clear();
+    if (!BOARD_PSRAM && !work.reserved) {
+        folding.reserve(Work::ENTRIES);
+        ranks.reserve(Work::ENTRIES);
+        work.reserved = true;
+    }
     // A figure by its ARIA role (Project Gutenberg's <div role="figure">, a picture and its
     // caption) is kept together as <figure> is, at the reader's origin, which the book's
     // rules override.

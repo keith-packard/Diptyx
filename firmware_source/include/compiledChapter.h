@@ -101,7 +101,7 @@ bool isCompiled(EpubParser &epub, const std::string &path);
 Outcome compileChapter(EpubParser &epub, const std::string &path, bool abandonOnInput);
 
 // A compiled chapter's table of styles, read through a fixed cache of two blocks and the
-// last few sets of declarations read.
+// last two sets of declarations read.
 class Styles {
 public:
     // The table of the chapter at path in the book at bookPath; false if it is not there.
@@ -116,7 +116,10 @@ public:
     const StyleSheet::FontFaces &fontFaces() const { return faces; }
 
 private:
-    static constexpr int BLOCK = 512, KEPT = 8;
+    // Two sets of declarations: an element's and its ::first-letter's, read together. Each set's
+    // array is made for ENTRIES at the start, with the cache, as growing it in kept as sets of
+    // more declarations were read left kept's pages in pieces too small for its next blocks.
+    static constexpr int BLOCK = 512, KEPT = 2, ENTRIES = 24;
     FILE *file = nullptr;
     StyleSheet::FontFaces faces;
     struct Block {

@@ -146,6 +146,7 @@ public:
     bool empty() const { return entries.empty(); }
     size_t size() const { return entries.size(); }
     void clear() { entries.clear(); }
+    void reserve(size_t n) { entries.reserve(n); }
     void shrink() { entries.shrink_to_fit(); }
     // About what it holds of the heap: its array, and the values too long to keep inside
     // their strings.
@@ -391,6 +392,10 @@ private:
         // Each entry's rank in the style being folded (StyleSheet::fold): the declaration of
         // the highest kept, so the matching rules are never gathered, however many there are.
         std::vector<uint64_t> ranks;
+        // Without PSRAM, styles' and ranks' arrays are made for ENTRIES at the first cascade,
+        // rather than grown in kept, where each larger copy left a hole too small for the next.
+        static constexpr size_t ENTRIES = 24;
+        bool reserved = false;
         Work() = default;
         Work(const Work &) {}
         Work &operator=(const Work &) { return *this; }

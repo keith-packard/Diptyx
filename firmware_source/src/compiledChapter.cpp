@@ -807,6 +807,7 @@ bool Styles::open(const std::string &bookPath, const std::string &path)
     file = fopen(chapterFile(bookPath, path, "sty").c_str(), "rb");
     if (!file) return false;
     cache.reset(new Cache());
+    for (Kept &k : cache->kept) k.declarations.reserve(ENTRIES);
     uint8_t header[STYLES_HEADER];
     if (!read(0, header, sizeof header) || memcmp(header, STYLES_MAGIC, sizeof STYLES_MAGIC) != 0) {
         close();
