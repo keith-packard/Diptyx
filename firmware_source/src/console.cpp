@@ -297,20 +297,6 @@ bool Console::line(const char *line)
         return true;
     }
 #endif
-    // "compile on|off": whether chapters are laid out from their compiled copies
-    // (compiledChapter.h), for checking them; reopen the book after, as chapters read
-    // already are kept as they were read. "compile again" forgets the open book's compiled
-    // chapters, so reopening it compiles them afresh.
-    if(strncmp(line, "compile", 7) == 0 && (line[7] == 0 || line[7] == ' '))
-    {
-        const char *which = line + 7;
-        while(*which == ' ') which++;
-        if(strcmp(which, "on") == 0) Compiled::enable(true);
-        else if(strcmp(which, "off") == 0) Compiled::enable(false);
-        else if(strcmp(which, "again") == 0) Compiled::forget();
-        printf("compile: %s\n", Compiled::enabled() ? "on" : "off");
-        return true;
-    }
     if(strncmp(line, "resume check", 12) == 0)
     {
         const char *which = line + 12;

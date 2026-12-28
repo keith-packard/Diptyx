@@ -148,6 +148,9 @@ private:
     void close();
 };
 
+// The book's folder on the card made ready for it (emptied if another version of the book
+// filled it): whether it can be used, as for its pictures' masters.
+bool prepare(const std::string &bookPath);
 // The folder of the book at bookPath's compiled chapters, and a chapter's files there.
 std::string folder(const std::string &bookPath);
 std::string chapterFile(const std::string &bookPath, const std::string &path, const char *extension);

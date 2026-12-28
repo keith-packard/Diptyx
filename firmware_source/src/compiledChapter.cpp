@@ -53,8 +53,10 @@ static const char *const KEPT_ATTRIBUTES[] = {"id", "src", "href", "xlink:href",
 
 namespace Compiled {
 
-// Without PSRAM on unless DUODECIMO_COMPILED is 0; with PSRAM off unless it is set and not 0.
-static bool on = getenv("DUODECIMO_COMPILED") ? atoi(getenv("DUODECIMO_COMPILED")) != 0 : !BOARD_PSRAM;
+// Off on every board: chapters are laid out in a single pass from their source (the static
+// memory plan, decided 2026-12-28), and the compiler goes with the XML reader's fixed records
+// and the cascade's fixed tables. The book's folder stays, for its pictures' masters.
+static bool on = false;
 
 bool enabled() { return on; }
 void enable(bool value) { on = value; }
@@ -132,6 +134,9 @@ void forget()
 
 // The book's folder made, and emptied if what it holds was compiled from another file of the
 // book or by another version of the compiler. Checked once for each book while it is open.
+static bool ready(const std::string &bookPath);
+bool prepare(const std::string &bookPath) { return ready(bookPath); }
+
 static bool ready(const std::string &bookPath)
 {
     if (checked == bookPath) return true;

@@ -2109,7 +2109,9 @@ struct MasterWriter : RowOutput {
 
 std::string Image::masterPath() const
 {
-    if (basePath.empty() || !Compiled::enabled()) return std::string();
+    // The book's folder, kept for this version of it (Compiled::prepare), whether its chapters
+    // are compiled or not.
+    if (basePath.empty() || !Compiled::prepare(basePath)) return std::string();
     return Compiled::pictureFile(basePath, imagePath, alphaOnly);
 }
 
