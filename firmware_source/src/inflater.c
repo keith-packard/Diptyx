@@ -31,7 +31,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define WINDOW (INFLATER_PIECE * INFLATER_PIECES)
+#define WINDOW INFLATER_WINDOW
 #define FAST_BITS 9
 #define MAX_BITS 15
 
@@ -264,6 +264,7 @@ static InflaterStatus run(Inflater *s, const uint8_t **in, size_t *inLength, uin
                 if (n > *outLength) n = *outLength;
                 if (piece) {
                     if (n > INFLATER_PIECE - position % INFLATER_PIECE) n = INFLATER_PIECE - position % INFLATER_PIECE;
+                    if (n > WINDOW - position) n = WINDOW - position;   // the window wraps there
                     memcpy(piece + position % INFLATER_PIECE, *in, n);
                 }
                 memcpy(*out, *in, n);
@@ -407,6 +408,9 @@ static InflaterStatus run(Inflater *s, const uint8_t **in, size_t *inLength, uin
                 if (n > *outLength) n = *outLength;
                 if (n > INFLATER_PIECE - position % INFLATER_PIECE) n = INFLATER_PIECE - position % INFLATER_PIECE;
                 if (n > INFLATER_PIECE - from % INFLATER_PIECE) n = INFLATER_PIECE - from % INFLATER_PIECE;
+                // Nor past the window's end, where it wraps, for either.
+                if (n > WINDOW - position) n = WINDOW - position;
+                if (n > WINDOW - from) n = WINDOW - from;
                 uint8_t *to = piece + position % INFLATER_PIECE;
                 const uint8_t *source = s->pieces[from / INFLATER_PIECE] + from % INFLATER_PIECE;
                 if (n <= s->copyDistance) {

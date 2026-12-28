@@ -37,7 +37,11 @@
 extern "C" {
 #endif
 
-enum { INFLATER_PIECE = 4096, INFLATER_PIECES = 8 };   // a 32 KB window
+// A 32 KB window in pieces of a little less than 4 KB, so two of them, each with its heap's
+// few bytes, fill one page of the pools' (allocation.h): at 4 KB each piece took a page of
+// its own, and the window eight pages rather than five. Its last piece reaches past the
+// window's end, which nothing reads.
+enum { INFLATER_WINDOW = 32768, INFLATER_PIECE = 4064, INFLATER_PIECES = (INFLATER_WINDOW + INFLATER_PIECE - 1) / INFLATER_PIECE };
 
 typedef enum {
     INFLATER_MORE = 0,        // all input taken or all output given; call again with more
