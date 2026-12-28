@@ -459,6 +459,14 @@ static void consoleTask(void *) noexcept
                     int failed = stat(path, &st) != 0 ? -1 : S_ISDIR(st.st_mode) ? rmdir(path) : unlink(path);
                     printf("rm: %s: %s\n", path, failed ? strerror(errno) : "removed");
                 }
+                // The least of each task's stack left free since it began (its high-water mark):
+                // what sizing BOARD_MAIN_STACK and BOARD_CONSOLE_STACK is measured by.
+                else if (strcmp(line, "stack") == 0) {
+                    printf("stack: main %u of %u bytes never used, console %u of %u\n",
+                           mainTaskHandle ? (unsigned)uxTaskGetStackHighWaterMark(mainTaskHandle) : 0u,
+                           (unsigned)BOARD_MAIN_STACK, (unsigned)uxTaskGetStackHighWaterMark(nullptr),
+                           (unsigned)BOARD_CONSOLE_STACK);
+                }
                 else if (strcmp(line, "stall") == 0) reportStall();
                 else if (strcmp(line, "where") == 0) reportWhere();
                 else if (strcmp(line, "blocks") == 0) heapBlocks();
