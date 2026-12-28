@@ -386,8 +386,6 @@ static void failDump() {}
 bool Memory::startPages(size_t reserve)
 {
     if (BOARD_PSRAM || pageTotal) return pageTotal > 0;
-    kept.limitPages(BOARD_KEPT_PAGES);
-    faces.limitPages(BOARD_FACE_PAGES);
     // The largest pieces of the heap, until what is left is the reserve: the other tasks and
     // the C library have the smaller pieces.
     while (spanCount < MOST_SPANS && pageTotal < MOST_PAGES) {
@@ -557,8 +555,29 @@ int Memory::enterMode(Pool &mode)
     return left;
 }
 
+// Without PSRAM, each pool's most pages: the budget table. Every component's blocks come from a
+// pool of its own (Memory::heapAllowed), and the pools present at once in each phase fit the
+// pages: always lasting, faces, kept, and the mode's (12); then, laying a chapter out, view,
+// xml, and the layout's arena (5); compiling a chapter, xml and compile (5); or making a
+// picture's master, picture (5). A pool at its cap makes room within its own pages, its caches
+// giving way, else refuses: what it holds is what a component must fit, by construction.
+// Measured unbounded (2026-12-27, the real and TrueType books): lasting 3 to 5, faces 4 to 6,
+// kept 2 to 4, book 3 to 4, xml 2 to 4, arena 2 to 3, compile 6 to 7, picture 10 to 11.
+static const struct {
+    const char *name;
+    int pages;
+} POOL_CAPS[] = {
+    {"lasting", 3}, {"faces", 4}, {"kept", 2}, {"menus", 3}, {"book", 3}, {"json", 1},
+    {"view", 1},    {"xml", 2},   {"arena", 2}, {"compile", 3}, {"picture", 5},
+};
+
 bool Memory::Pool::bind()
 {
+    if (!BOARD_PSRAM && !pageLimit) {
+        for (const auto &cap : POOL_CAPS)
+            if (!strcmp(cap.name, name)) pageLimit = cap.pages;
+        if (!pageLimit) ESP_LOGE(TAG, "%s: a pool with no cap in the budget table (POOL_CAPS)", name);
+    }
     for (int i = 0; i < SLOTS; i++)
         if (!slots[i].inUse) {
             Slot &s = slots[i];

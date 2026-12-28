@@ -82,17 +82,8 @@
 // logged as the book opens (24 KB overflowed laying out a page of text).
 #define BOARD_CONSOLE_STACK 4096
 #define BOARD_MAIN_STACK (30 * 1024)
-// The most pages the caches (Memory::kept) hold: the glyphs, the style memo and rules read
-// from the card; and FreeType's (Memory::faces), the open faces (35 KB for Programming
-// Rust's). Together, at 7, what they asked past it filled the heap left to the C library,
-// and Programming Rust's walk in the X3's simulator ran out of memory 127 times at 8 pages,
-// once at 9 or 10.
-#ifndef BOARD_KEPT_PAGES
-#define BOARD_KEPT_PAGES 5
-#endif
-#ifndef BOARD_FACE_PAGES
-#define BOARD_FACE_PAGES 6
-#endif
+// Each pool's most pages, the caches' and FreeType's among them, are the budget table in
+// allocation.cpp (POOL_CAPS).
 // The frame is one plane, any ink, and what drew its grays is kept in a display list,
 // drawn again for each plane the panel takes (displayList.h): two planes were 104 KB of the
 // heap. (The simulator may set it 0, to compare.)
@@ -118,10 +109,6 @@
 #define BOARD_CACHE_POOL ((1024 + 256 + 3 * 1024 + 1024) * 1024)
 #undef BOARD_PAGE_RESERVE
 #define BOARD_PAGE_RESERVE 0
-#undef BOARD_KEPT_PAGES
-#define BOARD_KEPT_PAGES 0
-#undef BOARD_FACE_PAGES
-#define BOARD_FACE_PAGES 0
 #undef BOARD_ONE_PLANE
 #define BOARD_ONE_PLANE 0
 #endif
@@ -144,8 +131,6 @@
 #define BOARD_CACHE_POOL ((1024 + 256 + 3 * 1024 + 1024) * 1024)
 // PSRAM's heap stays whole enough without pages (Memory's pages, allocation.h): none are taken.
 #define BOARD_PAGE_RESERVE 0
-#define BOARD_KEPT_PAGES 0
-#define BOARD_FACE_PAGES 0
 #define BOARD_ONE_PLANE 0
 // Notes, written with a Bluetooth keyboard (noteEditor.h).
 #define BOARD_NOTES 1
