@@ -2137,9 +2137,12 @@ void HtmlParser::nextPage(int remaining)
     return;
   }
   // Where the new page begins, as the right page's start is recorded below: counting, or
-  // drawing once the layout is under way (a preview's skipped pages are not laid out).
+  // drawing once the layout is under way (a preview's skipped pages are not laid out). Never
+  // in a box's own layout, measured or drawn (measureBox, drawBox), whose pages are not the
+  // chapter's: such a start, recorded first and usable, without the floats then waiting,
+  // drew floats-x1's second page without the two boxes waiting for it.
   bool passing = (passedStarts || passedInto) && !indexingMode && (previewElement < 0 || previewStarted);
-  if(((pageStarts || startsInto) && indexingMode) || passing)
+  if((((pageStarts || startsInto) && indexingMode) || passing) && !measuring && !boxFloatElement)
   {
     Book::PageStart start;
     start.forced = contentParser->forcedBreak;
@@ -2217,6 +2220,9 @@ std::string HtmlParser::resumeStateHere(const xml::XMLElement &element) const
       settingInlinePicture || figure || breakPending || !tableColumns.empty() || !contentParser->lineEmpty() ||
       !doc || doc->SiblingsComplete() || doc->Utf16() || element.StartOffset() < 0)
     return std::string();
+  // Nor while floats wait for a page or are set beside the lines: the state does not carry
+  // them, and reading resumed there lost them (floats-x1's boxes waiting for its second page).
+  if (!contentParser->pageFloats.empty() || contentParser->hasFloats()) return std::string();
   char state[160];
   snprintf(state, sizeof state, "t=%d e=%d i=%d a=%d p=%d n=%d c=%d h=%d d=%u l=", textNodeIndex, currentElementIndex,
            isNewLine, afterBreak, preStart, precedingWhiteSpace, preColumn, contentParser->afterHeading,
