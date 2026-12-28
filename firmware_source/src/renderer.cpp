@@ -524,12 +524,20 @@ std::vector<int> decodeHtmlEntities(const std::vector<int>& input, bool keepSpac
 
 void utf8ToCodePoints(std::string_view utf8, std::vector<int>& codepoints) {
     codepoints.clear();
+    codepoints.reserve(utf8.size()); // at most one code point per byte, in one allocation
+    utf8ToCodePoints(utf8, codepoints, SIZE_MAX);
+}
+
+size_t utf8ToCodePoints(std::string_view utf8, std::vector<int>& codepoints, size_t most) {
+    if (most != SIZE_MAX) {
+        codepoints.clear();
+        codepoints.reserve(std::min(most, utf8.size()));
+    }
     // A sequence cut short by the end of the text reads zeros for its missing bytes.
     auto at = [&](size_t k) -> uint8_t { return k < utf8.size() ? static_cast<uint8_t>(utf8[k]) : 0; };
-    codepoints.reserve(utf8.size()); // at most one code point per byte, in one allocation
 
     size_t i = 0;
-    while (i < utf8.size()) {
+    while (i < utf8.size() && codepoints.size() < most) {
         uint8_t c = static_cast<uint8_t>(utf8[i]);
         int codepoint = 0;
         int bytes = 0;
@@ -565,7 +573,7 @@ void utf8ToCodePoints(std::string_view utf8, std::vector<int>& codepoints) {
         codepoints.push_back(codepoint);
         i += bytes;
     }
-
+    return std::min(i, utf8.size());
 }
 
 std::vector<int> utf8ToCodePoints(const std::string& utf8) {
@@ -1091,8 +1099,8 @@ static constexpr size_t LINE_MOST = 128;
 
 int Renderer::textWidthIn(const std::string &utf8, const FontHandler::TextStyle &style)
 {
-    std::vector<int> codes = utf8ToCodePoints(utf8);
-    if (codes.size() > LINE_MOST) codes.resize(LINE_MOST);
+    std::vector<int> codes;
+    utf8ToCodePoints(utf8, codes, LINE_MOST);
     std::vector<TextCharacter> chars;
     setText(codes, style, chars);
     return textLineWidth(chars);
@@ -1100,8 +1108,8 @@ int Renderer::textWidthIn(const std::string &utf8, const FontHandler::TextStyle 
 
 int Renderer::drawTextIn(int x, int baseline, const std::string &utf8, const FontHandler::TextStyle &style, bool color)
 {
-    std::vector<int> codes = utf8ToCodePoints(utf8);
-    if (codes.size() > LINE_MOST) codes.resize(LINE_MOST);
+    std::vector<int> codes;
+    utf8ToCodePoints(utf8, codes, LINE_MOST);
     std::vector<TextCharacter> chars;
     setText(codes, style, chars);
     if (!mirroring()) return drawTextLine(x, baseline, codes, chars, color);
@@ -1130,8 +1138,9 @@ static bool cuttable(const std::vector<int> &codes, size_t i)
 
 std::string Renderer::fitText(const std::string &utf8, const FontHandler::TextStyle &style, int width)
 {
-    std::vector<int> codes = utf8ToCodePoints(utf8);
-    // Longer than a line could be, it is cut: only its beginning is set.
+    // Longer than a line could be, it is cut: only its beginning is read and set.
+    std::vector<int> codes;
+    utf8ToCodePoints(utf8, codes, LINE_MOST + 1);
     bool longer = codes.size() > LINE_MOST;
     if (longer) codes.resize(LINE_MOST);
     std::vector<TextCharacter> chars;
@@ -1151,11 +1160,24 @@ std::string Renderer::fitText(const std::string &utf8, const FontHandler::TextSt
     return toUtf8(codes, 0, k) + "…";
 }
 
+// Wrapped, the text is read a line's worth at a time (LINE_MOST and one more characters, from
+// where the last line ended), and into at most as many lines as a page holds, the last ending
+// in an ellipsis when the text goes on: a title of any length costs what a page shows.
 std::vector<std::string> Renderer::wrapText(const std::string &utf8, const FontHandler::TextStyle &style, int width)
 {
-    std::vector<int> codes = utf8ToCodePoints(utf8);
-    size_t n = codes.size();
+    const size_t mostLines = std::max(1, EPD_WIDTH / std::max(1, (int)style.pixels));
+    std::string_view rest(utf8);
+    std::vector<int> codes;
     std::vector<TextCharacter> chars;
+    size_t n = 0;
+    bool more = false;   // the text goes on past the characters read
+    // The characters from where a line begins, as many as a line could hold and one more.
+    auto read = [&]() {
+        size_t bytes = utf8ToCodePoints(rest, codes, LINE_MOST + 1);
+        n = codes.size();
+        more = bytes < rest.size();
+        return bytes;
+    };
     // The width of codes[from, to), less the spaces it ends with; past LINE_MOST characters,
     // wider than any line, unmeasured.
     auto measure = [&](size_t from, size_t to) {
@@ -1172,34 +1194,52 @@ std::vector<std::string> Renderer::wrapText(const std::string &utf8, const FontH
         if ((codes[i - 1] == ' ' && codes[i] != ' ') || breakBetween(codes[i - 1], codes[i])) return 2;
         return TextSetter::clusterBoundary(codes[i - 1], codes[i]) ? 1 : 0;
     };
+    // The bytes codes[0, k) took, as they are read again.
+    auto bytesOf = [&](size_t k) {
+        std::vector<int> again;
+        size_t bytes = utf8ToCodePoints(rest, again, k);
+        return std::max<size_t>(bytes, 1);
+    };
     std::vector<std::string> lines;
-    size_t start = 0;
-    while (start < n) {
+    while (!rest.empty()) {
+        read();
+        size_t start = 0;
         while (start < n && codes[start] == ' ') start++;
-        if (start >= n) break;
-        if (measure(start, n) <= width) {
-            lines.push_back(toUtf8(codes, start, n));
+        if (start >= n && !more) break;
+        if (start > 0) {
+            rest.remove_prefix(std::min(rest.size(), bytesOf(start)));
+            continue;
+        }
+        if (n == 0) break;
+        bool last = lines.size() + 1 >= mostLines;
+        if (!more && measure(0, n) <= width) {
+            lines.push_back(toUtf8(codes, 0, n));
+            break;
+        }
+        if (last) {
+            // The page holds no more: what is left, shortened, ends with an ellipsis.
+            lines.push_back(fitText(toUtf8(codes, 0, std::min(n, LINE_MOST)) + "…", style, width));
             break;
         }
         size_t word = 0, cluster = 0;
-        for (size_t i = start + 1; i < n && i <= start + LINE_MOST; i++) {
+        for (size_t i = 1; i < n && i <= LINE_MOST; i++) {
             int kind = opportunity(i);
             if (!kind) continue;
-            if (measure(start, i) > width) break;
+            if (measure(0, i) > width) break;
             (kind == 2 ? word : cluster) = i;
         }
         size_t end = word ? word : cluster;
         if (!end) {
             // Not even the first word fits: it is shortened.
-            end = start + 1;
+            end = 1;
             while (end < n && opportunity(end) != 2) end++;
-            lines.push_back(fitText(toUtf8(codes, start, end), style, width));
+            lines.push_back(fitText(toUtf8(codes, 0, end), style, width));
         } else {
-            size_t last = end;
-            while (last > start && codes[last - 1] == ' ') last--;
-            lines.push_back(toUtf8(codes, start, last));
+            size_t kept = end;
+            while (kept > 0 && codes[kept - 1] == ' ') kept--;
+            lines.push_back(toUtf8(codes, 0, kept));
         }
-        start = end;
+        rest.remove_prefix(std::min(rest.size(), bytesOf(end)));
     }
     return lines;
 }

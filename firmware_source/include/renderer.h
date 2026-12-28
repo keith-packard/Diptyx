@@ -27,6 +27,8 @@ void ISO8859_1ToCodePoints(std::string_view input, std::vector<int>& codepoints)
 std::vector<int> utf8ToCodePoints(const std::string& utf8);
 // These forms fill a vector the caller keeps, which then rarely needs allocating.
 void utf8ToCodePoints(std::string_view utf8, std::vector<int>& codepoints);
+// At most most code points of utf8, from its start: the bytes they took.
+size_t utf8ToCodePoints(std::string_view utf8, std::vector<int>& codepoints, size_t most);
 // Decode a text node's entities. Runs of white space collapse to one space, unless
 // keepSpaces (white-space: pre) keeps spaces and tabs, and keepNewlines keeps line breaks
 // as '\n'. A no-break space stays U+00A0, which is set as a space without a line break.
