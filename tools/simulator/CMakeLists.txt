@@ -211,7 +211,7 @@ set(FIRMWARE_SOURCES pageShowcase fileParser byteSource choiceBar orthography Tx
     softKeyboard ZipFile localTime hyphenator notificationHandler bidi styleHandler translation
     note miniCSS opds UIElements xmlTree tokenBound reader outlineFont device imageHandler contentParser
     htmlParser noteEditor renderer fontHandler Epub bookHandler menuHandler buttons keyMap console catalog cachePool
-    debugShow epd5in83b_V2 epdUc8279 edpif response displayList libraryCatalog art menuTitle bookRecord bookIndex pictureSizes chapterSheet compiledChapter stash pageStarts bookArray bidiStored floatQueue)
+    debugShow epd5in83b_V2 epdUc8279 edpif response displayList libraryCatalog art menuTitle bookRecord bookIndex pictureSizes chapterSheet compiledChapter stash pageStarts bookArray bidiStored floatQueue styleStack)
 list(TRANSFORM FIRMWARE_SOURCES PREPEND "${FW}/src/")
 list(TRANSFORM FIRMWARE_SOURCES APPEND ".cpp")
 

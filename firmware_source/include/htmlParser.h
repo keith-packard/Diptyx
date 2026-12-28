@@ -15,6 +15,7 @@
 #include "tocAnchors.h"
 #include <Epub.h>
 #include "styleHandler.h"
+#include "styleStack.h"
 #include <string_view>
 #include "bookHandler.h"
 #include "ZipFile.h"
@@ -61,11 +62,11 @@ private:
     // its ::first-letter. Each lasts until the next call.
     const StyleMap &declarationsOf(const xml::XMLElement &element);
     const StyleMap &firstLetterOf(const xml::XMLElement &element);
-    // Each open element's style, outermost first. A deque, so each is an allocation of its
-    // own (a Style is about 350 bytes): kept as one array, elements 26 deep (the deepest of 960
-    // books) asked for 11 KB in one piece as it doubled, and 64 (TokenBound::DEPTH_MOST) for
-    // 22 KB; and a style's place does not move as more are added.
-    using Styles = std::deque<Style>;
+    // Each open element's style, outermost first (styleStack.h). Not one array: a Style is
+    // about 350 bytes, and elements 26 deep (the deepest of 960 books) asked for 11 KB in one
+    // piece as it doubled, and 64 (TokenBound::DEPTH_MOST) for 22 KB. Without PSRAM, only the
+    // innermost few are in memory.
+    using Styles = StyleStack;
     // An element in the body whose style is on styleHierarchy. openElements holds them,
     // innermost last.
     struct OpenElement {
