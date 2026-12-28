@@ -157,6 +157,9 @@ namespace Memory {
         static void report();
         // The pages no pool holds; -1 without pages.
         static int freePages();
+        // The pages the current pool may still take under its cap (POOL_CAPS), and the free
+        // pages; -1 without pages.
+        static int currentRoom();
 #if defined(DIPTYX_SIMULATOR) && defined(__linux__)
         // In the simulator, each pool's blocks with their call stacks, to DIR/NAME.tsv in the
         // heap dumps' form (the console's "pools dump DIR").

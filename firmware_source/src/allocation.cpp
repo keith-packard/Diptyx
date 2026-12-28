@@ -557,9 +557,9 @@ int Memory::enterMode(Pool &mode)
 
 // Without PSRAM, each pool's most pages: the budget table. Every component's blocks come from a
 // pool of its own (Memory::heapAllowed), and the pools present at once in each phase fit the
-// pages: always lasting, faces, kept, and the mode's (12); then, laying a chapter out, view,
-// xml, and the layout's arena (5); compiling a chapter, xml and compile (5); or making a
-// picture's master, picture (5). A pool at its cap makes room within its own pages, its caches
+// pages: always lasting, faces, kept, and the mode's (11); then, laying a chapter out, view,
+// xml, and the layout's arena (6); compiling a chapter, xml and compile (6); or making a
+// picture's master, picture (6). A pool at its cap makes room within its own pages, its caches
 // giving way, else refuses: what it holds is what a component must fit, by construction.
 // Measured unbounded (2026-12-27, the real and TrueType books): lasting 3 to 5, faces 4 to 6,
 // kept 2 to 4, book 3 to 4, xml 2 to 4, arena 2 to 3, compile 6 to 7, picture 10 to 11.
@@ -567,13 +567,19 @@ static const struct {
     const char *name;
     int pages;
 } POOL_CAPS[] = {
-    {"lasting", 3}, {"faces", 4}, {"kept", 2}, {"menus", 3}, {"book", 3}, {"json", 1},
-    {"view", 1},    {"xml", 2},   {"arena", 2}, {"compile", 3}, {"picture", 5},
+    {"lasting", 2}, {"faces", 4}, {"kept", 2}, {"menus", 3}, {"book", 3}, {"json", 1},
+    {"view", 1},    {"xml", 3},   {"arena", 2}, {"compile", 3}, {"picture", 6},
 };
 
 bool Memory::Pool::bind()
 {
-    if (!BOARD_PSRAM && !pageLimit) {
+#ifdef DIPTYX_SIMULATOR
+    // $DUODECIMO_UNCAPPED: no caps, for checking on a large heap that a change keeps the pages.
+    static const bool uncapped = getenv("DUODECIMO_UNCAPPED") != nullptr;
+#else
+    static const bool uncapped = false;
+#endif
+    if (!BOARD_PSRAM && !pageLimit && !uncapped) {
         for (const auto &cap : POOL_CAPS)
             if (!strcmp(cap.name, name)) pageLimit = cap.pages;
         if (!pageLimit) ESP_LOGE(TAG, "%s: a pool with no cap in the budget table (POOL_CAPS)", name);
@@ -789,6 +795,16 @@ int Memory::Pool::freePages()
     return free;
 }
 
+int Memory::Pool::currentRoom()
+{
+    if (!pageTotal) return -1;
+    Pool *pool = currentPool ? currentPool : modeOf;
+    int free = freePages();
+    if (!pool->pageLimit) return free;
+    int held = pool->slot >= 0 ? slots[pool->slot].pages : 0;
+    return std::min(free, std::max(0, pool->pageLimit - held));
+}
+
 void Memory::Pool::report()
 {
     if (!pageTotal) return;
@@ -983,6 +999,10 @@ static void *fromHeap(std::size_t size, void *caller, bool test)
         if (!Memory::release()) break;
     }
     failed++;
+#if defined(DIPTYX_SIMULATOR) && defined(__linux__)
+    // The caller as an offset into the simulator, for addr2line.
+    caller = (void *)((uintptr_t)caller - (uintptr_t)&__executable_start);
+#endif
     ESP_LOGE(TAG, "%s allocation of %u bytes failed, from %p; PSRAM %u free, largest %u",
              test ? "test: injected" : "out of memory:", (unsigned)size, caller,
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_CONTENT),
