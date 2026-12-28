@@ -959,6 +959,16 @@ void Memory::report(const char *where, const char *what) noexcept
 
 #ifdef DIPTYX_SIMULATOR
 extern "C" void *__libc_malloc(size_t);
+// The computer's own malloc, around the heap model (heap.cpp); under AddressSanitizer, its
+// malloc, as the sanitizer's free takes what glibc's gave for a block it never made.
+static void *computerMalloc(size_t size)
+{
+#ifdef __SANITIZE_ADDRESS__
+    return malloc(size);
+#else
+    return __libc_malloc(size);
+#endif
+}
 static thread_local int unfailing = 0;
 Memory::Unfailing::Unfailing() { unfailing++; }
 Memory::Unfailing::~Unfailing() { unfailing--; }
@@ -1024,7 +1034,7 @@ static void *allocate(std::size_t size, void *caller)
     // took the book's memory, and once they were full it threw through the C library's
     // stat, which ended the simulator (Rust in Action).
     if (unfailing) {
-        if (void *block = __libc_malloc(size)) return block;
+        if (void *block = computerMalloc(size)) return block;
         throw std::bad_alloc();
     }
 #endif
