@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 #include "miniCSS.h"
 
@@ -22,9 +23,10 @@ enum Clear { CLEAR_NONE = 0, CLEAR_LEFT = 1, CLEAR_RIGHT = 2, CLEAR_BOTH = 3 };
 enum ListStyle { LIST_DISC, LIST_CIRCLE, LIST_SQUARE, LIST_DECIMAL, LIST_LOWER_ALPHA, LIST_UPPER_ALPHA,
                  LIST_LOWER_ROMAN, LIST_UPPER_ROMAN, LIST_NONE };
 
-// The computed style of an element, from the book's CSS. Lengths are in panel pixels.
-class Style {
-public:
+// The computed style of an element, from the book's CSS. Lengths are in panel pixels. Its
+// values, all but its strings, are a StyleValues of their own, copied as bytes, so a float
+// waiting for a page can be kept on the card with its style (contentParser.h's FloatQueue).
+struct StyleValues {
     // These properties are inherited.
     int pixels = 0;      // the font size, in pixels per em
     int bold = 0;
@@ -104,13 +106,22 @@ public:
     // float-defer: a page float is set this many pages later, or, negative, on the chapter's
     // last page (-1, as "last" sets it) or so many before it.
     int floatDefer = 0;
-    std::string floatOffset; // float-offset: how far a float is pushed from the edge it floats to
     int shapeThreshold = 0;  // shape-image-threshold, as an alpha from 0 to 255
-    // snap-block() and snap-inline(): the distance from the page's top or foot, or the
-    // column's left or right, within which it floats there, and the edges it may: 0 near
-    // (either), 1 start (the top) or left, 2 end (the foot) or right.
-    std::string snapLength;
+    // The edges snap-block() and snap-inline() may float it to: 0 near (either), 1 start (the
+    // top) or left, 2 end (the foot) or right; Style's snapLength gives the distance.
     int snapEdge = 0;
+
+protected:
+    int parentPixels = 0; // the parent's font size, which em and % font sizes are relative to
+};
+static_assert(std::is_trivially_copyable<StyleValues>::value, "a style's values are copied as bytes");
+
+class Style : public StyleValues {
+public:
+    std::string floatOffset; // float-offset: how far a float is pushed from the edge it floats to
+    // snap-block() and snap-inline(): the distance from the page's top or foot, or the
+    // column's left or right, within which it floats there (snapEdge the edges it may).
+    std::string snapLength;
     std::string shapeOutside; // a float's shape-outside, as given, and its shape-margin
     std::string shapeMargin;
 
@@ -132,9 +143,6 @@ public:
 
     // The book's language (dc:language, a Hyphenator::languageId), which its root style takes.
     static int bookLanguage;
-
-private:
-    int parentPixels = 0; // the parent's font size, which em and % font sizes are relative to
 };
 
 // This converts a CSS length to panel pixels: em and ex of a font size, rem of the book's
