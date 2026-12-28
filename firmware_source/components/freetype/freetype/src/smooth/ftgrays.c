@@ -2043,7 +2043,16 @@ typedef ptrdiff_t  FT_PtrDist;
 
     /* allocate memory based on empirical estimate from CJK fonts */
     estimate = ( ras.max_ex - ras.min_ex + ras.max_ey - ras.min_ey ) * 10UL;
+#if defined( DIPTYX_BOARD_X3 )
+    /* Diptyx: the pool on the stack alone, whatever the estimate: a glyph */
+    /* whose cells do not fit is rendered in bands, each half the last,   */
+    /* as gray_convert_glyph does on an overflow, rather than taking a    */
+    /* buffer from the heap, which on the X3 a glyph of a heading or a    */
+    /* large size could not have, the glyph then left out.               */
+    if ( 0 )
+#else
     if ( estimate > FT_MAX_GRAY_POOL )
+#endif
     {
       FT_Error   error;
       FT_Memory  memory = (FT_Memory)((gray_PRaster)raster)->memory;

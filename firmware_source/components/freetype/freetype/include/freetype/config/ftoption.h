@@ -443,8 +443,18 @@ FT_BEGIN_HEADER
    * converters.  Use this option to limit the stack usage.  The memory
    * requirements are proportional to size and complexity of a given glyph.
    * FreeType's rasterizers switch to dynamic allocations when necessary.
+   *
+   * Diptyx: 8 KB on the X3, whose main task's stack holds the pool (in
+   * gray_raster_render) under the deepest layout: 16 KB left the task 8 KB
+   * reading, and a float's box read again overflowed it. 8 KB holds about
+   * 512 cells, a glyph of some 50 pixels' width and height together;
+   * larger glyphs take their cells from FreeType's heap, as past 16 KB.
    */
+#if defined( DIPTYX_BOARD_X3 )
+#define FT_RENDER_POOL_SIZE  8192L
+#else
 #define FT_RENDER_POOL_SIZE  16384L
+#endif
 
 
   /**************************************************************************
