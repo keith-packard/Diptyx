@@ -305,6 +305,16 @@ void dumpPool(int slot, const char *path)
             fprintf(f, "\tduodecimo-simulator+%#lx", (unsigned long)((uintptr_t)s.frames[i] - (uintptr_t)&__executable_start));
         fprintf(f, "\n");
     }
+    // Its free blocks, segment by segment, with the segment's first page as their mark.
+    for (int page = 0; page < pageTotal; page++) {
+        if (pageInfo[page].slot != slot || pageInfo[page].first != page) continue;
+        struct Walk { FILE *f; int page; } walk{f, page};
+        tlsf_walk_pool(pageAddress(page), [](void *block, size_t size, int used, void *user) {
+            Walk &w = *static_cast<Walk *>(user);
+            if (!used) fprintf(w.f, "%ld\t%u\tfree\t%d\n", (long)(uintptr_t)block, (unsigned)size, w.page);
+            return true;
+        }, &walk);
+    }
     fclose(f);
 }
 // POOL_PEAK_DUMP=DIR: each pool dumped to DIR/NAME.tsv at each new peak of its blocks' bytes,
@@ -331,13 +341,19 @@ void peakDump(const char *name, int slot, size_t use)
     dumpPool(slot, path);
     dumping = false;
 }
-// Each pool in use dumped to DIR/NAME.tsv.
+// Each pool in use dumped to DIR/NAME.tsv; a second of a name (an arena nested in another)
+// to DIR/NAME-2.tsv, and so on.
 void dumpEachPool(const char *dir)
 {
     for (int i = 0; i < SLOTS; i++) {
         if (!slots[i].inUse) continue;
+        const char *name = slots[i].pool ? slots[i].pool->name : "draining";
+        int same = 1;
+        for (int j = 0; j < i; j++)
+            if (slots[j].inUse && !strcmp(slots[j].pool ? slots[j].pool->name : "draining", name)) same++;
         char path[512];
-        snprintf(path, sizeof path, "%s/%s.tsv", dir, slots[i].pool ? slots[i].pool->name : "draining");
+        if (same > 1) snprintf(path, sizeof path, "%s/%s-%d.tsv", dir, name, same);
+        else snprintf(path, sizeof path, "%s/%s.tsv", dir, name);
         dumpPool(i, path);
     }
 }
@@ -608,6 +624,14 @@ bool Memory::Pool::bind()
     if (!BOARD_PSRAM && !pageLimit && !uncapped) {
         for (const auto &cap : POOL_CAPS)
             if (!strcmp(cap.name, name)) pageLimit = cap.pages;
+#ifdef DIPTYX_SIMULATOR
+        // $DUODECIMO_CAPS=NAME=PAGES,...: caps tried in place of the table's.
+        if (const char *caps = getenv("DUODECIMO_CAPS")) {
+            size_t length = strlen(name);
+            for (const char *at = caps; *at; at += strcspn(at, ","), at += *at == ',')
+                if (!strncmp(at, name, length) && at[length] == '=') pageLimit = atoi(at + length + 1);
+        }
+#endif
         if (!pageLimit) ESP_LOGE(TAG, "%s: a pool with no cap in the budget table (POOL_CAPS)", name);
     }
     for (int i = 0; i < SLOTS; i++)
@@ -974,7 +998,7 @@ static bool injected(size_t size)
 // allocation failed, its size and caller, before throwing. Its nothrow new calls the
 // throwing one inside a try, so it needs no replacing, but is replaced anyway so that
 // nothing depends on that.
-static void *fromHeap(std::size_t size, void *caller, bool test);
+static void *fromHeap(std::size_t size, void *caller, bool test, const Memory::Pool *asked = nullptr);
 #ifdef DIPTYX_SIMULATOR
 // In the simulator, every Nth allocation on the main task first has the caches give way
 // ($DUODECIMO_RELEASE_EVERY), as one that finds no room would: under AddressSanitizer, with
@@ -1016,7 +1040,7 @@ static void *allocate(std::size_t size, void *caller)
 
 // The heap's part of operator new: malloc, once more after the caches give way, else the
 // failure said and thrown.
-static void *fromHeap(std::size_t size, void *caller, bool test)
+static void *fromHeap(std::size_t size, void *caller, bool test, const Memory::Pool *asked)
 {
     // Once more after the caches give way, but not again: another task's release does not
     // repeat, and a second freeing of what the first freed finds nothing.
@@ -1029,10 +1053,26 @@ static void *fromHeap(std::size_t size, void *caller, bool test)
     // The caller as an offset into the simulator, for addr2line.
     caller = (void *)((uintptr_t)caller - (uintptr_t)&__executable_start);
 #endif
-    ESP_LOGE(TAG, "%s allocation of %u bytes failed, from %p; PSRAM %u free, largest %u",
-             test ? "test: injected" : "out of memory:", (unsigned)size, caller,
+    // The pool that refused it: the one asked, else the current one, when the pools were not
+    // left for the heap.
+    const Memory::Pool *pool = asked ? asked : outsidePools ? nullptr : currentPool ? currentPool : modeOf;
+    ESP_LOGE(TAG, "%s allocation of %u bytes in %s failed, from %p; PSRAM %u free, largest %u",
+             test ? "test: injected" : "out of memory:", (unsigned)size, pool ? pool->name : "the heap", caller,
              (unsigned)heap_caps_get_free_size(MALLOC_CAP_CONTENT),
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_CONTENT));
+#if defined(DIPTYX_SIMULATOR) && defined(__linux__)
+    // The first few, the calls that led to them, as offsets for addr2line.
+    static int traced = 0;
+    if (!test && traced++ < 8) {
+        void *frames[24];
+        int depth = backtrace(frames, 24);
+        char line[24 * 12 + 1], *at = line;
+        for (int i = 1; i < depth; i++)
+            at += snprintf(at, line + sizeof line - at, " %#lx",
+                           (unsigned long)((uintptr_t)frames[i] - (uintptr_t)&__executable_start));
+        ESP_LOGE(TAG, "failed allocation's calls:%s", line);
+    }
+#endif
     // The first time, the pools as they stand: what held the memory that ran out.
     static bool reported = false;
     if (!test && !reported) {
@@ -1058,7 +1098,7 @@ void *Memory::poolAllocate(Pool &pool, size_t bytes)
     bool test = injected(bytes);
     if (!test)
         if (void *block = pool.allocate(bytes)) return block;
-    return fromHeap(bytes, __builtin_return_address(0), test);
+    return fromHeap(bytes, __builtin_return_address(0), test, &pool);
 }
 
 void *operator new(std::size_t size) { return allocate(size, __builtin_return_address(0)); }
