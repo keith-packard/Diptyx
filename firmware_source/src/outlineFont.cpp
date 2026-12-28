@@ -88,8 +88,10 @@ static void counted(void *block, int sign)
 static void *psramAlloc(FT_Memory, long size)
 {
     void *block = Memory::faces.allocate(size);
-    if (!block) block = Memory::allocate(size, MALLOC_CAP_CONTENT);
-    if (!block) block = Memory::allocate(size);
+    // Where its pool refuses, the heap only where it may be used (Memory::heapAllowed): a
+    // face's block taken there outlived its mode's pool, pinning its pages.
+    if (!block && Memory::heapAllowed()) block = Memory::allocate(size, MALLOC_CAP_CONTENT);
+    if (!block && Memory::heapAllowed()) block = Memory::allocate(size);
     counted(block, 1);
     return block;
 }
@@ -98,13 +100,20 @@ static void psramFree(FT_Memory, void *block)
     counted(block, -1);
     if (!Memory::Region::give(block)) free(block);
 }
-static void *psramRealloc(FT_Memory, long, long newSize, void *block)
+static void *psramRealloc(FT_Memory memory, long, long newSize, void *block)
 {
+    // A new block (FreeType reallocates null to allocate): from its pool, as psramAlloc.
+    if (!block) return psramAlloc(memory, newSize);
     counted(block, -1);
     void *moved;
+    // A block of the pages is resized within its pool; one of the heap grows there only where
+    // the heap may be used.
     if (!Memory::Region::resize(block, newSize, moved)) {
-        moved = heap_caps_realloc(block, newSize, MALLOC_CAP_CONTENT);
-        if (!moved) moved = Memory::reallocate(block, newSize);
+        moved = nullptr;
+        if (Memory::heapAllowed()) {
+            moved = heap_caps_realloc(block, newSize, MALLOC_CAP_CONTENT);
+            if (!moved) moved = Memory::reallocate(block, newSize);
+        }
     }
     counted(moved ? moved : block, 1);
     return moved;
@@ -114,7 +123,7 @@ static void *psramRealloc(FT_Memory, long, long newSize, void *block)
 static uint8_t *glyphBits(size_t bytes)
 {
     if (void *bits = Memory::kept.allocate(bytes)) return static_cast<uint8_t *>(bits);
-    return static_cast<uint8_t *>(heap_caps_malloc(bytes, MALLOC_CAP_CONTENT));
+    return Memory::heapAllowed() ? static_cast<uint8_t *>(heap_caps_malloc(bytes, MALLOC_CAP_CONTENT)) : nullptr;
 }
 
 // FreeType's library and its modules, made by a mode's first face and freed as it ends

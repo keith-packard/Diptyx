@@ -2457,7 +2457,7 @@ void EpubParser::ChapterMember::evictOldest()
 
 void EpubParser::dropChapter(ChapterText *chapter)
 {
-  for (uint8_t *block : chapter->blocks) heap_caps_free(block);
+  for (uint8_t *block : chapter->blocks) memoryFree(block);
   CachePool::removed(m_chapterMember, chapter->size);
   m_chapterBytes -= chapter->size;   // reserved whole as it was first kept
   m_chapterCache.erase(std::find(m_chapterCache.begin(), m_chapterCache.end(), chapter));
@@ -2641,7 +2641,9 @@ long EpubParser::ChapterReader::readSome(char *buffer, size_t size)
       if (block == kept->blocks.size())
       {
         size_t bytes = blockBytes(kept->size, block);
-        uint8_t *more = (uint8_t *)heap_caps_malloc(bytes, MALLOC_CAP_CONTENT);
+        // A cache's (Memory::kept), within its pool's pages: without PSRAM, taken from the heap
+        // it was a cache in the memory left for the other tasks.
+        uint8_t *more = (uint8_t *)memoryKeptAllocate(bytes);
         if (!more)
         {
           kept->discard = true;

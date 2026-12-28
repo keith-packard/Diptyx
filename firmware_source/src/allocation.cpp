@@ -591,13 +591,24 @@ static void unpoison(void *, size_t) {}
 static void checkPool(tlsf_t tlsf, const char *where, size_t bytes);
 
 static bool outsidePools = false;
+bool Memory::heapAllowed()
+{
+    return !(pageTotal && !outsidePools && mainTask && xTaskGetCurrentTaskHandle() == mainTask);
+}
+
+// The heap's block for an allocator whose pool refused, where it may have one (heapAllowed);
+// else the refusal counted, as Memory::allocate counts its failures.
+static void *heapOtherwise(size_t bytes)
+{
+    if (Memory::heapAllowed()) return Memory::allocate(bytes);
+    if (bytes) failed++;
+    return nullptr;
+}
+
 #ifdef DIPTYX_SIMULATOR
 // The simulator's spill survey (tools/simulator/host/heap.cpp): whether an allocation now
 // belongs to a pool, made on the main task while the pages run, outside OutsidePools.
-extern "C" bool memorySpillWatched(void)
-{
-    return pageTotal && !outsidePools && mainTask && xTaskGetCurrentTaskHandle() == mainTask;
-}
+extern "C" bool memorySpillWatched(void) { return !Memory::heapAllowed(); }
 #endif
 #if defined(DIPTYX_SIMULATOR) && defined(HAVE_TLSF)
 extern "C" void tlsfSpillReport(void);
@@ -793,7 +804,7 @@ Memory::Arena::Pause::Pause() : Use(*modeOf) {}
 extern "C" void *memoryAllocate(size_t bytes)
 {
     if (void *block = Memory::Pool::take(bytes)) return block;
-    return Memory::allocate(bytes);
+    return heapOtherwise(bytes);
 }
 extern "C" void *memoryReallocate(void *p, size_t bytes)
 {
@@ -813,7 +824,7 @@ extern "C" void *memoryCallocate(size_t count, size_t bytes)
 extern "C" void *memoryKeptAllocate(size_t bytes)
 {
     if (void *block = Memory::kept.allocate(bytes)) return block;
-    return Memory::allocate(bytes);
+    return heapOtherwise(bytes);
 }
 extern "C" void *memoryKeptReallocate(void *p, size_t bytes)
 {
@@ -832,12 +843,12 @@ extern "C" void *memoryKeptCallocate(size_t count, size_t bytes)
 extern "C" void *memoryJsonAllocate(size_t bytes)
 {
     if (void *block = Memory::json.allocate(bytes)) return block;
-    return Memory::allocate(bytes);
+    return heapOtherwise(bytes);
 }
 extern "C" void *memoryXmlAllocate(size_t bytes)
 {
     if (void *block = Memory::xml.allocate(bytes)) return block;
-    return Memory::allocate(bytes);
+    return heapOtherwise(bytes);
 }
 extern "C" bool memoryPaged(const void *p) { return p && pageOf(p) >= 0; }
 extern "C" void memoryFree(void *p)
@@ -948,7 +959,7 @@ static void *fromHeap(std::size_t size, void *caller, bool test)
 {
     // Once more after the caches give way, but not again: another task's release does not
     // repeat, and a second freeing of what the first freed finds nothing.
-    for (int tries = 0; !test && tries < 2; tries++) {
+    for (int tries = 0; !test && Memory::heapAllowed() && tries < 2; tries++) {
         if (void *block = malloc(size)) return block;
         if (!Memory::release()) break;
     }

@@ -106,6 +106,12 @@ namespace Memory {
     // Take the heap's memory as pages, leaving reserve bytes for the other tasks and the C
     // library; whether any were taken.
     bool startPages(size_t reserve);
+    // Whether an allocation may come from the heap the pages leave: not one made on the main
+    // task while the pages run (outside OutsidePools), as every one of its components has a
+    // pool of its own, capped, which its blocks come from or which refuses them; a refusal
+    // stands, after the pool's caches give way within its pages, rather than spilling into
+    // the memory the other tasks and the C library live in.
+    bool heapAllowed();
 
     struct PoolAccess;   // allocation.cpp's, to its pools' accounts
     class Pool {
