@@ -30,6 +30,7 @@ public:
   int getCurrentPageInChapter(int currentPage) override;
   int getCurrentChapter(int currentPage) override;
   bool load(Book *activeBook) override;
+  bool streamTitle(const std::function<void(std::string_view)> &piece) override;
   bool renderPageToBuffers(int pageNumber, unsigned char *leftScreenBuffer, unsigned char *rightScreenBuffer, int pageCacheIndex=1) override;
   bool indexChapters() override;
   int parseTxtFile(char* content, size_t contentLength,int targetPage, unsigned char *leftScreenBuffer, unsigned char *rightScreenBuffer,bool indexingMode);

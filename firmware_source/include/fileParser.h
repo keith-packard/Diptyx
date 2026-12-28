@@ -10,6 +10,9 @@ public:
     FileParser(const std::string& path);
     virtual ~FileParser() = default;;
     virtual bool load(Book *activeBook) = 0;
+    // The book's whole title, given to piece as it is read from the book, without loading it
+    // (Book::streamTitle); false where the format's title is not read again so.
+    virtual bool streamTitle(const std::function<void(std::string_view)> &piece) { return false; }
     virtual bool renderPageToBuffers(int pageNumber, unsigned char *leftScreenBuffer, unsigned char *rightScreenBuffer, int pageCacheIndex=1) = 0;
     // While set, drawing a spread stops for a press waiting, returning false, as the
     // reader's prerendering of the spreads beside the one shown does.

@@ -1,6 +1,7 @@
 #pragma once
 #include <string>
 #include <string_view>
+#include <functional>
 #include <list>
 #include <memory>
 #include <vector>
@@ -91,6 +92,20 @@ public:
     // read before are read again: 1 resolves the OPF namespace's prefix, 2 reads the date.
     int metadataVersion = 0;
     static const int METADATA_VERSION = 2;
+    // A title is held to its first TITLE_HELD bytes, more than a notice or a line of the
+    // library shows, ended by "…" where it was cut (heldTitle); the whole is the book's, read
+    // again as it streams where it leaves the device (streamTitle). A test book's title of
+    // 10,000 words, held in each copy a notice made, kept the X3 from opening it.
+    static constexpr size_t TITLE_HELD = 512;
+    static std::string heldTitle(std::string_view whole);
+    // Whether a held title may have been cut: one cut is TITLE_HELD to TITLE_HELD + 3 bytes,
+    // ending in "…"; a whole title like it is read again too, the same.
+    static bool titleCut(const std::string &held);
+    // The whole title of the book at path, given to piece as it is read from the book where
+    // held was cut, else held itself.
+    static void streamTitle(const std::string &path, const std::string &held,
+                            const std::function<void(std::string_view)> &piece);
+    static std::string wholeTitle(const std::string &path, const std::string &held);
     int totalPageCount = 0;
     int chapterCount = 0;
     int currentPage = 0;

@@ -228,6 +228,42 @@ struct ContainerStream : xml::XMLVisitor {
   }
 };
 
+// The package's first title, within its first metadata element (or OEB 1.0's dc-metadata
+// within that), given to piece as its text streams past, in pieces of about a kilobyte
+// (xmlTree.cpp's TEXT_PIECE); the walk ends with it.
+struct TitleStream : xml::XMLVisitor {
+  const std::function<void(std::string_view)> &piece;
+  int depth = 0, titleDepth = 0;
+  bool found = false;
+  explicit TitleStream(const std::function<void(std::string_view)> &piece) : piece(piece) {}
+  bool VisitEnter(const xml::XMLElement &element, const xml::XMLAttribute *) override
+  {
+    const char *name = localName(element.Name());
+    depth++;
+    if (depth == 1) return strcmp(name, "package") == 0;
+    if (depth == 2) return strcmp(name, "metadata") == 0;
+    if (depth == 3 && strcasecmp(name, "dc-metadata") == 0) return true;
+    if ((depth == 3 || depth == 4) && strcasecmp(name, "title") == 0) {
+      found = true;
+      titleDepth = depth;
+      return true;
+    }
+    return false;
+  }
+  bool VisitExit(const xml::XMLElement &) override
+  {
+    // The title ends the walk, and so does the first metadata element without one.
+    bool end = (found && depth == titleDepth) || depth == 2;
+    depth--;
+    return !end;
+  }
+  bool Visit(const xml::XMLText &text) override
+  {
+    if (found && depth == titleDepth) piece(text.Value());
+    return true;
+  }
+};
+
 // rights.xml: its root element's name.
 struct RootNameStream : xml::XMLVisitor {
   bool seen = false;
@@ -774,6 +810,17 @@ struct NavStream : xml::XMLVisitor {
 };
 }
 
+bool EpubParser::streamTitle(const std::function<void(std::string_view)> &piece)
+{
+  // Its inflating takes its windows from the frame, as load's does.
+  FrameLoan loan;
+  std::string content_opf_file;
+  if (!find_content_opf_file(content_opf_file)) return false;
+  TitleStream title(piece);
+  readStreamed(zip, content_opf_file.c_str(), title);
+  return title.found;
+}
+
 bool EpubParser::parse_content_opf(std::string &content_opf_file)
 {
   // Read twice from one stream: its metadata as a tree, then its manifest and spine as they
@@ -812,7 +859,7 @@ bool EpubParser::parse_content_opf(std::string &content_opf_file)
     ESP_LOGE(TAG, "Missing title");
     m_title = std::string(m_path);
   }
-  else m_title = titleText;
+  else m_title = Book::heldTitle(titleText);
 
   // Find the identifiers that key obfuscated fonts: the one the package names unique (or
   // else the first), and the first urn:uuid one.
@@ -834,15 +881,15 @@ bool EpubParser::parse_content_opf(std::string &content_opf_file)
   if (!titles.empty())
   {
     const char *fileAs = opfAttribute(titles[0], "file-as");
-    if (fileAs) m_sortTitle = fileAs;
+    if (fileAs) m_sortTitle = Book::heldTitle(fileAs);
     const char *id = titles[0]->Attribute("id");
     for (auto meta = metadata->FirstChildElementIgnoreNamespace("meta"); meta && m_sortTitle.empty(); meta = meta->NextSiblingElementIgnoreNamespace("meta"))
     {
       const char *name = meta->Attribute("name"), *content = meta->Attribute("content");
       const char *refines = meta->Attribute("refines"), *property = meta->Attribute("property");
-      if (name && content && strcmp(name, "calibre:title_sort") == 0) m_sortTitle = content;
+      if (name && content && strcmp(name, "calibre:title_sort") == 0) m_sortTitle = Book::heldTitle(content);
       else if (id && refines && property && refines[0] == '#' && strcmp(refines + 1, id) == 0 &&
-               strcmp(property, "file-as") == 0 && meta->GetText()) m_sortTitle = meta->GetText();
+               strcmp(property, "file-as") == 0 && meta->GetText()) m_sortTitle = Book::heldTitle(meta->GetText());
     }
   }
   

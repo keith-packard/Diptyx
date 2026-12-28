@@ -4,6 +4,7 @@
 #include <unistd.h>
 #include <esp_log.h>
 #include <map>
+#include "frame.h"
 #include "xmlTree.h"
 #include "ZipFile.h"
 #include "CbzParser.h"
@@ -21,17 +22,21 @@ long readByteSource(void *source, char *buffer, size_t size)
     return (long)static_cast<ByteSource *>(source)->read(reinterpret_cast<uint8_t *>(buffer), size);
 }
 
-// ComicInfo.xml: the text of its root's Title and Writer children.
+// ComicInfo.xml: the text of its root's Title and Writer children, each held to its first
+// TREE_TEXT_MOST bytes, as a package's metadata is (more than Book::heldTitle keeps); or,
+// given titlePiece, the Title's whole text, passed on as it streams.
 struct ComicInfoStream : xml::XMLVisitor {
     int depth = 0;
     std::string *into = nullptr;
     std::string title, writer;
+    std::function<void(std::string_view)> titlePiece;
+    bool titleSeen = false;
     bool VisitEnter(const xml::XMLElement &element, const xml::XMLAttribute *) override
     {
         depth++;
         if (depth == 1) return strcmp(element.Name(), "ComicInfo") == 0;
         into = nullptr;
-        if (depth == 2 && strcmp(element.Name(), "Title") == 0) into = &title;
+        if (depth == 2 && strcmp(element.Name(), "Title") == 0) into = &title, titleSeen = true;
         else if (depth == 2 && strcmp(element.Name(), "Writer") == 0) into = &writer;
         return into != nullptr;
     }
@@ -43,7 +48,21 @@ struct ComicInfoStream : xml::XMLVisitor {
     }
     bool Visit(const xml::XMLText &text) override
     {
-        if (into && depth == 2) *into += text.Value();
+        if (!into || depth != 2) return true;
+        if (titlePiece && into == &title) {
+            titlePiece(text.Value());
+            return true;
+        }
+        size_t room = xml::XMLDocument::TREE_TEXT_MOST - std::min(into->size(), xml::XMLDocument::TREE_TEXT_MOST);
+        size_t length = strlen(text.Value());
+        into->append(text.Value(), std::min(room, length));
+        if (length > room) {
+            // Cut before a character the bound fell within.
+            size_t keep = into->size();
+            while (keep > 0 && (static_cast<unsigned char>((*into)[keep - 1]) & 0xc0) == 0x80) keep--;
+            if (keep > 0 && static_cast<unsigned char>((*into)[keep - 1]) >= 0xc0) keep--;
+            into->resize(keep);
+        }
         return true;
     }
 };
@@ -131,9 +150,22 @@ bool CbzParser::load(Book *activeBook)
     xml::XMLDocument doc;
     if (doc.ParseVisiting(readByteSource, stream.get(), &info) != xml::XML_SUCCESS)
         ESP_LOGE(TAG, "Could not parse ComicInfo.xml (%s)", doc.ErrorStr());
-    if (!info.title.empty()) activeBook->title = info.title;
+    if (!info.title.empty()) activeBook->title = Book::heldTitle(info.title);
     if (!info.writer.empty()) activeBook->author = info.writer;
     return true;
+}
+
+bool CbzParser::streamTitle(const std::function<void(std::string_view)> &piece)
+{
+    // Its inflating takes its windows from the frame, as a package's does (EpubParser::load).
+    FrameLoan loan;
+    std::unique_ptr<ByteSource> stream = zip.open_stream("ComicInfo.xml");
+    if (!stream) return false;
+    ComicInfoStream info;
+    info.titlePiece = piece;
+    xml::XMLDocument doc;
+    doc.ParseVisiting(readByteSource, stream.get(), &info);
+    return info.titleSeen;
 }
 
 int CbzParser::getTOCLength()

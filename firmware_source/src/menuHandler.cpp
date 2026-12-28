@@ -1719,7 +1719,7 @@ std::string MenuHandler::libraryJson()
             if (!book || (favoritesOnly && !book->favorite)) continue;
             std::string path = book->path.compare(0, 7, "/sdcard") == 0 ? book->path.substr(7) : book->path;
             if (out.size() > 1) out += ",";
-            out += "{\"title\":" + jsonString(book->title) + ",\"author\":" + jsonString(book->author) +
+            out += "{\"title\":" + jsonString(Book::wholeTitle(book->path, book->title)) + ",\"author\":" + jsonString(book->author) +
                    ",\"path\":" + jsonString(path) + "}";
         }
         return out + "]";

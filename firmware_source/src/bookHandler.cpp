@@ -109,6 +109,37 @@ static void ensureBooksDir() {
     }
 }
 
+std::string Book::heldTitle(std::string_view whole)
+{
+    if (whole.size() <= TITLE_HELD + 3) return std::string(whole);
+    // Cut before a character's first byte, so no character is cut.
+    size_t keep = TITLE_HELD;
+    while (keep > 0 && (static_cast<unsigned char>(whole[keep]) & 0xc0) == 0x80) keep--;
+    return std::string(whole.substr(0, keep)) + "…";
+}
+
+bool Book::titleCut(const std::string &held)
+{
+    return held.size() >= TITLE_HELD && held.size() <= TITLE_HELD + 3 && held.compare(held.size() - 3, 3, "…") == 0;
+}
+
+void Book::streamTitle(const std::string &path, const std::string &held, const std::function<void(std::string_view)> &piece)
+{
+    if (titleCut(held)) {
+        std::unique_ptr<FileParser> parser = createFileParser(path);
+        if (parser && parser->streamTitle(piece)) return;
+    }
+    piece(held);
+}
+
+std::string Book::wholeTitle(const std::string &path, const std::string &held)
+{
+    if (!titleCut(held)) return held;
+    std::string whole;
+    streamTitle(path, held, [&](std::string_view part) { whole.append(part); });
+    return whole;
+}
+
 Book::Book(std::string path, std::string fileName, std::string title, std::string author, int totalPageCount)
 {
     this->author = std::move(author);

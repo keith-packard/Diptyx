@@ -22,6 +22,7 @@
 
 #include "allocation.h"
 #include "translation.h"
+#include "bookHandler.h"
 #include "cardFs.h"
 #include "calibre.h"
 #include <errno.h>
@@ -588,7 +589,9 @@ static cJSON *cardBookMetadata(const Calibre::CardBook &card, const std::string 
     cJSON_AddStringToObject(book, "lpath", lpath.c_str());
     cJSON_AddStringToObject(book, "last_modified", modified);
     cJSON_AddNumberToObject(book, "size", (double)size);
-    cJSON_AddStringToObject(book, "title", card.title.empty() ? lpath.c_str() : card.title.c_str());
+    // The whole title, read from the book where the library holds it cut (Book::TITLE_HELD).
+    std::string title = Book::wholeTitle(card.path, card.title);
+    cJSON_AddStringToObject(book, "title", title.empty() ? lpath.c_str() : title.c_str());
     cJSON *authors = cJSON_AddArrayToObject(book, "authors");
     if (!card.author.empty()) cJSON_AddItemToArray(authors, cJSON_CreateString(card.author.c_str()));
     if (card.sortAuthor.empty()) cJSON_AddNullToObject(book, "author_sort");

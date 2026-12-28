@@ -118,6 +118,7 @@ public:
   // A chapter's last page, for page floats deferred from it, or -1 when it is not known.
   int chapterLastPage(int chapter);
   bool load(Book *activeBook) override;
+  bool streamTitle(const std::function<void(std::string_view)> &piece) override;
   bool renderPageToBuffers(int pageNumber, unsigned char *leftScreenBuffer, unsigned char *rightScreenBuffer, int pageCacheIndex=1) override;
   // Draw pageNumber and the page after it of its chapter, or pageNumber alone into
   // leftScreenBuffer (single), for a spread whose pages are two chapters'.

@@ -465,6 +465,34 @@ static void printScreen()
     printf("screen: %s\n", json.c_str());
 }
 
+// Text written as a JSON string's characters, as cJSON writes them: quotes, backslashes, and
+// control characters escaped, the rest as it is. A piece of a string may end anywhere, even
+// within a character, as each byte is written alone.
+static void printJsonPiece(std::string_view text)
+{
+    for (unsigned char c : text) {
+        switch (c) {
+        case '"': fputs("\\\"", stdout); break;
+        case '\\': fputs("\\\\", stdout); break;
+        case '\b': fputs("\\b", stdout); break;
+        case '\f': fputs("\\f", stdout); break;
+        case '\n': fputs("\\n", stdout); break;
+        case '\r': fputs("\\r", stdout); break;
+        case '\t': fputs("\\t", stdout); break;
+        default:
+            if (c < 0x20) printf("\\u%04x", c);
+            else putchar(c);
+        }
+    }
+}
+
+static void printJsonString(const std::string &text)
+{
+    putchar('"');
+    printJsonPiece(text);
+    putchar('"');
+}
+
 // A book of the library by its path on the card, "/sdcard" put in front of one without it.
 static Book *libraryBook(std::string &path)
 {
@@ -527,15 +555,16 @@ bool Console::serve(bool &noticeShown)
         // One line a book, then an end line: a host finds a book's path here and opens it
         // with "open PATH", without walking the menus to it.
         libraryRequested = false;
+        // The title is the book's whole one, written as it is read from the book where the
+        // library holds it cut (Book::streamTitle).
         auto print = [](const std::string &path, const std::string &title, const std::string &author) {
-            cJSON *line = cJSON_CreateObject();
-            cJSON_AddStringToObject(line, "path", path.c_str());
-            cJSON_AddStringToObject(line, "title", title.c_str());
-            cJSON_AddStringToObject(line, "author", author.c_str());
-            char *text = cJSON_PrintUnformatted(line);
-            printf("library: %s\n", text ? text : "{}");
-            cJSON_free(text);
-            cJSON_Delete(line);
+            printf("library: {\"path\":");
+            printJsonString(path);
+            printf(",\"title\":\"");
+            Book::streamTitle(path, title, printJsonPiece);
+            printf("\",\"author\":");
+            printJsonString(author);
+            printf("}\n");
         };
         unsigned count = 0;
         if (BOARD_PSRAM) {
