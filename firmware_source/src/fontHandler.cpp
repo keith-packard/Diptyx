@@ -456,13 +456,17 @@ void FontHandler::releaseUiFonts()
     if (any) forgetTextFace();
 }
 
-void FontHandler::releaseUnusedSizes()
+void FontHandler::releaseUnusedSizes(bool pastOnly)
 {
     if (DisplayList::replaying()) return;
     bool any = false;
-    auto trim = [&any](SizedFaces &sized) {
+    uint32_t pass = facePass;
+    // Past only (memory running short, within a layout): those not given out this pass,
+    // which their callers may still hold.
+    auto trim = [&any, pastOnly, pass](SizedFaces &sized) {
         for (auto it = sized.begin(); it != sized.end();) {
-            if (it->second && DisplayList::names(it->second.get())) ++it;
+            const SizedFace &sizedFace = it->second;
+            if ((sizedFace.face && DisplayList::names(sizedFace.face.get())) || (pastOnly && sizedFace.pass == pass)) ++it;
             else {
                 any = true;
                 it = sized.erase(it);
@@ -660,7 +664,9 @@ static CacheStats::Counter sizedStats("sized faces");
 
 OutlineFont *FontHandler::sizedFace(OutlineFont &base, SizedFaces &sized, int style, int pixels)
 {
-    std::unique_ptr<OutlineFont> &face = sized[{style, pixels}];
+    SizedFace &entry = sized[{style, pixels}];
+    entry.pass = facePass;
+    std::unique_ptr<OutlineFont> &face = entry.face;
     if (face) sizedStats.hit();
     else
     {
@@ -915,7 +921,14 @@ bool FontHandler::releaseFaces()
     // Not under a replay of the display list, which draws with them.
     if (DisplayList::replaying()) return false;
     Renderer *renderer = Device::getInstance().renderer;
-    return renderer && renderer->fontHandler.closeFamilies(0);
+    if (!renderer) return false;
+    FontHandler &fonts = renderer->fontHandler;
+    // The sizes not given out this pass first: each holds its hinting's state, a kilobyte or
+    // more, and they gathered with every heading's size the book had used.
+    size_t before = fonts.sizesOpen();
+    fonts.releaseUnusedSizes(true);
+    bool closed = fonts.sizesOpen() < before;
+    return fonts.closeFamilies(0) || closed;
 }
 
 // The card's fallback fonts close with the book that opened them, as its other faces do, and
@@ -2072,4 +2085,11 @@ void FontHandler::loadFont(int family, int pixels) {
         if (offered == pixels) currentFont.decipoints = decipoints;
     currentFont.lineHeight = outline.lineHeight;
     printf("Loaded font: %s at %d px\n", fam.stylePaths[0].c_str(), pixels);
+}
+
+size_t FontHandler::sizesOpen() const
+{
+    size_t n = scaledFaces.size() + mono.scaled.size();
+    for (const auto &family : familyFaces) n += family.second.scaled.size();
+    return n;
 }

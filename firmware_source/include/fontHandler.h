@@ -137,7 +137,9 @@ public:
     void releaseUiFonts();
     // Likewise the text faces' added sizes (headings, the menus' fitting) that the shown
     // page's display list does not draw with; their faces stay.
-    void releaseUnusedSizes();
+    void releaseUnusedSizes(bool pastOnly = false);
+    // The sized faces open, in every family.
+    size_t sizesOpen() const;
     // This says whether text in a style has its own glyph for a character, rather than
     // Unifont's.
     bool hasTextGlyph(int index, const TextStyle &style);
@@ -337,7 +339,13 @@ private:
     // itself).
     template <typename K, typename V>
     using KeptMap = std::map<K, V, std::less<K>, Memory::Kept<std::pair<const K, V>>>;
-    using SizedFaces = KeptMap<std::pair<int, int>, std::unique_ptr<OutlineFont>>;
+    // A face at a size added to the face it came from, and the pass (facePass) it was last
+    // given out in: one given out this pass may be held by its caller until the pass ends.
+    struct SizedFace {
+        std::unique_ptr<OutlineFont> face;
+        uint32_t pass = 0;
+    };
+    using SizedFaces = KeptMap<std::pair<int, int>, SizedFace>;
     struct UiFont {
         const char *fileName;
         const uint8_t *start;
