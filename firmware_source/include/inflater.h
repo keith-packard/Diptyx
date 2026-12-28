@@ -60,6 +60,10 @@ void inflaterReset(Inflater *inflater, int zlib);
 // Inflate from *in (*inLength bytes) into *out (*outLength bytes), advancing both and
 // reducing both lengths by what was taken and given.
 InflaterStatus inflaterRun(Inflater *inflater, const uint8_t **in, size_t *inLength, uint8_t **out, size_t *outLength);
+// Inflate the stream just begun into one buffer, from base, given as *out across the calls:
+// back-references copy from the output itself, so no window is made. For a file read whole
+// into memory, whose output is all kept anyway.
+void inflaterFlat(Inflater *inflater, uint8_t *base);
 // The bytes given since the stream began.
 uint64_t inflaterTotalOut(const Inflater *inflater);
 

@@ -51,6 +51,7 @@ struct Inflater {
     InflaterRelease release;
     void *opaque;
     uint8_t *pieces[INFLATER_PIECES];
+    uint8_t *flat;              // the output, whole, as the window (inflaterFlat), or null
     uint64_t total;             // the bytes given; its low bits are the window's position
     uint64_t bits;              // input not yet decoded, from its first bit up
     unsigned bitCount;
@@ -245,12 +246,12 @@ static InflaterStatus run(Inflater *s, const uint8_t **in, size_t *inLength, uin
             while (s->stored) {
                 if (!*outLength) return INFLATER_MORE;
                 unsigned position = (unsigned)(s->total & (WINDOW - 1));
-                uint8_t *piece = pieceAt(s, position);
-                if (!piece) return INFLATER_NO_MEMORY;
+                uint8_t *piece = s->flat ? NULL : pieceAt(s, position);
+                if (!piece && !s->flat) return INFLATER_NO_MEMORY;
                 if (s->bitCount >= 8) {
                     uint8_t c = s->bits & 255;
                     take(s, 8);
-                    piece[position % INFLATER_PIECE] = c;
+                    if (piece) piece[position % INFLATER_PIECE] = c;
                     *(*out)++ = c;
                     (*outLength)--;
                     s->total++;
@@ -261,8 +262,10 @@ static InflaterStatus run(Inflater *s, const uint8_t **in, size_t *inLength, uin
                 size_t n = s->stored;
                 if (n > *inLength) n = *inLength;
                 if (n > *outLength) n = *outLength;
-                if (n > INFLATER_PIECE - position % INFLATER_PIECE) n = INFLATER_PIECE - position % INFLATER_PIECE;
-                memcpy(piece + position % INFLATER_PIECE, *in, n);
+                if (piece) {
+                    if (n > INFLATER_PIECE - position % INFLATER_PIECE) n = INFLATER_PIECE - position % INFLATER_PIECE;
+                    memcpy(piece + position % INFLATER_PIECE, *in, n);
+                }
                 memcpy(*out, *in, n);
                 *in += n, *inLength -= n;
                 *out += n, *outLength -= n;
@@ -330,19 +333,22 @@ static InflaterStatus run(Inflater *s, const uint8_t **in, size_t *inLength, uin
         }
         case CODES:
             for (;;) {
-                if (!*outLength) return INFLATER_MORE;
+                // Flat, the output may be full with the block's end still to read: the code is
+                // decoded first, and only one that gives output waits for room.
+                if (!*outLength && !s->flat) return INFLATER_MORE;
                 unsigned position = (unsigned)(s->total & (WINDOW - 1));
-                uint8_t *piece = pieceAt(s, position);
-                if (!piece) return INFLATER_NO_MEMORY;
+                uint8_t *piece = s->flat ? NULL : pieceAt(s, position);
+                if (!piece && !s->flat) return INFLATER_NO_MEMORY;
                 refill(s, in, inLength);
                 uint64_t b = s->bits;
                 unsigned n = s->bitCount, used;
                 int symbol = decode(&s->literals, b, n, &used);
                 if (symbol == -1) return INFLATER_MORE;
                 if (symbol < 0) goto fail;
+                if (symbol != 256 && !*outLength) return INFLATER_MORE;
                 if (symbol < 256) {
                     take(s, used);
-                    piece[position % INFLATER_PIECE] = (uint8_t)symbol;
+                    if (piece) piece[position % INFLATER_PIECE] = (uint8_t)symbol;
                     *(*out)++ = (uint8_t)symbol;
                     (*outLength)--;
                     s->total++;
@@ -377,6 +383,20 @@ static InflaterStatus run(Inflater *s, const uint8_t **in, size_t *inLength, uin
             }
             break;
         case COPY:
+            while (s->copyLength && s->flat) {
+                // From the output itself: a run where the copy overlaps what it writes.
+                if (!*outLength) return INFLATER_MORE;
+                size_t n = s->copyLength;
+                if (n > *outLength) n = *outLength;
+                const uint8_t *source = s->flat + (size_t)(s->total - s->copyDistance);
+                uint8_t *to = *out;
+                if (n <= s->copyDistance) memcpy(to, source, n);
+                else
+                    for (size_t i = 0; i < n; i++) to[i] = source[i];
+                *out += n, *outLength -= n;
+                s->total += n;
+                s->copyLength -= (unsigned)n;
+            }
             while (s->copyLength) {
                 if (!*outLength) return INFLATER_MORE;
                 unsigned position = (unsigned)(s->total & (WINDOW - 1));
@@ -449,6 +469,12 @@ void inflaterReset(Inflater *s, int zlib)
     s->tablesFixed = 0;
     s->adler = 1;
     s->stored = s->copyLength = s->copyDistance = 0;
+    s->flat = NULL;
+}
+
+void inflaterFlat(Inflater *s, uint8_t *base)
+{
+    s->flat = base;
 }
 
 void inflaterFree(Inflater *s)
