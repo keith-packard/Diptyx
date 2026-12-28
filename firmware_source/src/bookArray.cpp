@@ -40,7 +40,7 @@ namespace BookArrays {
 // were made in; and the pool its arrays' blocks come from.
 struct Arena {
     const char *path;
-    // The view's pool, for the book's arrays; else the current one, the layout's arena for a
+    // Lasting, as the view's (Memory::View), for the book's arrays; else the current one, the layout's arena for a
     // layout's arrays, so their blocks, which come and go with each layout, are not mixed
     // with the book's.
     bool viewPool;
@@ -98,7 +98,7 @@ void write(Arena &arena, uint32_t at, const void *in, uint32_t length)
 
 void *made(Arena &arena, size_t bytes)
 {
-    void *block = arena.viewPool ? Memory::poolAllocate(Memory::view, bytes) : ::operator new(bytes);
+    void *block = arena.viewPool ? Memory::poolAllocate(Memory::lasting, bytes) : ::operator new(bytes);
     arena.blocks++;
     return block;
 }

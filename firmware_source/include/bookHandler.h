@@ -39,9 +39,9 @@ enum class BookOrder {
 };
 
 // An open book's per-book arrays, held only while its view is open (BookHandler::complete
-// and summarize), in a pool of their own (Memory::View): set among what lasts, each read
-// in again as the view opened landed where the last had left holes, and a few hundred bytes
-// of them held each of five pages of the X3's eighteen.
+// and summarize), in the view's place (Memory::View): set among what lasts before the pools
+// were capped, each read in again as the view opened landed where the last had left holes,
+// and a few hundred bytes of them held each of five pages of the X3's eighteen.
 template <typename T>
 using ViewArray = std::vector<T, Memory::View<T>>;
 

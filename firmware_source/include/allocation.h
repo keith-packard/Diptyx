@@ -195,8 +195,6 @@ namespace Memory {
     extern Pool json;
     // An XML document's tree and Expat's parser, as long as the document is read (xmlTree.h).
     extern Pool xml;
-    // An open book's view (View, below).
-    extern Pool view;
     // The modes' pools: what the menus make while they are shown, and what a book makes
     // while it is read. The mode's pool is where a block comes from with no Use held (before
     // the first mode, startup's, lasting). Each mode is ended whole as the device changes to
@@ -207,7 +205,7 @@ namespace Memory {
     extern Pool menus;
     extern Pool book;
     // Change to mode, ending the mode before it (the same mode, entered again, starts
-    // afresh). By then that mode's pool, and kept, faces, json, xml, and view, should hold
+    // afresh). By then that mode's pool, kept, faces, json, and xml, and the book's view, should hold
     // no block, and lasting none more than at the change before: each block left is logged
     // (with its call stack in the simulator, its first bytes on the device), and a mode
     // ending with blocks keeps its pool, and their pages, for its next visit. Returns how
@@ -297,10 +295,12 @@ namespace Memory {
         bool operator==(const Mode<U> &) const { return true; }
     };
     // What an open book's view holds (its pages' counts and starts, its bookmarks, read from
-    // its record as the view opens, BookHandler::complete), apart from what lasts: let go as
-    // the view closes, its pages are then free whole, for the compiler.
+    // its record as the view opens, BookHandler::complete), let go as the view closes: among
+    // what lasts, as a pool of its own held a page for a few hundred bytes, and lasting, at its
+    // cap, has room for them; where they leave holes as views open and close, lasting cannot
+    // grow past its pages.
     template <typename T>
-    using View = In<T, view>;
+    using View = In<T, lasting>;
     using LastingString = std::basic_string<char, std::char_traits<char>, Lasting<char>>;
     using ModeString = std::basic_string<char, std::char_traits<char>, Mode<char>>;
     using KeptString = std::basic_string<char, std::char_traits<char>, Kept<char>>;
