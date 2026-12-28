@@ -1,8 +1,8 @@
 // stb_image, for what the other decoders cannot: progressive JPEGs (JPEGDEC draws only their
-// first scan) and Adam7 interlaced PNGs (PNGdec refuses them); from memory only
+// first scan). Diptyx: Adam7 interlaced PNGs, which PNGdec refuses, are decoded by the
+// firmware itself (imageHandler.cpp's InterlacedPng), so stb's PNG decoder is left out.
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_JPEG
-#define STBI_ONLY_PNG  // for interlaced PNGs, which PNGdec does not decode
 #define STBI_NO_STDIO
 #define STBI_NO_LINEAR
 #define STBI_NO_HDR
@@ -36,17 +36,9 @@ static void stbiFree(void *p)
 {
     if (!frameLoanGive(p)) memoryFree(p);
 }
-// A block of the loan is moved, by the size stb_image says it has; the loan's are not
-// reallocated in place.
-static void *stbiReallocate(void *p, size_t old, size_t bytes)
-{
-    if (!p || !frameLoanHolds(p)) return memoryReallocate(p, bytes);
-    void *moved = stbiAllocate(bytes);
-    if (moved) memcpy(moved, p, old < bytes ? old : bytes);
-    stbiFree(p);
-    return moved;
-}
+// Diptyx: no realloc is given, as only stb's PNG decoder, left out (above), reallocates; a
+// use of it would fail to build, rather than move a block of the loan wrongly.
 #define STBI_MALLOC(bytes) stbiAllocate(bytes)
-#define STBI_REALLOC_SIZED(p, old, bytes) stbiReallocate(p, old, bytes)
+#define STBI_REALLOC_SIZED(p, old, bytes) stbiNoReallocate
 #define STBI_FREE(p) stbiFree(p)   // Diptyx: as memoryAllocate's blocks may be an arena's (allocation.h)
 #include "stb_image.h"

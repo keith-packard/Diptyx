@@ -50,6 +50,7 @@ int pictureDeadZone = PICTURE_DEAD_ZONE_DEFAULT;
 #include <memory>
 #include <new>
 #include "stb_image.h"
+#include "inflater.h"
 
 static const char *TAG = "Image";
 
@@ -1171,16 +1172,210 @@ void Image::decodeJPEGAndScale(int targetW, int targetH)
 // }
 
 
-// Interlaced PNGs are decoded whole by stb_image, about three bytes a pixel with the file,
-// so larger ones are left out. Those of both corpora are at most 0.3 megapixels.
-static const size_t INTERLACED_PIXELS = 1'000'000;
+// A PNG that PNGdec does not decode, its rows given to the resampler in order: one of 16-bit
+// samples (PNGdec drew them blank), its rows as they are unfiltered; or an Adam7 interlaced
+// one, in bands: the passes spread each row's pixels through the whole stream, so the stream
+// is inflated once for each band of rows, each pass's pixels in the band taken, as pngPixel
+// makes them, as they are unfiltered. It holds the band, two scanlines, and the inflater:
+// about BAND_BYTES and 40 KB however large the picture. (stb_image decoded an interlaced one
+// whole, three bytes a pixel and the file, which a board without PSRAM never had.) With
+// PSRAM the band is the whole picture, inflated once. Whether it was decoded; false for a
+// malformed file.
+namespace {
+struct OwnPng {
+    static constexpr size_t BAND_BYTES = 8 * 1024;
+    ByteSource &source;
+    PNGContext &ctx;
+    int width = 0, height = 0, depth = 0, colorType = 0;
+    bool interlaced = false;
+    uint8_t palette[1024];   // as PNGdec gives it: 256 RGB entries, then each one's alpha
+    size_t firstChunk = 8;   // past the signature
+
+    OwnPng(ByteSource &source, PNGContext &ctx) : source(source), ctx(ctx)
+    {
+        memset(palette, 0, 768);
+        memset(palette + 768, 255, 256);
+    }
+
+    static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
+
+    int channels() const { return colorType == 0 ? 1 : colorType == 2 ? 3 : colorType == 3 ? 1 : colorType == 4 ? 2 : 4; }
+    int bitsPerPixel() const { return channels() * depth; }
+
+    // IHDR, PLTE, and tRNS, read before the image data.
+    bool header()
+    {
+        uint8_t chunk[8];
+        size_t at = firstChunk;
+        for (;;) {
+            if (!source.seek(at) || source.read(chunk, 8) != 8) return false;
+            uint32_t length = be32(chunk);
+            if (memcmp(chunk + 4, "IDAT", 4) == 0 || memcmp(chunk + 4, "IEND", 4) == 0) return width > 0;
+            if (memcmp(chunk + 4, "IHDR", 4) == 0) {
+                uint8_t h[13];
+                if (length != 13 || source.read(h, 13) != 13) return false;
+                width = (int)be32(h);
+                height = (int)be32(h + 4);
+                depth = h[8];
+                colorType = h[9];
+                if (width <= 0 || height <= 0 || h[10] != 0 || h[11] != 0 || h[12] > 1) return false;
+                interlaced = h[12] == 1;
+                bool depthOk = depth == 8 || depth == 16 || (depth < 8 && (colorType == 0 || colorType == 3) &&
+                                                             (depth == 1 || depth == 2 || depth == 4));
+                if (!depthOk || colorType == 1 || colorType == 5 || colorType > 6 || (colorType == 3 && depth == 16)) return false;
+            } else if (memcmp(chunk + 4, "PLTE", 4) == 0) {
+                size_t n = std::min<size_t>(length, 768);
+                if (source.read(palette, n) != n) return false;
+            } else if (memcmp(chunk + 4, "tRNS", 4) == 0) {
+                // As PNGdec reads it: palette alphas, else the transparent value's low bytes.
+                uint8_t t[256];
+                size_t n = std::min<size_t>(length, 256);
+                if (source.read(t, n) != n) return false;
+                ctx.hasAlpha = 1;
+                if (colorType == 3) memcpy(palette + 768, t, n);
+                else if (colorType == 0 && n >= 2) ctx.transparent = t[1];
+                else if (colorType == 2 && n >= 6) ctx.transparent = (uint32_t)t[1] << 16 | t[3] << 8 | t[5];
+            }
+            at += 12 + (size_t)length;
+        }
+    }
+
+    // The image data's bytes, through its IDAT chunks in turn, from the first.
+    struct Data {
+        OwnPng &png;
+        size_t at = 0, left = 0;   // the chunk's next byte, and its bytes not yet read
+        bool ended = false;
+        explicit Data(OwnPng &png) : png(png) { at = png.firstChunk; }
+        size_t read(uint8_t *into, size_t n)
+        {
+            while (!left && !ended) {
+                uint8_t chunk[8];
+                if (!png.source.seek(at) || png.source.read(chunk, 8) != 8) { ended = true; break; }
+                uint32_t length = be32(chunk);
+                bool data = memcmp(chunk + 4, "IDAT", 4) == 0;
+                if (memcmp(chunk + 4, "IEND", 4) == 0) { ended = true; break; }
+                if (data) left = length, at += 8;
+                else at += 12 + (size_t)length;
+            }
+            if (!left) return 0;
+            n = std::min(n, left);
+            if (!png.source.seek(at)) { ended = true; return 0; }
+            n = png.source.read(into, n);
+            at += n, left -= n;
+            if (!left) at += 4;   // past the chunk's CRC
+            return n;
+        }
+    };
+
+    static int paeth(int a, int b, int c)
+    {
+        int p = a + b - c, pa = abs(p - a), pb = abs(p - b), pc = abs(p - c);
+        return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+    }
+
+    // Inflate the stream, putting each pixel of rows from to to into band, and, not
+    // interlaced, each row to the resampler as it comes; false if it is malformed.
+    bool run(Inflater *inflater, int from, int to, uint8_t *band, uint8_t *line, uint8_t *previous, RowResampler &resampler)
+    {
+        static const int adam7[4][7] = {{0, 4, 0, 2, 0, 1, 0}, {0, 0, 4, 0, 2, 0, 1}, {8, 8, 4, 4, 2, 2, 1}, {8, 8, 8, 4, 4, 2, 2}};
+        static const int whole[4][1] = {{0}, {0}, {1}, {1}};
+        const int *startX = interlaced ? adam7[0] : whole[0], *startY = interlaced ? adam7[1] : whole[1];
+        const int *stepX = interlaced ? adam7[2] : whole[2], *stepY = interlaced ? adam7[3] : whole[3];
+        int passes = interlaced ? 7 : 1;
+        inflaterReset(inflater, 1);
+        Data data(*this);
+        uint8_t input[512];
+        const uint8_t *in = input;
+        size_t inLength = 0;
+        int bytesPerPixel = std::max(1, bitsPerPixel() / 8);
+        PNGDRAW draw = {};
+        draw.iPixelType = colorType;
+        draw.iBpp = depth;
+        draw.pPalette = palette;
+        draw.pPixels = line + 1;
+        for (int pass = 0; pass < passes; pass++) {
+            int passWidth = (width - startX[pass] + stepX[pass] - 1) / stepX[pass];
+            int passHeight = (height - startY[pass] + stepY[pass] - 1) / stepY[pass];
+            if (passWidth <= 0 || passHeight <= 0) continue;
+            size_t lineBytes = 1 + ((size_t)passWidth * bitsPerPixel() + 7) / 8;
+            memset(previous, 0, lineBytes);
+            for (int r = 0; r < passHeight; r++) {
+                // A scanline: its filter byte, then its bytes.
+                uint8_t *out = line;
+                size_t outLength = lineBytes;
+                while (outLength) {
+                    if (!inLength) {
+                        inLength = data.read(input, sizeof input);
+                        in = input;
+                    }
+                    size_t before = inLength + outLength;
+                    InflaterStatus status = inflaterRun(inflater, &in, &inLength, &out, &outLength);
+                    if (status == INFLATER_NO_MEMORY) throw std::bad_alloc();
+                    if (status == INFLATER_ERROR) return false;
+                    if (outLength && (status == INFLATER_END || (data.ended && !inLength && before == inLength + outLength)))
+                        return false;   // the data ended first
+                }
+                uint8_t *x = line + 1, *b = previous + 1;
+                size_t n = lineBytes - 1;
+                switch (line[0]) {
+                case 0: break;
+                case 1: for (size_t i = bytesPerPixel; i < n; i++) x[i] += x[i - bytesPerPixel]; break;
+                case 2: for (size_t i = 0; i < n; i++) x[i] += b[i]; break;
+                case 3:
+                    for (size_t i = 0; i < n; i++) x[i] += ((i >= (size_t)bytesPerPixel ? x[i - bytesPerPixel] : 0) + b[i]) / 2;
+                    break;
+                case 4:
+                    for (size_t i = 0; i < n; i++)
+                        x[i] += paeth(i >= (size_t)bytesPerPixel ? x[i - bytesPerPixel] : 0, b[i],
+                                      i >= (size_t)bytesPerPixel ? b[i - bytesPerPixel] : 0);
+                    break;
+                default: return false;
+                }
+                int y = startY[pass] + r * stepY[pass];
+                if (!interlaced) {
+                    for (int i = 0; i < width; i++) band[i] = pngPixel(&draw, &ctx, i, ctx.alphaOnly);
+                    resampler.add(band);
+                    if (resampler.stopped()) return true;
+                } else if (y >= from && y < to) {
+                    uint8_t *row = band + (size_t)(y - from) * width;
+                    for (int i = 0; i < passWidth; i++)
+                        row[startX[pass] + i * stepX[pass]] = pngPixel(&draw, &ctx, i, ctx.alphaOnly);
+                }
+                std::swap(previous, line);
+                draw.pPixels = line + 1;
+                // The last pass past the band: the rest of the stream gives it nothing.
+                if (interlaced && pass == 6 && y + 1 >= to) return true;
+            }
+        }
+        return true;
+    }
+
+    bool decode(RowResampler &resampler)
+    {
+        if (!header()) return false;
+        if (ctx.srcW != width || ctx.srcH != height) return false;
+        int rows = !interlaced ? 1 : BOARD_PSRAM ? height : (int)std::clamp<size_t>(BAND_BYTES / (size_t)width, 1, (size_t)height);
+        size_t lineBytes = 1 + ((size_t)width * bitsPerPixel() + 7) / 8;
+        std::unique_ptr<uint8_t[]> band(new uint8_t[(size_t)rows * width]);
+        std::unique_ptr<uint8_t[]> line(new uint8_t[lineBytes]), previous(new uint8_t[lineBytes]);
+        std::unique_ptr<Inflater, void (*)(Inflater *)> inflater(
+            inflaterNew(1, [](void *, size_t n) { return memoryAllocate(n); }, [](void *, void *p) { memoryFree(p); }, nullptr),
+            inflaterFree);
+        if (!inflater) throw std::bad_alloc();
+        if (!interlaced) return run(inflater.get(), 0, height, band.get(), line.get(), previous.get(), resampler);
+        for (int from = 0; from < height && !resampler.stopped(); from += rows) {
+            int to = std::min(height, from + rows);
+            if (!run(inflater.get(), from, to, band.get(), line.get(), previous.get(), resampler)) return false;
+            for (int y = from; y < to && !resampler.stopped(); y++) resampler.add(band.get() + (size_t)(y - from) * width);
+        }
+        return true;
+    }
+};
+}
 
 void Image::decodePNGAndScale(int targetW, int targetH)
 {
-    stbi_uc *pixels = nullptr;
-    uint8_t *scaled = nullptr;
-    char *data = nullptr;   // the whole file, for stb_image's interlaced path alone
-    auto freeAll = Memory::onUnwind([&] { memoryFree(data); stbi_image_free(pixels); memoryFree(scaled); s_pngCtx = nullptr; });
+    auto unset = Memory::onUnwind([&] { s_pngCtx = nullptr; });
 
     // --- Open the PNG, read in pieces as it decodes ---
     if (!basePath.empty() && zip == nullptr) {
@@ -1192,45 +1387,29 @@ void Image::decodePNGAndScale(int targetW, int targetH)
         ESP_LOGE(TAG, "Could not open PNG: %s", imagePath.c_str());
         return;
     }
-    size_t size = source->size();
     uint8_t header[29] = {};
-    bool interlaced = source->read(header, sizeof header) == sizeof header && header[28] == 1;
+    bool read = source->read(header, sizeof header) == sizeof header;
+    bool interlaced = read && header[28] == 1, deep = read && header[24] == 16;
 
     // PNGdec does not decode Adam7 interlaced PNGs (the interlace method, the last byte of
-    // IHDR, at offset 28, is 1), so stb_image does: gray and alpha, composited over white
-    // as the rows PNGdec decodes are, then resized.
-    if (interlaced) {
-        if ((size_t)imageWidth * imageHeight > INTERLACED_PIXELS) {
-            ESP_LOGE(TAG, "Interlaced PNG of %dx%d left out: larger than %u pixels", imageWidth, imageHeight, (unsigned)INTERLACED_PIXELS);
+    // IHDR, at offset 28, is 1) or 16-bit ones (the depth at offset 24): they are decoded
+    // here (OwnPng).
+    if (interlaced || deep) {
+        PNGContext ctx {
+            .make = nullptr, .resampler = nullptr, .srcW = imageWidth, .srcH = imageHeight, .hasAlpha = 0,
+            .transparent = 0, .row = nullptr, .paletteSize = 0, .paletteGray = {}, .alphaOnly = alphaOnly
+        };
+        RowResampler resampler(imageWidth, imageHeight, targetW, targetH, rowTarget(targetW, targetH), rowOutput);
+        OwnPng png(*source, ctx);
+        if (!png.decode(resampler)) {
+            ESP_LOGE(TAG, "%s PNG left out: malformed", interlaced ? "Interlaced" : "16-bit");
+            std::vector<uint8_t>().swap(imageData);
             return;
         }
-        int width, height, channels;
-        if (!(data = (char *)memoryAllocate(size)) || !source->seek(0) || source->read((uint8_t *)data, size) != size) {
-            ESP_LOGE(TAG, "Interlaced PNG of %u bytes left out: it does not fit in memory", (unsigned)size);
-            memoryFree(data); data = nullptr;
-            return;
-        }
-        pixels = stbi_load_from_memory((const stbi_uc *)data, (int)size, &width, &height, &channels, 2);
-        memoryFree(data); data = nullptr;
-        if (!pixels) {
-            ESP_LOGE(TAG, "Interlaced PNG decode failed: %s", stbi_failure_reason());
-            return;
-        }
-        // Composited a row at a time into the resampler.
-        RowResampler resampler(width, height, targetW, targetH, rowTarget(targetW, targetH), rowOutput);
-        std::unique_ptr<uint8_t[]> gray(new uint8_t[width]);
-        for (int y = 0; y < height && !resampler.stopped(); y++) {
-            const stbi_uc *p = pixels + (size_t)y * width * 2;
-            for (int x = 0; x < width; x++) {
-                unsigned v = p[2 * x], a = p[2 * x + 1];
-                gray[x] = alphaOnly ? a : (v * a + 255 * (255 - a) + 127) / 255;
-            }
-            resampler.add(gray.get());
-        }
-        stbi_image_free(pixels); pixels = nullptr;
+        resampler.finish();
+        ESP_LOGI(TAG, "%s PNG decoded %dx%d", interlaced ? "Interlaced" : "16-bit", imageWidth, imageHeight);
         imageWidth = targetW;
         imageHeight = targetH;
-        ESP_LOGI(TAG, "Interlaced PNG decoded by stb_image %dx%d", width, height);
         return;
     }
 
