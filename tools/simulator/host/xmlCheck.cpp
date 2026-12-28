@@ -34,6 +34,7 @@
 // .ncx) with entities replaced.
 #include "xmlTree.h"
 #include <cstdint>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -48,10 +49,14 @@ struct Recorder : xml::XMLVisitor {
     unsigned long visits = 0;
     unsigned seed, calls = 0;
     explicit Recorder(unsigned seed) : seed(seed) {}
+    // With $DUODECIMO_XML_CHECK_TRACE, the visits themselves too, a piece a line, to print.
+    std::string trace;
+    static bool tracing() { static const bool on = getenv("DUODECIMO_XML_CHECK_TRACE") != nullptr; return on; }
     void add(const char *s, size_t n)
     {
         for (size_t i = 0; i < n; i++) hash = (hash ^ (unsigned char)s[i]) * 1099511628211ull;
         hash = (hash ^ 0xff) * 1099511628211ull;   // ends each piece
+        if (tracing()) trace.append(s, n).push_back('\n');
     }
     void add(const char *s) { add(s, s ? strlen(s) : 0); }
     void add(long long n)
@@ -135,6 +140,7 @@ void line(const char *file, const char *mode, unsigned seed, const Recorder &r, 
 {
     printf("%s\t%s\t%u\t%016llx\t%lu\t%s\t%d\n", file, mode, seed, (unsigned long long)r.hash, r.visits,
            d.Error() ? xml::XMLDocument::ErrorIDToName(d.ErrorID()) : "-", d.Error() ? d.ErrorLineNum() : 0);
+    if (Recorder::tracing()) printf("%s", r.trace.c_str());
 }
 
 }
