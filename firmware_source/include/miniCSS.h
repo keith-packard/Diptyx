@@ -332,8 +332,10 @@ private:
         bool operator==(const Found &other) const { return rule == other.rule; }
     };
     void parse(const std::string &css, int origin, const std::string &base);
+    // The same, of text without comments, read where it is.
+    void parseText(std::string_view css, int origin, const std::string &base);
     void addFontFace(const StyleMap &declarations, const std::string &base);
-    void addRule(const std::string &selectors, const StyleMap &declarations, int origin);
+    void addRule(std::string_view selectors, const StyleMap &declarations, int origin);
     static bool matches(const Data &layer, const Rule &rule, int last, const xml::XMLElement *element);
     // Fold a rule's declarations into styles, each taking its property's place where its rank
     // is at least the one there (ranks beside, by place): the cascade's result, the rules

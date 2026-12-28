@@ -53,6 +53,15 @@ std::string_view cssProperty(std::string_view name)
     return UNKNOWN_PROPERTY;
 }
 
+// The text without the white space around it, where it is.
+static std::string_view trimmed(std::string_view text)
+{
+    const auto begin = text.find_first_not_of(" \t\r\n");
+    if (begin == std::string_view::npos) return {};
+    const auto end = text.find_last_not_of(" \t\r\n");
+    return text.substr(begin, end - begin + 1);
+}
+
 std::string trim(const std::string& str) {
     const auto begin = str.find_first_not_of(" \t\r\n");
     if (begin == std::string::npos) return "";
@@ -114,7 +123,7 @@ static std::string withoutComments(const std::string &css)
 }
 
 // This returns the end of the block opening at open, a '{'.
-static size_t blockEnd(const std::string &css, size_t open)
+static size_t blockEnd(std::string_view css, size_t open)
 {
     int depth = 0;
     for (size_t i = open; i < css.size(); i++) {
@@ -344,17 +353,23 @@ void StyleSheet::parseStream(const std::function<size_t(char *, size_t)> &read, 
     for (size_t n; (n = read(buffer, sizeof buffer)) > 0;) {
         for (size_t i = 0; i < n; i++) {
             char c = buffer[i];
-            piece += c;
+            // A comment is left out as it is read, so the piece is parsed where it is.
             if (comment) {
                 if (previous == '*' && c == '/') {
                     comment = false;
                     c = 0;   // not the start of another comment
                 }
-            } else if (quote) {
+                previous = c;
+                continue;
+            }
+            piece += c;
+            if (quote) {
                 if (c == quote && previous != '\\') quote = 0;
                 else if (c == '\\' && previous == '\\') c = 0;   // an escaped backslash escapes nothing after it
             } else if (previous == '/' && c == '*') {
                 comment = true;
+                // Its "/*" goes too (the slash, at a piece's start, ended the last piece).
+                piece.resize(piece.size() >= 2 ? piece.size() - 2 : 0);
                 c = 0;
             } else if (c == '"' || c == '\'') {
                 quote = c;
@@ -362,12 +377,12 @@ void StyleSheet::parseStream(const std::function<size_t(char *, size_t)> &read, 
                 depth++;
             } else if (c == '}' && depth > 0 && --depth == 0 && piece.size() >= 1024) {
                 parsedText += piece.size();
-                parse(piece, ORIGIN_BOOK, base);
+                parseText(piece, ORIGIN_BOOK, base);
                 piece.clear();
             }
             if (piece.size() >= PIECE_MOST) {
                 parsedText += piece.size();
-                parse(piece, ORIGIN_BOOK, base);
+                parseText(piece, ORIGIN_BOOK, base);
                 piece.clear();
                 depth = 0;
                 comment = false;
@@ -381,33 +396,40 @@ void StyleSheet::parseStream(const std::function<size_t(char *, size_t)> &read, 
             break;
         }
     }
-    if (!piece.empty()) parse(piece, ORIGIN_BOOK, base);
+    if (!piece.empty()) parseText(piece, ORIGIN_BOOK, base);
     done.finished = true;
     cardEnd(true);
 }
 
 void StyleSheet::parse(const std::string &rawCss, int origin, const std::string &base)
 {
-    std::string css = withoutComments(rawCss);
+    parseText(withoutComments(rawCss), origin, base);
+}
+
+// Each rule's prelude and block are read in place: a piece of a streamed sheet (4 KB) copied
+// three times over, its prelude, block, and comments left out, asked kept for 4 KB blocks the
+// caches at their cap could not give (Shitshow's selector lists).
+void StyleSheet::parseText(std::string_view css, int origin, const std::string &base)
+{
     size_t pos = 0;
     while (pos < css.size()) {
         size_t open = css.find('{', pos);
         size_t semicolon = css.find(';', pos);
-        if (open == std::string::npos) break;
-        std::string prelude = trim(css.substr(pos, open - pos));
+        if (open == std::string_view::npos) break;
+        std::string_view prelude = trimmed(css.substr(pos, open - pos));
         if (!prelude.empty() && prelude[0] == '@' && semicolon < open) {
             pos = semicolon + 1; // @import, @charset, @namespace
             continue;
         }
         size_t close = blockEnd(css, open);
-        if (close == std::string::npos) break;
-        std::string body = css.substr(open + 1, close - open - 1);
+        if (close == std::string_view::npos) break;
+        std::string_view body = css.substr(open + 1, close - open - 1);
         if (!prelude.empty() && prelude[0] == '@') {
             // A screen's @media rules apply. Kindle, print, and other at-rules do not.
-            std::string query = lower(prelude);
+            std::string query = lower(std::string(prelude));
             if (query.compare(0, 6, "@media") == 0 && query.find("amzn") == std::string::npos &&
                 query.find("print") == std::string::npos && query.find("kindle") == std::string::npos)
-                parse(body, origin, base);
+                parseText(body, origin, base);
             else if (query.compare(0, 10, "@font-face") == 0)
                 addFontFace(parse_declarations(body), base);
         } else {
@@ -1146,7 +1168,7 @@ void StyleSheet::cardFace(const FontFace &face)
 // test). Over both corpora the most are 8 and 4.
 static const size_t COMPOUNDS_MOST = 32, CLASSES_MOST = 16;
 
-void StyleSheet::addRule(const std::string &selectors, const StyleMap &declarations, int origin)
+void StyleSheet::addRule(std::string_view selectors, const StyleMap &declarations, int origin)
 {
     // A selector's compound as it is read, before it is kept (Compound).
     struct Parsed {
@@ -1179,8 +1201,8 @@ void StyleSheet::addRule(const std::string &selectors, const StyleMap &declarati
     std::string text;
     for (size_t from = 0; from < selectors.size();) {
         size_t comma = selectors.find(',', from);
-        if (comma == std::string::npos) comma = selectors.size();
-        text = trim(selectors.substr(from, comma - from));
+        if (comma == std::string_view::npos) comma = selectors.size();
+        text = trimmed(selectors.substr(from, comma - from));
         from = comma + 1;
         // ::first-letter (or CSS 2's :first-letter) styles the first letter of what the rest
         // of the selector matches.
