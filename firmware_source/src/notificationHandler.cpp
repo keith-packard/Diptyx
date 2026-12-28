@@ -72,7 +72,7 @@ bool NotificationHandler::onPanels() const
 
 // A book is loaded over the hedgehog reading, and opened, laid out as it goes, over the
 // squirrel typesetting (drawBookOpeningNotification).
-void NotificationHandler::drawIndexingNotification(std::string bookTitle)
+void NotificationHandler::drawIndexingNotification(const std::string &bookTitle)
 {
     drawSplashNotice(ENGRAVING_READING_LEFT, ENGRAVING_READING_RIGHT, {{_("Loading book:"), true}, {bookTitle, true}}, 0);
     showSplashNotice();
@@ -83,7 +83,7 @@ void NotificationHandler::drawIndexingNotification(std::string bookTitle)
 // partially and without waiting for the panel.
 // The manual's reader paginates every chapter at once, with this progress. atOnce draws the
 // bar without the first second's wait, for the console's "show indexing".
-void NotificationHandler::drawIndexingNotification(std::string bookTitle, int percent, bool atOnce)
+void NotificationHandler::drawIndexingNotification(const std::string &bookTitle, int percent, bool atOnce)
 {
     if(bookTitle != indexingTitle || indexingBarY < 0) drawBookOpeningNotification(bookTitle);
     if(atOnce) indexingBarAt = esp_timer_get_time() - 1000000;
@@ -116,7 +116,7 @@ void NotificationHandler::endIndexing()
     std::string().swap(indexingTitle);   // the book's mode's, which it would outlive
 }
 
-void NotificationHandler::drawBookOpeningNotification(std::string bookTitle, bool engraved)
+void NotificationHandler::drawBookOpeningNotification(const std::string &bookTitle, bool engraved)
 {
     ESP_LOGI(TAG, "busy: opening %s", bookTitle.c_str());
     int barHeight = std::max(8, renderer->uiPixels() * 2 / 3);
@@ -135,7 +135,7 @@ void NotificationHandler::drawBookOpeningNotification(std::string bookTitle, boo
 
 // Errors are shown over the hedgehog and the sheets blown off the line, in the band at the
 // foot of the left page, below its picture.
-void NotificationHandler::drawErrorNotification(std::string bookTitle, const std::string &reason)
+void NotificationHandler::drawErrorNotification(const std::string &bookTitle, const std::string &reason)
 {
     ESP_LOGW("Notification", "Cannot open book: %s: %s", bookTitle.c_str(), reason.empty() ? "error" : reason.c_str());
     if (!reason.empty())

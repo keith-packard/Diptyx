@@ -29,18 +29,18 @@ class NotificationHandler
         bool splashShown = false;
         int splashBarY = 0;
         int64_t splashBarAt = 0;
-        void drawIndexingNotification(std::string bookTitle);
-        void drawIndexingNotification(std::string bookTitle,int percent,bool atOnce=false);
+        void drawIndexingNotification(const std::string &bookTitle);
+        void drawIndexingNotification(const std::string &bookTitle,int percent,bool atOnce=false);
         // Opening a book, with room below its title for a progress bar, which bookProgress
         // draws once laying out the book's first page has taken a second. Over its engraving
         // when the book is to be paginated, which takes a while; otherwise only the band,
         // over what the left page shows (the library, or a notice's engraving), as decoding
         // and drawing the two engravings took 0.6 s of every opening.
-        void drawBookOpeningNotification(std::string bookTitle, bool engraved = true);
+        void drawBookOpeningNotification(const std::string &bookTitle, bool engraved = true);
         void bookProgress(const std::string &bookTitle, int percent);
         void drawNotification(std::string notificationText);
         // A book that cannot be read; reason says why, when the reader knows.
-        void drawErrorNotification(std::string bookTitle, const std::string &reason = "");
+        void drawErrorNotification(const std::string &bookTitle, const std::string &reason = "");
         void drawSDcardErrorNotification();
         void drawStorageAccessNotication();
         void drawFileTransferNotification(bool cabled = true);
