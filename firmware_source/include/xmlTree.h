@@ -22,12 +22,13 @@
 
 #pragma once
 
-// XML documents as trees, read by Expat. The classes and methods are named as TinyXML-2's
+// XML documents as trees, read by our own reader of their tokens (xmlScan.h), which replaced
+// Expat (the static memory plan). The classes and methods are named as TinyXML-2's
 // (which the firmware used before) for the parts the firmware uses, so code reads the same;
 // only reading is offered. A document is read whole (Parse), or, for a book's chapters,
 // visited as it is read (ParseVisiting) holding only its open elements and a few of their
-// earlier siblings, so a chapter of any length takes little memory. Expat takes its input
-// in pieces, so a document need not be in memory whole either (ParseVisiting's source).
+// earlier siblings, so a chapter of any length takes little memory. The reader takes its
+// input in pieces, so a document need not be in memory whole either (ParseVisiting's source).
 
 #include <cstddef>
 #include <cstdint>
@@ -51,8 +52,8 @@ enum Whitespace {
     PEDANTIC_WHITESPACE,
 };
 
-// XML_ERROR_NO_MEMORY: Expat, or its buffer, could not be had, which says nothing of the
-// document.
+// XML_ERROR_NO_MEMORY: the reader, or its buffers, could not be had, which says nothing of
+// the document.
 enum XMLError { XML_SUCCESS = 0, XML_ERROR_PARSING = 1, XML_ERROR_EMPTY_DOCUMENT = 2, XML_ERROR_STOPPED = 3,
                 XML_ERROR_NO_MEMORY = 4 };
 
@@ -313,8 +314,7 @@ private:
     bool utf16 = false;
     std::string encoding;   // as the XML declaration names it, for ReadAgain
     int wholeDepth = 0;
-    void *reading = nullptr;   // the Expat parser (or our Scanner, readingOwn), while reading
-    bool readingOwn = false;
+    void *reading = nullptr;   // the reader of tokens (xmlScan.h's Scanner), while reading
     const TokenBound *readingBound = nullptr;   // its bound, which maps its places to ours
     XMLError error = XML_SUCCESS;
     std::string errorText;

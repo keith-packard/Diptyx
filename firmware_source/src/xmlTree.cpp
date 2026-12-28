@@ -31,27 +31,7 @@
 #include <exception>
 #include <memory>
 
-#include "expat.h"
 #include "xmlScan.h"
-
-// Sixteen bytes of salt, as Expat 2.11 takes it (XML_SetHashSalt16Bytes).
-#ifdef ESP_PLATFORM
-#include "esp_random.h"
-static void hashSalt(uint8_t salt[16])
-{
-    esp_fill_random(salt, 16);
-}
-#else
-#include <random>
-static void hashSalt(uint8_t salt[16])
-{
-    std::random_device random;
-    for (int i = 0; i < 16; i += 4) {
-        uint32_t word = random();
-        memcpy(salt + i, &word, 4);
-    }
-}
-#endif
 
 namespace xml {
 
@@ -152,8 +132,7 @@ const XMLElement *XMLNode::NextSiblingElementIgnoreNamespace(const char *name) c
 long XMLDocument::BytesRead() const
 {
     if (!reading) return -1;
-    long long at = readingOwn ? static_cast<const Scanner *>(reading)->byteIndex()
-                              : XML_GetCurrentByteIndex64(static_cast<XML_Parser>(reading));
+    long long at = static_cast<const Scanner *>(reading)->byteIndex();
     return (long)(readingBound ? readingBound->sourceOffset(at) : at);
 }
 
@@ -241,25 +220,7 @@ bool XMLDocument::Accept(XMLVisitor *visitor) const
     return visitor->VisitExit(*this);
 }
 
-// Windows-1252, which books declare and Expat does not know: Latin-1 but for 0x80 to 0x9F.
-static const uint16_t CP1252_HIGH[32] = {
-    0x20AC, 0xFFFD, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160,
-    0x2039, 0x0152, 0xFFFD, 0x017D, 0xFFFD, 0xFFFD, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022,
-    0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0xFFFD, 0x017E, 0x0178,
-};
-
-static int XMLCALL unknownEncoding(void *, const XML_Char *name, XML_Encoding *info)
-{
-    if (strcasecmp(name, "windows-1252") && strcasecmp(name, "cp1252") && strcasecmp(name, "x-cp1252"))
-        return XML_STATUS_ERROR;
-    for (int i = 0; i < 256; i++) info->map[i] = i >= 0x80 && i < 0xA0 ? CP1252_HIGH[i - 0x80] : i;
-    info->data = nullptr;
-    info->convert = nullptr;
-    info->release = nullptr;
-    return XML_STATUS_OK;
-}
-
-// One reading of a document, through Expat's callbacks.
+// One reading of a document, through our reader of its tokens (xmlScan.h).
 class Reader {
 public:
     Reader(XMLDocument &doc, XMLVisitor *visitor, bool (*whole)(const XMLElement &))
@@ -288,29 +249,23 @@ private:
     XMLDocument &doc;
     XMLVisitor *visitor;   // null when building the whole tree
     bool (*whole)(const XMLElement &);
-    XML_Parser parser = nullptr;
-    // Or our own reader of tokens (xmlScan.h), in Expat's place: in the simulator with
-    // $DUODECIMO_XML=own, while the two are compared (the simulator's --xml-check).
+    // Our reader of tokens (xmlScan.h), in the xml pool while the reading lasts: a fixed
+    // object, as its buffers are the token bound's sizes.
     Scanner *scanner = nullptr;
     void stopParsing()
     {
         if (scanner) scanner->stop();
-        else XML_StopParser(parser, XML_FALSE);
     }
-    long long byteIndex() const { return scanner ? scanner->byteIndex() : (long long)XML_GetCurrentByteIndex64(parser); }
+    long long byteIndex() const { return scanner ? scanner->byteIndex() : 0; }
     void freeParser()
     {
-        if (scanner) {
-            scanner->~Scanner();
-            memoryFree(scanner);
-            scanner = nullptr;
-        } else if (parser) {
-            XML_ParserFree(parser);
-        }
-        parser = nullptr;
+        if (!scanner) return;
+        scanner->~Scanner();
+        memoryFree(scanner);
+        scanner = nullptr;
     }
-    // The document's tokens held within bounds as Expat is fed them (tokenBound.h), and
-    // Expat's places mapped back to the document's.
+    // The document's tokens held within bounds as the scanner is fed them (tokenBound.h), and
+    // its places mapped back to the document's.
     TokenBound bound;
     XMLNode *current;
     std::vector<Level, Memory::In<Level, Memory::xml>> levels;   // as long as the document (xmlTree.h)
@@ -326,12 +281,12 @@ private:
     void child(XMLNode *node);
     void childFailed();
     void flushText();
-    void startElement(const XML_Char *name, const XML_Char **attributes);
+    void startElement(const char *name, const char **attributes);
     void endElement();
 
-    // Expat is C: nothing may be thrown through it (its frames have no unwind tables on the
-    // device), and the handlers allocate, and visit the layout, which allocates too. A
-    // failure is kept, the parser stopped, and the failure thrown again once Expat returns.
+    // The handlers allocate, and visit the layout, which allocates too, and nothing is to be
+    // thrown through the scanner, which keeps its state as it goes. A failure is kept, the
+    // reading stopped, and the failure thrown again once the scanner returns.
     std::exception_ptr failure;
     template <typename F>
     static void guard(void *r, F &&work) noexcept
@@ -346,27 +301,27 @@ private:
         }
     }
 
-    static void XMLCALL onStart(void *r, const XML_Char *name, const XML_Char **attributes)
+    static void onStart(void *r, const char *name, const char **attributes)
     {
         guard(r, [&] {
             static_cast<Reader *>(r)->startElement(name, attributes);
         });
     }
-    static void XMLCALL onEnd(void *r, const XML_Char *)
+    static void onEnd(void *r, const char *)
     {
         guard(r, [&] {
             static_cast<Reader *>(r)->endElement();
         });
     }
-    static void XMLCALL onCharacters(void *r, const XML_Char *s, int length)
+    static void onCharacters(void *r, const char *s, int length)
     {
         guard(r, [&] {
             static_cast<Reader *>(r)->addText(s, length);
         });
     }
-    // Without entity processing, text comes here as written (Expat reports what no other
-    // handler takes to the default handler); only that inside an element is text.
-    static void XMLCALL onDefault(void *r, const XML_Char *s, int length)
+    // Without entity processing, text comes here as written (the scanner gives the default
+    // handler what no other takes); only that inside an element is text.
+    static void onDefault(void *r, const char *s, int length)
     {
         guard(r, [&] {
             Reader *reader = static_cast<Reader *>(r);
@@ -380,7 +335,7 @@ private:
             reader->precedingWhitespace = space;
         });
     }
-    static void XMLCALL onSkippedEntity(void *r, const XML_Char *name, int parameter)
+    static void onSkippedEntity(void *r, const char *name, int parameter)
     {
         guard(r, [&] {
             Reader *reader = static_cast<Reader *>(r);
@@ -390,7 +345,7 @@ private:
             reader->addText(";", 1);
         });
     }
-    static void XMLCALL onCdataStart(void *r)
+    static void onCdataStart(void *r)
     {
         guard(r, [&] {
             Reader *reader = static_cast<Reader *>(r);
@@ -399,7 +354,7 @@ private:
             reader->textCdata = true;
         });
     }
-    static void XMLCALL onCdataEnd(void *r)
+    static void onCdataEnd(void *r)
     {
         guard(r, [&] {
             Reader *reader = static_cast<Reader *>(r);
@@ -409,7 +364,7 @@ private:
             reader->textCdata = false;
         });
     }
-    static void XMLCALL onComment(void *r, const XML_Char *data)
+    static void onComment(void *r, const char *data)
     {
         guard(r, [&] {
             Reader *reader = static_cast<Reader *>(r);
@@ -421,7 +376,7 @@ private:
             reader->child(comment.release());
         });
     }
-    static void XMLCALL onProcessingInstruction(void *r, const XML_Char *target, const XML_Char *data)
+    static void onProcessingInstruction(void *r, const char *target, const char *data)
     {
         guard(r, [&] {
             Reader *reader = static_cast<Reader *>(r);
@@ -479,7 +434,7 @@ void Reader::addText(const char *s, int length)
             text += s[i];
         }
         // Asked at each character, so where a piece ends depends on the text alone, not on
-        // where Expat's chunks of it fall, which differ as a reading begins elsewhere.
+        // where the scanner's pieces of it fall, which differ as a reading begins elsewhere.
         if (pieces && text.size() >= TEXT_PIECE) flushPiece();
     }
 }
@@ -628,7 +583,7 @@ void Reader::release()
     wholeBytes = 0;
 }
 
-void Reader::startElement(const XML_Char *name, const XML_Char **attributes)
+void Reader::startElement(const char *name, const char **attributes)
 {
     if (pruned) {
         pruned++;
@@ -744,17 +699,9 @@ XMLError Reader::run(Source source, void *context)
         doc.utf16 = false;
         doc.encoding.clear();
     }
-    // Expat's memory through the firmware's allocator, so the caches give way to it: the xml
-    // pool's, as the tree's (xmlTree.h).
-    static const XML_Memory_Handling_Suite memory = { memoryXmlAllocate, memoryReallocate, memoryFree };
-#ifdef DIPTYX_SIMULATOR
-    static const bool own = getenv("DUODECIMO_XML") && !strcmp(getenv("DUODECIMO_XML"), "own");
-#else
-    static const bool own = false;
-#endif
     // Read again, the element's text has no declaration, so it is read in the document's.
     const char *knownEncoding = within && !doc.encoding.empty() ? doc.encoding.c_str() : nullptr;
-    if (own) {
+    {
         Scanner::Handlers h;
         h.startElement = onStart;
         h.endElement = onEnd;
@@ -776,10 +723,8 @@ XMLError Reader::run(Source source, void *context)
             };
         if (void *place = memoryXmlAllocate(sizeof(Scanner)))
             scanner = new (place) Scanner(h, this, doc.processEntities, knownEncoding);
-    } else {
-        parser = XML_ParserCreate_MM(knownEncoding, &memory, nullptr);
     }
-    if (!parser && !scanner) {
+    if (!scanner) {
         if (within) return XML_ERROR_NO_MEMORY;
         doc.error = XML_ERROR_NO_MEMORY;
         doc.errorText = "out of memory";
@@ -795,38 +740,8 @@ XMLError Reader::run(Source source, void *context)
         bool utf16, hadChild;
         unsigned elements;
     } outer = { doc.error, doc.errorLine, doc.utf16, within && within->hadChild, within ? within->elements : 0 };
-    doc.reading = scanner ? static_cast<void *>(scanner) : static_cast<void *>(parser);
-    doc.readingOwn = scanner != nullptr;
+    doc.reading = scanner;
     doc.readingBound = &bound;
-    if (parser) {
-    // A salt Expat cannot guess, against crafted documents that collide its hash tables.
-    uint8_t salt[16];
-    hashSalt(salt);
-    XML_SetHashSalt16Bytes(parser, salt);
-    XML_SetUserData(parser, this);
-    XML_SetElementHandler(parser, onStart, onEnd);
-    XML_SetCdataSectionHandler(parser, onCdataStart, onCdataEnd);
-    XML_SetCommentHandler(parser, onComment);
-    XML_SetProcessingInstructionHandler(parser, onProcessingInstruction);
-    XML_SetUnknownEncodingHandler(parser, unknownEncoding, nullptr);
-    // As if every document had an external DTD, unread: entities it would declare (XHTML's
-    // &nbsp;) are passed through as written rather than stopping the parse.
-    XML_UseForeignDTD(parser, XML_TRUE);
-    XML_SetParamEntityParsing(parser, XML_PARAM_ENTITY_PARSING_NEVER);
-    if (doc.processEntities) {
-        XML_SetCharacterDataHandler(parser, onCharacters);
-        XML_SetSkippedEntityHandler(parser, onSkippedEntity);
-    } else {
-        XML_SetDefaultHandler(parser, onDefault);
-    }
-    if (!within)
-        XML_SetXmlDeclHandler(parser, [](void *r, const XML_Char *, const XML_Char *encoding, int) {
-            guard(r, [&] {
-                if (encoding) static_cast<Reader *>(r)->doc.encoding = encoding;
-            });
-        });
-    XML_SetReparseDeferralEnabled(parser, XML_FALSE);
-    }
     if (within) {
         current = within;
         levels.push_back({ within, true, false, false, false, false });
@@ -835,14 +750,11 @@ XMLError Reader::run(Source source, void *context)
         levels.push_back({ &doc, visitor->VisitEnter(doc), true, false, false, false });
     }
 
-    // Expat keeps what it has not parsed yet beside each piece, so its buffer grows to about
-    // twice the piece: 16 KB for 8 KB pieces, too much without PSRAM. What it has not parsed
-    // is at most a token, which the bound holds to TokenBound::TOKEN_MOST; and, as no token
-    // is long, Expat is not to put off parsing one until more has come (reparse deferral,
-    // which lets its buffer grow past that to save parsing a long token again).
+    // The scanner holds at most a token of what it has not given out, which the bound holds
+    // to TokenBound::TOKEN_MOST, so the pieces it is fed can be small.
     static constexpr size_t PIECE = BOARD_PSRAM ? 8192 : 2048;
     // The document is read RAW bytes at a time into a buffer of its own, which is filtered
-    // into Expat's (raw, below). Without PSRAM it is small, as each reading has one and
+    // into the scanner's (raw and filtered, below). Without PSRAM it is small, as each reading has one and
     // readings nest (an inline box read again within a chapter's): at 2 KB, Peace Talks' box
     // at page 237 was left out for want of the memory.
     static constexpr size_t RAW_MOST = BOARD_PSRAM ? PIECE : 512;
@@ -860,20 +772,20 @@ XMLError Reader::run(Source source, void *context)
         for (const XMLNode *n = within->Parent(); n && n->ToElement(); n = n->Parent()) ancestors++;
         bound.setDepth(ancestors);
     }
-    // Each piece is read into a buffer of its own and filtered into Expat's, in parts where
-    // the bound stops early (where it has noted many places, which Expat is to ask for while
-    // it still has them); the raw piece cannot wait in Expat's buffer, which may move.
+    // Each piece is read into a buffer of its own and filtered into another for the scanner,
+    // in parts where the bound stops early (where it has noted many places, which the scanner
+    // is to ask for while the bound still has them).
     struct Raw {
         char *bytes;
         explicit Raw(size_t size) : bytes(static_cast<char *>(memoryXmlAllocate(size))) {}
         ~Raw() { memoryFree(bytes); }
-    } raw(RAW), filtered(scanner ? RAW + TokenBound::SLACK : 0);
-    if (!raw.bytes || (scanner && !filtered.bytes)) {
+    } raw(RAW), filtered(RAW + TokenBound::SLACK);
+    if (!raw.bytes || !filtered.bytes) {
         doc.error = XML_ERROR_NO_MEMORY;
         doc.errorText = "out of memory";
     }
     bool any = false, utf16 = false;
-    while (raw.bytes && (!scanner || filtered.bytes)) {
+    while (raw.bytes && filtered.bytes) {
         long n = source(context, raw.bytes, RAW);
         if (!any && n >= 2) {
             const unsigned char *b = reinterpret_cast<unsigned char *>(raw.bytes);
@@ -897,33 +809,18 @@ XMLError Reader::run(Source source, void *context)
         bool stop = false;
         size_t at = 0;
         do {
-            char *buffer = scanner ? filtered.bytes : static_cast<char *>(XML_GetBuffer(parser, RAW + TokenBound::SLACK));
-            if (!buffer) {
-                doc.error = XML_ERROR_NO_MEMORY;
-                doc.errorText = "out of memory";
-                stop = true;
-                break;
-            }
+            char *buffer = filtered.bytes;
             size_t passed = 0, used = (size_t)n - at;
             if (!utf16) passed = bound.filter(buffer, raw.bytes + at, (size_t)n - at, used);
             else memcpy(buffer, raw.bytes + at, passed = used);
             at += used;
-            if (scanner) {
-                Scanner::Status status = scanner->parse(buffer, passed, n == 0 && at >= (size_t)n);
-                if (status != Scanner::OK) {
-                    stop = true;
-                    if (done || failure || status == Scanner::STOPPED) break;
-                    doc.error = XML_ERROR_PARSING;
-                    doc.errorText = scanner->errorString();
-                    doc.errorLine = (int)scanner->line();
-                    break;
-                }
-            } else if (XML_ParseBuffer(parser, (int)passed, n == 0) == XML_STATUS_ERROR) {
+            Scanner::Status status = scanner->parse(buffer, passed, n == 0 && at >= (size_t)n);
+            if (status != Scanner::OK) {
                 stop = true;
-                if (done || failure) break;   // the visitor ended the walk, or a handler failed
-                doc.error = XML_GetErrorCode(parser) == ::XML_ERROR_NO_MEMORY ? XML_ERROR_NO_MEMORY : XML_ERROR_PARSING;
-                doc.errorText = XML_ErrorString(XML_GetErrorCode(parser));
-                doc.errorLine = (int)XML_GetCurrentLineNumber64(parser);
+                if (done || failure || status == Scanner::STOPPED) break;   // the visitor ended the walk, or a handler failed
+                doc.error = XML_ERROR_PARSING;
+                doc.errorText = scanner->errorString();
+                doc.errorLine = (int)scanner->line();
                 break;
             }
             if (done) stop = true;

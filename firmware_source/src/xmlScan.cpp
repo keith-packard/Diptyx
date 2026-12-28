@@ -30,11 +30,11 @@
 
 namespace xml {
 
-// Windows-1252's 0x80 to 0x9F (the rest is ISO-8859-1's); 0 where it has none, read as the
-// byte's own code point, as Expat's handler for it (xmlTree.cpp) mapped them.
+// Windows-1252's 0x80 to 0x9F (the rest is ISO-8859-1's), its five undefined bytes read as
+// U+FFFD, as the firmware's handler for it under Expat read them.
 static const uint16_t WINDOWS_1252_HIGH[32] = {
-    0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008D, 0x017D, 0x008F,
-    0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178,
+    0x20AC, 0xFFFD, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0xFFFD, 0x017D, 0xFFFD,
+    0xFFFD, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0xFFFD, 0x017E, 0x0178,
 };
 
 static bool space(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
@@ -356,8 +356,12 @@ void Scanner::flushText()
 
 const char *Scanner::entity(const char *name) const
 {
-    for (unsigned i = 0; i < entityCount; i++)
-        if (!strcmp(entities[i].name, name)) return entities[i].value;
+    for (size_t at = 0; at < entityUsed;) {
+        const char *n = entityPool + at;
+        const char *v = n + strlen(n) + 1;
+        if (!strcmp(n, name)) return v;
+        at = (size_t)(v - entityPool) + strlen(v) + 1;
+    }
     return nullptr;
 }
 
@@ -436,7 +440,10 @@ size_t Scanner::decode(const char *from, size_t n, char *to, size_t most, bool a
             else if (!strcmp(name, "quot")) code = '"';
             else if (!strcmp(name, "apos")) code = '\'';
             else if (const char *v = entity(name)) {
-                for (; *v && w + 1 < most; v++) to[w++] = *v;
+                // Decoded where it lies (to is from), a value longer than its reference would
+                // overtake what is yet to be read: as much of it as the reference's room.
+                size_t room = to == from ? end + 1 - w : most;
+                for (size_t k = 0; *v && w + 1 < most && k < room; v++, k++) to[w++] = *v;
                 continue;
             } else
                 continue;
@@ -469,7 +476,7 @@ void Scanner::startTag()
             n = e - 1;
         }
     }
-    size_t i = 0, w = 0;
+    size_t i = 0;
     unsigned count = 0;
     size_t nameStart = 0;
     while (i < n && !space(token[i]) && token[i] != '/') i++;
@@ -481,6 +488,8 @@ void Scanner::startTag()
     size_t nameLength = std::min(i - nameStart, NAME - 1);
     memcpy(name, token, nameLength);
     name[nameLength] = 0;
+    // Each attribute's name and value end in nulls where they lie in token, past what has
+    // been read, and its value is decoded there (never longer than as written).
     while (i < n && count < ATTRIBUTES - 1) {
         while (i < n && space(token[i])) i++;
         if (i >= n) break;
@@ -506,13 +515,10 @@ void Scanner::startTag()
             return;
         }
         size_t vEnd = i++;
-        if (w + (aEnd - a) + 1 >= sizeof values) break;
-        attributes[count * 2] = values + w;
-        memcpy(values + w, token + a, aEnd - a);
-        w += aEnd - a;
-        values[w++] = 0;
-        attributes[count * 2 + 1] = values + w;
-        w += decode(token + v, vEnd - v, values + w, sizeof values - w, true) + 1;
+        token[aEnd] = 0;
+        attributes[count * 2] = token + a;
+        attributes[count * 2 + 1] = token + v;
+        decode(token + v, vEnd - v, token + v, vEnd - v + 1, true);
         count++;
     }
     attributes[count * 2] = nullptr;
@@ -522,9 +528,7 @@ void Scanner::startTag()
     }
     rootSeen = true;
     eventAt = tokenAt;
-    if (depth < DEPTH) {
-        memcpy(open[depth], name, nameLength + 1);
-    }
+    if (depth < DEPTH) open[depth] = {nameHash(name, nameLength), (uint8_t)nameLength};
     depth++;
     if (handlers.startElement) handlers.startElement(user, name, attributes);
     if (stopped || failed) return;
@@ -540,7 +544,8 @@ void Scanner::endTag()
     size_t n = length;
     while (n > 0 && space(token[n - 1])) n--;
     token[n] = 0;
-    if (depth == 0 || (depth <= DEPTH && strcmp(open[depth - 1], token) != 0)) {
+    if (depth == 0 || (depth <= DEPTH && (open[depth - 1].length != std::min(n, NAME - 1) ||
+                                          open[depth - 1].hash != nameHash(token, std::min(n, NAME - 1))))) {
         fail("mismatched tag");
         return;
     }
@@ -548,6 +553,13 @@ void Scanner::endTag()
     depth--;
     if (handlers.endElement) handlers.endElement(user, token);
     if (depth == 0) rootClosed = true;
+}
+
+uint32_t Scanner::nameHash(const char *name, size_t length)
+{
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < length; i++) h = (h ^ (uint8_t)name[i]) * 16777619u;
+    return h;
 }
 
 void Scanner::comment()
@@ -610,7 +622,7 @@ void Scanner::instruction()
 // reading as written, the declaration given to the default handler, as Expat gives it.
 void Scanner::doctype()
 {
-    for (const char *p = strstr(token, "<!ENTITY"); p && entityCount < ENTITIES; p = strstr(p + 1, "<!ENTITY")) {
+    for (const char *p = strstr(token, "<!ENTITY"); p; p = strstr(p + 1, "<!ENTITY")) {
         const char *q = p + 8;
         while (*q && space(*q)) q++;
         if (*q == '%') continue;   // a parameter entity, never read
@@ -622,10 +634,13 @@ void Scanner::doctype()
         char quoteChar = *q++;
         const char *v = q;
         while (*q && *q != quoteChar) q++;
-        Entity &e = entities[entityCount++];
-        memcpy(e.name, n, nameLength);
-        e.name[nameLength] = 0;
-        decode(v, (size_t)(q - v), e.value, sizeof e.value, false);
+        char value[TOKEN];
+        size_t valueLength = decode(v, (size_t)(q - v), value, sizeof value, false);
+        if (entityUsed + nameLength + valueLength + 2 > ENTITY_POOL) break;
+        memcpy(entityPool + entityUsed, n, nameLength);
+        entityPool[entityUsed + nameLength] = 0;
+        memcpy(entityPool + entityUsed + nameLength + 1, value, valueLength + 1);
+        entityUsed += nameLength + valueLength + 2;
     }
     if (!processEntities && handlers.defaultText) {
         handlers.defaultText(user, "<!", 2);   // its name is the token's start

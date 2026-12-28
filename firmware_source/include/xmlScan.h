@@ -88,8 +88,7 @@ private:
     static constexpr unsigned DEPTH = TokenBound::DEPTH_MOST + 1;
     static constexpr unsigned ATTRIBUTES = TokenBound::ATTRIBUTES_MOST + 1;
     static constexpr size_t TEXT_PIECE = 256;
-    static constexpr unsigned ENTITIES = 16;          // the internal subset's general entities
-    static constexpr size_t ENTITY_VALUE = 256;
+    static constexpr size_t ENTITY_POOL = 512;        // the internal subset's general entities
 
     Handlers handlers;
     void *user;
@@ -120,15 +119,21 @@ private:
     size_t referenceLength = 0;
     char reference[NAME + 2];
     unsigned depth = 0;
-    char open[DEPTH][NAME];    // the open elements' names, to match their end tags
-    const char *attributes[ATTRIBUTES * 2 + 1];
-    char values[TOKEN];        // the start tag's names and decoded values
-    struct Entity {
-        char name[NAME];
-        char value[ENTITY_VALUE];
+    // The open elements' names, to match their end tags: each by a hash and its length, as
+    // the names themselves took 4 KB at the bound's depth, which a reading has with each
+    // reading nested in it.
+    struct Open {
+        uint32_t hash;
+        uint8_t length;
     };
-    Entity entities[ENTITIES];
-    unsigned entityCount = 0;
+    Open open[DEPTH];
+    // A start tag's attributes: their names and values within token, decoded where they lie.
+    const char *attributes[ATTRIBUTES * 2 + 1];
+    // The internal subset's general entities, each its name and value one after the other,
+    // ended by nulls; rare in books, so the few that fit.
+    char entityPool[ENTITY_POOL];
+    size_t entityUsed = 0;
+    static uint32_t nameHash(const char *name, size_t length);
 
     void fail(const char *why);
     void byte(uint8_t b);

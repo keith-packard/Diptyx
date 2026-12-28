@@ -79,7 +79,6 @@ def main():
         "FreeType.txt": (os.path.join(fw, "components", "freetype", "freetype", "docs", "FTL.TXT"),
                          "FreeType, under the FreeType License"),
         "HarfBuzz.txt": (os.path.join(fw, "components", "harfbuzz", "COPYING"), "HarfBuzz"),
-        "Expat.txt": (os.path.join(fw, "components", "expat", "COPYING"), "Expat"),
         "miniz.txt": (os.path.join(fw, "lib", "miniz", "LICENSE"), "miniz"),
         "JPEGDEC.txt": (os.path.join(fw, "lib", "JPEGDEC-master", "LICENSE"),
                         "JPEGDEC, and the glyphs of Material Icons in the interface's icons, both under the Apache License 2.0"),

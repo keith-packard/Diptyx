@@ -79,7 +79,7 @@ endif()
 add_library(sim-settings INTERFACE)
 target_include_directories(sim-settings INTERFACE
     "${CMAKE_CURRENT_SOURCE_DIR}/stubs" "${CMAKE_CURRENT_SOURCE_DIR}/../heap/include" "${FW}/include" "${FW}/src"
-    "${FW}/lib/tinyxml2_local" "${FW}/components/expat/lib" "${FW}/lib/miniz"
+    "${FW}/lib/tinyxml2_local" "${FW}/lib/miniz"
     "${FW}/lib/JPEGDEC-master/src" "${FW}/lib/png/PNGdec/src" "${FW}/lib/tjpgd3/src"
     "${FW}/lib/stb_image/src" "${FREETYPE}/include")
 target_compile_definitions(sim-settings INTERFACE __LINUX__ DIPTYX_SIMULATOR NO_SIMD CFF_CONFIG_OPTION_OLD_ENGINE
@@ -95,7 +95,7 @@ elseif(BOARD STREQUAL "x3ref")
 endif()
 if(WIN32)
     # MinGW's gaps in POSIX (windows/compat.h), read first everywhere, and the headers it
-    # wants of expat and TJpgDec.
+    # wants of TJpgDec.
     target_include_directories(sim-settings BEFORE INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/windows")
     target_compile_options(sim-settings INTERFACE
         "$<$<COMPILE_LANGUAGE:C,CXX>:SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/windows/compat.h>")
@@ -217,8 +217,6 @@ list(TRANSFORM FIRMWARE_SOURCES APPEND ".cpp")
 
 file(GLOB HOST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/host/*.cpp")
 add_executable(duodecimo-simulator ${HOST_SOURCES} "${CMAKE_CURRENT_BINARY_DIR}/embedded.S" ${FIRMWARE_SOURCES}
-    "${FW}/components/expat/lib/xcs.c" "${FW}/components/expat/lib/xmlparse.c"
-    "${FW}/components/expat/lib/xmlrole.c" "${FW}/components/expat/lib/xmltok.c"
     "${FW}/lib/miniz/miniz_custom.c" "${FW}/lib/JPEGDEC-master/src/JPEGDEC.cpp"
     "${FW}/src/inflater.c" "${FW}/lib/png/PNGdec/src/PNGdec.cpp" "${FW}/lib/tjpgd3/src/tjpgd.c"
     "${FW}/lib/stb_image/src/stb_image.c" "${CMAKE_CURRENT_SOURCE_DIR}/../heap/multiHeap.cpp"
@@ -300,8 +298,6 @@ set(SIM_ASSETS "${FW}/data" CACHE PATH "The folder /assets is, by default")
 get_filename_component(SIM_ASSETS "${SIM_ASSETS}" ABSOLUTE)
 target_compile_definitions(duodecimo-simulator PRIVATE "SIM_ASSETS=\"${SIM_ASSETS}\"")
 if(WIN32)
-    # Expat takes Windows' rand_s as its entropy source there, whatever XML_POOR_ENTROPY says.
-    target_sources(duodecimo-simulator PRIVATE "${FW}/components/expat/lib/random_rand_s.c")
     # JPEGDEC's source reads its header by its own folder, past windows/JPEGDEC.h.
     set_source_files_properties("${FW}/lib/JPEGDEC-master/src/JPEGDEC.cpp" PROPERTIES COMPILE_OPTIONS
         "-include;${CMAKE_CURRENT_SOURCE_DIR}/windows/jpegdec-source.h")
