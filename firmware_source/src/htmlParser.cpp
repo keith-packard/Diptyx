@@ -534,6 +534,9 @@ bool HtmlParser::layoutInlineBlock(const xml::XMLElement &element)
     inlineBlockAsBlock.right = EPD_HEIGHT - 2 * margin - (containerLeft + std::max(0, offset) + own + width) + style.ownRight;
     return false;
   };
+  // Without PSRAM, one that cannot be read again where its line is drawn is set as a block:
+  // drawn ahead, it took a page-sized buffer.
+  if (!BOARD_PSRAM && !readableAgain(element)) return setAsBlock(contentWidth);
   bool fits = measureBox(element, style, containerLeft, contentWidth, height, widest, words, &baseline);
   if (!style.widthSet && widest > 0 && widest < contentWidth)
   {
@@ -550,7 +553,7 @@ bool HtmlParser::layoutInlineBlock(const xml::XMLElement &element)
   std::shared_ptr<std::vector<unsigned char>> pixels;
   std::shared_ptr<const BoxSource> box;
   int x = margin + containerLeft, y = contentParser->pageTop();
-  if (!measuring && (pageDrawn(currentPage) || pageDrawn(currentPage + 1)) && !(box = boxSource(element, width)))
+  if (!measuring && (pageDrawn(currentPage) || pageDrawn(currentPage + 1)) && !(box = boxSource(element, width)) && BOARD_PSRAM)
   {
     pixels = std::make_shared<std::vector<unsigned char>>(FRAME_BYTES, 0);
     unsigned char *framebuffer = renderer->framebuffer;
@@ -1704,6 +1707,13 @@ bool HtmlParser::layoutBoxFloat(const xml::XMLElement &element, const Style &sty
   bool text = false;
   countWhole(element, pictures, text);
   if (!text) return false; // a picture, or nothing: gathered as before
+  // Without PSRAM, one that cannot be read again where it is drawn is set in the flow, as one
+  // too tall is: one waiting for the next page was drawn ahead into a page-sized buffer.
+  if (!BOARD_PSRAM && !readableAgain(element))
+  {
+    floatTooTall = true;
+    return false;
+  }
   int margin = contentParser->pageMargin();
   // A copy: measuring restores styleHierarchy, which would leave a reference into it dangling.
   const Style parent = styleHierarchy.back();
@@ -1751,7 +1761,7 @@ bool HtmlParser::layoutBoxFloat(const xml::XMLElement &element, const Style &sty
     later.boxHeight = height;
     later.containerLeft = containerLeft;
     later.containerRight = containerRight;
-    if (pageDrawn(currentPage + 1) && !measuring && !(later.boxSource = boxSource(element, width)))
+    if (pageDrawn(currentPage + 1) && !measuring && !(later.boxSource = boxSource(element, width)) && BOARD_PSRAM)
     {
       later.pixels = std::make_shared<std::vector<unsigned char>>(FRAME_BYTES, 0);
       later.pixelsX = right ? EPD_HEIGHT - margin - containerRight - width : margin + containerLeft;
@@ -1830,20 +1840,33 @@ bool HtmlParser::drawBox(const xml::XMLElement &element, int x, int y, int width
   return pictured;
 }
 
-std::shared_ptr<const BoxSource> HtmlParser::boxSource(const xml::XMLElement &element, int width)
+// Whether a box can be read again from its chapter (boxSource), its body found: decided by the
+// element alone, so every pass of a chapter decides it alike.
+bool HtmlParser::readableAgain(const xml::XMLElement &element, const xml::XMLElement **bodyFound, std::string *reopen)
 {
-  if (BOARD_PSRAM || !epub || !source) return nullptr;
+  if (BOARD_PSRAM || !epub || !source) return false;
   const xml::XMLDocument *doc = element.GetDocument();
-  if (!doc || doc->Utf16() || element.StartOffset() < 0) return nullptr;
+  if (!doc || doc->Utf16() || element.StartOffset() < 0) return false;
   const xml::XMLElement *body = nullptr;
   for (const xml::XMLNode *n = element.Parent(); n && n->ToElement() && !body; n = n->Parent())
     if (matches(n->ToElement()->Name(), BODY_TAGS)) body = n->ToElement();
   // The body's start tag begins the reopening text, so in a reading resumed (or a box read
   // again) its offset is where the chapter's own body begins.
-  if (!body || body->StartOffset() < 0) return nullptr;
+  if (!body || body->StartOffset() < 0) return false;
+  std::string text = reopeningText(element, "box");
+  if (text.empty()) return false;
+  if (bodyFound) *bodyFound = body;
+  if (reopen) *reopen = std::move(text);
+  return true;
+}
+
+std::shared_ptr<const BoxSource> HtmlParser::boxSource(const xml::XMLElement &element, int width)
+{
+  const xml::XMLElement *body = nullptr;
+  std::string reopen;
+  if (!readableAgain(element, &body, &reopen)) return nullptr;
   auto box = std::make_shared<BoxSource>();
-  box->reopen = reopeningText(element, "box");
-  if (box->reopen.empty()) return nullptr;
+  box->reopen = std::move(reopen);
   box->offset = element.StartOffset() + offsetShift;
   box->bodyOffset = body->StartOffset();
   box->width = width;

@@ -288,6 +288,7 @@ public:
     bool pageDrawn(int page) const;
     int boxLeft = 0, boxRight = 0;
     bool layoutBoxFloat(const xml::XMLElement &element, const Style &style);
+    bool readableAgain(const xml::XMLElement &element, const xml::XMLElement **body = nullptr, std::string *reopen = nullptr);
     // Lay out and draw a box; whether it drew a picture.
     bool drawBox(const xml::XMLElement &element, int x, int y, int width);
     bool measureBox(const xml::XMLElement &element, const Style &style, int left, int contentWidth,
