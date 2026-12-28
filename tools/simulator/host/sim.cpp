@@ -978,12 +978,16 @@ static void attachConsole()
 }
 #endif
 
+int xmlCheck(int argc, char **argv, int first);   // host/xmlCheck.cpp
+
 int main(int argc, char **argv)
 {
 #ifdef _WIN32
     attachConsole();
 #endif
     Sim::arguments = argv;
+    // --xml-check FILE...: the XML layer's visits of each document, and nothing else.
+    if (argc > 1 && !strcmp(argv[1], "--xml-check")) return xmlCheck(argc, argv, 2);
     bool headless = false;
     std::string consolePath;
     bool systemFonts = true; // the computer's fonts too, as if on the card
