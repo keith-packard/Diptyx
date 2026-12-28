@@ -484,7 +484,24 @@ struct Memory::PoolAccess {
         pool.spilled++;
         pool.largestSpilled = std::max(pool.largestSpilled, bytes);
 #ifdef DIPTYX_SIMULATOR
-        surveyOf(pool.name).spills++;
+        Survey &survey = surveyOf(pool.name);
+        survey.spills++;
+        // Which pool refused, the first few times; and with $POOL_REFUSED_DUMP=DIR:NAME, the
+        // pools dumped (DIR/POOL.tsv) at NAME's first refusal.
+        const Slot *s = slotOf(pool);
+        if (survey.spills <= 4)
+            ESP_LOGW(TAG, "pool %s refused %u bytes: %d of its %d pages, %u bytes in use", pool.name, (unsigned)bytes,
+                     s ? s->pages : 0, pool.pageLimit, s ? (unsigned)s->use : 0u);
+#ifdef __linux__
+        static const char *dump = getenv("POOL_REFUSED_DUMP");
+        if (dump && survey.spills == 1) {
+            const char *colon = strrchr(dump, ':');
+            if (colon && !strcmp(colon + 1, pool.name)) {
+                std::string dir(dump, colon - dump);
+                dumpEachPool(dir.c_str());
+            }
+        }
+#endif
 #endif
     }
 };
