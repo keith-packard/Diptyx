@@ -728,7 +728,9 @@ void ContentParser::finishLine(bool draw, int align, bool wrapped)
     clearLineTrack();
     // A line's characters, at 60 bytes each: with PSRAM, room for a typical line. Without it, a
     // line keeps its characters only to be drawn as it ends, and grows to its length.
-    if (BOARD_PSRAM) line.reserve(100);
+#if BOARD_PSRAM
+    line.reserve(100);
+#endif
     lineBufferWidth=0;
     lineIndent=0;
     lineHeight = 0;
@@ -740,10 +742,10 @@ void ContentParser::finishLine(bool draw, int align, bool wrapped)
     lineStarted = false;
 }
 
-// Draw a line, in visual order when paragraph is 0 or more (bidiOrder, with bidiLevels for
-// mirroring): from the right in a right-to-left paragraph, its first line's indent there,
+// Draw a line, in visual order when paragraph is 0 or more (walked from bidiLevels, which
+// also mirror): from the right in a right-to-left paragraph, its first line's indent there,
 // and its last line, justified, against it.
-void ContentParser::drawLine(const HeldLine &held, const std::vector<Character> &chars, int paragraph)
+void ContentParser::drawLine(const HeldLine &held, const LineChars &chars, int paragraph)
 {
     unsigned char *framebuffer = renderer->framebuffer;
     renderer->framebuffer = held.framebuffer;
@@ -764,23 +766,24 @@ void ContentParser::drawLine(const HeldLine &held, const std::vector<Character> 
         if(extra > room / 3) spaces = 0; // too loose: leave it ragged
     }
     int spacesSeen = 0;
-    for(size_t k = 0; k < end; k++)
-    {
-        size_t i = paragraph >= 0 ? bidiOrder[k] : k;
-        const Character &c = chars[i];
+    auto drawAt = [&](size_t i) {
+        const Character c = chars[i];
         if (c.picture) {
             int rise = c.picture->lineAlign == 1 ? held.ascent - c.picture->height :
                        c.picture->lineAlign == 2 ? -held.descent : c.rise;
             drawInlinePicture(*c.picture, x, baseline + rise);
         }
         // A character at an odd level is drawn mirrored (rule L4): "(" as ")".
-        x += renderer->text.draw(x, baseline, c, paragraph >= 0 && (bidiLevels[i] & 1));
+        x += renderer->text.draw(x, baseline, c, paragraph >= 0 && ((uint8_t)bidiLevels[i] & 1));
         if(c.index == ' ' && spaces)
         {
             x += extra / spaces + (spacesSeen < extra % spaces);
             spacesSeen++;
         }
-    }
+    };
+    if (paragraph >= 0) Bidi::visualEach(bidiLevels, 0, end, drawAt);
+    else
+        for (size_t i = 0; i < end; i++) drawAt(i);
     renderer->framebuffer = framebuffer;
 }
 
@@ -952,27 +955,25 @@ void ContentParser::releaseHeldLines(bool whole)
     heldLines.clear();
 }
 
-void ContentParser::bidiLineFromLevels(const std::vector<Character> &chars, size_t end, int paragraph,
-                                       const BookArray<uint8_t> &levels, size_t at, size_t length)
+void ContentParser::bidiLineFromLevels(const LineChars &chars, size_t end, int paragraph, const BookArray<uint8_t> &levels,
+                                       size_t at, size_t length)
 {
     // Each character takes its level in the paragraph. A run of characters the layout added
     // (a list marker, a tab) is resolved alone, at the paragraph's level, as a marker is
     // outside the paragraph's text.
-    bidiClasses.resize(end);
     bidiLevels.resize(end);
-    for (size_t i = 0; i < end; i++) bidiClasses[i] = Bidi::classOf(chars[i].index);
     for (size_t i = 0; i < end;) {
-        int place = chars[i].bidiIndex;
+        Character c = chars[i];
+        int place = c.bidiIndex;
         if (place >= 0 && place < (int)length) {
             bidiLevels[i] = levels[at + place];
 #ifdef __LINUX__
             // On the host, each character must be of the class its place's has, or a hyphen
             // that a line break added after it.
-            bool hyphen = i > 0 && chars[i].bidiIndex == chars[i - 1].bidiIndex;
+            bool hyphen = i > 0 && c.bidiIndex == chars[i - 1].bidiIndex;
             if (!hyphen && gathered && paragraphGathered && paragraphFrom + place < gathered->text.size() &&
-                (int)gathered->text.classes[paragraphFrom + place] != (int)bidiClasses[i]) {
-                fprintf(stderr, "bidi: character U+%04X at %d is not of its paragraph's class there\n", chars[i].index,
-                        place);
+                (int)gathered->text.classes[paragraphFrom + place] != (int)Bidi::classOf(c.index)) {
+                fprintf(stderr, "bidi: character U+%04X at %d is not of its paragraph's class there\n", c.index, place);
                 abort();
             }
 #endif
@@ -981,20 +982,73 @@ void ContentParser::bidiLineFromLevels(const std::vector<Character> &chars, size
         }
 #ifdef __LINUX__
         if (place >= 0) {
-            fprintf(stderr, "bidi: character U+%04X at %d is outside its paragraph's text\n", chars[i].index, place);
+            fprintf(stderr, "bidi: character U+%04X at %d is outside its paragraph's text\n", c.index, place);
             abort();
         }
 #endif
         size_t from = i;
         while (i < end && chars[i].bidiIndex < 0) i++;
         bidiText.resize(i - from);
-        for (size_t k = from; k < i; k++) bidiText[k - from] = chars[k].index;
-        Bidi::resolve(reinterpret_cast<const Bidi::Class *>(bidiClasses.data()) + from, bidiText.data(), i - from, paragraph,
-                      bidiLevels.data() + from);
+        bidiClasses.resize(i - from);
+        for (size_t k = from; k < i; k++) {
+            bidiText[k - from] = chars[k].index;
+            bidiClasses[k - from] = Bidi::classOf(bidiText[k - from]);
+        }
+        std::vector<uint8_t> run(i - from);
+        Bidi::resolve(reinterpret_cast<const Bidi::Class *>(bidiClasses.data()), bidiText.data(), i - from, paragraph, run.data());
+        for (size_t k = from; k < i; k++) bidiLevels[k] = run[k - from];
     }
-    const Bidi::Class *classes = reinterpret_cast<const Bidi::Class *>(bidiClasses.data());
-    Bidi::lineLevels(classes, 0, end, paragraph, bidiLevels.data());
-    Bidi::visualOrder(bidiLevels.data(), 0, end, bidiOrder);
+    Bidi::lineLevelsOf([&](size_t i) { return Bidi::classOf(chars[i].index); }, 0, end, paragraph, bidiLevels);
+}
+
+ContentParser::Character ContentParser::LineChars::operator[](size_t i) const
+{
+    Packed p = chars[i];
+    Character c;
+    c.index = p.index;
+    c.bidiIndex = p.bidiIndex;
+    c.style = p.style;
+    c.rise = p.rise;
+    c.advance = p.advance;
+    c.width = p.width;
+    c.lineHeight = p.lineHeight;
+    c.spacing = p.spacing;
+    c.shapedPart = p.shapedPart;
+    if (p.picture >= 0) c.picture = pictures[p.picture];
+    if (p.shaped >= 0) c.shaped = shapedWords[p.shaped];
+    return c;
+}
+
+void ContentParser::LineChars::push_back(const Character &c)
+{
+    Packed p{c.index, c.bidiIndex, c.style, c.rise, c.advance, c.width, c.lineHeight, c.spacing, -1, -1, c.shapedPart};
+    if (c.picture) {
+        p.picture = (int16_t)pictures.size();
+        pictures.push_back(c.picture);
+    }
+    if (c.shaped) {
+        p.shaped = (int16_t)shapedWords.size();
+        shapedWords.push_back(c.shaped);
+    }
+    chars.push_back(p);
+}
+
+void ContentParser::LineChars::resize(size_t n)
+{
+    // The lists lose what the characters left out held: theirs are the lists' last.
+    for (size_t i = n; i < chars.size(); i++) {
+        Packed p = chars[i];
+        if (p.picture >= 0 && (size_t)p.picture < pictures.size()) pictures.resize(p.picture);
+        if (p.shaped >= 0 && (size_t)p.shaped < shapedWords.size()) shapedWords.resize(p.shaped);
+    }
+    if (n < chars.size()) chars.resize(n);
+}
+
+void ContentParser::LineChars::clear()
+{
+    chars.clear();
+    pictures.clear();
+    shapedWords.clear();
 }
 #else
 int ContentParser::collectText(int node, const std::vector<int> &text, bool skipped)
@@ -1097,7 +1151,6 @@ void ContentParser::releaseHeldLines(bool whole)
         for (const HeldLine &held : heldLines) drawLine(held, held.chars, bidiLine(held, held.chars));
     heldLines.clear();
 }
-#endif
 
 void ContentParser::bidiLineFromParagraph(const std::vector<Character> &chars, size_t end, int paragraph,
                                           const std::vector<uint8_t> &levels)
@@ -1141,15 +1194,15 @@ void ContentParser::bidiLineFromParagraph(const std::vector<Character> &chars, s
     }
     const Bidi::Class *classes = reinterpret_cast<const Bidi::Class *>(bidiClasses.data());
     Bidi::lineLevels(classes, 0, end, paragraph, bidiLevels.data());
-    Bidi::visualOrder(bidiLevels.data(), 0, end, bidiOrder);
 }
+#endif
 
 // A line resolved on its own, at its paragraph's level, between the strong letters around
 // it, each set off by a space as a line break is: before it, the last of the paragraph's
 // earlier lines (bidiBefore); after it, the first of the next word (bidiAfter). Without
 // one, the paragraph's direction stands in, as sos and eos do. Brackets, embeddings, and
 // isolates spanning lines resolve as though each line closed them.
-int ContentParser::bidiLine(const HeldLine &held, const std::vector<Character> &chars)
+int ContentParser::bidiLine(const HeldLine &held, const LineChars &chars)
 {
     size_t end = held.end;
     int paragraph = held.paragraph;
@@ -1158,6 +1211,7 @@ int ContentParser::bidiLine(const HeldLine &held, const std::vector<Character> &
     if (!needed) return -1;
     size_t before = held.before >= 0 ? 2 : 0, after = held.after >= 0 ? 2 : 0;
     size_t n = before + end + after;
+#if BOARD_PSRAM
     bidiText.resize(n);
     bidiClasses.resize(n);
     bidiLevels.resize(n);
@@ -1180,11 +1234,27 @@ int ContentParser::bidiLine(const HeldLine &held, const std::vector<Character> &
     const Bidi::Class *classes = reinterpret_cast<const Bidi::Class *>(bidiClasses.data());
     Bidi::resolve(classes, bidiText.data(), n, paragraph, bidiLevels.data());
     Bidi::lineLevels(classes, before, before + end, paragraph, bidiLevels.data());
-    Bidi::visualOrder(bidiLevels.data(), before, before + end, bidiOrder);
+    if (before) bidiLevels.erase(bidiLevels.begin(), bidiLevels.begin() + before);
+#else
+    // Resolved in arrays on the card past their first elements (Bidi::Stored), the strong
+    // letters around it gathered as classes alone, so a line of any length is resolved in the
+    // memory of their blocks; made for the line, as it is not copied with the layout.
+    std::unique_ptr<Bidi::Stored> text(new Bidi::Stored);
     if (before) {
-        bidiLevels.erase(bidiLevels.begin(), bidiLevels.begin() + before);
-        for (uint32_t &i : bidiOrder) i -= before;
+        text->addClass((Bidi::Class)held.before);
+        text->addClass(Bidi::WS);
     }
+    for (size_t i = 0; i < end; i++) text->add((uint32_t)chars[i].index);
+    if (after) {
+        text->addClass(Bidi::WS);
+        text->addClass((Bidi::Class)held.after);
+    }
+    BookArray<uint8_t> levels{BookArrays::line};
+    text->resolve(0, n, paragraph, levels, 0);
+    bidiLevels.resize(end);
+    for (size_t i = 0; i < end; i++) bidiLevels[i] = levels[before + i];
+    Bidi::lineLevelsOf([&](size_t i) { return Bidi::classOf(chars[i].index); }, 0, end, paragraph, bidiLevels);
+#endif
     return paragraph;
 }
 
@@ -1746,7 +1816,8 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
             // With PSRAM the line's characters are all kept, and the word is read from them,
             // however long.
             std::vector<Character> carriedWhole;
-            if(BOARD_PSRAM && !startsWord)
+#if BOARD_PSRAM
+            if(!startsWord)
             {
                 size_t start = line.size();
                 while(start > 0 && line[start - 1].index != ' ' &&
@@ -1760,6 +1831,7 @@ void ContentParser::parseTextBlock(const std::vector<int> &textBlock, bool newLi
                     tailCount = 0;
                 }
             }
+#endif
             Character carried[BOARD_PSRAM ? 1 : TAIL_MOST];
             int carriedCount = 0;
             if(!BOARD_PSRAM && !startsWord && !tailOverflowed && tailCount > 0 && tailAt.count > 0)
@@ -1834,7 +1906,8 @@ void ContentParser::placePageFloats(bool draw)
     Character begunTail[BOARD_PSRAM ? 1 : TAIL_MOST];
     Character *begun = begunTail;
     int begunCount = 0;
-    if (BOARD_PSRAM && currentLine == 0 && !lineEmpty()) {
+#if BOARD_PSRAM
+    if (currentLine == 0 && !lineEmpty()) {
         begunWhole.swap(line);
         for (const Character &c : begunWhole) lineBufferWidth -= characterWidth(c);
         begun = begunWhole.data();
@@ -1842,7 +1915,9 @@ void ContentParser::placePageFloats(bool draw)
         clearLineTrack();
         lineHeight = lineAscent = lineDescent = 0;
         lineTopTall = lineBottomTall = 0;
-    } else if (currentLine == 0 && !lineEmpty()) {
+    } else
+#endif
+    if (currentLine == 0 && !lineEmpty()) {
         if (tailOverflowed || tailAt.count != 0 || tailCount != track.count) {
 #ifdef DIPTYX_SIMULATOR
             fprintf(stderr, "linetrack begun: line %d, word from %d, %d characters%s: left in place\n", track.count, tailAt.count,

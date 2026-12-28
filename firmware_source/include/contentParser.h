@@ -102,7 +102,41 @@ public:
     // and imageHeight the last one's height before any shrinking.
     int imageHeightLimit = 0;
     int images = 0, imageHeight = 0;
-    std::vector<Character> line;
+    // A line's characters, kept to be drawn as it ends (a line reordered, or held for its
+    // paragraph). Without PSRAM, its first HEAD in memory and the rest on the card
+    // (BookArrays::line), each as its bytes, its picture or shaped glyphs kept by their place
+    // in a list beside, so a line of any length, combining marks and all, is kept in the
+    // memory of a few; a character is read back by value.
+#if BOARD_PSRAM
+    using LineChars = std::vector<Character>;
+#else
+    class LineChars {
+    public:
+        static constexpr uint32_t HEAD = 64;
+        size_t size() const { return chars.size(); }
+        bool empty() const { return chars.empty(); }
+        Character operator[](size_t i) const;
+        Character back() const { return (*this)[size() - 1]; }
+        void push_back(const Character &c);
+        // Shortened to n characters (the word carried to the next line left out).
+        void resize(size_t n);
+        void clear();
+        void shrink_to_fit() {}
+
+    private:
+        struct Packed {
+            int index, bidiIndex;
+            FontHandler::TextStyle style;
+            int16_t rise, advance, width, lineHeight, spacing;
+            int16_t picture, shaped;   // their places in the lists, or -1
+            bool shapedPart;
+        };
+        BookArray<Packed, HEAD> chars{BookArrays::line};
+        std::vector<std::shared_ptr<const InlinePicture>> pictures;
+        std::vector<std::shared_ptr<const std::vector<OutlineFont::Shaped>>> shapedWords;
+    };
+#endif
+    LineChars line;
     // Without PSRAM, the characters a word has room for as the parser is made.
     static const size_t WORD_RESERVED = 64;
     // What the line's end (finishLine) and a word carried to the next line need of the line,
@@ -259,8 +293,8 @@ public:
     void noteRest(const std::vector<int> &text, size_t from);
     // A line's levels and visual order (bidiLevels, bidiOrder), from its paragraph's levels
     // in levels from at on (length of them).
-    void bidiLineFromLevels(const std::vector<Character> &chars, size_t end, int paragraph,
-                            const BookArray<uint8_t> &levels, size_t at, size_t length);
+    void bidiLineFromLevels(const LineChars &chars, size_t end, int paragraph, const BookArray<uint8_t> &levels,
+                            size_t at, size_t length);
 #endif
     int paragraphLength = 0;  // characters gathered, past the limit too
     int paragraphDropped = 0; // of them, the first not kept, once past the limit
@@ -279,7 +313,7 @@ public:
     int paragraphStart() const { return paragraphLength > 0 ? paragraphNode : -1; }
     // A drawn line kept to be drawn when its paragraph has been resolved, or drawn at once.
     struct HeldLine {
-        std::vector<Character> chars;
+        LineChars chars;
         size_t end;                 // its characters before its trailing spaces
         int left, room, baseline, width, align, indent;
         int ascent = 0, descent = 0; // the line box's above and below its baseline
@@ -299,20 +333,27 @@ public:
     // Draw the held lines: resolving their paragraph whole when it fits the limit, else each
     // line on its own.
     void releaseHeldLines(bool whole);
-    void drawLine(const HeldLine &held, const std::vector<Character> &chars, int paragraph);
-    // A line's bidirectional levels and visual order (bidiLevels, bidiOrder), kept so they
-    // are rarely allocated.
+    void drawLine(const HeldLine &held, const LineChars &chars, int paragraph);
+    // A line's bidirectional levels (its visual order walked from them, Bidi::visualEach),
+    // kept so they are rarely allocated: without PSRAM, a BookArray on the card past its
+    // first ones. The code points and classes of a run of characters the layout added (a list
+    // marker, a tab), resolved alone, and with PSRAM, of the line resolved alone.
+#if BOARD_PSRAM
     std::vector<uint8_t> bidiLevels;
-    std::vector<uint32_t> bidiOrder;
+#else
+    BookArray<uint8_t, 256> bidiLevels{BookArrays::line};
+#endif
     std::vector<uint32_t> bidiText;
     std::vector<uint8_t> bidiClasses;
     // Resolve a line of a paragraph too long to resolve whole, between the strong letters
     // around it; returns its paragraph's level, or -1 for a line of left-to-right text in a
     // left-to-right paragraph, which needs no reordering.
-    int bidiLine(const HeldLine &held, const std::vector<Character> &chars);
-    // Order a line of a paragraph resolved whole, from the paragraph's levels.
+    int bidiLine(const HeldLine &held, const LineChars &chars);
+#if BOARD_PSRAM
+    // A line's levels, of a paragraph resolved whole, from the paragraph's levels.
     void bidiLineFromParagraph(const std::vector<Character> &chars, size_t end, int paragraph,
                                const std::vector<uint8_t> &levels);
+#endif
     // What a paragraph carries from line to line for its lines resolved on their own: the
     // level a paragraph of direction auto took from its first strong letter (rules P2 and
     // P3), -1 until it has one; and the class (Bidi::L, R, or AL) of the last strong letter

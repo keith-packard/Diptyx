@@ -67,6 +67,77 @@ void lineLevels(const Class *classes, size_t from, size_t to, int paragraph, uin
 // Rule L2: the line [from, to)'s characters (their indexes) in visual order, left to right.
 void visualOrder(const uint8_t *levels, size_t from, size_t to, std::vector<uint32_t> &order);
 
+// Rule L1 as lineLevels applies it, over containers of any kind: classAt(i) gives the class
+// of the line's character i, and levels is indexed with [] (a BookArray, without PSRAM).
+template <typename ClassAt, typename Levels>
+void lineLevelsOf(const ClassAt &classAt, size_t from, size_t to, int paragraph, Levels &levels)
+{
+    auto trailing = [&](size_t i) {
+        Class c = classAt(i);
+        return c == WS || c == LRI || c == RLI || c == FSI || c == PDI || removed(c);
+    };
+    for (size_t i = from; i < to; i++) {
+        Class c = classAt(i);
+        if (c == S || c == B) {
+            levels[i] = (uint8_t)paragraph;
+            for (size_t j = i; j-- > from && trailing(j);) levels[j] = (uint8_t)paragraph;
+        }
+    }
+    for (size_t j = to; j-- > from && trailing(j);) levels[j] = (uint8_t)paragraph;
+}
+
+// Rule L2 as visualOrder applies it, without the order: each of the line [from, to)'s
+// characters given to each (its index), left to right. A run at a level and above, reversed
+// at each odd level and above it, is reversed as a whole as many times; so each run is walked
+// forward or backward by whether the reversals at its level and below are odd in number, its
+// higher runs within it in turn. The runs open are a fixed stack, one a level (BD2 bounds the
+// levels), so this holds nothing sized by the line.
+template <typename Levels, typename Each>
+void visualEach(const Levels &levels, size_t from, size_t to, Each &&each)
+{
+    if (from >= to) return;
+    int highest = 0, lowest = 255;
+    for (size_t i = from; i < to; i++) {
+        int l = (uint8_t)levels[i];
+        highest = l > highest ? l : highest;
+        lowest = l < lowest ? l : lowest;
+    }
+    int lowestOdd = lowest | 1;
+    // A run: its bounds, its level, whether it is walked backward, and where the walk is.
+    struct Run {
+        size_t from, to, at;
+        int level;
+        bool backward;
+    };
+    Run runs[127];
+    int depth = 0;
+    runs[0] = {from, to, from, lowest, lowest >= lowestOdd};
+    runs[0].at = runs[0].backward ? to : from;
+    while (depth >= 0) {
+        Run &run = runs[depth];
+        if (run.backward ? run.at == run.from : run.at == run.to) {
+            depth--;
+            continue;
+        }
+        size_t i = run.backward ? run.at - 1 : run.at;
+        if ((uint8_t)levels[i] == run.level || run.level >= highest) {
+            run.at = run.backward ? i : i + 1;
+            each(i);
+            continue;
+        }
+        // A run of higher levels: walked in its own direction, then past.
+        size_t a = i, b = i + 1;
+        if (run.backward)
+            while (a > run.from && (uint8_t)levels[a - 1] > run.level) a--;
+        else
+            while (b < run.to && (uint8_t)levels[b] > run.level) b++;
+        run.at = run.backward ? a : b;
+        int level = run.level + 1;
+        bool backward = run.backward != (level >= lowestOdd);
+        runs[++depth] = {a, b, backward ? b : a, level, backward};
+    }
+}
+
 // Whether a character's class asks for the algorithm: right-to-left letters, Arabic
 // numbers, and the explicit formatting characters. Text with none is left to right.
 inline bool needsResolving(Class c)

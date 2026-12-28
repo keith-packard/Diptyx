@@ -55,11 +55,11 @@ using BookArray = std::vector<T, Memory::View<T>>;
 
 namespace BookArrays {
 // A scratch file and the arrays in it, each begun afresh once its arrays are gone: the book's
-// (arrays.tmp), a paragraph's resolving by the bidirectional algorithm (bidi.tmp), and the
-// floats waiting for a page past those kept in memory (floats.tmp), whose arrays come and go
-// with each layout.
+// (arrays.tmp), a paragraph's resolving by the bidirectional algorithm (bidi.tmp), the
+// floats waiting for a page past those kept in memory (floats.tmp), and the characters of a
+// line drawn as it ends (line.tmp), whose arrays come and go with each layout.
 struct Arena;
-extern Arena book, bidi, floats;
+extern Arena book, bidi, floats, line;
 // Space for bytes in an arena's file, at at; false if the file cannot be had.
 bool take(Arena &arena, uint32_t bytes, uint32_t &at);
 // Bytes read from or written to it; a read that fails gives zeros.
