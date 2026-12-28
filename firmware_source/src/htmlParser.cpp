@@ -1778,7 +1778,14 @@ bool HtmlParser::layoutBoxFloat(const xml::XMLElement &element, const Style &sty
   }
   if (draw && !measuring)
   {
-    drawBox(element, x, y, width);
+    // Not held whole, it would be drawn by reading it again, a second parser under the
+    // chapter's: it is owed instead, drawn where it is placed once the chapter's layout ends
+    // (parse), as a box waiting for a later page is.
+    std::shared_ptr<const BoxSource> again;
+    if (!BOARD_PSRAM && !element.FirstChild() && measuresAgain(element) && (again = boxSource(element, width)))
+      owedBoxes.push_back({again, x, y, renderer->framebuffer});
+    else
+      drawBox(element, x, y, width);
     imagePresentOnPage = imagePresentOnPage || pictures > 0;
   }
   contentParser->refitLine();
@@ -1998,10 +2005,13 @@ void HtmlParser::drawBoxAgain(const xml::XMLElement &element, const BoxSource &b
   kept.pictured = drawBox(element, x, y, box.width);
 }
 
+// The chapter read as it is laid out. The boxes owed (read again where they are drawn) wait
+// for its end (parse), so only one reading of the chapter, and one parser, runs at a time:
+// drawn here, between its pieces, each box's reading ran within the chapter's, the two
+// parsers' memory held at once.
 long HtmlParser::readDrawing(void *context, char *buffer, size_t size)
 {
   HtmlParser &parser = *static_cast<HtmlParser *>(context);
-  if (!parser.owedBoxes.empty()) parser.drawOwedBoxes();
   return parser.source(parser.sourceContext, buffer, size);
 }
 
