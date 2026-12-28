@@ -1785,10 +1785,44 @@ bool HtmlParser::drawBox(const xml::XMLElement &element, int x, int y, int width
   boxFloatElement = &element;
   boxLeft = x - margin;
   boxRight = EPD_HEIGHT - margin - (x + width);
+#if !BOARD_PSRAM
+  // Its paragraphs' levels logged by a measuring of the box first, drawing nothing, as a
+  // spread's are (EpubParser::renderChapterPages), so the drawing draws each line as it ends
+  // rather than holding a paragraph's lines to its end. The box is held whole, so it is
+  // walked twice.
+  ContentParser::BidiLog log;
+  {
+    State measured = save();
+    bool lines = measuringLines;
+    measuringLines = true;
+    contentParser->beginBox(y);
+    contentParser->keepCharacters = false;
+    contentParser->recordBidi = &log;
+    visitWhole(element);
+    contentParser->finishBlock(false, LEFT_ALIGN);
+    contentParser->releaseHeldLines(true);
+    contentParser->recordBidi = nullptr;
+    measuringLines = lines;
+    bool gaveWay = abandoned;
+    restore(measured);
+    if (gaveWay) {
+      boxFloatElement = nullptr;
+      restore(before);
+      doneParsing = true;
+      return false;
+    }
+  }
   contentParser->beginBox(y);
+  contentParser->placeBidi = &log;
+#else
+  contentParser->beginBox(y);
+#endif
   visitWhole(element);
   contentParser->finishBlock(true, LEFT_ALIGN);
   contentParser->releaseHeldLines(true);
+#if !BOARD_PSRAM
+  contentParser->placeBidi = nullptr;
+#endif
   boxFloatElement = nullptr;
   bool gaveWay = abandoned, pictured = imagePresentOnPage;
   restore(before);
