@@ -340,13 +340,20 @@ Book *BookRecord::read(const std::string &path)
     }
     if (!book->partial) {
         size_t chapters = length[CHAPTERS] / CHAPTER_BYTES;
-        struct Chapter {
-            uint32_t firstStart;
-            uint16_t starts, firstResume, resumes;
+        // A chapter's counts of page starts and resume points, read again from its entry
+        // where they are needed rather than kept for every chapter (12 KB for 1,000).
+        auto counts = [&](size_t c, uint16_t &starts, uint16_t &resumes) {
+            long here = ftell(f);
+            uint8_t b[8];
+            in.seek(at[CHAPTERS] + (long)(c * CHAPTER_BYTES) + 12);
+            in.bytes(b, sizeof b);
+            starts = (uint16_t)(b[0] | b[1] << 8);
+            resumes = (uint16_t)(b[4] | b[5] << 8);
+            in.seek(here);
         };
-        std::vector<Chapter> places(chapters);
         in.seek(at[CHAPTERS]);
         bool anyEstimated = false;
+        size_t lastWithStarts = 0, lastWithResumes = 0;
         for (size_t c = 0; c < chapters && in.ok; c++) {
             int pages = in.i32();
             book->chapterPageCounts.push_back(pages < 0 ? -pages : pages);
@@ -354,10 +361,10 @@ Book *BookRecord::read(const std::string &path)
             anyEstimated |= pages < 0;
             book->chapterSides.push_back((int16_t)in.u16());
             book->chapterLastPages.push_back((int16_t)in.u16());
-            places[c].firstStart = in.u32();
-            places[c].starts = in.u16();
-            places[c].firstResume = in.u16();
-            places[c].resumes = in.u16();
+            in.u32();   // the first start's place
+            if (in.u16()) lastWithStarts = c + 1;
+            in.u16();   // the first resume point's
+            if (in.u16()) lastWithResumes = c + 1;
             in.u16();
         }
         if (!anyEstimated) book->chapterEstimated.clear();
@@ -366,13 +373,12 @@ Book *BookRecord::read(const std::string &path)
         if (unknown(book->chapterSides)) book->chapterSides.clear();
         if (unknown(book->chapterLastPages)) book->chapterLastPages.clear();
         in.seek(at[STARTS]);
-        size_t lastWithStarts = 0;
-        for (size_t c = 0; c < chapters; c++)
-            if (places[c].starts) lastWithStarts = c + 1;
         for (size_t c = 0; c < lastWithStarts && in.ok; c++) {
+            uint16_t count, resumes;
+            counts(c, count, resumes);
             std::vector<Book::PageStart> starts;
-            starts.reserve(places[c].starts);
-            for (int i = 0; i < places[c].starts && in.ok; i++) {
+            starts.reserve(count);
+            for (int i = 0; i < count && in.ok; i++) {
                 Book::PageStart s;
                 s.element = in.i32();
                 s.offset = in.i32();
@@ -390,12 +396,11 @@ Book *BookRecord::read(const std::string &path)
             if (!starts.empty()) book->pageStarts.assign((int)c, starts.data(), starts.size());
         }
         in.seek(at[RESUMES]);
-        size_t lastWithResumes = 0;
-        for (size_t c = 0; c < chapters; c++)
-            if (places[c].resumes) lastWithResumes = c + 1;
         book->resumes.resize(lastWithResumes);
-        for (size_t c = 0; c < lastWithResumes && in.ok; c++)
-            for (int i = 0; i < places[c].resumes && in.ok; i++) {
+        for (size_t c = 0; c < lastWithResumes && in.ok; c++) {
+            uint16_t starts, count;
+            counts(c, starts, count);
+            for (int i = 0; i < count && in.ok; i++) {
                 Book::Resume p;
                 p.page = in.i32();
                 p.offset = (long long)in.u64();
@@ -403,6 +408,7 @@ Book *BookRecord::read(const std::string &path)
                 p.reopen = in.string();
                 book->resumes[c].push_back(std::move(p));
             }
+        }
         in.seek(at[TOC]);
         for (size_t i = 0; i < length[TOC] / 4 && in.ok; i++) book->tocPages.push_back(in.i32());
         in.seek(at[MARKS]);
