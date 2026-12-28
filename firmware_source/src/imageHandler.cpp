@@ -952,6 +952,83 @@ static const stbi_diptyx_rows stbIo = {
 // Decode a JPEG with stb_image, as gray and reduced by 1 << shift, its rows resized to the
 // target as they come (stbi_diptyx_jpeg_rows), so that neither the picture nor all of a
 // progressive one's coefficients are ever held.
+// A JPEG's frame header, read by walking its markers to the frame (SOF0, 1, or 2), as
+// stb_image's header reading finds it and judges it (stbi__decode_jpeg_header), and which
+// components its gray rows need (stbi__diptyx_choose's rule: all of an RGB or untransformed
+// CMYK picture's, the K of a YCCK one, else the first). stb's header reading made its whole
+// decoder (18 KB in one piece) to read these few bytes, and so, without PSRAM, a picture's
+// master often could not be made while a chapter was compiled.
+static bool jpegHeader(ByteSource &source, stbi_diptyx_jpeg_info &info)
+{
+    const int MOST = 8192;   // stb_image.c's STBI_MAX_DIMENSIONS, which decodes the rest
+    auto byte = [&](int &v) {
+        uint8_t b;
+        if (source.read(&b, 1) != 1) return false;
+        v = b;
+        return true;
+    };
+    auto word = [&](int &v) {
+        int hi, lo;
+        if (!byte(hi) || !byte(lo)) return false;
+        v = hi << 8 | lo;
+        return true;
+    };
+    int c, m;
+    if (!source.seek(0) || !byte(c) || !byte(m) || c != 0xFF || m != 0xD8) return false;
+    bool jfif = false;
+    int transform = -1;
+    for (;;) {
+        // A marker: fill bytes of 0xFF before its code.
+        if (!byte(c)) return false;
+        if (c != 0xFF) continue;   // padding between segments, as stb_image passes over it
+        do {
+            if (!byte(m)) return false;
+        } while (m == 0xFF);
+        if (m == 0x00 || m == 0x01 || (m >= 0xD0 && m <= 0xD8)) continue;   // markers with no segment
+        if (m == 0xD9) return false;   // the end, before a frame
+        int length;
+        if (!word(length) || length < 2) return false;
+        size_t next = source.tell() + (size_t)(length - 2);
+        if (m == 0xC0 || m == 0xC1 || m == 0xC2) {
+            int precision, n;
+            if (!byte(precision) || !word(info.height) || !word(info.width) || !byte(n)) return false;
+            if (precision != 8 || info.height == 0 || info.width == 0 || info.width > MOST || info.height > MOST ||
+                (n != 1 && n != 3 && n != 4) || length != 8 + 3 * n)
+                return false;
+            info.progressive = m == 0xC2;
+            info.components = n;
+            int rgb = 0, hMax = 0, vMax = 0;
+            for (int i = 0; i < n; i++) {
+                int id, q, tq;
+                if (!byte(id) || !byte(q) || !byte(tq)) return false;
+                if (n == 3 && id == "RGB"[i]) rgb++;
+                info.h[i] = q >> 4;
+                info.v[i] = q & 15;
+                if (info.h[i] < 1 || info.h[i] > 4 || info.v[i] < 1 || info.v[i] > 4 || tq > 3) return false;
+                hMax = std::max(hMax, info.h[i]);
+                vMax = std::max(vMax, info.v[i]);
+            }
+            for (int i = 0; i < n; i++)
+                if (hMax % info.h[i] || vMax % info.v[i]) return false;
+            bool isRgb = n == 3 && (rgb == 3 || (transform == 0 && !jfif));
+            if (isRgb || (n == 4 && transform == 0)) info.used = (1 << n) - 1;
+            else if (n == 4 && transform == 2) info.used = 1 | 1 << 3;
+            else info.used = 1;
+            return true;
+        }
+        if (m == 0xE0 && length >= 2 + 5) {
+            char tag[5];
+            if (source.read(reinterpret_cast<uint8_t *>(tag), 5) != 5) return false;
+            if (memcmp(tag, "JFIF", 5) == 0) jfif = true;
+        } else if (m == 0xEE && length >= 2 + 12) {
+            char tag[12];
+            if (source.read(reinterpret_cast<uint8_t *>(tag), 12) != 12) return false;
+            if (memcmp(tag, "Adobe", 6) == 0) transform = (uint8_t)tag[11];
+        }
+        if (!source.seek(next)) return false;
+    }
+}
+
 bool Image::decodeWithStb(ByteSource &source, int shift, int targetW, int targetH)
 {
     StbRows rows{&source, this, targetW, targetH, nullptr};
@@ -985,10 +1062,9 @@ void Image::decodeJPEGAndScale(int targetW, int targetH)
     // that is luminance, sampled at most twice as finely as the others; an RGB picture came
     // out as its red, and a CMYK one as noise. stb_image decodes the rest (decodeWithStb),
     // reduced as JPEGDEC would reduce them. A picture neither can decode is left out.
-    StbRows probe{source.get(), this, 0, 0, nullptr};
-    stbi_diptyx_jpeg_info info;
-    if (!stbi_diptyx_jpeg_header(&stbIo, &probe, &info)) {
-        ESP_LOGE(TAG, "Could not read JPEG %s: %s", imagePath.c_str(), stbi_failure_reason());
+    stbi_diptyx_jpeg_info info{};
+    if (!jpegHeader(*source, info)) {
+        ESP_LOGE(TAG, "Could not read JPEG %s: its frame header could not be read, or names a kind not decoded", imagePath.c_str());
         return;
     }
     bool luminance = info.components == 1 ||
