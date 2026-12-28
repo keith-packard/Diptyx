@@ -229,10 +229,8 @@ Style HtmlParser::elementStyle(const xml::XMLElement &element, bool &block, bool
   startStyleStats.miss();
   Style style(styleHierarchy.empty() ? nullptr : &styleHierarchy.back());
   const StyleMap &declarations = declarationsOf(element);
-  // The declarations are a cache's (the cascade's memo, or the compiled table's kept sets):
-  // held while they are read, as an allocation failing meanwhile would have the caches give
-  // way and free them underneath (compiledChapter.cpp's Compiler does the same).
-  Memory::Busy holding;
+  // The declarations are the cascade's memo's or the compiled table's kept sets', which no
+  // cache's giving way frees: they last until the next lookup.
   std::string tag = element.Name();
   for (char &c : tag) c = tolower((unsigned char)c);
   block = matches(tag, BLOCK_TAGS);
@@ -873,7 +871,6 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
       }
     {
       const StyleMap &declarations = declarationsOf(element);
-      Memory::Busy holding;   // the cache's, held while read (elementStyle)
       this->styleHierarchy.back().apply(declarations, false);
     }
     this->styleHierarchy.back().paragraphDirection = this->styleHierarchy.back().direction;
@@ -1048,7 +1045,6 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
         const StyleMap &letter = firstLetterOf(element);
         if (!letter.empty())
         {
-          Memory::Busy holding;   // the cache's, held while read (elementStyle)
           firstLetterBlock = &element;
           firstLetterStyle = Style(&style);
           bool floats = false;

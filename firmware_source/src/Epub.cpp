@@ -2436,14 +2436,17 @@ EpubParser::ItemMember::ItemMember(EpubParser *epub) : CachePool::Member(itemSta
 uint64_t EpubParser::ItemMember::oldest()
 {
   uint64_t when = UINT64_MAX;
-  for (const CachedItem &item : epub->m_itemCache) when = std::min(when, item.used);
+  for (const CachedItem &item : epub->m_itemCache)
+    if (!item.pins) when = std::min(when, item.used);
   return when;
 }
 
 void EpubParser::ItemMember::evictOldest()
 {
   auto &cache = epub->m_itemCache;
-  auto oldest = std::min_element(cache.begin(), cache.end(), [](const CachedItem &a, const CachedItem &b) { return a.used < b.used; });
+  auto oldest = cache.end();
+  for (auto item = cache.begin(); item != cache.end(); ++item)
+    if (!item->pins && (oldest == cache.end() || item->used < oldest->used)) oldest = item;
   if (oldest == cache.end()) return;
   CachePool::removed(*this, oldest->size + 1);
   memoryFree(oldest->data);
@@ -2453,17 +2456,23 @@ void EpubParser::ItemMember::evictOldest()
 
 bool EpubParser::releaseCaches()
 {
-  bool held = !m_itemCache.empty();
-  for (auto &item : m_itemCache) memoryFree(item.data);
-  if (!m_itemCache.empty()) itemStats.dropped();
-  std::vector<CachedItem>().swap(m_itemCache);
-  CachePool::removed(m_itemMember, m_itemMember.held);
-  itemStats.holds(0, 0);
+  // All but an item being copied out.
+  bool held = false;
+  for (auto item = m_itemCache.begin(); item != m_itemCache.end();)
+    if (item->pins) ++item;
+    else {
+      memoryFree(item->data);
+      CachePool::removed(m_itemMember, item->size + 1);
+      item = m_itemCache.erase(item);
+      held = true;
+    }
+  if (held) itemStats.dropped();
+  itemStats.holds(m_itemMember.held, m_itemCache.size());
   // Chapters being read are let go when their reading ends.
-  for (size_t i = 0; i < m_chapterCache.size();)
+  for (auto at = m_chapterCache.begin(); at != m_chapterCache.end();)
   {
-    ChapterText *chapter = m_chapterCache[i];
-    if (chapter->readers) { chapter->discard = true; i++; continue; }
+    ChapterText *chapter = *at++;
+    if (chapter->readers) { chapter->discard = true; continue; }
     held = true;
     dropChapter(chapter);
   }
@@ -2569,7 +2578,6 @@ EpubParser::ChapterReader::ChapterReader(EpubParser *epub, const std::string &it
 {
   ProfileSpan span(PROFILE_CHAPTER);
   std::string path = normalise_path(item_href);
-  Memory::Busy changing;   // the cache is not freed underneath a lookup or an addition
   for (ChapterText *chapter : epub->m_chapterCache)
     // A chapter kept in part has one stream, so one reader.
     if (chapter->path == path && !chapter->discard && (chapter->complete() || !chapter->readers))
@@ -2631,7 +2639,6 @@ EpubParser::ChapterReader::ChapterReader(EpubParser *epub, const std::string &it
 EpubParser::ChapterReader::~ChapterReader()
 {
   if (!kept) return;
-  Memory::Busy changing;
   kept->readers--;
   if (!kept->readers && kept->discard)
   {
@@ -2684,7 +2691,7 @@ long EpubParser::ChapterReader::readSome(char *buffer, size_t size)
   chapterStats.missBytes += n;
   if (!kept->discard && kept->filled == position)
   {
-    Memory::Busy changing;
+    // The chapter has a reader, this one, so it is not given up as its blocks are made.
     size_t done = 0;
     while (done < n)
     {
@@ -2719,11 +2726,14 @@ uint8_t *EpubParser::get_item_contents(const std::string &item_href, size_t *siz
 {
   ProfileSpan span(PROFILE_CHAPTER);
   std::string path = normalise_path(item_href);
-  Memory::Busy changing;   // the cache is not freed underneath a lookup or an addition
   for (auto &item : m_itemCache)
     if (item.path == path)
     {
+      // Pinned while its copy is made, which may have the other items give way (it returns
+      // null rather than throwing).
+      item.pins++;
       uint8_t *copy = (uint8_t *)memoryAllocate(item.size + 1);   // freed with memoryFree
+      item.pins--;
       if (!copy) break;
       memcpy(copy, item.data, item.size + 1);
       item.used = CachePool::tick();

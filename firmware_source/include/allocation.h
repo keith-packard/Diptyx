@@ -63,13 +63,13 @@ extern "C" void *memoryXmlAllocate(size_t bytes);
 namespace Memory {
     // Something that frees memory held only to save time, for operator new to call when an
     // allocation fails. Returns whether it freed anything. Called only on the main task,
-    // whose caches these are, and never while one of them is being changed (Busy).
+    // whose caches these are; each gives nothing back while it is held (Hold).
     using Releaser = bool (*)();
     void onShortage(Releaser releaser);
     // Ask every releaser to give way; whether any memory was freed. From another task, the
     // main task is asked, and this waits (up to two seconds) for it to give way.
     bool release();
-    // The main task's part: serve other tasks' requests, when it is safe to (not Busy). Called
+    // The main task's part: serve other tasks' requests (each cache minding its Hold). Called
     // as the main loop wakes, and before each of its allocations; waker wakes the loop.
     void serveRequests();
     void setWaker(void (*waker)());
@@ -313,13 +313,24 @@ namespace Memory {
         static void operator delete(void *p) { memoryFree(p); }
     };
 
-    // Held while a cache's containers are being changed, so a failed allocation in the middle
-    // of it does not free them underneath.
-    struct Busy {
-        Busy();
-        ~Busy();
-        Busy(const Busy &) = delete;
-        Busy &operator=(const Busy &) = delete;
+    // A cache's own hold against giving way, for a cache that is one table (the font blocks,
+    // the shaped words) or is read through during a lookup (the card sheets' rules): while it
+    // is held, its releaser gives nothing back, so a failed allocation in the middle does not
+    // free what is being read, while every other cache still gives way. A cache of entries
+    // pins the entry in use instead. (One hold over every cache, as there was, left a pool
+    // refusing small blocks for want of the glyphs it could have evicted.)
+    class Hold {
+    public:
+        bool held() const { return depth > 0; }
+        struct Guard {
+            explicit Guard(Hold &hold) : hold(hold) { hold.depth++; }
+            ~Guard() { hold.depth--; }
+            Guard(const Guard &) = delete;
+            Guard &operator=(const Guard &) = delete;
+            Hold &hold;
+        };
+    private:
+        int depth = 0;
     };
 
     // Testing: the Nth operator new from now (1 is the next) fails as if memory had run out,

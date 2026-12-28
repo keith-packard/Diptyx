@@ -6,6 +6,7 @@
 #include "compiledChapter.h"
 #include "profile.h"
 #include "imageHandler.h"
+#include <list>
 #include "renderer.h"
 #include "device.h"
 #include "esp_heap_caps.h"  // for heap_caps_get_free_size
@@ -2664,8 +2665,10 @@ struct DitheredPicture {
     std::vector<uint8_t> data;
     int width, height;
     uint64_t used;   // in the cache pool's order of use
+    int pins = 0;    // being drawn (drawDithered): not given up, its pixels lent out
 };
-std::vector<DitheredPicture> ditheredPictures;
+// A list, so a picture being drawn stays where it is while others are given up around it.
+std::list<DitheredPicture> ditheredPictures;
 // At most this much, least recently used first out: 3 MB, where the sweep of the library's
 // reading on the host found larger gained nothing but for one graphic novel, and 1.5 MB cost
 // books of pictures 4 to 5% reopened (ISSUES.md, cache sizes). Without PSRAM, as much as the
@@ -2673,15 +2676,23 @@ std::vector<DitheredPicture> ditheredPictures;
 CacheStats::Counter ditheredStats("dithered pictures", BOARD_PSRAM ? 3 * 1024 * 1024 : BOARD_CACHE_POOL);   // its cap
 struct DitheredMember : CachePool::Member {
     DitheredMember() : CachePool::Member(ditheredStats, 0) {}
-    std::vector<DitheredPicture>::iterator oldestPicture()
+    // The least recently used picture not being drawn.
+    std::list<DitheredPicture>::iterator oldestPicture()
     {
-        return std::min_element(ditheredPictures.begin(), ditheredPictures.end(),
-                                [](const DitheredPicture &a, const DitheredPicture &b) { return a.used < b.used; });
+        auto oldest = ditheredPictures.end();
+        for (auto p = ditheredPictures.begin(); p != ditheredPictures.end(); ++p)
+            if (!p->pins && (oldest == ditheredPictures.end() || p->used < oldest->used)) oldest = p;
+        return oldest;
     }
-    uint64_t oldest() override { return ditheredPictures.empty() ? UINT64_MAX : oldestPicture()->used; }
+    uint64_t oldest() override
+    {
+        auto oldest = oldestPicture();
+        return oldest == ditheredPictures.end() ? UINT64_MAX : oldest->used;
+    }
     void evictOldest() override
     {
         auto oldest = oldestPicture();
+        if (oldest == ditheredPictures.end()) return;
         CachePool::removed(*this, oldest->data.size());
         ditheredPictures.erase(oldest);
         ditheredStats.holds(held, ditheredPictures.size());
@@ -2699,7 +2710,6 @@ std::string ditheredKey(const std::string &book, const std::string &picture, int
 
 bool Image::drawDithered(Renderer &renderer, int x, int y, int width, int height, bool page)
 {
-    Memory::Busy changing;   // the cache is not freed underneath a lookup, nor the drawing
     std::string key = ditheredKey(basePath, imagePath, width, height, page);
     for (auto &picture : ditheredPictures)
         if (picture.key == key) {
@@ -2708,10 +2718,13 @@ bool Image::drawDithered(Renderer &renderer, int x, int y, int width, int height
             imageData.swap(picture.data);
             imageWidth = picture.width;
             imageHeight = picture.height;
+            // Pinned while it is drawn, its pixels lent: the others may be given up meanwhile.
+            picture.pins++;
             struct Return {
                 std::vector<uint8_t> &lent, &cached;
-                ~Return() { lent.swap(cached); }
-            } giveBack{imageData, picture.data};
+                int &pins;
+                ~Return() { lent.swap(cached); pins--; }
+            } giveBack{imageData, picture.data, picture.pins};
             renderer.drawImage(*this, x, y);
             return true;
         }
@@ -2721,15 +2734,17 @@ bool Image::drawDithered(Renderer &renderer, int x, int y, int width, int height
 
 void Image::keepDithered(int width, int height, bool page)
 {
-    Memory::Busy changing;   // nor underneath an addition
     size_t bytes = imageData.size();
     // The least recently used pictures past the cap, and of the pool's caches past its budget,
     // give way.
     if (!bytes || !CachePool::makeRoom(ditheredMember, bytes)) return;
     // Only the entry and its key are allocated, the pixels moved in; one that cannot be had
     // leaves the picture unkept, drawn all the same.
+    // The key is made before the list's node, so a release while either is allocated finds the
+    // list whole.
     try {
-        ditheredPictures.push_back({ditheredKey(basePath, imagePath, width, height, page), std::move(imageData), imageWidth, imageHeight, CachePool::tick()});
+        std::string key = ditheredKey(basePath, imagePath, width, height, page);
+        ditheredPictures.push_back({std::move(key), std::move(imageData), imageWidth, imageHeight, CachePool::tick()});
     } catch (const std::bad_alloc &) {
         return;
     }
@@ -2741,11 +2756,17 @@ bool Image::forgetDithered()
 {
     PictureNames().swap(unconvertible);   // another book's
     PictureNames().swap(uncached);
-    bool held = !ditheredPictures.empty();
-    std::vector<DitheredPicture>().swap(ditheredPictures);
-    CachePool::removed(ditheredMember, ditheredMember.held);
+    // All but a picture being drawn, which stays until it is given back.
+    bool held = false;
+    for (auto p = ditheredPictures.begin(); p != ditheredPictures.end();)
+        if (p->pins) ++p;
+        else {
+            CachePool::removed(ditheredMember, p->data.size());
+            p = ditheredPictures.erase(p);
+            held = true;
+        }
     if (held) ditheredStats.dropped();
-    ditheredStats.holds(0, 0);
+    ditheredStats.holds(ditheredMember.held, ditheredPictures.size());
     return held;
 }
 

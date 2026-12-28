@@ -43,7 +43,6 @@ static const char *TAG = "memory";
 // Every cache's (fonts, faces, shaped words, style sheets, the cache pool, the reader's).
 static Memory::Releaser releasers[8];
 static int releaserCount = 0;
-static int busy = 0;                          // Busy guards held, on the main task
 static TaskHandle_t mainTask = nullptr;
 
 // Pools' blocks freed on another task, for the main task to give back to their pools: only the
@@ -116,7 +115,7 @@ static bool releaseHere()
 static void serveAsked()
 {
     uint32_t want = asked.load();
-    if (want == answered.load() || busy) return;
+    if (want == answered.load()) return;
     answeredFreed = releaseHere();
     answered = want;
 }
@@ -130,7 +129,7 @@ void Memory::setWaker(void (*wake)()) { waker = wake; }
 
 bool Memory::release()
 {
-    if (xTaskGetCurrentTaskHandle() == mainTask) return !busy && releaseHere();
+    if (xTaskGetCurrentTaskHandle() == mainTask) return releaseHere();
     // The caches are the main task's, so another task asks it to give way, waking its loop,
     // and waits for the answer: served as soon as it allocates or its loop wakes, unless it
     // is itself waiting on this task (a lock this task holds), which the wait's end covers.
@@ -939,9 +938,6 @@ extern "C" void memoryFree(void *p)
 {
     if (!Memory::Pool::give(p)) free(p);
 }
-
-Memory::Busy::Busy() { if (xTaskGetCurrentTaskHandle() == mainTask) busy++; }
-Memory::Busy::~Busy() { if (xTaskGetCurrentTaskHandle() == mainTask) busy--; }
 
 void Memory::failAfter(uint32_t count) { mainOnly = false; countdown = count; }
 void Memory::failOnMainTask(uint32_t count) { mainOnly = true; countdown = count; }

@@ -394,20 +394,16 @@ struct Compiler : xml::XMLVisitor {
             write("\"");
         }
         char number[16];
-        // The cascade's answers are its memo's, and what is written with them allocates: the
-        // caches are held (Memory::Busy) while they are used, as an allocation failing meanwhile
-        // would have them give way and free the very declarations being written (the X3
-        // asserted in a freed StyleMap's shared pointer).
+        // The cascade's answers are its memo's or its work's, which no cache's giving way frees,
+        // so what is written with them may allocate: they last until the next lookup.
         uint32_t styleAt, letterAt;
         {
             const StyleMap &declarations = sheet.sheet.computed(element);
-            Memory::Busy holding;
             noteShape(declarations);
             styleAt = place(declarations);
         }
         {
             const StyleMap &declarations = sheet.sheet.firstLetter(element);
-            Memory::Busy holding;
             letterAt = place(declarations);
         }
         if (styleAt) {

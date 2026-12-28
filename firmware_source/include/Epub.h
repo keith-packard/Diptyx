@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include <list>
 #include <vector>
 #include <unordered_map>
 #include <deque>
@@ -153,8 +154,10 @@ public:
   std::vector<size_t> m_chapterSizes;
   // The files read last, inflated, for get_item_contents to copy rather than read and inflate
   // again: a chapter's style sheets, read again with it.
-  struct CachedItem { std::string path; uint8_t *data; size_t size; uint64_t used; };
-  std::vector<CachedItem> m_itemCache;
+  // An item kept; pinned while it is copied out (get_item_contents), as the copy's allocation
+  // may have the others give way. A list, so one stays where it is as others go.
+  struct CachedItem { std::string path; uint8_t *data; size_t size; uint64_t used; int pins = 0; };
+  std::list<CachedItem> m_itemCache;
   bool releaseCaches() override;
   // The items' and the chapters' places in the cache pool (cachePool.h), whose order of use
   // their entries take.
@@ -191,7 +194,9 @@ public:
     bool discard = false;
     bool complete() const { return filled == size; }
   };
-  std::vector<ChapterText *> m_chapterCache;
+  // A list, so a release while one is added (its node allocated) finds it whole; a chapter
+  // with readers is never given up, only marked to be (discard).
+  std::list<ChapterText *> m_chapterCache;
   size_t m_chapterBytes = 0;
   void dropChapter(ChapterText *chapter);
   // One reading of a chapter, from the cache or the zip; an xml::Source.

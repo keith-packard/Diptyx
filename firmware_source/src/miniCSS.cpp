@@ -816,7 +816,7 @@ struct StyleSheet::CardSheet {
 
     // Forget the rules read, past the budget (or all of them, as memory runs short): at the
     // start of a lookup, so none a lookup found is forgotten while it is matched, or outside
-    // any lookup (Memory::Busy).
+    // any lookup (cascading).
     void trim(bool all = false)
     {
         if (!all && loadedBytes <= LOADED_BUDGET) return;
@@ -855,19 +855,13 @@ void StyleSheet::endMode()
 // As memory runs short: every sheet's rules read let go, to be read again. The blocks stay,
 // where they were made at the start.
 // A lookup under way (computed, firstLetter): the rules it reads are not let go, and the
-// other caches may give way meanwhile. (The whole of Memory held still, Memory::Busy, the
-// glyphs could not give way to the cascade's own blocks in the caches' pool.)
-static int cascading = 0;
-namespace {
-struct Cascading {
-    Cascading() { cascading++; }
-    ~Cascading() { cascading--; }
-};
-}
+// other caches may give way meanwhile. (The whole of Memory held still, the glyphs could not
+// give way to the cascade's own blocks in the caches' pool.)
+static Memory::Hold cascading;
 
 bool StyleSheet::releaseCardSheets()
 {
-    if (cascading) return false;
+    if (cascading.held()) return false;
     bool any = false;
     for (const auto &w : cardSheets())
         if (auto sheet = w.lock()) {
@@ -1388,7 +1382,7 @@ static const size_t MEMO_KEY_MOST = 256;
 const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
 {
     ProfileSpan span(PROFILE_STYLE);
-    Cascading busy;   // the card's rules read here are not let go while they are matched
+    Memory::Hold::Guard busy(cascading);   // the card's rules read here stay while they are matched
     // The memo's entries, the rules read from the card, and the work buffers they are made
     // with are kept apart from the layout's blocks (Memory::kept).
     Memory::Region::Use region(Memory::kept);
@@ -1536,7 +1530,7 @@ void StyleSheet::fold(StyleMap &styles, std::vector<uint64_t> &ranks, const Styl
 
 const StyleMap &StyleSheet::firstLetter(const xml::XMLElement &element) const
 {
-    Cascading busy;   // as computed's
+    Memory::Hold::Guard busy(cascading);   // as computed's
     Memory::Region::Use region(Memory::kept);
     StyleMap &styles = work.firstLetter;
     std::vector<uint64_t> &ranks = work.ranks;

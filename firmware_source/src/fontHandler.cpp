@@ -875,13 +875,14 @@ FontHandler::Faces &FontHandler::familyEntry(int family)
         Memory::onShortage(releaseFaces);
         registered = true;
     }
-    // Nothing is closed while the entry is added: the map's insertion keeps a place in it
-    // across allocating the entry, which closing another family's would take away.
-    Faces *made;
-    {
-        Memory::Busy adding;
-        made = &familyFaces[family];
-    }
+    // Added by emplace, which makes its node before it looks for the node's place (as
+    // libstdc++'s does), so families closed as that allocation runs short take nothing from
+    // under it: operator[] found its place first and kept it across the allocation.
+    auto found = familyFaces.find(family);
+    Faces *made = found != familyFaces.end()
+                      ? &found->second
+                      : &familyFaces.emplace(std::piecewise_construct, std::forward_as_tuple(family), std::forward_as_tuple())
+                             .first->second;
     Faces &faces = *made;
     faces.used = ++faceUse;
     // Not closed while it is being made, as copying its paths allocates, nor by keeping the

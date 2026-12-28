@@ -349,9 +349,12 @@ static const unsigned FONT_BLOCK_BITS = BOARD_CARD_FONTS ? 6 : 2;
 static FixedCache<FontBlock, FONT_BLOCK_BITS> fontBlocks;
 static CacheStats::Counter fontBlockStats("font blocks", sizeof(FontBlock) << FONT_BLOCK_BITS);
 
+// Held while a block is filled and copied from (streamReadBody).
+static Memory::Hold fontBlocksHold;
+
 static bool releaseFontBlocks()
 {
-    if (!fontBlocks.allocated()) return false;
+    if (fontBlocksHold.held() || !fontBlocks.allocated()) return false;
     fontBlocks.release();
     return true;
 }
@@ -431,7 +434,7 @@ static unsigned long streamReadBody(FT_Stream stream, unsigned long offset, unsi
     if (count > 2 * FONT_BLOCK || !fontBlockStats.budget) return streamReadFile(source, offset, buffer, count);
     // The table kept while a block is filled and copied from: a miss's fopen may allocate,
     // and its releaser would free the block being read into.
-    Memory::Busy reading;
+    Memory::Hold::Guard reading(fontBlocksHold);
     unsigned long done = 0;
     while (done < count) {
         unsigned long at = offset + done;
@@ -1146,9 +1149,12 @@ void shapedSwitch()
     shapedStats.evicted();
 }
 
+// Held while a word is copied out of the block (OutlineFont::shape).
+Memory::Hold shapedHold;
+
 bool releaseShapedWords()
 {
-    if (!shapedBlock) return false;
+    if (shapedHold.held() || !shapedBlock) return false;
     shapedStats.dropped();
     free(shapedBlock);
     shapedBlock = shapedWords = nullptr;
@@ -1214,7 +1220,7 @@ bool OutlineFont::shape(const std::vector<int> &text, int contextFrom, int conte
             // The words are not given up while one is copied out of them and moved: should
             // the copy's allocation run short, releaseShapedWords would free the block it
             // reads from.
-            Memory::Busy copying;
+            Memory::Hold::Guard copying(shapedHold);
             glyphs.assign(kept, kept + h->count);
             // A word found in the half to be emptied next is copied into the half being
             // filled, so the words in use stay as the halves turn over.
