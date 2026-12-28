@@ -54,6 +54,10 @@ extern "C" void memoryFailed(void);
 extern "C" void *memoryKeptAllocate(size_t bytes);
 extern "C" void *memoryKeptReallocate(void *p, size_t bytes);
 extern "C" void *memoryKeptCallocate(size_t count, size_t bytes);
+// A cache's addition, from the kept pool, else the heap, without asking the caches to give way:
+// what the addition may cost them was settled before (CachePool::makeRoom), and a block refused
+// here means only that the entry is not kept. Null then, and not counted as a failure.
+extern "C" void *memoryCacheAllocate(size_t bytes);
 // cJSON's (cJSON_InitHooks, with memoryFree): from the json pool (Memory::json), whatever pool
 // is current, as a JSON tree lives only while it is read or written.
 extern "C" void *memoryJsonAllocate(size_t bytes);
@@ -121,8 +125,9 @@ namespace Memory {
         Pool(const Pool &) = delete;
         Pool &operator=(const Pool &) = delete;
         // A block from its pages, taking another when none has room; null if no page can be
-        // had, even after the caches give way.
-        void *allocate(size_t bytes);
+        // had, even after the caches give way. Without giveWay, the caches are not asked: for
+        // a cache's own addition, which is not worth what they hold (memoryCacheAllocate).
+        void *allocate(size_t bytes, bool giveWay = true);
         // The most pages it may hold: at that, the caches give way within its own pages
         // rather than it taking more, as a cache's eviction frees blocks here and there and
         // rarely a whole page for another pool. 0, no limit.

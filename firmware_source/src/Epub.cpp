@@ -2701,7 +2701,7 @@ long EpubParser::ChapterReader::readSome(char *buffer, size_t size)
         size_t bytes = blockBytes(kept->size, block);
         // A cache's (Memory::kept), within its pool's pages: without PSRAM, taken from the heap
         // it was a cache in the memory left for the other tasks.
-        uint8_t *more = (uint8_t *)memoryKeptAllocate(bytes);
+        uint8_t *more = (uint8_t *)memoryCacheAllocate(bytes);
         if (!more)
         {
           kept->discard = true;
@@ -2756,7 +2756,7 @@ uint8_t *EpubParser::get_item_contents(const std::string &item_href, size_t *siz
   // way.
   if (CachePool::makeRoom(m_itemMember, length + 1))
   {
-    if (uint8_t *kept = (uint8_t *)memoryKeptAllocate(length + 1))   // a cache's (Memory::kept)
+    if (uint8_t *kept = (uint8_t *)memoryCacheAllocate(length + 1))   // a cache's (Memory::kept)
     {
       auto unwindKept = Memory::onUnwind([&] { memoryFree(kept); });
       memcpy(kept, content, length + 1);

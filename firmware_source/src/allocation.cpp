@@ -483,6 +483,13 @@ Survey &surveyOf(const char *name)
 }
 #endif
 
+#ifdef DIPTYX_SIMULATOR
+// What a pool refusing at its cap asked of the caches, for the refusal's line: 2, they were
+// asked and freed nothing; 3, they gave way and there was still no room; 4, a cache's own
+// addition, which asks none (memoryCacheAllocate).
+static int releaseSeen = 0;
+#endif
+
 struct Memory::PoolAccess {
     static Slot *slotOf(const Pool &pool) { return pool.slot >= 0 ? &slots[pool.slot] : nullptr; }
     static void used(Pool &pool, const Slot &s)
@@ -513,9 +520,26 @@ struct Memory::PoolAccess {
         // pools dumped (DIR/POOL.tsv) at NAME's first refusal.
         const Slot *s = slotOf(pool);
         if (survey.spills <= 4)
-            ESP_LOGW(TAG, "pool %s refused %u bytes: %d of its %d pages, %u bytes in use", pool.name, (unsigned)bytes,
-                     s ? s->pages : 0, pool.pageLimit, s ? (unsigned)s->use : 0u);
+            ESP_LOGW(TAG, "pool %s refused %u bytes: %d of its %d pages, %u bytes in use; caches %s", pool.name,
+                     (unsigned)bytes, s ? s->pages : 0, pool.pageLimit, s ? (unsigned)s->use : 0u,
+                     releaseSeen == 2   ? "asked, freed nothing"
+                     : releaseSeen == 3 ? "gave way, still no room"
+                     : releaseSeen == 4 ? "a cache's addition, not asked"
+                                        : "not asked");
+        releaseSeen = 0;
 #ifdef __linux__
+        // A large refusal's calls, the first few, as offsets for addr2line: a refusal is no
+        // failure (its caller may manage without), so failDump's trace does not show it.
+        if (bytes > 4096 && survey.spills <= 4) {
+            void *frames[16];
+            int depth = backtrace(frames, 16);
+            char line[16 * 12 + 1], *at = line;
+            line[0] = 0;
+            for (int i = 1; i < depth; i++)
+                at += snprintf(at, line + sizeof line - at, " %#lx",
+                               (unsigned long)((uintptr_t)frames[i] - (uintptr_t)&__executable_start));
+            ESP_LOGW(TAG, "refused allocation's calls:%s", line);
+        }
         static const char *dump = getenv("POOL_REFUSED_DUMP");
         if (dump && survey.spills == 1) {
             const char *colon = strrchr(dump, ':');
@@ -689,7 +713,7 @@ extern "C" void tlsfSpillReport(void);
 Memory::OutsidePools::OutsidePools() : was(outsidePools) { outsidePools = true; }
 Memory::OutsidePools::~OutsidePools() { outsidePools = was; }
 
-void *Memory::Pool::allocate(size_t bytes)
+void *Memory::Pool::allocate(size_t bytes, bool giveWay)
 {
     if (!pageTotal || xTaskGetCurrentTaskHandle() != mainTask) return nullptr;
     if (deferredCount) giveDeferred();
@@ -713,7 +737,13 @@ void *Memory::Pool::allocate(size_t bytes)
         if ((size_t)length * PAGE > MOST_SEGMENT) break;
         if (pageLimit && s.pages + length > pageLimit) {
             // At its limit: room made within its own pages, once.
-            if (tries == 0 && release()) {
+#ifdef DIPTYX_SIMULATOR
+            releaseSeen = giveWay ? 2 : 4;
+#endif
+            if (tries == 0 && giveWay && release()) {
+#ifdef DIPTYX_SIMULATOR
+                releaseSeen = 3;
+#endif
                 block = tlsf_malloc(s.tlsf, bytes);
                 continue;
             }
@@ -721,7 +751,7 @@ void *Memory::Pool::allocate(size_t bytes)
         }
         int first = freeRun(length, high);
         if (first < 0) {
-            if (tries == 0 && release()) continue;
+            if (tries == 0 && giveWay && release()) continue;
             break;
         }
         if (!tlsf_add_pool(s.tlsf, pageAddress(first), (size_t)length * PAGE)) break;
@@ -908,6 +938,11 @@ extern "C" void *memoryKeptAllocate(size_t bytes)
 {
     if (void *block = Memory::kept.allocate(bytes)) return block;
     return heapOtherwise(bytes);
+}
+extern "C" void *memoryCacheAllocate(size_t bytes)
+{
+    if (void *block = Memory::kept.allocate(bytes, false)) return block;
+    return Memory::heapAllowed() ? malloc(bytes) : nullptr;
 }
 extern "C" void *memoryKeptReallocate(void *p, size_t bytes)
 {
