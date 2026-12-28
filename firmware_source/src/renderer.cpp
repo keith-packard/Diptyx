@@ -1217,7 +1217,10 @@ std::vector<std::string> Renderer::wrapText(const std::string &utf8, const FontH
             break;
         }
         if (last) {
-            // The page holds no more: what is left, shortened, ends with an ellipsis.
+            // The page holds no more: what is left, shortened, ends with an ellipsis. fitText
+            // sets the line again itself, so the measured one's characters (a block of up to
+            // LINE_MOST, 5.5 KB) go first.
+            std::vector<TextCharacter>().swap(chars);
             lines.push_back(fitText(toUtf8(codes, 0, std::min(n, LINE_MOST)) + "…", style, width));
             break;
         }
@@ -1230,9 +1233,10 @@ std::vector<std::string> Renderer::wrapText(const std::string &utf8, const FontH
         }
         size_t end = word ? word : cluster;
         if (!end) {
-            // Not even the first word fits: it is shortened.
+            // Not even the first word fits: it is shortened, as above.
             end = 1;
             while (end < n && opportunity(end) != 2) end++;
+            std::vector<TextCharacter>().swap(chars);
             lines.push_back(fitText(toUtf8(codes, 0, end), style, width));
         } else {
             size_t kept = end;
