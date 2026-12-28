@@ -163,8 +163,8 @@ private:
 };
 
 std::string trim(const std::string& str);
-// This parses the declarations of a block or a style attribute.
-StyleMap parse_declarations(const std::string &block);
+// This parses the declarations of a block or a style attribute, read where it is.
+StyleMap parse_declarations(std::string_view block);
 
 // A book's style sheets, plus the reader's own defaults for HTML elements. Selectors may
 // be element names, classes, and ids (*, p, p.note, .a.b, #id), joined by descendant,

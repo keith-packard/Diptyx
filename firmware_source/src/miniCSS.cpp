@@ -170,7 +170,7 @@ static void declare(StyleMap &styles, const std::string &property, const std::st
     }
 }
 
-StyleMap parse_declarations(const std::string &block)
+StyleMap parse_declarations(std::string_view block)
 {
     StyleMap styles;
     forEachField(block, ';', [&](std::string_view field) {
@@ -1360,6 +1360,8 @@ static CacheStats::Counter memoStats("cascade"), contextStats("cascade unremembe
 static const size_t MEMO_BUDGET = BOARD_PSRAM ? SIZE_MAX : 4 * 1024;
 // An entry's own share: its node, key, and computed styles' vector.
 static const size_t MEMO_ENTRY = 64;
+// The longest key memoized, without PSRAM.
+static const size_t MEMO_KEY_MOST = 256;
 
 const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
 {
@@ -1372,23 +1374,32 @@ const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
     const char *classes = element.Attribute("class");
     const char *attribute = element.Attribute("style");
     const char *role = element.Attribute("role");
+    // An element whose key is longer than MEMO_KEY_MOST (a style attribute of thousands of
+    // declarations) is cascaded without the memo, which it would fill alone, its key a copy of
+    // its attributes.
+    size_t keyLength = strlen(element.Name());
+    for (const char *part : {id, classes, attribute, role}) keyLength += 1 + (part ? strlen(part) : 0);
+    bool memoize = BOARD_PSRAM || keyLength <= MEMO_KEY_MOST;
     std::string &memoKey = work.memoKey;
-    memoKey = element.Name();
-    for (const char *part : {id, classes, attribute, role}) {
-        memoKey += '\0';
-        if (part) memoKey += part;
-    }
-    auto memoized = data->memo.find(memoKey);
-    if (memoized != data->memo.end() && memoized->second.contextFree) {
-        memoStats.hit();
-        return memoized->second.styles;
+    auto memoized = data->memo.end();
+    if (memoize) {
+        memoKey = element.Name();
+        for (const char *part : {id, classes, attribute, role}) {
+            memoKey += '\0';
+            if (part) memoKey += part;
+        }
+        memoized = data->memo.find(memoKey);
+        if (memoized != data->memo.end() && memoized->second.contextFree) {
+            memoStats.hit();
+            return memoized->second.styles;
+        }
     }
     memoStats.miss();
 
     // The rules whose last compound could match: by id, by each class, by tag, and any. Each
     // layer's: the book's, and the defaults below them. Each that matches is folded into the
     // style as it is found (fold), by its rank, so none is kept.
-    if (memoized == data->memo.end()) {
+    if (memoize && memoized == data->memo.end()) {
         if (data->memo.size() >= 512 || data->memoBytes >= MEMO_BUDGET) {
             memoStats.evicted(data->memo.size());
             data->memo.clear();
@@ -1478,6 +1489,7 @@ const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
 
     bool contextFree = !contextual;
     if (!contextFree) contextStats.miss();
+    if (!memoize) return folding;
     memoized->second.contextFree = contextFree;
     if (!contextFree) return folding;
     StyleMap &styles = memoized->second.styles;
