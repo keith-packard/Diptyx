@@ -798,10 +798,12 @@ struct HostMemory {
 };
 }
 // The simulator's check of a paragraph resolved on the card: resolved again in memory (the
-// host's, not the modeled heap's), from what was gathered, each level the same.
+// host's, not the modeled heap's or pools', as Bidi::resolve's vectors were, which took 4 KB
+// of the layout's arena), from what was gathered, each level the same.
 static void checkResolved(const Bidi::Stored &text, size_t from, size_t n, int base, const BookArray<uint8_t> &out,
                           size_t at, int level)
 {
+    Memory::OutsidePools outside;
     Sim::HostMemory host;
     Bidi::Class *classes = static_cast<Bidi::Class *>(malloc(n + 1));
     uint32_t *codes = static_cast<uint32_t *>(malloc(4 * n + 4));
