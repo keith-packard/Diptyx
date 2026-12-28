@@ -762,6 +762,9 @@ struct StyleSheet::CardSheet {
                         if (const Rule *rule = load(at)) each(rule);
                     contextual |= depends;
                 }
+                // Each is folded as it is given, kept by nothing after: past the budget, the
+                // rules read are let go at once, so any number may match one element.
+                if (loadedBytes > LOADED_BUDGET) trim();
             }
             at = next;
         }
@@ -1349,30 +1352,53 @@ const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
     }
     memoStats.miss();
 
-    // Find the rules whose last compound could match: by id, by each class, by tag, and any.
-    // Each layer's: the book's, and the defaults below them.
-    std::vector<Found> &candidates = work.candidates;
-    candidates.clear();
-    // A sheet kept on the card forgets the rules it read past its budget before the lookup,
-    // never during it, so none found here is forgotten while it is matched.
+    // The rules whose last compound could match: by id, by each class, by tag, and any. Each
+    // layer's: the book's, and the defaults below them. Each that matches is folded into the
+    // style as it is found (fold), by its rank, so none is kept.
+    if (memoized == data->memo.end()) {
+        if (data->memo.size() >= 512 || data->memoBytes >= MEMO_BUDGET) {
+            memoStats.evicted(data->memo.size());
+            data->memo.clear();
+            data->memoBytes = 0;
+        }
+        memoized = data->memo.emplace(memoKey, Data::Computed{}).first;
+        data->memoBytes += MEMO_ENTRY + memoKey.size();
+    }
+    StyleMap &folding = work.styles;
+    std::vector<uint64_t> &ranks = work.ranks;
+    folding.clear();
+    ranks.clear();
+    // A figure by its ARIA role (Project Gutenberg's <div role="figure">, a picture and its
+    // caption) is kept together as <figure> is, at the reader's origin, which the book's
+    // rules override.
+    if (role && strcasecmp(role, "figure") == 0) folding["break-inside"] = "avoid";
+    // A sheet kept on the card forgets the rules it read past its budget as they are folded.
     for (const Data *layer = data.get(); layer; layer = layer->base.get())
         for (const Data::Card &card : layer->cards) card.sheet->trim();
-    // A card's sheet gives only the rules that match (CardSheet::matching), and whether any
-    // of the key's depends on where the element is.
-    bool cardContextual = false;
+    // Whether the result depends on where the element is: a combinator, or a position among
+    // siblings, in any rule of a key it has (matching or not), as the memo must know.
+    bool contextual = false;
+    auto take = [&](const Rule &rule, int orderBase) {
+        fold(folding, ranks, *rule.declarations, rank(rule.priority, orderBase + rule.order));
+    };
     auto gather = [&](const std::string &key) {
         uint32_t hash = keyHash(key.data(), key.size());
         for (const Data *layer = data.get(); layer; layer = layer->base.get()) {
             for (auto at = std::lower_bound(layer->index.begin(), layer->index.end(), std::make_pair(hash, 0u));
-                 at != layer->index.end() && at->first == hash; ++at)
-                candidates.push_back({layer, &layer->rules[at->second]});
+                 at != layer->index.end() && at->first == hash; ++at) {
+                const Rule &rule = layer->rules[at->second];
+                contextual |= rule.contextual;
+                if (matches(*layer, rule, rule.compoundCount - 1, &element)) take(rule, 0);
+            }
             for (const Data::Card &card : layer->cards) {
                 CardSheet &sheet = *card.sheet;
-                sheet.matching(sheet.head(hash), hash, false, element, cardContextual,
-                               [&](const Rule *rule) { candidates.push_back({&sheet.loaded, rule, card.orderBase}); });
+                int base = card.orderBase;
+                sheet.matching(sheet.head(hash), hash, false, element, contextual, [&](const Rule *rule) { take(*rule, base); });
             }
         }
     };
+    // Each key once: an element's class attribute may name a class twice. (A rule folded
+    // twice ranks the same as itself, so it would change nothing; it is only the work.)
     auto lookup = [&](char prefix, const char *name, size_t length) {
         std::string &key = work.key;
         key.clear();
@@ -1393,57 +1419,47 @@ const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
             while (*p && isspace((unsigned char)*p)) p++;
             const char *start = p;
             while (*p && !isspace((unsigned char)*p)) p++;
-            if (p > start) lookup('.', start, p - start);
+            bool again = false;
+            for (const char *q = classes; q < start && !again;) {
+                while (q < start && isspace((unsigned char)*q)) q++;
+                const char *other = q;
+                while (q < start && !isspace((unsigned char)*q)) q++;
+                again = q - other == p - start && memcmp(other, start, p - start) == 0;
+            }
+            if (p > start && !again) lookup('.', start, p - start);
         }
     }
-    std::sort(candidates.begin(), candidates.end());
-    candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
-
-    std::vector<Found> &matching = work.matching;
-    matching.clear();
-    for (const Found &candidate : candidates)
-        if (matches(*candidate.layer, *candidate.rule, candidate.rule->compoundCount - 1, &element)) matching.push_back(candidate);
-    // Rules' orders differ, so this orders them fully, as a stable sort would.
-    std::sort(matching.begin(), matching.end(), [](const Found &a, const Found &b) {
-        return a.rule->priority != b.rule->priority ? a.rule->priority < b.rule->priority : a.order() < b.order();
-    });
-
-    bool contextFree = !cardContextual;
-    for (const Found &candidate : candidates)
-    {
-        // A combinator, or a position among siblings, makes the match depend on where the
-        // element is.
-        if (candidate.rule->contextual) contextFree = false;
-    }
-    if (!contextFree) contextStats.miss();
-    if (memoized == data->memo.end()) {
-        if (data->memo.size() >= 512 || data->memoBytes >= MEMO_BUDGET) {
-            memoStats.evicted(data->memo.size());
-            data->memo.clear();
-            data->memoBytes = 0;
-        }
-        data->memo[memoKey].contextFree = contextFree;
-        data->memoBytes += MEMO_ENTRY + memoKey.size();
-    }
-    StyleMap &styles = contextFree ? data->memo[memoKey].styles : work.styles;
-    styles.clear();
-    // A figure by its ARIA role (Project Gutenberg's <div role="figure">, a picture and its
-    // caption) is kept together as <figure> is, at the reader's origin, which the book's
-    // rules override.
-    if (role && strcasecmp(role, "figure") == 0) styles["break-inside"] = "avoid";
-    for (const Found &found : matching)
-        for (const auto &[property, value] : *found.rule->declarations) styles[property] = value;
     // The style attribute outranks the rules, other than !important ones.
-    if (attribute) {
+    if (attribute)
         for (const auto &[property, value] : parse_declarations(attribute))
-            if (value.find("!important") == std::string::npos) styles[property] = value;
-        for (const Found &found : matching)
-            if (found.rule->priority >= 3 * 1000000)
-                for (const auto &[property, value] : *found.rule->declarations) styles[property] = value;
-    }
-    if (contextFree) data->memoBytes += styles.bytes();
+            if (value.find("!important") == std::string::npos) {
+                size_t i = folding.slot(property);
+                if (i >= ranks.size()) ranks.resize(i + 1, 0);
+                if (attributeRank() >= ranks[i]) folding.at(i).second = value, ranks[i] = attributeRank();
+            }
+
+    bool contextFree = !contextual;
+    if (!contextFree) contextStats.miss();
+    memoized->second.contextFree = contextFree;
+    if (!contextFree) return folding;
+    StyleMap &styles = memoized->second.styles;
+    styles = folding;
+    styles.shrink();
+    data->memoBytes += styles.bytes();
     memoStats.holds(data->memoBytes, data->memo.size());
     return styles;
+}
+
+void StyleSheet::fold(StyleMap &styles, std::vector<uint64_t> &ranks, const StyleMap &declarations, uint64_t rank)
+{
+    for (const auto &[property, value] : declarations) {
+        size_t i = styles.slot(property);
+        if (i >= ranks.size()) ranks.resize(i + 1, 0);
+        if (rank >= ranks[i]) {
+            styles.at(i).second = value;
+            ranks[i] = rank;
+        }
+    }
 }
 
 const StyleMap &StyleSheet::firstLetter(const xml::XMLElement &element) const
@@ -1451,26 +1467,25 @@ const StyleMap &StyleSheet::firstLetter(const xml::XMLElement &element) const
     Memory::Busy busy;   // as computed's
     Memory::Region::Use region(Memory::kept);
     StyleMap &styles = work.firstLetter;
+    std::vector<uint64_t> &ranks = work.ranks;
     styles.clear();
-    std::vector<Found> &matching = work.matching;
-    matching.clear();
+    ranks.clear();
+    // Folded as computed's are.
     for (const Data *layer = data.get(); layer; layer = layer->base.get()) {
         for (const Data::Card &card : layer->cards) card.sheet->trim();
-        for (int index : layer->firstLetterRules)
-            if (matches(*layer, layer->rules[index], layer->rules[index].compoundCount - 1, &element))
-                matching.push_back({layer, &layer->rules[index]});
+        for (int index : layer->firstLetterRules) {
+            const Rule &rule = layer->rules[index];
+            if (matches(*layer, rule, rule.compoundCount - 1, &element))
+                fold(styles, ranks, *rule.declarations, rank(rule.priority, rule.order));
+        }
         for (const Data::Card &card : layer->cards) {
             CardSheet &sheet = *card.sheet;
             bool contextual = false;
-            sheet.matching(sheet.firstLetterHead, 0, true, element, contextual,
-                           [&](const Rule *rule) { matching.push_back({&sheet.loaded, rule, card.orderBase}); });
+            int base = card.orderBase;
+            sheet.matching(sheet.firstLetterHead, 0, true, element, contextual, [&](const Rule *rule) {
+                fold(styles, ranks, *rule->declarations, rank(rule->priority, base + rule->order));
+            });
         }
     }
-    if (matching.empty()) return styles;
-    std::sort(matching.begin(), matching.end(), [](const Found &a, const Found &b) {
-        return a.rule->priority != b.rule->priority ? a.rule->priority < b.rule->priority : a.order() < b.order();
-    });
-    for (const Found &found : matching)
-        for (const auto &[property, value] : *found.rule->declarations) styles[property] = value;
     return styles;
 }

@@ -37,6 +37,19 @@ public:
         entries.emplace_back(name, std::string());
         return entries.back().second;
     }
+    // The place of property's entry, made empty if it has none.
+    size_t slot(std::string_view property)
+    {
+        for (size_t i = 0; i < entries.size(); i++)
+            if (entries[i].first == property) return i;
+        std::string_view name = cssProperty(property);
+        if (name != property)
+            for (size_t i = 0; i < entries.size(); i++)
+                if (entries[i].first == name) return i;
+        entries.emplace_back(name, std::string());
+        return entries.size() - 1;
+    }
+    Entry &at(size_t i) { return entries[i]; }
     iterator find(std::string_view property)
     {
         for (auto it = entries.begin(); it != entries.end(); ++it)
@@ -231,6 +244,14 @@ private:
     void addFontFace(const StyleMap &declarations, const std::string &base);
     void addRule(const std::string &selectors, const StyleMap &declarations, int origin);
     static bool matches(const Data &layer, const Rule &rule, int last, const xml::XMLElement *element);
+    // Fold a rule's declarations into styles, each taking its property's place where its rank
+    // is at least the one there (ranks beside, by place): the cascade's result, the rules
+    // taken in any order.
+    static void fold(StyleMap &styles, std::vector<uint64_t> &ranks, const StyleMap &declarations, uint64_t rank);
+    // A rule's rank: its priority (origin, importance, and specificity), then its order; the
+    // style attribute ranks just below the !important rules.
+    static uint64_t rank(int priority, int order) { return (uint64_t)(2 * (int64_t)priority) << 32 | (uint32_t)order; }
+    static uint64_t attributeRank() { return (uint64_t)(2 * (int64_t)3 * 1000000 - 1) << 32; }
     // A sheet's rules are shared by its copies (each chapter starts from the reader's defaults
     // or a sheet kept from an earlier chapter) until one of them parses more.
     struct Data {
@@ -277,8 +298,9 @@ private:
         StyleMap styles; // the result for an element not memoized
         StyleMap firstLetter;
         std::string memoKey, key;
-        std::vector<Found> candidates;
-        std::vector<Found> matching;
+        // Each entry's rank in the style being folded (StyleSheet::fold): the declaration of
+        // the highest kept, so the matching rules are never gathered, however many there are.
+        std::vector<uint64_t> ranks;
         Work() = default;
         Work(const Work &) {}
         Work &operator=(const Work &) { return *this; }
