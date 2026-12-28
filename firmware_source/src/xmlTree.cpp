@@ -32,6 +32,7 @@
 #include <memory>
 
 #include "expat.h"
+#include "xmlScan.h"
 
 // Sixteen bytes of salt, as Expat 2.11 takes it (XML_SetHashSalt16Bytes).
 #ifdef ESP_PLATFORM
@@ -151,7 +152,8 @@ const XMLElement *XMLNode::NextSiblingElementIgnoreNamespace(const char *name) c
 long XMLDocument::BytesRead() const
 {
     if (!reading) return -1;
-    long long at = XML_GetCurrentByteIndex64(static_cast<XML_Parser>(reading));
+    long long at = readingOwn ? static_cast<const Scanner *>(reading)->byteIndex()
+                              : XML_GetCurrentByteIndex64(static_cast<XML_Parser>(reading));
     return (long)(readingBound ? readingBound->sourceOffset(at) : at);
 }
 
@@ -287,6 +289,26 @@ private:
     XMLVisitor *visitor;   // null when building the whole tree
     bool (*whole)(const XMLElement &);
     XML_Parser parser = nullptr;
+    // Or our own reader of tokens (xmlScan.h), in Expat's place: in the simulator with
+    // $DUODECIMO_XML=own, while the two are compared (the simulator's --xml-check).
+    Scanner *scanner = nullptr;
+    void stopParsing()
+    {
+        if (scanner) scanner->stop();
+        else XML_StopParser(parser, XML_FALSE);
+    }
+    long long byteIndex() const { return scanner ? scanner->byteIndex() : (long long)XML_GetCurrentByteIndex64(parser); }
+    void freeParser()
+    {
+        if (scanner) {
+            scanner->~Scanner();
+            memoryFree(scanner);
+            scanner = nullptr;
+        } else if (parser) {
+            XML_ParserFree(parser);
+        }
+        parser = nullptr;
+    }
     // The document's tokens held within bounds as Expat is fed them (tokenBound.h), and
     // Expat's places mapped back to the document's.
     TokenBound bound;
@@ -320,7 +342,7 @@ private:
             work();
         } catch (...) {
             reader->failure = std::current_exception();
-            XML_StopParser(reader->parser, XML_FALSE);
+            reader->stopParsing();
         }
     }
 
@@ -547,7 +569,7 @@ void Reader::childFailed()
         if (level.node == &doc) {
             visitor->VisitExit(doc);
             done = true;
-            XML_StopParser(parser, XML_FALSE);
+            stopParsing();
             return;
         }
         if (visitor->VisitExit(*level.node->ToElement())) return;
@@ -621,7 +643,7 @@ void Reader::startElement(const XML_Char *name, const XML_Char **attributes)
     element->name = name;
     // Read again, the input begins at the element's own start tag: offsets stay the outer
     // reading's, so an element within it can be read again in turn.
-    element->startOffset = bound.sourceOffset((long long)XML_GetCurrentByteIndex64(parser)) + (within ? within->startOffset : 0);
+    element->startOffset = bound.sourceOffset(byteIndex()) + (within ? within->startOffset : 0);
     element->hasPrecedingWhitespace = precedingWhitespace;
     precedingWhitespace = false;
     XMLAttribute **tail = &element->attributes;
@@ -690,7 +712,7 @@ void Reader::endElement()
     if (within && --withinDepth == 0) {
         // The element read again ends: so does the reading.
         done = true;
-        XML_StopParser(parser, XML_FALSE);
+        stopParsing();
         return;
     }
     XMLElement *element = current->ToElement();
@@ -725,9 +747,39 @@ XMLError Reader::run(Source source, void *context)
     // Expat's memory through the firmware's allocator, so the caches give way to it: the xml
     // pool's, as the tree's (xmlTree.h).
     static const XML_Memory_Handling_Suite memory = { memoryXmlAllocate, memoryReallocate, memoryFree };
+#ifdef DIPTYX_SIMULATOR
+    static const bool own = getenv("DUODECIMO_XML") && !strcmp(getenv("DUODECIMO_XML"), "own");
+#else
+    static const bool own = false;
+#endif
     // Read again, the element's text has no declaration, so it is read in the document's.
-    parser = XML_ParserCreate_MM(within && !doc.encoding.empty() ? doc.encoding.c_str() : nullptr, &memory, nullptr);
-    if (!parser) {
+    const char *knownEncoding = within && !doc.encoding.empty() ? doc.encoding.c_str() : nullptr;
+    if (own) {
+        Scanner::Handlers h;
+        h.startElement = onStart;
+        h.endElement = onEnd;
+        if (doc.processEntities) {
+            h.characters = onCharacters;
+            h.skippedEntity = onSkippedEntity;
+        } else {
+            h.defaultText = onDefault;
+        }
+        h.cdataStart = onCdataStart;
+        h.cdataEnd = onCdataEnd;
+        h.comment = onComment;
+        h.instruction = onProcessingInstruction;
+        if (!within)
+            h.declaration = [](void *r, const char *, const char *encoding, int) {
+                guard(r, [&] {
+                    if (encoding) static_cast<Reader *>(r)->doc.encoding = encoding;
+                });
+            };
+        if (void *place = memoryXmlAllocate(sizeof(Scanner)))
+            scanner = new (place) Scanner(h, this, doc.processEntities, knownEncoding);
+    } else {
+        parser = XML_ParserCreate_MM(knownEncoding, &memory, nullptr);
+    }
+    if (!parser && !scanner) {
         if (within) return XML_ERROR_NO_MEMORY;
         doc.error = XML_ERROR_NO_MEMORY;
         doc.errorText = "out of memory";
@@ -743,9 +795,11 @@ XMLError Reader::run(Source source, void *context)
         bool utf16, hadChild;
         unsigned elements;
     } outer = { doc.error, doc.errorLine, doc.utf16, within && within->hadChild, within ? within->elements : 0 };
-    // A salt Expat cannot guess, against crafted documents that collide its hash tables.
-    doc.reading = parser;
+    doc.reading = scanner ? static_cast<void *>(scanner) : static_cast<void *>(parser);
+    doc.readingOwn = scanner != nullptr;
     doc.readingBound = &bound;
+    if (parser) {
+    // A salt Expat cannot guess, against crafted documents that collide its hash tables.
     uint8_t salt[16];
     hashSalt(salt);
     XML_SetHashSalt16Bytes(parser, salt);
@@ -771,6 +825,8 @@ XMLError Reader::run(Source source, void *context)
                 if (encoding) static_cast<Reader *>(r)->doc.encoding = encoding;
             });
         });
+    XML_SetReparseDeferralEnabled(parser, XML_FALSE);
+    }
     if (within) {
         current = within;
         levels.push_back({ within, true, false, false, false, false });
@@ -797,7 +853,6 @@ XMLError Reader::run(Source source, void *context)
     if (const char *e = getenv("DUODECIMO_XML_RAW"))
         if (long n = strtol(e, nullptr, 10); n > 0 && (size_t)n < RAW_MOST) RAW = (size_t)n;
 #endif
-    XML_SetReparseDeferralEnabled(parser, XML_FALSE);
     // Read again from an element's start tag, the bound begins at that element's depth (its
     // ancestors'), as the document's reading had it.
     if (within) {
@@ -812,13 +867,13 @@ XMLError Reader::run(Source source, void *context)
         char *bytes;
         explicit Raw(size_t size) : bytes(static_cast<char *>(memoryXmlAllocate(size))) {}
         ~Raw() { memoryFree(bytes); }
-    } raw(RAW);
-    if (!raw.bytes) {
+    } raw(RAW), filtered(scanner ? RAW + TokenBound::SLACK : 0);
+    if (!raw.bytes || (scanner && !filtered.bytes)) {
         doc.error = XML_ERROR_NO_MEMORY;
         doc.errorText = "out of memory";
     }
     bool any = false, utf16 = false;
-    while (raw.bytes) {
+    while (raw.bytes && (!scanner || filtered.bytes)) {
         long n = source(context, raw.bytes, RAW);
         if (!any && n >= 2) {
             const unsigned char *b = reinterpret_cast<unsigned char *>(raw.bytes);
@@ -842,7 +897,7 @@ XMLError Reader::run(Source source, void *context)
         bool stop = false;
         size_t at = 0;
         do {
-            char *buffer = static_cast<char *>(XML_GetBuffer(parser, RAW + TokenBound::SLACK));
+            char *buffer = scanner ? filtered.bytes : static_cast<char *>(XML_GetBuffer(parser, RAW + TokenBound::SLACK));
             if (!buffer) {
                 doc.error = XML_ERROR_NO_MEMORY;
                 doc.errorText = "out of memory";
@@ -853,7 +908,17 @@ XMLError Reader::run(Source source, void *context)
             if (!utf16) passed = bound.filter(buffer, raw.bytes + at, (size_t)n - at, used);
             else memcpy(buffer, raw.bytes + at, passed = used);
             at += used;
-            if (XML_ParseBuffer(parser, (int)passed, n == 0) == XML_STATUS_ERROR) {
+            if (scanner) {
+                Scanner::Status status = scanner->parse(buffer, passed, n == 0 && at >= (size_t)n);
+                if (status != Scanner::OK) {
+                    stop = true;
+                    if (done || failure || status == Scanner::STOPPED) break;
+                    doc.error = XML_ERROR_PARSING;
+                    doc.errorText = scanner->errorString();
+                    doc.errorLine = (int)scanner->line();
+                    break;
+                }
+            } else if (XML_ParseBuffer(parser, (int)passed, n == 0) == XML_STATUS_ERROR) {
                 stop = true;
                 if (done || failure) break;   // the visitor ended the walk, or a handler failed
                 doc.error = XML_GetErrorCode(parser) == ::XML_ERROR_NO_MEMORY ? XML_ERROR_NO_MEMORY : XML_ERROR_PARSING;
@@ -869,8 +934,7 @@ XMLError Reader::run(Source source, void *context)
         // The outer reading's again, with the element as it found it.
         doc.reading = outerReading;
         doc.readingBound = outerBound;
-        XML_ParserFree(parser);
-        parser = nullptr;
+        freeParser();
         within->DeleteChildren();
         bool read = done && doc.error == outer.error;
         doc.error = outer.error;
@@ -885,8 +949,7 @@ XMLError Reader::run(Source source, void *context)
     if (failure) {
         doc.reading = nullptr;
         doc.readingBound = nullptr;
-        XML_ParserFree(parser);
-        parser = nullptr;
+        freeParser();
         doc.DeleteChildren();
         doc.streaming = false;
         doc.wholeDepth = 0;
@@ -900,8 +963,7 @@ XMLError Reader::run(Source source, void *context)
     }
     doc.reading = nullptr;
     doc.readingBound = nullptr;
-    XML_ParserFree(parser);
-    parser = nullptr;
+    freeParser();
     return doc.error;
 }
 

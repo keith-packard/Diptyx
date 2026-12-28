@@ -313,7 +313,8 @@ private:
     bool utf16 = false;
     std::string encoding;   // as the XML declaration names it, for ReadAgain
     int wholeDepth = 0;
-    void *reading = nullptr;   // the Expat parser, while reading
+    void *reading = nullptr;   // the Expat parser (or our Scanner, readingOwn), while reading
+    bool readingOwn = false;
     const TokenBound *readingBound = nullptr;   // its bound, which maps its places to ours
     XMLError error = XML_SUCCESS;
     std::string errorText;
