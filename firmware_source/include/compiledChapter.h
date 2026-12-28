@@ -62,8 +62,10 @@ namespace Compiled {
 
 constexpr int VERSION = 2;
 
-// Whether chapters are compiled and laid out from their compiled copies (off until the
-// layout from them is checked against the original's, page for page).
+// Whether chapters are compiled and laid out from their compiled copies: without PSRAM by
+// default (decided 2026-12-27; the X3's simulator had laid out from them in every check), and
+// with PSRAM only when DUODECIMO_COMPILED says, until its layout from them is checked page for
+// page. DUODECIMO_COMPILED=0 turns them off without PSRAM, as the console's "compile off" does.
 bool enabled();
 void enable(bool on);
 // The open book's compiled chapters forgotten, so the book is compiled afresh once it is

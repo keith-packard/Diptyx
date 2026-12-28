@@ -21,6 +21,7 @@
  */
 
 #include "compiledChapter.h"
+#include "board.h"
 #include "Epub.h"
 #include "allocation.h"
 #include "byteSource.h"
@@ -52,7 +53,8 @@ static const char *const KEPT_ATTRIBUTES[] = {"id", "src", "href", "xlink:href",
 
 namespace Compiled {
 
-static bool on = getenv("DUODECIMO_COMPILED") && atoi(getenv("DUODECIMO_COMPILED")) != 0;
+// Without PSRAM on unless DUODECIMO_COMPILED is 0; with PSRAM off unless it is set and not 0.
+static bool on = getenv("DUODECIMO_COMPILED") ? atoi(getenv("DUODECIMO_COMPILED")) != 0 : !BOARD_PSRAM;
 
 bool enabled() { return on; }
 void enable(bool value) { on = value; }
