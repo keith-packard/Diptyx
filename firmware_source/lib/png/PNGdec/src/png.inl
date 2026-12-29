@@ -670,7 +670,7 @@ PNG_STATIC int PNGParseInfo(PNGIMAGE *pPage)
         }
         pPage->iWidth = MOTOLONG(&s[16]);
         pPage->iHeight = MOTOLONG(&s[20]);
-        if (pPage->iWidth <= 0 || pPage->iHeight <= 0 || pPage->iWidth > PNG_MAX_BUFFERED_PIXELS / 4) {  // Image size is outside of valid range
+        if (pPage->iWidth <= 0 || pPage->iHeight <= 0 || pPage->iWidth > PNG_MAX_WIDTH) {  // Image size is outside of valid range (Diptyx: PNG_MAX_WIDTH)
             pPage->iError = PNG_TOO_BIG;
             return pPage->iError;
         }

@@ -53,10 +53,13 @@
 // Defaults to 320 32-bit pixels max width
 // but can be overidden with a macro defined at compile time
 // Diptyx: set here, so the firmware, the simulator, and layout-check agree on the decoder's
-// size. Two rows of up to 8159 bytes, and a width of up to 4096: every picture 1.0.1 took
-// (rows up to 4096 bytes, held in twice (1024 * 4 + 1)), and wider RGBA ones. The decoder is
-// allocated for each picture, in PSRAM.
-#define PNG_MAX_BUFFERED_PIXELS 16384
+// limits. Its rows are allocated at each picture's own pitch (pPixels, below), so these only
+// bound a picture's width: up to 8192 pixels (PNG_MAX_WIDTH), as stb_image's pictures are
+// (STBI_MAX_DIMENSIONS), at up to 8 bytes a pixel. Two rows of at most 8159 bytes refused
+// Shitshow's 2284-pixel RGBA pictures (two rows of 9137); a picture whose rows memory cannot
+// hold is a shortage (PNG_MEM_ERROR), not one too big to decode.
+#define PNG_MAX_WIDTH 8192
+#define PNG_MAX_BUFFERED_PIXELS ((PNG_MAX_WIDTH * 8 + 1) * 2 + 32)
 #ifndef PNG_MAX_BUFFERED_PIXELS
 #if defined( __LINUX__ ) || defined( __MACH__ )
 #define PNG_MAX_BUFFERED_PIXELS 16386
