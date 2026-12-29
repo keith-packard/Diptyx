@@ -1380,6 +1380,14 @@
     /* was 3 KB.  A font that overruns it has the glyph loaded again    */
     /* unhinted (OutlineFont::glyph), so it still draws.                */
     exec->stackSize = maxp->maxStackElements + 32;
+    /* Diptyx: and no more than the C stack has for it.  A font may    */
+    /* declare any depth (Arial Unicode MS, 4,139 elements, whose 16.7 */
+    /* KB of stack no pool could give, so that none of its glyphs      */
+    /* loaded); few programs go so deep.  One that does overrun a      */
+    /* stack cut short here is short of memory, not at fault, and is   */
+    /* reported so (TT_Run_Context).                                   */
+    if ( exec->stackSize > TT_STACK_ON_STACK )
+      exec->stackSize = TT_STACK_ON_STACK;
 #else
     exec->stackSize = maxp->maxStackElements +
                       FT_MAX( maxp->maxStackElements / 2, 128 );

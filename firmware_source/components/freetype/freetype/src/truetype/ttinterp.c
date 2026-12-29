@@ -7795,6 +7795,13 @@
       error       = exec->interpreter( exec );
       exec->stack = NULL;
 
+      /* Diptyx: an overrun of a stack shallower than the font */
+      /* declares (ttobjs.c) is a want of memory               */
+      if ( FT_ERR_EQ( error, Stack_Overflow )                       &&
+           exec->stackSize <
+             (FT_Long)exec->face->max_profile.maxStackElements + 32 )
+        error = FT_THROW( Out_Of_Memory );
+
       return error;
     }
 #endif
