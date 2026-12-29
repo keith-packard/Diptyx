@@ -338,6 +338,11 @@
    *
    *   Note that not all members of `TT_ExecContext` get initialized.
    */
+#if TT_SHARED_STACK
+  static void
+  tt_kept_undo( TT_ExecContext  exec );
+#endif
+
   FT_LOCAL_DEF( void )
   TT_Load_Context( TT_ExecContext  exec,
                    TT_Face         face,
@@ -352,13 +357,16 @@
     /* CVT and storage are not persistent in FreeType */
     /* reset them after they might have been modified */
 #if TT_SHARED_STACK
-    /* Diptyx: the stack is the driver's, shared by every size. */
-    exec->stack   = ( (TT_Driver)face->root.driver )->stack;
-    exec->storage = exec->kept;
+    /* Diptyx: the size's own, which the last glyph's programs changed */
+    /* where they are: put back as they were (ttinterp.h).  They are   */
+    /* reached as cells (TT_CVT_GET), not through these.               */
+    tt_kept_undo( exec );
+    exec->storage = NULL;
+    exec->cvt     = NULL;
 #else
     exec->storage = exec->stack   + exec->stackSize;
-#endif
     exec->cvt     = exec->storage + exec->storeSize;
+#endif
 
     /* free previous glyph code range */
     TT_EXEC_FORGET_GLYPH_INS( exec );
@@ -1381,7 +1389,7 @@
   Read_CVT( TT_ExecContext  exc,
             FT_ULong        idx )
   {
-    return exc->cvt[idx];
+    return TT_CVT_GET( exc, idx );
   }
 
 
@@ -1389,13 +1397,87 @@
   Read_CVT_Stretched( TT_ExecContext  exc,
                       FT_ULong        idx )
   {
-    return FT_MulFix( exc->cvt[idx], Current_Ratio( exc ) );
+    return FT_MulFix( TT_CVT_GET( exc, idx ), Current_Ratio( exc ) );
   }
 
 
+#if TT_SHARED_STACK
+
+  /* Diptyx: a cell of the storage and CVT (ttinterp.h) about to be     */
+  /* changed by a glyph's program: its value noted, the first time, to  */
+  /* be put back (tt_kept_undo).                                        */
   static void
-  Modify_CVT_Check( TT_ExecContext  exc )
+  tt_kept_note( TT_ExecContext  exc,
+                FT_ULong        cell )
   {
+    FT_UInt  i;
+
+
+    for ( i = 0; i < exc->undoCount; i++ )
+      if ( exc->undo[i].cell == cell )
+        return;
+
+    if ( exc->undoCount < TT_UNDO_KEPT && exc->undo )
+    {
+      exc->undo[exc->undoCount].cell  = cell;
+      exc->undo[exc->undoCount].value = TT_KEPT_GET( exc, cell );
+      exc->undoCount++;
+      return;
+    }
+
+    /* past those in memory a cell may be noted more than once: put */
+    /* back last to first, it has its first value in the end        */
+    if ( exc->undoSpilled >= TT_UNDO_SPILL_MOST )
+    {
+      exc->error = FT_THROW( Out_Of_Memory );
+      return;
+    }
+    ft_wstore_set( TT_WSTORE_UNDO( exc ) + 2 * exc->undoSpilled,
+                   (FT_Long)cell );
+    ft_wstore_set( TT_WSTORE_UNDO( exc ) + 2 * exc->undoSpilled + 1,
+                   TT_KEPT_GET( exc, cell ) );
+    exc->undoSpilled++;
+  }
+
+
+  /* Diptyx: the storage and CVT as they were before a glyph's programs */
+  /* changed them.                                                      */
+  static void
+  tt_kept_undo( TT_ExecContext  exec )
+  {
+    while ( exec->undoSpilled )
+    {
+      FT_ULong  at = TT_WSTORE_UNDO( exec ) + 2 * --exec->undoSpilled;
+      FT_ULong  cell  = (FT_ULong)ft_wstore_get( at );
+      FT_Long   value = ft_wstore_get( at + 1 );
+
+
+      if ( cell < TT_KEPT_CELLS( exec ) )
+        TT_KEPT_SET( exec, cell, value );
+    }
+
+    while ( exec->undoCount )
+    {
+      TT_UndoRec*  noted = &exec->undo[--exec->undoCount];
+
+
+      TT_KEPT_SET( exec, noted->cell, noted->value );
+    }
+  }
+
+#endif /* TT_SHARED_STACK */
+
+
+  static void
+  Modify_CVT_Check( TT_ExecContext  exc,
+                    FT_ULong        idx )
+  {
+#if TT_SHARED_STACK
+    if ( exc->iniRange == tt_coderange_glyph )
+      tt_kept_note( exc, TT_CVT_CELL( exc, idx ) );
+#else
+    FT_UNUSED( idx );
+
     if ( exc->iniRange == tt_coderange_glyph &&
          exc->cvt != exc->glyfCvt            )
     {
@@ -1412,6 +1494,7 @@
       FT_ARRAY_COPY( exc->glyfCvt, exc->cvt, exc->glyfCvtSize );
       exc->cvt = exc->glyfCvt;
     }
+#endif
   }
 
 
@@ -1420,11 +1503,11 @@
              FT_ULong        idx,
              FT_F26Dot6      value )
   {
-    Modify_CVT_Check( exc );
+    Modify_CVT_Check( exc, idx );
     if ( exc->error )
       return;
 
-    exc->cvt[idx] = value;
+    TT_CVT_SET( exc, idx, value );
   }
 
 
@@ -1433,11 +1516,11 @@
                        FT_ULong        idx,
                        FT_F26Dot6      value )
   {
-    Modify_CVT_Check( exc );
+    Modify_CVT_Check( exc, idx );
     if ( exc->error )
       return;
 
-    exc->cvt[idx] = FT_DivFix( value, Current_Ratio( exc ) );
+    TT_CVT_SET( exc, idx, FT_DivFix( value, Current_Ratio( exc ) ) );
   }
 
 
@@ -1446,11 +1529,11 @@
             FT_ULong        idx,
             FT_F26Dot6      value )
   {
-    Modify_CVT_Check( exc );
+    Modify_CVT_Check( exc, idx );
     if ( exc->error )
       return;
 
-    exc->cvt[idx] = ADD_LONG( exc->cvt[idx], value );
+    TT_CVT_SET( exc, idx, ADD_LONG( TT_CVT_GET( exc, idx ), value ) );
   }
 
 
@@ -1459,12 +1542,13 @@
                       FT_ULong        idx,
                       FT_F26Dot6      value )
   {
-    Modify_CVT_Check( exc );
+    Modify_CVT_Check( exc, idx );
     if ( exc->error )
       return;
 
-    exc->cvt[idx] = ADD_LONG( exc->cvt[idx],
-                              FT_DivFix( value, Current_Ratio( exc ) ) );
+    TT_CVT_SET( exc, idx,
+                ADD_LONG( TT_CVT_GET( exc, idx ),
+                          FT_DivFix( value, Current_Ratio( exc ) ) ) );
   }
 
 
@@ -2568,6 +2652,9 @@
   static void
   Ins_CLEAR( TT_ExecContext  exc )
   {
+#if TT_SHARED_STACK
+    exc->stackBase = 0;   /* Diptyx: and what lies beneath the window */
+#endif
     exc->new_top = 0;
   }
 
@@ -2600,7 +2687,11 @@
   Ins_DEPTH( TT_ExecContext  exc,
              FT_Long*        args )
   {
+#if TT_SHARED_STACK
+    args[0] = exc->stackBase + exc->top;   /* Diptyx: all of the stack */
+#else
     args[0] = exc->top;
+#endif
   }
 
 
@@ -2879,7 +2970,7 @@
         args[0] = 0;
     }
     else
-      args[0] = exc->storage[I];
+      args[0] = TT_STORAGE_GET( exc, I );
   }
 
 
@@ -2903,6 +2994,15 @@
     }
     else
     {
+#if TT_SHARED_STACK
+      /* Diptyx: changed where it is, its value noted (ttinterp.h) */
+      if ( exc->iniRange == tt_coderange_glyph )
+      {
+        tt_kept_note( exc, TT_STORAGE_CELL( exc, I ) );
+        if ( exc->error )
+          return;
+      }
+#else
       if ( exc->iniRange == tt_coderange_glyph &&
            exc->storage != exc->glyfStorage    )
       {
@@ -2921,8 +3021,9 @@
         FT_ARRAY_COPY( exc->glyfStorage, exc->storage, exc->glyfStoreSize );
         exc->storage = exc->glyfStorage;
       }
+#endif
 
-      exc->storage[I] = args[1];
+      TT_STORAGE_SET( exc, I, args[1] );
     }
   }
 
@@ -2970,11 +3071,11 @@
     }
     else
     {
-      Modify_CVT_Check( exc );
+      Modify_CVT_Check( exc, I );
       if ( exc->error )
         return;
 
-      exc->cvt[I] = FT_MulFix( args[1], exc->tt_metrics.scale );
+      TT_CVT_SET( exc, I, FT_MulFix( args[1], exc->tt_metrics.scale ) );
     }
   }
 
@@ -3339,7 +3440,12 @@
   Ins_JMPR( TT_ExecContext  exc,
             FT_Long*        args )
   {
+#if TT_SHARED_STACK
+    /* Diptyx: `args' counts from the stack's window (tt_stack_slide) */
+    if ( args[0] == 0 && exc->stackBase + exc->args == 0 )
+#else
     if ( args[0] == 0 && exc->args == 0 )
+#endif
     {
       exc->error = FT_THROW( Bad_Argument );
       return;
@@ -5085,7 +5191,7 @@
   Compute_Point_Displacement( TT_ExecContext  exc,
                               FT_F26Dot6*     x,
                               FT_F26Dot6*     y,
-                              FT_Vector*      cur,
+                              TT_GlyphZone    zone,
                               FT_UInt*        refp )
   {
     TT_GlyphZone  zp;
@@ -5112,9 +5218,17 @@
     }
 
     /* return reference if zones match */
+    /* Diptyx: a zone is told by its arrays, and the twilight zone,  */
+    /* which may have none in memory (TT_ZONE_SPILT), by its spilling */
     if ( refp )
-      *refp = cur == zp->cur ? p
-                             : ~0U;  /* nan */
+#if TT_STORED_POINTS
+      *refp = zone->cur == zp->cur && zone->spills == zp->spills
+                ? p
+                : ~0U;  /* nan */
+#else
+      *refp = zone->cur == zp->cur ? p
+                                   : ~0U;  /* nan */
+#endif
 
     d = PROJECT( TT_ZONE_CUR( zp, p ), TT_ZONE_ORG( zp, p ) );
 
@@ -5243,7 +5357,7 @@
       return;
     }
 
-    if ( Compute_Point_Displacement( exc, &dx, &dy, exc->zp2.cur, &refp ) )
+    if ( Compute_Point_Displacement( exc, &dx, &dy, &exc->zp2, &refp ) )
       return;
 
     if ( contour == 0 )
@@ -5302,7 +5416,7 @@
       return;
     }
 
-    if ( Compute_Point_Displacement( exc, &dx, &dy, zone->cur, &refp ) )
+    if ( Compute_Point_Displacement( exc, &dx, &dy, zone, &refp ) )
       return;
 
     /* XXX: UNDOCUMENTED! SHZ doesn't touch the points. */
@@ -7016,6 +7130,141 @@
    */
 
 
+#if TT_SHARED_STACK
+
+  /*
+   * Diptyx: without PSRAM the stack is `stackSize' elements on the C
+   * stack (TT_Run_Context), where a font may fill one of any depth: the
+   * CVT program of Arial Unicode MS goes 4,108 deep, 16 KB.  (No glyph's
+   * program of 544 fonts went deeper than 1,454; four fonts' CVT
+   * programs did.)  So `stack' is a window on the stack's top, and the
+   * elements beneath it are in the word store (ftpstore.h), `stackBase'
+   * of them: `top', `args', and `new_top' count from the window's
+   * first.  Before an instruction runs on a stack that has slid, or
+   * that is nearly full, the window is slid so as to hold all that the
+   * instruction reaches beneath the top and has room for all it pushes.
+   * An instruction is not interrupted, so one that reaches or pushes
+   * more than a window by itself is short of memory.
+   */
+  static FT_Error
+  tt_stack_slide( TT_ExecContext  exc )
+  {
+    FT_Long  pops  = Pop_Push_Count[exc->opcode] >> 4;
+    FT_Long  push  = Pop_Push_Count[exc->opcode] & 15;
+    FT_Long  depth = exc->stackBase + exc->top;
+    FT_Long  reach = pops;
+    FT_Long  grow, count, slack;
+
+
+    switch ( exc->opcode )
+    {
+    case 0x32:  /* SHP */
+    case 0x33:
+    case 0x38:  /* SHPIX */
+    case 0x39:  /* IP */
+    case 0x3C:  /* ALIGNRP */
+    case 0x80:  /* FLIPPT */
+      /* a point for each turn of the loop, or none at all when the */
+      /* stack has not that many                                    */
+      if ( pops + exc->GS.loop <= depth )
+        reach = pops + exc->GS.loop;
+      break;
+
+    case 0x25:  /* CINDEX */
+    case 0x26:  /* MINDEX */
+    case 0x5D:  /* DELTAP1 */
+    case 0x71:  /* DELTAP2 */
+    case 0x72:  /* DELTAP3 */
+    case 0x73:  /* DELTAC1 */
+    case 0x74:  /* DELTAC2 */
+    case 0x75:  /* DELTAC3 */
+      /* as far as the element on top says */
+      if ( depth > 0 )
+      {
+        FT_Long  n = exc->top > 0
+                       ? exc->stack[exc->top - 1]
+                       : ft_wstore_get( TT_WSTORE_STACK( exc ) +
+                                          (FT_ULong)exc->stackBase - 1 );
+
+
+        if ( exc->opcode == 0x25 || exc->opcode == 0x26 )
+        {
+          /* that element beneath it, or none when there is no such */
+          if ( n > 0 && n < depth )
+            reach = 1 + n;
+        }
+        else if ( n > 0 )
+          /* that many pairs, or all the pairs there are */
+          reach = n > ( depth - 1 ) / 2 ? depth : 1 + 2 * n;
+      }
+      break;
+
+    case 0x40:  /* NPUSHB */
+    case 0x41:  /* NPUSHW */
+      if ( exc->IP + 1 < exc->codeSize )
+        push = tt_code( exc, exc->IP + 1 );
+      break;
+
+#ifdef TT_CONFIG_OPTION_GX_VAR_SUPPORT
+    case 0x91:  /* GETVARIATION */
+      if ( exc->face->blend )
+        push = (FT_Long)exc->face->blend->num_axis;
+      break;
+#endif
+
+    default:
+      break;
+    }
+
+    if ( reach > depth )
+      reach = depth;   /* the instruction finds too few itself */
+    grow = push > pops ? push - pops : 0;
+    /* deeper than the font may go is the font's fault */
+    if ( depth + grow > exc->stackMost )
+      return FT_THROW( Stack_Overflow );
+    if ( reach + grow > exc->stackSize )
+      return FT_THROW( Out_Of_Memory );
+
+    if ( reach > exc->top )
+    {
+      /* elements back from the store, and half of what room that */
+      /* leaves with them                                         */
+      count = reach - exc->top;
+      slack = ( exc->stackSize - ( reach + grow ) ) / 2;
+      if ( slack > 0 )
+        count += slack;
+      if ( count > exc->stackBase )
+        count = exc->stackBase;
+
+      FT_ARRAY_MOVE( exc->stack + count, exc->stack, exc->top );
+      ft_wstore_read( TT_WSTORE_STACK( exc ) +
+                        (FT_ULong)( exc->stackBase - count ),
+                      exc->stack, (FT_ULong)count );
+      exc->stackBase -= count;
+      exc->top       += count;
+    }
+    else if ( exc->top + grow > exc->stackSize )
+    {
+      /* the lowest to the store, and half of those the instruction */
+      /* does not reach with them                                   */
+      count = exc->top + grow - exc->stackSize;
+      slack = ( exc->top - reach - count ) / 2;
+      if ( slack > 0 )
+        count += slack;
+
+      ft_wstore_write( TT_WSTORE_STACK( exc ) + (FT_ULong)exc->stackBase,
+                       exc->stack, (FT_ULong)count );
+      FT_ARRAY_MOVE( exc->stack, exc->stack + count, exc->top - count );
+      exc->stackBase += count;
+      exc->top       -= count;
+    }
+
+    return ft_wstore_failed() ? FT_THROW( Out_Of_Memory ) : FT_Err_Ok;
+  }
+
+#endif /* TT_SHARED_STACK */
+
+
   /* documentation is in ttinterp.h */
 
   FT_EXPORT_DEF( FT_Error )
@@ -7060,6 +7309,21 @@
         FT_TRACE6(( "\n" ));
       }
 #endif /* FT_DEBUG_LEVEL_TRACE */
+
+#if TT_SHARED_STACK
+      /* Diptyx: a stack deeper than its window slid to where this */
+      /* instruction works (tt_stack_slide)                        */
+      if ( exc->stackMost > exc->stackSize        &&
+           ( exc->stackBase                       ||
+             exc->top + 16 > exc->stackSize       ||
+             ( exc->opcode & 0xFE ) == 0x40       ||
+             exc->opcode == 0x91                  ) )
+      {
+        exc->error = tt_stack_slide( exc );
+        if ( exc->error )
+          goto LErrorLabel_;
+      }
+#endif
 
       /* First, let's check for empty stack and overflow */
       exc->args = exc->top - ( Pop_Push_Count[exc->opcode] >> 4 );
@@ -7783,30 +8047,29 @@
     exec->instruction_trap = FALSE;
 
 #if TT_SHARED_STACK
-    /* Diptyx: the interpreter's stack on the C stack for the run, as */
-    /* deep as the font declares (ttobjs.h); it holds nothing after.  */
-    if ( exec->stackSize <= TT_STACK_ON_STACK )
+    /* Diptyx: the interpreter's stack on the C stack for the run: as  */
+    /* deep as the font may fill it, or a window on one deeper than    */
+    /* the C stack has room for (tt_stack_slide).  It holds nothing    */
+    /* after.                                                          */
     {
       FT_Long   on_stack[exec->stackSize];
       FT_Error  error;
 
 
-      exec->stack = on_stack;
-      error       = exec->interpreter( exec );
-      exec->stack = NULL;
+      exec->stack     = on_stack;
+      exec->stackBase = 0;
+      error           = exec->interpreter( exec );
+      exec->stack     = NULL;
 
-      /* Diptyx: an overrun of a stack shallower than the font */
-      /* declares (ttobjs.c) is a want of memory               */
-      if ( FT_ERR_EQ( error, Stack_Overflow )                       &&
-           exec->stackSize <
-             (FT_Long)exec->face->max_profile.maxStackElements + 32 )
+      /* what the word store could not keep was read back as zeros */
+      if ( !error && ft_wstore_failed() )
         error = FT_THROW( Out_Of_Memory );
 
       return error;
     }
-#endif
-
+#else
     return exec->interpreter( exec );
+#endif
   }
 
 #else /* !TT_USE_BYTECODE_INTERPRETER */

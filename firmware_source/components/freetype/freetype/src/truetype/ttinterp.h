@@ -20,6 +20,7 @@
 #define TTINTERP_H_
 
 #include "ttobjs.h"
+#include <freetype/internal/ftpstore.h>   /* Diptyx: the word store */
 
 
 FT_BEGIN_HEADER
@@ -148,6 +149,84 @@ FT_BEGIN_HEADER
    *
    * This structure defines a call record, used to manage function calls.
    */
+#if TT_SHARED_STACK
+
+  /*
+   * Diptyx: without PSRAM, a size's storage area and scaled CVT are
+   * cells of one array, the storage first, of which the size's memory
+   * (its hint slot, ttobjs.h) holds as many of the first as it has room
+   * for, and the word store (ftpstore.h) the rest: a font may have any
+   * number of control values (Arial Unicode MS has 1,596, 6.4 KB, more
+   * than a slot), and the interpreter reaches them only here.
+   *
+   * FreeType has a glyph's programs change a copy of both, made when
+   * the first is written, so that the size's own are as its CVT program
+   * left them for the next glyph: a second array as large, for most
+   * glyphs of most fonts.  Here they change the size's own, each cell's
+   * value noted the first time it is written (TT_UndoRec), and the
+   * values are put back before the next glyph.  TT_UNDO_KEPT of them
+   * are noted in memory, which is all that all but six glyphs in ten
+   * thousand change (of 544 fonts' at two sizes; the most was 492), and
+   * more in the word store, TT_UNDO_SPILL_MOST at most, where a cell
+   * may be noted again each time it is written: past that the glyph is
+   * short of memory.
+   */
+  typedef struct  TT_UndoRec_
+  {
+    FT_ULong  cell;
+    FT_Long   value;
+
+  } TT_UndoRec;
+
+#if !defined( TT_UNDO_KEPT )
+#define TT_UNDO_KEPT        128
+#endif
+#define TT_UNDO_SPILL_MOST  16384
+
+  /* where each lies in the word store: the cells past those in memory */
+  /* first, the others where tt_size_init_bytecode puts them           */
+#define TT_KEPT_CELLS( exec )                                        \
+          ( (FT_ULong)(exec)->storeSize + (exec)->cvtSize )
+#define TT_WSTORE_CELL( exec, cell )  ( (cell) - (exec)->keptCells )
+#define TT_WSTORE_STACK( exec )  ( (exec)->stackAt )
+#define TT_WSTORE_UNDO( exec )   ( (exec)->undoAt )
+
+#define TT_KEPT_GET( exec, cell )                                    \
+          ( (cell) < (exec)->keptCells                               \
+              ? (exec)->kept[cell]                                   \
+              : ft_wstore_get( TT_WSTORE_CELL( exec, cell ) ) )
+#define TT_KEPT_SET( exec, cell, value )                             \
+          do                                                         \
+          {                                                          \
+            if ( (cell) < (exec)->keptCells )                        \
+              (exec)->kept[cell] = (value);                          \
+            else                                                     \
+              ft_wstore_set( TT_WSTORE_CELL( exec, cell ), value );  \
+          } while ( 0 )
+
+#define TT_STORAGE_CELL( exec, i )  ( (FT_ULong)( i ) )
+#define TT_CVT_CELL( exec, i )                                       \
+          ( (FT_ULong)(exec)->storeSize + (FT_ULong)( i ) )
+
+#define TT_STORAGE_GET( exec, i )                                    \
+          TT_KEPT_GET( exec, TT_STORAGE_CELL( exec, i ) )
+#define TT_STORAGE_SET( exec, i, value )                             \
+          TT_KEPT_SET( exec, TT_STORAGE_CELL( exec, i ), value )
+#define TT_CVT_GET( exec, i )                                        \
+          TT_KEPT_GET( exec, TT_CVT_CELL( exec, i ) )
+#define TT_CVT_SET( exec, i, value )                                 \
+          TT_KEPT_SET( exec, TT_CVT_CELL( exec, i ), value )
+
+#else /* !TT_SHARED_STACK */
+
+#define TT_STORAGE_GET( exec, i )         ( (exec)->storage[i] )
+#define TT_STORAGE_SET( exec, i, value )  ( (exec)->storage[i] = (value) )
+#define TT_CVT_GET( exec, i )             ( (exec)->cvt[i] )
+#define TT_CVT_SET( exec, i, value )      ( (exec)->cvt[i] = (value) )
+
+#endif /* !TT_SHARED_STACK */
+
+
   typedef struct  TT_CallRec_
   {
     FT_Int   Caller_Range;
@@ -184,7 +263,24 @@ FT_BEGIN_HEADER
     FT_Long*           stack;      /* ! current exec. stack */
 #if TT_SHARED_STACK
     FT_Long*           kept;       /* Diptyx: storage and CVT, which   */
-                                   /* stay with the size (ttobjs.h)    */
+                                   /* stay with the size (ttobjs.h):   */
+    FT_ULong           keptCells;  /* the first of their cells, the    */
+                                   /* rest being in the word store     */
+                                   /* (TT_KEPT_GET, below)             */
+
+    /* Diptyx: what a glyph's programs have changed of them, to be put */
+    /* back before the next glyph (tt_kept_undo)                       */
+    struct TT_UndoRec_*  undo;
+    FT_UInt              undoCount;    /* in `undo'                    */
+    FT_ULong             undoSpilled;  /* and past it, in the store    */
+
+    /* Diptyx: the stack as the font may fill it, of which `stack' is  */
+    /* the top `stackSize' elements at most, those beneath them in the */
+    /* word store, `stackBase' of them (tt_stack_slide)                */
+    FT_Long            stackMost;
+    FT_Long            stackBase;
+    FT_ULong           stackAt;    /* where in the store               */
+    FT_ULong           undoAt;     /* and where the notes are          */
 #endif
 
     FT_Long            args;

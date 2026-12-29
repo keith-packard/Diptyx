@@ -67,6 +67,74 @@
    *   zone ::
    *     A pointer to the target glyph zone.
    */
+#if TT_STORED_POINTS
+
+  /* Diptyx: a zone's points past those in its arrays (tttypes.h's   */
+  /* TT_ZONE_SPILT), in the word store: seven words a point, its     */
+  /* three positions and its tag.  A point read is a copy, good      */
+  /* until TT_ZONE_COPIES - 1 more have been read.                   */
+  static FT_ULong
+  tt_zone_spilt_word( const TT_GlyphZoneRec*  zone,
+                      FT_UInt                 which,
+                      FT_UInt                 index )
+  {
+    return zone->spilt_at +
+             (FT_ULong)( index - zone->held ) * TT_ZONE_SPILT_WORDS +
+             2 * which;
+  }
+
+
+  const FT_Vector*
+  tt_zone_spilt_point( const TT_GlyphZoneRec*  zone,
+                       FT_UInt                 which,
+                       FT_UInt                 index )
+  {
+    static FT_Vector  copies[TT_ZONE_COPIES];
+    static FT_UInt    next;
+
+    FT_Vector*  copy = &copies[next];
+    FT_ULong    at   = tt_zone_spilt_word( zone, which, index );
+
+
+    next    = ( next + 1 ) % TT_ZONE_COPIES;
+    copy->x = ft_wstore_get( at );
+    copy->y = ft_wstore_get( at + 1 );
+
+    return copy;
+  }
+
+
+  void
+  tt_zone_spilt_set( const TT_GlyphZoneRec*  zone,
+                     FT_UInt                 which,
+                     FT_UInt                 index,
+                     FT_Int                  xy,
+                     FT_Pos                  value )
+  {
+    ft_wstore_set( tt_zone_spilt_word( zone, which, index ) + (FT_ULong)xy,
+                   value );
+  }
+
+
+  FT_Byte
+  tt_zone_spilt_tag( const TT_GlyphZoneRec*  zone,
+                     FT_UInt                 index )
+  {
+    return (FT_Byte)ft_wstore_get( tt_zone_spilt_word( zone, 3, index ) );
+  }
+
+
+  void
+  tt_zone_spilt_set_tag( const TT_GlyphZoneRec*  zone,
+                         FT_UInt                 index,
+                         FT_Byte                 tag )
+  {
+    ft_wstore_set( tt_zone_spilt_word( zone, 3, index ), tag );
+  }
+
+#endif /* TT_STORED_POINTS */
+
+
   FT_LOCAL_DEF( void )
   tt_glyphzone_done( FT_Memory     memory,
                      TT_GlyphZone  zone )
@@ -1023,13 +1091,28 @@
     size->GS = tt_default_graphics_state;
 
     /* all twilight points are originally zero */
+#if TT_SHARED_STACK
+    /* Diptyx: point by point, wherever each is kept (TT_ZONE_SPILT) */
+    for ( i = 0; i < size->twilight.n_points; i++ )
+    {
+      TT_ZONE_SET_ORG( &size->twilight, i, 0, 0 );
+      TT_ZONE_SET_CUR( &size->twilight, i, 0, 0 );
+    }
+#else
     FT_ARRAY_ZERO( size->twilight.org, size->twilight.n_points );
     FT_ARRAY_ZERO( size->twilight.cur, size->twilight.n_points );
+#endif
 
     TT_Load_Context( exec, face, size );
 
     /* clear storage area */
+#if TT_SHARED_STACK
+    /* Diptyx: cell by cell, wherever each is kept (ttinterp.h) */
+    for ( i = 0; i < exec->storeSize; i++ )
+      TT_STORAGE_SET( exec, i, 0 );
+#else
     FT_ARRAY_ZERO( exec->storage, exec->storeSize );
+#endif
 
     /* Scale the cvt values to the new ppem.            */
     /* By default, we use the y ppem value for scaling. */
@@ -1059,10 +1142,10 @@
         at += count * 2;
 
         for ( k = 0; k < count; k++, i++ )
-          exec->cvt[i] = FT_MulFix(
-                           (FT_Short)( ( values[2 * k] << 8 ) |
-                                         values[2 * k + 1]    ),
-                           size->ttmetrics.scale );
+          TT_CVT_SET( exec, i,
+                      FT_MulFix( (FT_Short)( ( values[2 * k] << 8 ) |
+                                               values[2 * k + 1]    ),
+                                 size->ttmetrics.scale ) );
       }
     }
     else
@@ -1072,9 +1155,11 @@
       /* Unscaled CVT values are already stored in 26.6 format.            */
       /* Note that this scaling operation is very sensitive to rounding;   */
       /* the integer division by 64 must be applied to the first argument. */
-      exec->cvt[i] = FT_MulFix( face->cvt[i] / 64, size->ttmetrics.scale );
+      TT_CVT_SET( exec, i,
+                  FT_MulFix( face->cvt[i] / 64, size->ttmetrics.scale ) );
       FT_TRACE6(( "  %3u: %f (%f)\n",
-                  i, (double)face->cvt[i] / 64, (double)exec->cvt[i] / 64 ));
+                  i, (double)face->cvt[i] / 64,
+                  (double)TT_CVT_GET( exec, i ) / 64 ));
     }
     FT_TRACE6(( "\n" ));
 
@@ -1196,6 +1281,17 @@
   }
 
 
+  /* The bytes a slot's memory can still give, none for another memory. */
+  static FT_ULong
+  tt_hint_slot_room( FT_Memory  memory )
+  {
+    TT_HintSlot  slot = memory ? (TT_HintSlot)memory->user : NULL;
+
+
+    return slot ? ( TT_HINT_SLOT_SIZE - slot->used ) & ~7UL : 0;
+  }
+
+
   /* A slot no size holds, for `size': its memory, or NULL. */
   static FT_Memory
   tt_hint_slot_take( TT_Driver  driver,
@@ -1261,20 +1357,13 @@
     if ( exec )
     {
 #if TT_SHARED_STACK
-      TT_Driver  driver = (TT_Driver)size->root.face->driver;
-
-
-      FT_FREE( exec->kept );   /* Diptyx: the stack is the driver's */
+      /* Diptyx: the stack is on the C stack while a program runs */
+      FT_FREE( exec->kept );
+      FT_FREE( exec->undo );
+      /* Diptyx: and what the word store held of them (ttinterp.h): */
+      /* it is this size's alone, the one that keeps its state      */
+      ft_wstore_discard();
       exec->stack = NULL;
-      /* Diptyx: the driver's stack freed with the last size to borrow */
-      /* it, rather than kept wherever it was last grown.              */
-      if ( --driver->stackUsers <= 0 )
-      {
-        driver->stackUsers = 0;
-        ft_mem_free( size->root.face->memory, driver->stack );
-        driver->stack     = NULL;
-        driver->stackSize = 0;
-      }
 #else
       FT_FREE( exec->stack );
 #endif
@@ -1339,10 +1428,6 @@
     }
 
     size->context = exec;
-#if TT_SHARED_STACK
-    ((TT_Driver)face->root.driver)->stackUsers++;   /* Diptyx: undone in */
-                                                    /* tt_size_done_bytecode */
-#endif
 
     exec->pedantic_hinting = pedantic;
 
@@ -1375,19 +1460,15 @@
 
     /* Use 50% more than declared, with minimum safety margin of 128. */
 #if TT_SHARED_STACK
-    /* Diptyx: without PSRAM, as declared and a little more: the Vera   */
-    /* faces' programs reach 1364 of their 1517, and the half again     */
-    /* was 3 KB.  A font that overruns it has the glyph loaded again    */
-    /* unhinted (OutlineFont::glyph), so it still draws.                */
-    exec->stackSize = maxp->maxStackElements + 32;
-    /* Diptyx: and no more than the C stack has for it.  A font may    */
-    /* declare any depth (Arial Unicode MS, 4,139 elements, whose 16.7 */
-    /* KB of stack no pool could give, so that none of its glyphs      */
-    /* loaded); few programs go so deep.  One that does overrun a      */
-    /* stack cut short here is short of memory, not at fault, and is   */
-    /* reported so (TT_Run_Context).                                   */
-    if ( exec->stackSize > TT_STACK_ON_STACK )
-      exec->stackSize = TT_STACK_ON_STACK;
+    /* Diptyx: without PSRAM the font may fill as deep a stack, but    */
+    /* the stack in memory is no more than the C stack has for it      */
+    /* (TT_Run_Context): a window on the top of a deeper one, whose    */
+    /* depths are in the word store (ttinterp.c's tt_stack_slide).  A  */
+    /* font may declare any depth: Arial Unicode MS has 4,139          */
+    /* elements, 16.7 KB, and its CVT program fills them.              */
+    exec->stackMost = maxp->maxStackElements +
+                      FT_MAX( maxp->maxStackElements / 2, 128 );
+    exec->stackSize = FT_MIN( exec->stackMost, TT_STACK_ON_STACK );
 #else
     exec->stackSize = maxp->maxStackElements +
                       FT_MAX( maxp->maxStackElements / 2, 128 );
@@ -1397,31 +1478,8 @@
     exec->cvtSize   = face->cvt_size;
 
 #if TT_SHARED_STACK
-    /* Diptyx: the size keeps only its storage and CVT; the driver's */
-    /* stack grows to the deepest any size needs (ttobjs.h).         */
-    {
-      TT_Driver  driver = (TT_Driver)face->root.driver;
-
-
-      /* Diptyx: only a stack too deep for the C stack (TT_Run_Context), */
-      /* from the face's memory, as it outlasts the size.                */
-      if ( exec->stackSize > TT_STACK_ON_STACK   &&
-           driver->stackSize < exec->stackSize   )
-      {
-        driver->stack = (FT_Long*)ft_mem_qrealloc( face->root.memory,
-                                                   sizeof ( FT_Long ),
-                                                   driver->stackSize,
-                                                   exec->stackSize,
-                                                   driver->stack,
-                                                   &error );
-        if ( error )
-          goto Fail;
-        driver->stackSize = exec->stackSize;
-      }
-      if ( FT_NEW_ARRAY( exec->kept,
-                         (FT_Long)( exec->storeSize + exec->cvtSize ) ) )
-        goto Fail;
-    }
+    /* Diptyx: the size keeps only its storage and CVT, allocated */
+    /* below; the stack is on the C stack while a program runs.   */
 #else
     if ( FT_NEW_ARRAY( exec->stack,
                        exec->stackSize +
@@ -1436,9 +1494,85 @@
     /* there are 4 phantom points (do we need this?) */
     n_twilight += 4;
 
+#if TT_SHARED_STACK
+#if TT_HINTED_KEPT != 1
+#error "the word store holds one size's state"
+#endif
+    {
+      /* Diptyx: a font sizes three things here, and may make each as  */
+      /* large as it likes: the twilight zone, the storage area, and   */
+      /* the scaled CVT.  They share what room the size's slot has     */
+      /* left (ttobjs.h), and what does not fit is kept in the word    */
+      /* store (ftpstore.h): a zone's points past those in its arrays  */
+      /* (TT_ZONE_SPILT), the storage's and CVT's cells past those in  */
+      /* memory (ttinterp.h).  The notes of what a glyph changes of    */
+      /* the cells come first, as they spare the most; then each of    */
+      /* the others has half of the rest, and what one leaves the      */
+      /* other may use.  Without a slot, or with one already full,     */
+      /* everything is in the store.                                   */
+      const FT_ULong  point = 3 * sizeof ( FT_Vector ) + sizeof ( FT_Byte );
+      FT_ULong        room  = tt_hint_slot_room( size->hint_memory );
+      FT_ULong        cells = TT_KEPT_CELLS( exec );
+      FT_ULong        held  = n_twilight;
+
+
+      if ( room >= TT_UNDO_KEPT * sizeof ( TT_UndoRec ) )
+      {
+        if ( FT_NEW_ARRAY( exec->undo, TT_UNDO_KEPT ) )
+          goto Fail;
+        room -= TT_UNDO_KEPT * sizeof ( TT_UndoRec );
+      }
+      /* each of the two blocks is rounded up to eight bytes */
+      room = room > 16 ? room - 16 : 0;
+
+      if ( held * point + cells * sizeof ( FT_Long ) > room )
+      {
+        if ( held * point <= room / 2 )
+          cells = ( room - held * point ) / sizeof ( FT_Long );
+        else if ( cells * sizeof ( FT_Long ) <= room / 2 )
+          held = ( room - cells * sizeof ( FT_Long ) ) / point;
+        else
+        {
+          held  = room / 2 / point;
+          cells = room / 2 / sizeof ( FT_Long );
+        }
+      }
+#ifdef TT_KEPT_CELLS_MOST
+      /* for testing the word store */
+      if ( cells > TT_KEPT_CELLS_MOST )
+        cells = TT_KEPT_CELLS_MOST;
+      if ( held > TT_KEPT_CELLS_MOST )
+        held = TT_KEPT_CELLS_MOST;
+#endif
+      if ( held )
+      {
+        error = tt_glyphzone_new( memory, (FT_UShort)held, 0,
+                                  &size->twilight );
+        if ( error )
+          goto Fail;
+      }
+      size->twilight.n_points = n_twilight;
+      size->twilight.held     = (FT_UShort)held;
+      size->twilight.spills   = TRUE;
+
+      if ( cells && FT_NEW_ARRAY( exec->kept, cells ) )
+        goto Fail;
+      exec->keptCells = cells;
+
+      /* where each lies in the store: the cells, the zone's points, */
+      /* the stack's depths, and the notes last, as they have no     */
+      /* number                                                      */
+      size->twilight.spilt_at = TT_KEPT_CELLS( exec ) - cells;
+      exec->stackAt           = size->twilight.spilt_at +
+                                  ( n_twilight - held ) * TT_ZONE_SPILT_WORDS;
+      /* (nearly all of a stack may lie beneath its window) */
+      exec->undoAt            = exec->stackAt + (FT_ULong)exec->stackMost;
+    }
+#else
     error = tt_glyphzone_new( memory, n_twilight, 0, &size->twilight );
     if ( error )
       goto Fail;
+#endif
 
     size->GS        = tt_default_graphics_state;
     size->cvt_ready = -1;
@@ -1706,17 +1840,7 @@
   FT_LOCAL_DEF( void )
   tt_driver_done( FT_Module  ttdriver )     /* TT_Driver */
   {
-#if TT_SHARED_STACK
-    /* Diptyx: the stack the sizes shared (ttobjs.h). */
-    TT_Driver  driver = (TT_Driver)ttdriver;
-    FT_Memory  memory = ttdriver->memory;
-
-
-    FT_FREE( driver->stack );
-    driver->stackSize = 0;
-#else
     FT_UNUSED( ttdriver );
-#endif
   }
 
 

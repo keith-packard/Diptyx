@@ -1802,6 +1802,11 @@ FT_BEGIN_HEADER
     FT_UInt     stored_first;   /* Diptyx: with no arrays (`cur' null), */
                                 /* its first point in the point store   */
     FT_UInt     stored_contour; /* and its first contour there          */
+
+    FT_Bool     spills;         /* Diptyx: with arrays, they hold only  */
+    FT_UShort   held;           /* its first `held' points, and the     */
+    FT_ULong    spilt_at;       /* rest are in the word store, from     */
+                                /* this word on (TT_ZONE_SPILT)         */
 #endif
 
   } TT_GlyphZoneRec, *TT_GlyphZone;
@@ -1820,23 +1825,48 @@ FT_BEGIN_HEADER
 
 #define TT_ZONE_COPIES  FT_PSTORE_COPIES
 
-#define TT_ZONE_STORED( z )  ( !(z)->cur )
+  /* A zone with arrays may hold only its first `held' points in them  */
+  /* (`spills'), the rest being in the word store (ftpstore.h): the    */
+  /* twilight zone, which a font may give any number of points (Noto   */
+  /* Sans Math, 936: 23 KB), and of which a size's memory holds what   */
+  /* it has room for (ttobjs.c).                                       */
+#define TT_ZONE_STORED( z )    ( !(z)->cur && !(z)->spills )
+#define TT_ZONE_SPILT( z, i )  ( (z)->spills && (FT_UInt)(i) >= (z)->held )
+#define TT_ZONE_SPILT_WORDS    7
 
-#define TT_ZONE_CUR( z, i )                                          \
+  /* (plain `extern': this header is read by other modules too) */
+  extern const FT_Vector*
+  tt_zone_spilt_point( const struct TT_GlyphZoneRec_*  zone,
+                       FT_UInt                         which,
+                       FT_UInt                         index );
+
+  extern void
+  tt_zone_spilt_set( const struct TT_GlyphZoneRec_*  zone,
+                     FT_UInt                         which,
+                     FT_UInt                         index,
+                     FT_Int                          xy,
+                     FT_Pos                          value );
+
+  extern FT_Byte
+  tt_zone_spilt_tag( const struct TT_GlyphZoneRec_*  zone,
+                     FT_UInt                         index );
+
+  extern void
+  tt_zone_spilt_set_tag( const struct TT_GlyphZoneRec_*  zone,
+                         FT_UInt                         index,
+                         FT_Byte                         tag );
+
+#define TT_ZONE_POINT_( z, array, which, i )                         \
           ( TT_ZONE_STORED( z )                                      \
-              ? ft_pstore_point( FT_PSTORE_CUR,                      \
+              ? ft_pstore_point( which,                              \
                                  (z)->stored_first + (FT_UInt)(i) )  \
-              : (const FT_Vector*)( (z)->cur + (i) ) )
-#define TT_ZONE_ORG( z, i )                                          \
-          ( TT_ZONE_STORED( z )                                      \
-              ? ft_pstore_point( FT_PSTORE_ORG,                      \
-                                 (z)->stored_first + (FT_UInt)(i) )  \
-              : (const FT_Vector*)( (z)->org + (i) ) )
-#define TT_ZONE_ORUS( z, i )                                         \
-          ( TT_ZONE_STORED( z )                                      \
-              ? ft_pstore_point( FT_PSTORE_ORUS,                     \
-                                 (z)->stored_first + (FT_UInt)(i) )  \
-              : (const FT_Vector*)( (z)->orus + (i) ) )
+              : TT_ZONE_SPILT( z, i )                                \
+                  ? tt_zone_spilt_point( z, which, (FT_UInt)(i) )    \
+                  : (const FT_Vector*)( (z)->array + (i) ) )
+
+#define TT_ZONE_CUR( z, i )   TT_ZONE_POINT_( z, cur, FT_PSTORE_CUR, i )
+#define TT_ZONE_ORG( z, i )   TT_ZONE_POINT_( z, org, FT_PSTORE_ORG, i )
+#define TT_ZONE_ORUS( z, i )  TT_ZONE_POINT_( z, orus, FT_PSTORE_ORUS, i )
 
 #define TT_ZONE_SET_( z, array, which, i, vx, vy )                    \
           do                                                          \
@@ -1850,8 +1880,16 @@ FT_BEGIN_HEADER
               FT_Pos  y_ = vy;                                        \
                                                                       \
                                                                       \
-              (z)->array[i].x = x_;                                   \
-              (z)->array[i].y = y_;                                   \
+              if ( TT_ZONE_SPILT( z, i ) )                            \
+              {                                                       \
+                tt_zone_spilt_set( z, which, (FT_UInt)(i), 0, x_ );   \
+                tt_zone_spilt_set( z, which, (FT_UInt)(i), 1, y_ );   \
+              }                                                       \
+              else                                                    \
+              {                                                       \
+                (z)->array[i].x = x_;                                 \
+                (z)->array[i].y = y_;                                 \
+              }                                                       \
             }                                                         \
           } while ( 0 )
 #define TT_ZONE_SET_X_( z, array, which, i, v )                         \
@@ -1860,6 +1898,8 @@ FT_BEGIN_HEADER
             if ( TT_ZONE_STORED( z ) )                                  \
               ft_pstore_set_x( which, (z)->stored_first + (FT_UInt)(i), \
                                v );                                     \
+            else if ( TT_ZONE_SPILT( z, i ) )                           \
+              tt_zone_spilt_set( z, which, (FT_UInt)(i), 0, v );        \
             else                                                        \
               (z)->array[i].x = v;                                      \
           } while ( 0 )
@@ -1869,6 +1909,8 @@ FT_BEGIN_HEADER
             if ( TT_ZONE_STORED( z ) )                                  \
               ft_pstore_set_y( which, (z)->stored_first + (FT_UInt)(i), \
                                v );                                     \
+            else if ( TT_ZONE_SPILT( z, i ) )                           \
+              tt_zone_spilt_set( z, which, (FT_UInt)(i), 1, v );        \
             else                                                        \
               (z)->array[i].y = v;                                      \
           } while ( 0 )
@@ -1876,13 +1918,18 @@ FT_BEGIN_HEADER
 #define TT_ZONE_TAG( z, i )                                        \
           ( TT_ZONE_STORED( z )                                    \
               ? ft_pstore_tag( (z)->stored_first + (FT_UInt)(i) )  \
-              : (z)->tags[i] )
+              : TT_ZONE_SPILT( z, i )                              \
+                  ? tt_zone_spilt_tag( z, (FT_UInt)(i) )           \
+                  : (z)->tags[i] )
 #define TT_ZONE_SET_TAG( z, i, t )                                    \
           do                                                          \
           {                                                           \
             if ( TT_ZONE_STORED( z ) )                                \
               ft_pstore_set_tag( (z)->stored_first + (FT_UInt)(i),    \
                                  (FT_Byte)( t ) );                    \
+            else if ( TT_ZONE_SPILT( z, i ) )                         \
+              tt_zone_spilt_set_tag( z, (FT_UInt)(i),                 \
+                                     (FT_Byte)( t ) );                \
             else                                                      \
               (z)->tags[i] = (FT_Byte)( t );                          \
           } while ( 0 )

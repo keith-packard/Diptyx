@@ -952,6 +952,7 @@
     {
       zone->org      = NULL;
       zone->cur      = NULL;
+      zone->spills   = FALSE;
       zone->orus     = NULL;
       zone->tags     = NULL;
       zone->contours = NULL;
@@ -1080,7 +1081,12 @@
       exec->pts          = *zone;
 
       error = TT_Run_Context( exec, size );
-      if ( error && exec->pedantic_hinting )
+      /* Diptyx: a program's fault is passed over, the glyph left as  */
+      /* far as it was hinted, but not a want of memory (the word     */
+      /* store's, or an instruction's reach past the stack in memory, */
+      /* ttinterp.c): the glyph would be drawn another way, unseen    */
+      if ( error && ( exec->pedantic_hinting               ||
+                      FT_ERR_EQ( error, Out_Of_Memory ) ) )
         return error;
 
       /* store drop-out mode in bits 5-7; set bit 2 also as a marker */

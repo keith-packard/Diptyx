@@ -244,15 +244,15 @@ FT_BEGIN_HEADER
    *
    * TrueType driver class.
    */
-  /* Diptyx: on a board without PSRAM, every size's execution context  */
-  /* borrows one interpreter stack, kept by the driver, in place of a  */
-  /* stack of its own (`maxStackElements` and half again, 6 to 9 KB a  */
-  /* size for the Vera faces).  The stack holds nothing between runs:  */
-  /* each run starts it empty, and `TT_Load_Context` points the        */
-  /* context at it before every run.  The storage area and the scaled  */
+  /* Diptyx: on a board without PSRAM, no size's execution context has */
+  /* an interpreter stack of its own (`maxStackElements` and half      */
+  /* again, 6 to 9 KB a size for the Vera faces): the stack holds      */
+  /* nothing between runs, each run starting it empty, so it is on the */
+  /* C stack for the run (below).  The storage area and the scaled     */
   /* CVT, which do last between runs, stay with the size.  This needs  */
   /* the driver's glyphs loaded one at a time, as FreeType asks of one */
-  /* library anyway.                                                   */
+  /* library anyway.  (Named for the one stack the driver once kept    */
+  /* for every size to borrow.)                                        */
 #if !defined( TT_SHARED_STACK )
 #if defined( DIPTYX_BOARD_X3 )
 #define TT_SHARED_STACK  1
@@ -276,27 +276,31 @@ FT_BEGIN_HEADER
   /* Diptyx: without PSRAM, each of the sizes that keep their bytecode   */
   /* state keeps it in a hint slot: memory set aside once, of            */
   /* TT_HINT_SLOT_SIZE bytes, the state's blocks (the execution context  */
-  /* and its call stack, the function definitions, the storage area and  */
-  /* scaled CVT and a glyph program's copies of them, the twilight zone) */
-  /* taken from it one after another and given back all at once as the   */
-  /* size lets go of its state.  Making a size's state again, as text    */
-  /* changes faces within a page, then allocates nothing, and cannot be  */
-  /* refused.  A block the slot has no room for is taken from the face's */
-  /* memory as before (and freed there), so a font of any size works: a  */
-  /* slot is sized for the built-in faces, the largest of them DejaVu    */
-  /* Serif's italics, 6.2 KB with their 141 function definitions and a   */
-  /* glyph program's copies of the storage and CVT.                      */
+  /* and its call stack, the function definitions, the twilight zone,    */
+  /* the storage area and scaled CVT, and the notes of what a glyph's    */
+  /* programs change of those) taken from it one after another and given */
+  /* back all at once as the size lets go of its state.  Making a size's */
+  /* state again, as text changes faces within a page, then allocates    */
+  /* nothing, and cannot be refused.  A font sizes all of it, and may    */
+  /* make it any size: what the slot has no room for of the twilight     */
+  /* zone, the storage, and the CVT is kept in the word store, on the    */
+  /* card (tt_size_init_bytecode), so those need no memory beyond the    */
+  /* slot; the context and the function definitions are still taken      */
+  /* from the face's memory when the slot has no room for them.          */
   /*                                                                     */
   /* And the interpreter's stack is on the C stack while a program runs  */
-  /* (TT_Run_Context), up to TT_STACK_ON_STACK elements, where the       */
+  /* (TT_Run_Context), TT_STACK_ON_STACK elements at most, where the     */
   /* driver kept one as deep as the deepest font declared (6 KB for the  */
   /* Vera faces) for as long as any face was open: it holds nothing      */
   /* between runs, and the task's stack has the room, as it has for the  */
   /* rasterizer's pool, which is not in use at the same time.  A font    */
-  /* that declares a deeper stack has the driver's, as before.           */
+  /* that fills a deeper stack has its depths in the word store too      */
+  /* (ttinterp.c's tt_stack_slide).                                      */
 #if TT_SHARED_STACK
 #define TT_HINT_SLOT_SIZE  6272
+#if !defined( TT_STACK_ON_STACK )
 #define TT_STACK_ON_STACK  1600
+#endif
 
   typedef struct  TT_HintSlotRec_
   {
@@ -322,11 +326,6 @@ FT_BEGIN_HEADER
     FT_UInt  interpreter_version;
 
 #if TT_SHARED_STACK
-    FT_Long*  stack;           /* Diptyx: the stack every size borrows */
-    FT_Long   stackSize;       /* Diptyx: its size, in elements        */
-    FT_Int    stackUsers;      /* Diptyx: the sizes borrowing it: with */
-                               /* none, it is freed, so it lasts no    */
-                               /* longer than the faces that need it   */
     /* Diptyx: the sizes whose bytecode state is kept, the one hinted  */
     /* last first; hinting another releases the last's               */
     /* (tt_size_release_bytecode).                                     */

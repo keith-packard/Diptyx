@@ -141,6 +141,43 @@ FT_BEGIN_HEADER
   ft_pstore_failed( void );
 
 
+  /*
+   * The word store: an array of FT_Long of any length, kept wherever
+   * the firmware can keep it (the card), for what of a font's hinting
+   * state a fixed memory does not hold: the bytecode interpreter's
+   * control values and storage past those in memory, what a glyph's
+   * program changed of them, and the depths of a stack deeper than its
+   * memory (ttinterp.h).  A word never written reads as zero.  It lasts
+   * until it is discarded, by the one user it has at a time.
+   */
+  extern FT_Long
+  ft_wstore_get( FT_ULong  index );
+
+  extern void
+  ft_wstore_set( FT_ULong  index,
+                 FT_Long   value );
+
+  /* `count' words from `index' on, read or written together. */
+  extern void
+  ft_wstore_read( FT_ULong  index,
+                  FT_Long*  words,
+                  FT_ULong  count );
+
+  extern void
+  ft_wstore_write( FT_ULong        index,
+                   const FT_Long*  words,
+                   FT_ULong        count );
+
+  /* Its contents forgotten, and its failure. */
+  extern void
+  ft_wstore_discard( void );
+
+  /* Whether a word could not be kept or read back since the store was */
+  /* discarded: what was computed from it is then not to be used.      */
+  extern FT_Bool
+  ft_wstore_failed( void );
+
+
 #define FT_OUTLINE_STORED( _outline )  ( !(_outline)->points )
 
 #define FT_OUTLINE_POINT( _outline, _i )                               \

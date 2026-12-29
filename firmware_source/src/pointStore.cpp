@@ -126,6 +126,39 @@ void keep(FT_UInt which, FT_UInt index, Position p)
     else writeMore(morePoints, POINTS_PATH, recordAt(index, which), &p, sizeof p);
 }
 
+// The word store's file, and its own failure, which outlasts a glyph as its contents do.
+const char WORDS_PATH[] = "/sdcard/book_data/glyph-hints.tmp";
+Stash::File moreWords;
+bool wordsFailed = false;
+
+void readWords(FT_ULong index, int32_t *out, uint32_t count)
+{
+    memset(out, 0, count * sizeof *out);
+    if (wordsFailed) return;
+    bool was = storeFailed;
+    storeFailed = false;
+    readMore(moreWords, WORDS_PATH, index * sizeof *out, out, count * sizeof *out);
+    if (storeFailed) wordsFailed = true;
+    storeFailed = was;
+}
+
+void writeWords(FT_ULong index, const int32_t *in, uint32_t count)
+{
+    if (wordsFailed) return;
+    bool was = storeFailed;
+    storeFailed = false;
+    writeMore(moreWords, WORDS_PATH, index * sizeof *in, in, count * sizeof *in);
+    if (storeFailed) wordsFailed = true;
+    storeFailed = was;
+}
+
+// A word as the store keeps it; one too large for it (a 64-bit build's) fails the store.
+int32_t keptWord(FT_Long v)
+{
+    if (v != (FT_Long)(int32_t)v) wordsFailed = true;
+    return (int32_t)v;
+}
+
 }   // namespace
 
 extern "C" {
@@ -228,6 +261,43 @@ void ft_pstore_reset(void)
 FT_Bool ft_pstore_failed(void)
 {
     return storeFailed;
+}
+
+// The word store (ftpstore.h): the hinting state a font sizes beyond the memory set aside
+// for it, a word at an index, in a stash file of its own. Unlike a glyph's points it lasts
+// from one glyph to the next, until the interpreter discards it with the size's state.
+FT_Long ft_wstore_get(FT_ULong index)
+{
+    int32_t word;
+    readWords(index, &word, 1);
+    return word;
+}
+
+void ft_wstore_set(FT_ULong index, FT_Long value)
+{
+    int32_t word = keptWord(value);
+    writeWords(index, &word, 1);
+}
+
+void ft_wstore_read(FT_ULong index, FT_Long *words, FT_ULong count)
+{
+    for (FT_ULong i = 0; i < count; i++) words[i] = ft_wstore_get(index + i);
+}
+
+void ft_wstore_write(FT_ULong index, const FT_Long *words, FT_ULong count)
+{
+    for (FT_ULong i = 0; i < count; i++) ft_wstore_set(index + i, words[i]);
+}
+
+void ft_wstore_discard(void)
+{
+    moreWords.discard();
+    wordsFailed = false;
+}
+
+FT_Bool ft_wstore_failed(void)
+{
+    return wordsFailed;
 }
 
 }   // extern "C"
