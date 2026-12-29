@@ -554,36 +554,29 @@
   }
 
 
-  FT_CALLBACK_DEF( FT_Error )
-  TT_Load_Composite_Glyph( TT_Loader  loader )
+  /* Diptyx: one component's record of a composite glyph read at        */
+  /* `*cursor', which is left after it: what TT_Load_Composite_Glyph    */
+  /* did for each in turn into the glyph loader's table of them, apart, */
+  /* so that the components can also be read one at a time as each is   */
+  /* loaded, with no table (load_truetype_glyph, TT_STORED_POINTS).     */
+  static FT_Error
+  tt_parse_component( TT_Loader    loader,
+                      FT_Byte**    cursor,
+                      FT_Byte*     limit,
+                      FT_SubGlyph  subglyph )
   {
-    FT_Error        error;
-    FT_Byte*        p          = loader->cursor;
-    FT_Byte*        limit      = loader->limit;
-    FT_GlyphLoader  gloader    = loader->gloader;
-    FT_Long         num_glyphs = loader->face->root.num_glyphs;
-    FT_SubGlyph     subglyph;
-    FT_UInt         num_subglyphs;
+    FT_Byte*  p          = *cursor;
+    FT_Long   num_glyphs = loader->face->root.num_glyphs;
 
 
-    num_subglyphs = 0;
-
-    do
     {
       FT_Fixed  xx, xy, yy, yx;
       FT_UInt   count;
 
 
-      /* check that we can load a new subglyph */
-      error = FT_GlyphLoader_CheckSubGlyphs( gloader, num_subglyphs + 1 );
-      if ( error )
-        goto Fail;
-
       /* check space for the flags and a 16-bit glyph ID */
       if ( p + 4 > limit )
         goto Invalid_Composite;
-
-      subglyph = gloader->current.subglyphs + num_subglyphs;
 
       subglyph->arg1 = subglyph->arg2 = 0;
 
@@ -672,6 +665,41 @@
       subglyph->transform.xy = xy;
       subglyph->transform.yx = yx;
       subglyph->transform.yy = yy;
+    }
+
+    *cursor = p;
+    return FT_Err_Ok;
+
+  Invalid_Composite:
+    return FT_THROW( Invalid_Composite );
+  }
+
+
+  FT_CALLBACK_DEF( FT_Error )
+  TT_Load_Composite_Glyph( TT_Loader  loader )
+  {
+    FT_Error        error;
+    FT_Byte*        p          = loader->cursor;
+    FT_Byte*        limit      = loader->limit;
+    FT_GlyphLoader  gloader    = loader->gloader;
+    FT_SubGlyph     subglyph;
+    FT_UInt         num_subglyphs;
+
+
+    num_subglyphs = 0;
+
+    do
+    {
+      /* check that we can load a new subglyph */
+      error = FT_GlyphLoader_CheckSubGlyphs( gloader, num_subglyphs + 1 );
+      if ( error )
+        goto Fail;
+
+      subglyph = gloader->current.subglyphs + num_subglyphs;
+
+      error = tt_parse_component( loader, &p, limit, subglyph );
+      if ( error )
+        goto Fail;
 
       num_subglyphs++;
 
@@ -747,10 +775,6 @@
 
   Fail:
     return error;
-
-  Invalid_Composite:
-    error = FT_THROW( Invalid_Composite );
-    goto Fail;
   }
 
 
@@ -1497,29 +1521,6 @@
   }
 
 
-  /* a utility function to retrieve i-th node from given FT_List */
-  static FT_ListNode
-  ft_list_get_node_at( FT_List  list,
-                       FT_UInt  idx )
-  {
-    FT_ListNode  cur;
-
-
-    if ( !list )
-      return NULL;
-
-    for ( cur = list->head; cur; cur = cur->next )
-    {
-      if ( !idx )
-        return cur;
-
-      idx--;
-    }
-
-    return NULL;
-  }
-
-
   /**************************************************************************
    *
    * @Function:
@@ -1790,7 +1791,14 @@
       FT_UInt   start_contour;
       FT_ULong  ins_pos;  /* position of composite instructions, if any */
 
-      FT_ListNode  node, node2;
+      TT_CompositeLinkRec   link;
+      TT_CompositeLinkRec*  within;
+
+#if TT_STORED_POINTS
+      FT_UInt         stored_components  = 0;
+      FT_UShort       stored_first_flags = 0;
+      FT_SubGlyphRec  stored_component;
+#endif
 
 
       /* normalize the `n_contours' value */
@@ -1803,36 +1811,64 @@
        * pointers with a width of at least 32 bits.
        */
 
-      /* clear the nodes filled by sibling chains */
-      node = ft_list_get_node_at( &loader->composites, recurse_count );
-      for ( node2 = node; node2; node2 = node2->next )
-        node2->data = (void*)-1;
-
       /* check whether we already have a composite glyph with this index */
-      if ( FT_List_Find( &loader->composites,
-                         FT_UINT_TO_POINTER( glyph_index ) ) )
-      {
-        FT_TRACE1(( "TT_Load_Composite_Glyph:"
-                    " infinite recursion detected\n" ));
-        error = FT_THROW( Invalid_Composite );
-        goto Exit;
-      }
-
-      else if ( node )
-        node->data = FT_UINT_TO_POINTER( glyph_index );
-
-      else
-      {
-        if ( FT_QNEW( node ) )
+      /* Diptyx: among those this one is within (tttypes.h); it joins    */
+      /* them until its components are loaded.                           */
+      for ( within = loader->composite_chain; within; within = within->within )
+        if ( within->glyph_index == glyph_index )
+        {
+          FT_TRACE1(( "TT_Load_Composite_Glyph:"
+                      " infinite recursion detected\n" ));
+          error = FT_THROW( Invalid_Composite );
           goto Exit;
-        node->data = FT_UINT_TO_POINTER( glyph_index );
-        FT_List_Add( &loader->composites, node );
-      }
+        }
+
+      link.glyph_index        = glyph_index;
+      link.within             = loader->composite_chain;
+      loader->composite_chain = &link;
 
       start_point   = gloader->base.outline.n_points;
       start_contour = gloader->base.outline.n_contours;
 
       /* for each subglyph, read composite header */
+#if TT_STORED_POINTS
+      /* Diptyx: with its points in the point store, a loader keeps no   */
+      /* table of components either, which grew with them: they are      */
+      /* counted here, and each is read again from the glyph as it is    */
+      /* loaded (below).                                                 */
+      if ( gloader->stored )
+      {
+        FT_Byte*        p = loader->cursor;
+        FT_SubGlyphRec  component;
+
+
+        do
+        {
+          error = tt_parse_component( loader, &p, loader->limit,
+                                      &component );
+          if ( error )
+            goto Exit;
+
+          if ( !stored_components )
+            stored_first_flags = component.flags;
+          stored_components++;
+
+        } while ( component.flags & MORE_COMPONENTS );
+
+#ifdef TT_USE_BYTECODE_INTERPRETER
+        {
+          FT_Stream  stream = loader->stream;
+
+
+          /* as TT_Load_Composite_Glyph leaves it */
+          loader->ins_pos = (FT_ULong)( FT_STREAM_POS() +
+                                        p - loader->limit );
+        }
+#endif
+        loader->cursor = p;
+      }
+      else
+#endif
       error = face->read_composite_glyph( loader );
       if ( error )
         goto Exit;
@@ -1934,6 +1970,14 @@
       /* responsible for interpreting these data)...                   */
       if ( loader->load_flags & FT_LOAD_NO_RECURSE )
       {
+#if TT_STORED_POINTS
+        /* Diptyx: there is no table of components to give */
+        if ( gloader->stored )
+        {
+          error = FT_THROW( Unimplemented_Feature );
+          goto Exit;
+        }
+#endif
         FT_GlyphLoader_Add( gloader );
         loader->glyph->format = FT_GLYPH_FORMAT_COMPOSITE;
 
@@ -1956,6 +2000,11 @@
         FT_UInt      old_byte_len   = loader->byte_len;
 
 
+#if TT_STORED_POINTS
+        if ( gloader->stored )
+          num_subglyphs = stored_components;
+#endif
+
         FT_GlyphLoader_Add( gloader );
 
         /* read each subglyph independently */
@@ -1971,6 +2020,43 @@
           /* value of `gloader.base.subglyphs' can change due to table */
           /* reallocations.  We thus need to recompute the subglyph    */
           /* pointer on each iteration.                                */
+#if TT_STORED_POINTS
+          /* Diptyx: without a table, the component's record is read */
+          /* again from the composite glyph, which the last          */
+          /* component's loading left: the glyph's frame entered     */
+          /* anew (its length was the loader's then), the records    */
+          /* before it passed over.                                  */
+          if ( gloader->stored )
+          {
+            FT_UInt  passed = n;
+
+
+            loader->stream = old_stream;
+            error = face->access_glyph_frame( loader, glyph_index,
+                                              face->glyf_offset + offset + 10,
+                                              old_byte_len - 10 );
+            if ( error )
+              goto Exit;
+
+            {
+              FT_Byte*  p = loader->cursor;
+
+
+              do
+              {
+                error = tt_parse_component( loader, &p, loader->limit,
+                                            &stored_component );
+              } while ( !error && passed-- );
+            }
+
+            face->forget_glyph_frame( loader );
+            if ( error )
+              goto Exit;
+
+            subglyph = &stored_component;
+          }
+          else
+#endif
           subglyph = gloader->base.subglyphs + num_base_subgs + n;
 
           pp[0] = loader->pp1;
@@ -1991,6 +2077,9 @@
             goto Exit;
 
           /* restore subglyph pointer */
+#if TT_STORED_POINTS
+          if ( !gloader->stored )   /* Diptyx: else its record is here */
+#endif
           subglyph = gloader->base.subglyphs + num_base_subgs + n;
 
           /* restore phantom points if necessary */
@@ -2046,7 +2135,21 @@
         }
       }
 
+      /* Diptyx: its components loaded, it is no longer one a component */
+      /* may not name (tttypes.h).                                      */
+      loader->composite_chain = link.within;
+
       /* retain the overlap flag */
+#if TT_STORED_POINTS
+      /* Diptyx: the first component of all is the outermost */
+      /* composite's first, which has no table to be found in */
+      if ( gloader->stored )
+      {
+        if ( !recurse_count && stored_first_flags & OVERLAP_COMPOUND )
+          gloader->base.outline.flags |= FT_OUTLINE_OVERLAP;
+      }
+      else
+#endif
       if ( gloader->base.num_subglyphs                         &&
            gloader->base.subglyphs[0].flags & OVERLAP_COMPOUND )
         gloader->base.outline.flags |= FT_OUTLINE_OVERLAP;
@@ -2485,8 +2588,7 @@
     loader->glyph  = (FT_GlyphSlot)glyph;
     loader->stream = face->root.stream;
 
-    loader->composites.head = NULL;
-    loader->composites.tail = NULL;
+    loader->composite_chain = NULL;
 
     return FT_Err_Ok;
   }
@@ -2495,10 +2597,8 @@
   static void
   tt_loader_done( TT_Loader  loader )
   {
-    FT_List_Finalize( &loader->composites,
-                      NULL,
-                      loader->face->root.memory,
-                      NULL );
+    /* Diptyx: the chain of composites was on the stack (tttypes.h) */
+    loader->composite_chain = NULL;
   }
 
 

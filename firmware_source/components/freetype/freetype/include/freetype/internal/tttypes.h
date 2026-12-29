@@ -1929,6 +1929,16 @@ FT_BEGIN_HEADER
   typedef struct TT_ExecContextRec_*  TT_ExecContext;
 
 
+  /* Diptyx: a composite glyph being loaded, and the one it is a */
+  /* component of (TT_LoaderRec's composite_chain).              */
+  typedef struct  TT_CompositeLinkRec_
+  {
+    FT_UInt                       glyph_index;
+    struct TT_CompositeLinkRec_*  within;
+
+  } TT_CompositeLinkRec;
+
+
   /**************************************************************************
    *
    * @type:
@@ -1984,7 +1994,11 @@ FT_BEGIN_HEADER
     FT_Byte*         limit;
 
     /* since version 2.6.2 */
-    FT_ListRec       composites;
+    /* Diptyx: the composite glyphs being loaded, each within the one  */
+    /* before, the innermost first: a link in each one's call to       */
+    /* load_truetype_glyph, on the stack, where FreeType kept a list   */
+    /* (`composites') whose nodes it allocated as a glyph was loaded.  */
+    struct TT_CompositeLinkRec_*  composite_chain;
 
     /* since version 2.11.2 */
     FT_Byte*         widthp;
