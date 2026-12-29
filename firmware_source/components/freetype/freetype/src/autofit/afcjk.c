@@ -414,7 +414,7 @@
           for ( nn = 0; nn < outline.n_contours; nn++ )
           {
             first = last + 1;
-            last  = outline.contours[nn];
+            last  = FT_OUTLINE_CONTOUR( &outline, nn );
 
             /* Avoid single-point contours since they are never rasterized. */
             /* In some fonts, they correspond to mark attachment points     */
@@ -427,19 +427,19 @@
               if ( AF_CJK_IS_RIGHT_BLUE( bs ) )
               {
                 for ( pp = first; pp <= last; pp++ )
-                  if ( best_point < 0 || points[pp].x > best_pos )
+                  if ( best_point < 0 || FT_OUTLINE_POINT( &outline, pp )->x > best_pos )
                   {
                     best_point = pp;
-                    best_pos   = points[pp].x;
+                    best_pos   = FT_OUTLINE_POINT( &outline, pp )->x;
                   }
               }
               else
               {
                 for ( pp = first; pp <= last; pp++ )
-                  if ( best_point < 0 || points[pp].x < best_pos )
+                  if ( best_point < 0 || FT_OUTLINE_POINT( &outline, pp )->x < best_pos )
                   {
                     best_point = pp;
-                    best_pos   = points[pp].x;
+                    best_pos   = FT_OUTLINE_POINT( &outline, pp )->x;
                   }
               }
             }
@@ -448,19 +448,19 @@
               if ( AF_CJK_IS_TOP_BLUE( bs ) )
               {
                 for ( pp = first; pp <= last; pp++ )
-                  if ( best_point < 0 || points[pp].y > best_pos )
+                  if ( best_point < 0 || FT_OUTLINE_POINT( &outline, pp )->y > best_pos )
                   {
                     best_point = pp;
-                    best_pos   = points[pp].y;
+                    best_pos   = FT_OUTLINE_POINT( &outline, pp )->y;
                   }
               }
               else
               {
                 for ( pp = first; pp <= last; pp++ )
-                  if ( best_point < 0 || points[pp].y < best_pos )
+                  if ( best_point < 0 || FT_OUTLINE_POINT( &outline, pp )->y < best_pos )
                   {
                     best_point = pp;
-                    best_pos   = points[pp].y;
+                    best_pos   = FT_OUTLINE_POINT( &outline, pp )->y;
                   }
               }
             }

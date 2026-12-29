@@ -515,7 +515,7 @@
             for ( nn = 0; nn < outline.n_contours; nn++ )
             {
               first = last + 1;
-              last  = outline.contours[nn];
+              last  = FT_OUTLINE_CONTOUR( &outline, nn );
 
               /* Avoid single-point contours since they are never      */
               /* rasterized.  In some fonts, they correspond to mark   */
@@ -529,28 +529,28 @@
               {
                 for ( pp = first; pp <= last; pp++ )
                 {
-                  if ( best_point < 0 || points[pp].y > best_y )
+                  if ( best_point < 0 || FT_OUTLINE_POINT( &outline, pp )->y > best_y )
                   {
                     best_point = pp;
-                    best_y     = points[pp].y;
+                    best_y     = FT_OUTLINE_POINT( &outline, pp )->y;
                     ascender   = FT_MAX( ascender, best_y + y_offset );
                   }
                   else
-                    descender = FT_MIN( descender, points[pp].y + y_offset );
+                    descender = FT_MIN( descender, FT_OUTLINE_POINT( &outline, pp )->y + y_offset );
                 }
               }
               else
               {
                 for ( pp = first; pp <= last; pp++ )
                 {
-                  if ( best_point < 0 || points[pp].y < best_y )
+                  if ( best_point < 0 || FT_OUTLINE_POINT( &outline, pp )->y < best_y )
                   {
                     best_point = pp;
-                    best_y     = points[pp].y;
+                    best_y     = FT_OUTLINE_POINT( &outline, pp )->y;
                     descender  = FT_MIN( descender, best_y + y_offset );
                   }
                   else
-                    ascender = FT_MAX( ascender, points[pp].y + y_offset );
+                    ascender = FT_MAX( ascender, FT_OUTLINE_POINT( &outline, pp )->y + y_offset );
                 }
               }
 
@@ -567,7 +567,7 @@
           /* lies, then inspect its previous and next points              */
           if ( best_point >= 0 )
           {
-            FT_Pos  best_x = points[best_point].x;
+            FT_Pos  best_x = FT_OUTLINE_POINT( &outline, best_point )->x;
             FT_Int  prev, next;
             FT_Int  best_segment_first, best_segment_last;
             FT_Int  best_on_point_first, best_on_point_last;
@@ -577,7 +577,7 @@
             best_segment_first = best_point;
             best_segment_last  = best_point;
 
-            if ( FT_CURVE_TAG( outline.tags[best_point] ) == FT_CURVE_TAG_ON )
+            if ( FT_CURVE_TAG( FT_OUTLINE_TAG( &outline, best_point ) ) == FT_CURVE_TAG_ON )
             {
               best_on_point_first = best_point;
               best_on_point_last  = best_point;
@@ -601,16 +601,16 @@
               else
                 prev = best_contour_last;
 
-              dist = FT_ABS( points[prev].y - best_y );
+              dist = FT_ABS( FT_OUTLINE_POINT( &outline, prev )->y - best_y );
               /* accept a small distance or a small angle (both values are */
               /* heuristic; value 20 corresponds to approx. 2.9 degrees)   */
               if ( dist > 5 )
-                if ( FT_ABS( points[prev].x - best_x ) <= 20 * dist )
+                if ( FT_ABS( FT_OUTLINE_POINT( &outline, prev )->x - best_x ) <= 20 * dist )
                   break;
 
               best_segment_first = prev;
 
-              if ( FT_CURVE_TAG( outline.tags[prev] ) == FT_CURVE_TAG_ON )
+              if ( FT_CURVE_TAG( FT_OUTLINE_TAG( &outline, prev ) ) == FT_CURVE_TAG_ON )
               {
                 best_on_point_first = prev;
                 if ( best_on_point_last < 0 )
@@ -626,14 +626,14 @@
               else
                 next = best_contour_first;
 
-              dist = FT_ABS( points[next].y - best_y );
+              dist = FT_ABS( FT_OUTLINE_POINT( &outline, next )->y - best_y );
               if ( dist > 5 )
-                if ( FT_ABS( points[next].x - best_x ) <= 20 * dist )
+                if ( FT_ABS( FT_OUTLINE_POINT( &outline, next )->x - best_x ) <= 20 * dist )
                   break;
 
               best_segment_last = next;
 
-              if ( FT_CURVE_TAG( outline.tags[next] ) == FT_CURVE_TAG_ON )
+              if ( FT_CURVE_TAG( FT_OUTLINE_TAG( &outline, next ) ) == FT_CURVE_TAG_ON )
               {
                 best_on_point_last = next;
                 if ( best_on_point_first < 0 )
@@ -662,8 +662,8 @@
               FT_Pos  length_threshold = metrics->units_per_em / 25;
 
 
-              dist = FT_ABS( points[best_segment_last].x -
-                               points[best_segment_first].x );
+              dist = FT_ABS( FT_OUTLINE_POINT( &outline, best_segment_last )->x -
+                               FT_OUTLINE_POINT( &outline, best_segment_first )->x );
 
               if ( dist < length_threshold                       &&
                    best_segment_last - best_segment_first + 2 <=
@@ -696,7 +696,7 @@
                   else
                     prev = best_contour_last;
 
-                  if ( points[prev].x != best_x )
+                  if ( FT_OUTLINE_POINT( &outline, prev )->x != best_x )
                     break;
 
                 } while ( prev != best_point );
@@ -705,7 +705,7 @@
                 if ( prev == best_point )
                   continue;
 
-                left2right = FT_BOOL( points[prev].x < points[best_point].x );
+                left2right = FT_BOOL( FT_OUTLINE_POINT( &outline, prev )->x < FT_OUTLINE_POINT( &outline, best_point )->x );
 
                 first = best_segment_last;
                 last  = first;
@@ -723,7 +723,7 @@
                     first = last;
 
                     /* also adjust first and last on point */
-                    if ( FT_CURVE_TAG( outline.tags[first] ) ==
+                    if ( FT_CURVE_TAG( FT_OUTLINE_TAG( &outline, first ) ) ==
                            FT_CURVE_TAG_ON )
                     {
                       p_first = first;
@@ -743,7 +743,7 @@
                   else
                     last = best_contour_first;
 
-                  if ( FT_ABS( best_y - points[first].y ) > height_threshold )
+                  if ( FT_ABS( best_y - FT_OUTLINE_POINT( &outline, first )->y ) > height_threshold )
                   {
                     /* vertical distance too large */
                     hit = 0;
@@ -751,24 +751,24 @@
                   }
 
                   /* same test as above */
-                  dist = FT_ABS( points[last].y - points[first].y );
+                  dist = FT_ABS( FT_OUTLINE_POINT( &outline, last )->y - FT_OUTLINE_POINT( &outline, first )->y );
                   if ( dist > 5 )
-                    if ( FT_ABS( points[last].x - points[first].x ) <=
+                    if ( FT_ABS( FT_OUTLINE_POINT( &outline, last )->x - FT_OUTLINE_POINT( &outline, first )->x ) <=
                            20 * dist )
                     {
                       hit = 0;
                       continue;
                     }
 
-                  if ( FT_CURVE_TAG( outline.tags[last] ) == FT_CURVE_TAG_ON )
+                  if ( FT_CURVE_TAG( FT_OUTLINE_TAG( &outline, last ) ) == FT_CURVE_TAG_ON )
                   {
                     p_last = last;
                     if ( p_first < 0 )
                       p_first = last;
                   }
 
-                  l2r = FT_BOOL( points[first].x < points[last].x );
-                  d   = FT_ABS( points[last].x - points[first].x );
+                  l2r = FT_BOOL( FT_OUTLINE_POINT( &outline, first )->x < FT_OUTLINE_POINT( &outline, last )->x );
+                  d   = FT_ABS( FT_OUTLINE_POINT( &outline, last )->x - FT_OUTLINE_POINT( &outline, first )->x );
 
                   if ( l2r == left2right     &&
                        d >= length_threshold )
@@ -782,9 +782,9 @@
                       else
                         last = best_contour_first;
 
-                      d = FT_ABS( points[last].y - points[first].y );
+                      d = FT_ABS( FT_OUTLINE_POINT( &outline, last )->y - FT_OUTLINE_POINT( &outline, first )->y );
                       if ( d > 5 )
-                        if ( FT_ABS( points[next].x - points[first].x ) <=
+                        if ( FT_ABS( FT_OUTLINE_POINT( &outline, next )->x - FT_OUTLINE_POINT( &outline, first )->x ) <=
                                20 * dist )
                         {
                           if ( last > best_contour_first )
@@ -796,7 +796,7 @@
 
                       p_last = last;
 
-                      if ( FT_CURVE_TAG( outline.tags[last] ) ==
+                      if ( FT_CURVE_TAG( FT_OUTLINE_TAG( &outline, last ) ) ==
                              FT_CURVE_TAG_ON )
                       {
                         p_last = last;
@@ -806,7 +806,7 @@
 
                     } while ( last != best_segment_first );
 
-                    best_y = points[first].y;
+                    best_y = FT_OUTLINE_POINT( &outline, first )->y;
 
                     best_segment_first = first;
                     best_segment_last  = last;
@@ -845,15 +845,15 @@
             /*   flat                                                    */
             if ( best_on_point_first >= 0                               &&
                  best_on_point_last >= 0                                &&
-                 ( FT_ABS( points[best_on_point_last].x -
-                           points[best_on_point_first].x ) ) >
+                 ( FT_ABS( FT_OUTLINE_POINT( &outline, best_on_point_last )->x -
+                           FT_OUTLINE_POINT( &outline, best_on_point_first )->x ) ) >
                    flat_threshold                                       )
               round = 0;
             else
               round = FT_BOOL(
-                        FT_CURVE_TAG( outline.tags[best_segment_first] ) !=
+                        FT_CURVE_TAG( FT_OUTLINE_TAG( &outline, best_segment_first ) ) !=
                           FT_CURVE_TAG_ON                                   ||
-                        FT_CURVE_TAG( outline.tags[best_segment_last]  ) !=
+                        FT_CURVE_TAG( FT_OUTLINE_TAG( &outline, best_segment_last )  ) !=
                           FT_CURVE_TAG_ON                                   );
 
             if ( round && AF_LATIN_IS_NEUTRAL_BLUE( bs ) )
@@ -4854,6 +4854,25 @@
 
     FT_Pos  accent_height_limit = 0;
 
+#if AF_ONE_AXIS_AT_A_TIME
+    /* Diptyx: a glyph the adjustment database has something for is  */
+    /* worked on between the two axes' analyses, in ways the         */
+    /* horizontal hinting then depends on; any other glyph has its   */
+    /* horizontal axis hinted to the end before the vertical one is  */
+    /* looked at, so that the two never need their segments and      */
+    /* edges at once (afhints.h)                                     */
+    FT_Bool  adjusted = FALSE;
+
+
+    {
+      size_t*  val_ = ft_hash_num_lookup( (FT_Int)glyph_index,
+                                          metrics->root.reverse_charmap );
+
+
+      if ( val_ && af_adjustment_database_lookup( (FT_UInt)*val_ ) )
+        adjusted = TRUE;
+    }
+#endif
 
     error = af_glyph_hints_reload( hints, outline );
     if ( error )
@@ -4869,6 +4888,32 @@
                                               AF_DIMENSION_HORZ );
       if ( error )
         goto Exit;
+
+#if AF_ONE_AXIS_AT_A_TIME
+      if ( !adjusted )
+      {
+        /* af_latin_hint_edges reads the points' `v', which is what */
+        /* was last left there: in FreeType's order, by the         */
+        /* vertical analysis, when there is one                     */
+        if ( AF_HINTS_DO_VERTICAL( hints ) )
+        {
+          AF_Point  point = hints->points;
+          AF_Point  limit = point + hints->num_points;
+
+
+          for ( ; point < limit; point++ )
+          {
+            AF_P( point )->u = AF_P( point )->fy;
+            AF_P( point )->v = AF_P( point )->fx;
+          }
+        }
+
+        af_latin_hint_edges( hints, AF_DIMENSION_HORZ );
+        af_glyph_hints_align_edge_points( hints, AF_DIMENSION_HORZ );
+        af_glyph_hints_align_strong_points( hints, AF_DIMENSION_HORZ );
+        af_glyph_hints_align_weak_points( hints, AF_DIMENSION_HORZ );
+      }
+#endif
     }
 
     if ( AF_HINTS_DO_VERTICAL( hints ) )
@@ -5050,6 +5095,29 @@
     /* grid-fit the outline */
     for ( dim = 0; dim < AF_DIMENSION_MAX; dim++ )
     {
+#if AF_ONE_AXIS_AT_A_TIME
+      if ( dim == AF_DIMENSION_HORZ && !adjusted )
+        continue;
+
+      /* and for the vertical axis, what the horizontal hinting */
+      /* left in `v', when there was any (see above)            */
+      if ( dim == AF_DIMENSION_VERT        &&
+           !adjusted                       &&
+           AF_HINTS_DO_HORIZONTAL( hints ) &&
+           AF_HINTS_DO_VERTICAL( hints )   )
+      {
+        AF_Point  point = hints->points;
+        AF_Point  limit = point + hints->num_points;
+
+
+        for ( ; point < limit; point++ )
+        {
+          AF_P( point )->u = AF_P( point )->x;
+          AF_P( point )->v = AF_P( point )->ox;
+        }
+      }
+#endif
+
       if ( ( dim == AF_DIMENSION_HORZ && AF_HINTS_DO_HORIZONTAL( hints ) ) ||
            ( dim == AF_DIMENSION_VERT && AF_HINTS_DO_VERTICAL( hints ) )   )
       {

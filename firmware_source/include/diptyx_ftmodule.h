@@ -31,7 +31,9 @@
  * TrueType driver and the sfnt tables, as CFF's and Type 1's drivers and the autohinter
  * cost memory when FreeType starts (the CFF driver's subroutine cache alone is 4 KB).
  */
-#if !defined(DIPTYX_BOARD_X3)
+/* (And a simulator of the X3 built with DIPTYX_X3_AUTOHINT has the autohinter, while it is
+ * being made to work in the X3's memory.) */
+#if !defined(DIPTYX_BOARD_X3) || defined(DIPTYX_X3_AUTOHINT)
 FT_USE_MODULE( FT_Module_Class, autofit_module_class )
 #endif
 FT_USE_MODULE( FT_Driver_ClassRec, tt_driver_class )

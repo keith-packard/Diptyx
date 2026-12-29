@@ -256,6 +256,9 @@ FT_BEGIN_HEADER
    * later: good for a statement, never kept.  With arrays, AF_P( point )
    * is the pointer itself, and the code is FreeType's own.
    */
+  /* TEMP: on everywhere, to see whether the order matters */
+#define AF_ONE_AXIS_AT_A_TIME  1
+
 #if FT_STORED_POINTS
 
   typedef FT_UInt  AF_Point;
