@@ -186,6 +186,32 @@ FT_BEGIN_HEADER
   ft_wstore_failed( void );
 
 
+  /*
+   * The style store: the autohinter's style of each of a face's glyphs,
+   * two bytes a glyph (afglobal.h), which it kept in an array as large
+   * as the font has glyphs for as long as the face was open.  A face
+   * takes `count' entries when it first needs them, numbered from what
+   * ft_sstore_take returns (~0 if they cannot be had), and gives them
+   * back as it closes.
+   */
+  extern FT_ULong
+  ft_sstore_take( FT_ULong  count );
+
+  extern void
+  ft_sstore_give( FT_ULong  at,
+                  FT_ULong  count );
+
+  extern FT_UShort
+  ft_sstore_get( FT_ULong  index );
+
+  extern void
+  ft_sstore_set( FT_ULong   index,
+                 FT_UShort  value );
+
+  extern FT_Bool
+  ft_sstore_failed( void );
+
+
 #define FT_OUTLINE_STORED( _outline )  ( !(_outline)->points )
 
 #define FT_OUTLINE_POINT( _outline, _i )                               \

@@ -298,8 +298,14 @@
 
 
       error = af_property_get_face_globals( prop->face, &globals, module );
+#if FT_STORED_POINTS
+      /* Diptyx: there is no such array (afglobal.h) */
+      if ( !error )
+        error = FT_THROW( Unimplemented_Feature );
+#else
       if ( !error )
         prop->map = globals->glyph_styles;
+#endif
 
       return error;
     }

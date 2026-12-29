@@ -141,7 +141,7 @@
 
     /* the value AF_STYLE_UNASSIGNED means `uncovered glyph' */
     for ( i = 0; i < globals->glyph_count; i++ )
-      gstyles[i] = AF_STYLE_UNASSIGNED;
+      AF_GSTYLE_SET( globals, i, AF_STYLE_UNASSIGNED );
 
     error = FT_Select_Charmap( face, FT_ENCODING_UNICODE );
     if ( error )
@@ -188,8 +188,8 @@
 
           if ( gindex != 0                                                &&
                gindex < globals->glyph_count                              &&
-               ( gstyles[gindex] & AF_STYLE_MASK ) == AF_STYLE_UNASSIGNED )
-            gstyles[gindex] = ss | AF_HAS_CMAP_ENTRY;
+               ( AF_GSTYLE( globals, gindex ) & AF_STYLE_MASK ) == AF_STYLE_UNASSIGNED )
+            AF_GSTYLE_SET( globals, gindex, ss | AF_HAS_CMAP_ENTRY );
 
           for (;;)
           {
@@ -199,8 +199,8 @@
               break;
 
             if ( gindex < globals->glyph_count                              &&
-                 ( gstyles[gindex] & AF_STYLE_MASK ) == AF_STYLE_UNASSIGNED )
-              gstyles[gindex] = ss | AF_HAS_CMAP_ENTRY;
+                 ( AF_GSTYLE( globals, gindex ) & AF_STYLE_MASK ) == AF_STYLE_UNASSIGNED )
+              AF_GSTYLE_SET( globals, gindex, ss | AF_HAS_CMAP_ENTRY );
           }
         }
 
@@ -217,8 +217,8 @@
 
           if ( gindex != 0                               &&
                gindex < globals->glyph_count             &&
-               ( gstyles[gindex] & AF_STYLE_MASK ) == ss )
-            gstyles[gindex] |= AF_NONBASE;
+               ( AF_GSTYLE( globals, gindex ) & AF_STYLE_MASK ) == ss )
+            AF_GSTYLE_SET( globals, gindex, AF_GSTYLE( globals, gindex ) | ( AF_NONBASE ) );
 
           for (;;)
           {
@@ -228,8 +228,8 @@
               break;
 
             if ( gindex < globals->glyph_count             &&
-                 ( gstyles[gindex] & AF_STYLE_MASK ) == ss )
-              gstyles[gindex] |= AF_NONBASE;
+                 ( AF_GSTYLE( globals, gindex ) & AF_STYLE_MASK ) == ss )
+              AF_GSTYLE_SET( globals, gindex, AF_GSTYLE( globals, gindex ) | ( AF_NONBASE ) );
           }
         }
       }
@@ -260,7 +260,7 @@
 
 
       if ( gindex != 0 && gindex < globals->glyph_count )
-        gstyles[gindex] |= AF_DIGIT;
+        AF_GSTYLE_SET( globals, gindex, AF_GSTYLE( globals, gindex ) | ( AF_DIGIT ) );
     }
 
   Exit:
@@ -275,10 +275,10 @@
 
       for ( nn = 0; nn < globals->glyph_count; nn++ )
       {
-        if ( ( gstyles[nn] & AF_STYLE_MASK ) == AF_STYLE_UNASSIGNED )
+        if ( ( AF_GSTYLE( globals, nn ) & AF_STYLE_MASK ) == AF_STYLE_UNASSIGNED )
         {
-          gstyles[nn] &= ~AF_STYLE_MASK;
-          gstyles[nn] |= globals->module->fallback_style;
+          AF_GSTYLE_SET( globals, nn, AF_GSTYLE( globals, nn ) & ( ~AF_STYLE_MASK ) );
+          AF_GSTYLE_SET( globals, nn, AF_GSTYLE( globals, nn ) | ( globals->module->fallback_style ) );
         }
       }
     }
@@ -301,7 +301,7 @@
 
       for ( idx = 0; idx < globals->glyph_count; idx++ )
       {
-        if ( ( gstyles[idx] & AF_STYLE_MASK ) == style_class->style )
+        if ( ( AF_GSTYLE( globals, idx ) & AF_STYLE_MASK ) == style_class->style )
         {
           if ( !( count % 10 ) )
             FT_TRACE4(( " " ));
@@ -341,17 +341,35 @@
 
     /* we allocate an AF_FaceGlobals structure together */
     /* with the glyph_styles array                      */
+#if FT_STORED_POINTS
+    /* Diptyx: without the styles, which are in the style store */
+    if ( FT_QALLOC( globals, sizeof ( *globals ) ) )
+      goto Exit;
+
+    globals->styles_at = ft_sstore_take( (FT_ULong)face->num_glyphs );
+    if ( globals->styles_at == ~(FT_ULong)0 )
+    {
+      FT_FREE( globals );
+      error = FT_THROW( Out_Of_Memory );
+      goto Exit;
+    }
+#else
     if ( FT_QALLOC( globals,
                     sizeof ( *globals ) +
                       (FT_ULong)face->num_glyphs * sizeof ( FT_UShort ) ) )
       goto Exit;
+#endif
 
     FT_ZERO( &globals->metrics );
 
     globals->face                      = face;
     globals->glyph_count               = (FT_UInt)face->num_glyphs;
     /* right after the globals structure come the glyph styles */
+#if FT_STORED_POINTS
+    globals->glyph_styles              = NULL;
+#else
     globals->glyph_styles              = (FT_UShort*)( globals + 1 );
+#endif
     globals->module                    = module;
     globals->stem_darkening_for_ppem   = 0;
     globals->darken_x                  = 0;
@@ -433,6 +451,9 @@
       }
 #endif
 
+#if FT_STORED_POINTS
+      ft_sstore_give( globals->styles_at, globals->glyph_count );
+#endif
       /* no need to free `globals->glyph_styles'; */
       /* it is part of the `globals' array        */
       FT_FREE( globals );
@@ -464,7 +485,7 @@
     /* if we have a forced style (via `options'), use it, */
     /* otherwise look into `glyph_styles' array           */
     if ( style == AF_STYLE_NONE_DFLT || style + 1 >= AF_STYLE_MAX )
-      style = (AF_Style)( globals->glyph_styles[gindex] &
+      style = (AF_Style)( AF_GSTYLE( globals, gindex ) &
                           AF_STYLE_UNASSIGNED           );
 
   Again:
@@ -500,7 +521,7 @@
           /* that no blue zones have been found */
           if ( error == -1 )
           {
-            style = (AF_Style)( globals->glyph_styles[gindex] &
+            style = (AF_Style)( AF_GSTYLE( globals, gindex ) &
                                 AF_STYLE_UNASSIGNED           );
             /* IMPORTANT: Clear the error code, see
              * https://gitlab.freedesktop.org/freetype/freetype/-/issues/1063
@@ -528,7 +549,7 @@
                             FT_UInt         gindex )
   {
     if ( gindex < globals->glyph_count )
-      return FT_BOOL( globals->glyph_styles[gindex] & AF_DIGIT );
+      return FT_BOOL( AF_GSTYLE( globals, gindex ) & AF_DIGIT );
 
     return FT_BOOL( 0 );
   }

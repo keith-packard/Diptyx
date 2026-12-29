@@ -1058,8 +1058,8 @@
 
       for ( i = 0; i < globals->glyph_count; i++ )
       {
-        if ( ( gstyles[i] & AF_STYLE_MASK ) == sc->style )
-          gstyles[i] = AF_STYLE_NONE_DFLT;
+        if ( ( AF_GSTYLE( globals, i ) & AF_STYLE_MASK ) == sc->style )
+          AF_GSTYLE_SET( globals, i, AF_STYLE_NONE_DFLT );
       }
 
       FT_TRACE5(( "\n" ));
@@ -5088,7 +5088,7 @@
         goto Exit;
 
       /* apply blue zones to base characters only */
-      if ( !( metrics->root.globals->glyph_styles[glyph_index] & AF_NONBASE ) )
+      if ( !( AF_GSTYLE( metrics->root.globals, glyph_index ) & AF_NONBASE ) )
         af_latin_hints_compute_blue_edges( hints, metrics );
     }
 

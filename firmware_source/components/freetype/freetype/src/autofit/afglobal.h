@@ -22,6 +22,7 @@
 
 
 #include "aftypes.h"
+#include <freetype/internal/ftpstore.h>   /* Diptyx: the style store */
 #include "afmodule.h"
 #include "afshaper.h"
 
@@ -104,11 +105,32 @@ FT_BEGIN_HEADER
    * `af_style_classes' array.
    *
    */
+#if FT_STORED_POINTS
+#define AF_GSTYLE( globals, i )                                   \
+          ft_sstore_get( (globals)->styles_at + (FT_ULong)( i ) )
+#define AF_GSTYLE_SET( globals, i, v )                            \
+          ft_sstore_set( (globals)->styles_at + (FT_ULong)( i ),  \
+                         (FT_UShort)( v ) )
+#else
+#define AF_GSTYLE( globals, i )                                   \
+          ( (globals)->glyph_styles[i] )
+#define AF_GSTYLE_SET( globals, i, v )                            \
+          ( (globals)->glyph_styles[i] = (FT_UShort)( v ) )
+#endif
+
+
   typedef struct  AF_FaceGlobalsRec_
   {
     FT_Face          face;
     FT_UInt          glyph_count;    /* unsigned face->num_glyphs */
     FT_UShort*       glyph_styles;
+#if FT_STORED_POINTS
+    /* Diptyx: without PSRAM there is no such array, as large as the  */
+    /* font has glyphs: the styles are in the style store             */
+    /* (ftpstore.h), from this entry on, and are reached through      */
+    /* AF_GSTYLE and AF_GSTYLE_SET alone                              */
+    FT_ULong         styles_at;
+#endif
 
 #ifdef FT_CONFIG_OPTION_USE_HARFBUZZ
     hb_font_t*       hb_font;

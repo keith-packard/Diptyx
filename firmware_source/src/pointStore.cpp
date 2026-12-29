@@ -159,6 +159,15 @@ void writeWords(FT_ULong index, const int32_t *in, uint32_t count)
     storeFailed = was;
 }
 
+// The style store's file (ftpstore.h): the faces' entries one face's after another's, from
+// stylesNext on for the next face. A face's are had again by the next only when it was the
+// last to take any; when no face has any, the file is emptied and they start over.
+const char STYLES_PATH[] = "/sdcard/book_data/glyph-styles.tmp";
+const uint32_t STYLES_MOST = 1024 * 1024;   // entries: 2 MB of card, far past any open faces
+Stash::File moreStyles;
+bool stylesFailed = false;
+uint32_t stylesNext = 0, stylesTaken = 0;
+
 // A word as the store keeps it; one too large for it (a 64-bit build's) fails the store.
 int32_t keptWord(FT_Long v)
 {
@@ -314,6 +323,53 @@ FT_Bool ft_wstore_failed(void)
     return wordsFailed;
 }
 
+FT_ULong ft_sstore_take(FT_ULong count)
+{
+    if (stylesFailed || count > STYLES_MOST - stylesNext) return ~(FT_ULong)0;
+    FT_ULong at = stylesNext;
+    stylesNext += count;
+    stylesTaken++;
+    return at;
+}
+
+void ft_sstore_give(FT_ULong at, FT_ULong count)
+{
+    if (at + count == stylesNext) stylesNext = at;
+    if (stylesTaken && --stylesTaken == 0) {
+        stylesNext = 0;
+        moreStyles.discard();
+        stylesFailed = false;
+    }
+}
+
+FT_UShort ft_sstore_get(FT_ULong index)
+{
+    uint16_t style = 0;
+    if (stylesFailed) return style;
+    bool was = storeFailed;
+    storeFailed = false;
+    readMore(moreStyles, STYLES_PATH, index * sizeof style, &style, sizeof style);
+    if (storeFailed) stylesFailed = true;
+    storeFailed = was;
+    return style;
+}
+
+void ft_sstore_set(FT_ULong index, FT_UShort value)
+{
+    if (stylesFailed) return;
+    uint16_t style = value;
+    bool was = storeFailed;
+    storeFailed = false;
+    writeMore(moreStyles, STYLES_PATH, index * sizeof style, &style, sizeof style);
+    if (storeFailed) stylesFailed = true;
+    storeFailed = was;
+}
+
+FT_Bool ft_sstore_failed(void)
+{
+    return stylesFailed;
+}
+
 }   // extern "C"
 
 void PointStore::prepare()
@@ -327,6 +383,8 @@ void PointStore::prepare()
     moreContours.close();
     moreWords.open(WORDS_PATH);
     moreWords.close();
+    moreStyles.open(STYLES_PATH);
+    moreStyles.close();
 }
 
 #else   // !FT_STORED_POINTS

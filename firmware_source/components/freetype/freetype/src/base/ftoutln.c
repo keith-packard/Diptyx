@@ -1087,7 +1087,6 @@
   FT_EXPORT_DEF( FT_Orientation )
   FT_Outline_Get_Orientation( FT_Outline*  outline )
   {
-    FT_Vector*  points;
     FT_Int      c, n, first, last;
 
 #ifdef FT_INT64
@@ -1108,7 +1107,8 @@
     /* cubic or quadratic curves, this test deals with the polygon    */
     /* only that is spanned up by the control points.                 */
 
-    points = outline->points;
+    /* Diptyx: the points are read through the outline's accessors, */
+    /* wherever they are (ftpstore.h)                               */
 
 #ifdef FT_INT64
 
@@ -1122,15 +1122,15 @@
 
 
       first = last + 1;
-      last  = outline->contours[c];
+      last  = FT_OUTLINE_CONTOUR( outline, c );
 
-      prev_x = points[last].x;
-      prev_y = points[last].y;
+      prev_x = FT_OUTLINE_POINT( outline, last )->x;
+      prev_y = FT_OUTLINE_POINT( outline, last )->y;
 
       for ( n = first; n <= last; n++ )
       {
-        FT_Pos  cur_x = points[n].x;
-        FT_Pos  cur_y = points[n].y;
+        FT_Pos  cur_x = FT_OUTLINE_POINT( outline, n )->x;
+        FT_Pos  cur_y = FT_OUTLINE_POINT( outline, n )->y;
 
 
         area = ADD_INT64( area,
@@ -1166,15 +1166,15 @@
     for ( c = 0; c < outline->n_contours; c++ )
     {
       first = last + 1;
-      last  = outline->contours[c];
+      last  = FT_OUTLINE_CONTOUR( outline, c );
 
-      v_prev.x = points[last].x >> xshift;
-      v_prev.y = points[last].y >> yshift;
+      v_prev.x = FT_OUTLINE_POINT( outline, last )->x >> xshift;
+      v_prev.y = FT_OUTLINE_POINT( outline, last )->y >> yshift;
 
       for ( n = first; n <= last; n++ )
       {
-        v_cur.x = points[n].x >> xshift;
-        v_cur.y = points[n].y >> yshift;
+        v_cur.x = FT_OUTLINE_POINT( outline, n )->x >> xshift;
+        v_cur.y = FT_OUTLINE_POINT( outline, n )->y >> yshift;
 
         area = ADD_LONG( area,
                          MUL_LONG( v_cur.y - v_prev.y,
