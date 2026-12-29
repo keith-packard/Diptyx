@@ -623,9 +623,13 @@ int Memory::enterMode(Pool &mode)
 
 // Without PSRAM, each pool's most pages: the budget table. Every component's blocks come from a
 // pool of its own (Memory::heapAllowed), and the pools present at once in each phase fit the
-// pages: always lasting (with an open book's view), faces, kept, and the mode's (11); then,
-// laying a chapter out, xml and the layout's arena (6); or making a picture's master, picture
-// (6). (Compiling a chapter, xml and compile, went with the compiler, 2026-12-28.) A pool at its cap makes room within its own pages, its caches
+// pages, 15 since the fonts' own memory came out of the heap (the point store, the glyph
+// ring, and FreeType's hint slots, 21 KB; 17 before): always lasting (with an open book's
+// view), faces, kept, and the mode's (9); then, laying a chapter out, xml and the layout's
+// arena (6); or making a picture's master, picture (6). The faces pool gave the two pages:
+// it no longer holds a glyph's points, its coverage, a size's hinting state, the
+// interpreter's stack, or a face's control values, and over 142 books its most was 15.9 KB
+// at a cap of two pages, where one page left text set in other faces (2026-12-29). (Compiling a chapter, xml and compile, went with the compiler, 2026-12-28.) A pool at its cap makes room within its own pages, its caches
 // giving way, else refuses: what it holds is what a component must fit, by construction.
 // Measured unbounded (2026-12-27, the real and TrueType books): lasting 3 to 5, faces 4 to 6,
 // kept 2 to 4, book 3 to 4, xml 2 to 4, arena 2 to 3, compile 6 to 7, picture 10 to 11.
@@ -633,7 +637,7 @@ static const struct {
     const char *name;
     int pages;
 } POOL_CAPS[] = {
-    {"lasting", 2}, {"faces", 4}, {"kept", 2}, {"menus", 3}, {"book", 3}, {"json", 1},
+    {"lasting", 2}, {"faces", 2}, {"kept", 2}, {"menus", 3}, {"book", 3}, {"json", 1},
     {"xml", 3},     {"arena", 3}, {"picture", 6},
 };
 

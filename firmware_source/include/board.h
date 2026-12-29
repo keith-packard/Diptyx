@@ -71,14 +71,16 @@
 // a page's.
 #define BOARD_CACHE_POOL (10 * 1024)
 // A glyph's points and contours kept in memory as it is loaded, hinted, and drawn
-// (pointStore.cpp): 25 bytes a point, 4 KB, in memory of its own; a glyph's points and
-// contours beyond them are kept on the card. Every glyph of the Vera faces fits (91 points,
-// with the four phantom points 95).
-#define BOARD_GLYPH_POINTS 160
+// (pointStore.cpp): 25 bytes a point, 3.6 KB, in memory of its own; a glyph's points and
+// contours beyond them are kept on the card. Every glyph of the built-in faces fits: the
+// Vera faces' have 91 points at most, Didymus's 136, and each four phantom points more.
+#define BOARD_GLYPH_POINTS 144
 #define BOARD_GLYPH_CONTOURS 32
 // The rendered glyphs of every font, in memory of their own, the oldest overwritten by the
-// newest (glyphRing.h): a page of Latin text's are about 4 KB.
-#define BOARD_GLYPH_RING (6 * 1024)
+// newest (glyphRing.h): a page of Latin text's are about 4 KB. (With the point store and
+// FreeType's hint slots, 21 KB the heap no longer has for pages: sized so that 15 pages are
+// left, which the pools' caps come to, allocation.cpp's POOL_CAPS.)
+#define BOARD_GLYPH_RING (5 * 1024)
 // The heap the main task's pages leave for the other tasks and the C library (Memory's
 // pages, allocation.h). (The simulator may set it past the heap, for no pages, to see every
 // block in its heap's dumps.)
