@@ -211,6 +211,9 @@ FT_BEGIN_HEADER
 
     FT_UInt            glyphSize; /* ! glyph instructions buffer size */
     FT_Byte*           glyphIns;  /* ! glyph instructions buffer      */
+    FT_Bool            glyphInsInPlace;  /* Diptyx: `glyphIns' is the   */
+                                         /* font's own bytes (a font in */
+                                         /* memory), not a copy to free */
 
     FT_UInt            numFDefs;  /* ! number of function defs         */
     FT_UInt            maxFDefs;  /* ! maximum number of function defs */
@@ -408,6 +411,19 @@ FT_BEGIN_HEADER
     FT_ULong           neg_jump_counter_max;
 
   } TT_ExecContextRec;
+
+
+  /* Diptyx: let go of a glyph's instructions: a copy is freed (with */
+  /* `memory', in the caller's scope), the font's own bytes are not. */
+#define TT_EXEC_FORGET_GLYPH_INS( exec )       \
+          do                                   \
+          {                                    \
+            if ( !(exec)->glyphInsInPlace )    \
+              FT_FREE( (exec)->glyphIns );     \
+            (exec)->glyphIns        = NULL;    \
+            (exec)->glyphSize       = 0;       \
+            (exec)->glyphInsInPlace = 0;       \
+          } while ( 0 )
 
 
   extern const TT_GraphicsState  tt_default_graphics_state;

@@ -235,8 +235,7 @@
     exec->callTop  = 0;
 
     /* free glyph code range */
-    FT_FREE( exec->glyphIns );
-    exec->glyphSize = 0;
+    TT_EXEC_FORGET_GLYPH_INS( exec );
 
     exec->size = NULL;
     exec->face = NULL;
@@ -295,8 +294,7 @@
     exec->cvt     = exec->storage + exec->storeSize;
 
     /* free previous glyph code range */
-    FT_FREE( exec->glyphIns );
-    exec->glyphSize = 0;
+    TT_EXEC_FORGET_GLYPH_INS( exec );
 
     exec->pointSize  = size->point_size;
     exec->tt_metrics = size->ttmetrics;

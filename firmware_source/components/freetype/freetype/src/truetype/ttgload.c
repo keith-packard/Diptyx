@@ -416,15 +416,22 @@
       FT_Memory       memory = exec->memory;
 
 
-      if ( exec->glyphSize )
-        FT_FREE( exec->glyphIns );
-      exec->glyphSize = 0;
+      TT_EXEC_FORGET_GLYPH_INS( exec );
 
       /* we don't trust `maxSizeOfInstructions' in the `maxp' table */
       /* and thus allocate the bytecode array size by ourselves     */
       if ( n_ins )
       {
-        if ( FT_DUP( exec->glyphIns, p, n_ins ) )
+        /* Diptyx: a font in memory has its glyphs' instructions run  */
+        /* where they are: the frame `p' is in is the font itself,    */
+        /* there as long as the face is.  (A copy for every glyph     */
+        /* loaded was 1,000 blocks for 800 glyphs of the Vera faces.) */
+        if ( load->stream == load->face->root.stream && !load->stream->read )
+        {
+          exec->glyphIns        = p;
+          exec->glyphInsInPlace = 1;
+        }
+        else if ( FT_DUP( exec->glyphIns, p, n_ins ) )
           return error;
 
         exec->glyphSize  = n_ins;
@@ -1319,9 +1326,7 @@
       FT_UShort       n_ins;
 
 
-      if ( exec->glyphSize )
-        FT_FREE( exec->glyphIns );
-      exec->glyphSize = 0;
+      TT_EXEC_FORGET_GLYPH_INS( exec );
 
       /* TT_Load_Composite_Glyph only gives us the offset of instructions */
       /* so we read them here                                             */
@@ -1344,8 +1349,17 @@
         return FT_THROW( Too_Many_Hints );
       }
 
-      if ( FT_QNEW_ARRAY( exec->glyphIns, n_ins )  ||
-           FT_STREAM_READ( exec->glyphIns, n_ins ) )
+      /* Diptyx: in place for a font in memory, as a simple glyph's */
+      if ( stream == loader->face->root.stream && !stream->read )
+      {
+        if ( FT_STREAM_POS() + n_ins > stream->size )
+          return FT_THROW( Invalid_Stream_Operation );
+
+        exec->glyphIns        = stream->base + FT_STREAM_POS();
+        exec->glyphInsInPlace = 1;
+      }
+      else if ( FT_QNEW_ARRAY( exec->glyphIns, n_ins )  ||
+                FT_STREAM_READ( exec->glyphIns, n_ins ) )
         return error;
 
       exec->glyphSize = n_ins;
