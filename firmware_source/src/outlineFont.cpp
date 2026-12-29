@@ -398,8 +398,12 @@ struct FontBlock {
 };
 // 64 blocks, 65 KB: in a trace of two books opened and read and the menus, 64 blocks of 1 KB
 // left 230 of 1,679 card reads, 32 left 281, and 128 left 174. A board without the card's
-// fonts reads none from it: 4 blocks.
-static const unsigned FONT_BLOCK_BITS = BOARD_CARD_FONTS ? 6 : 2;
+// fonts reads none from it: 4 blocks. So has a board without PSRAM, whatever fonts it reads:
+// it cannot give 65 KB, and asked for it had no blocks at all, every read of a font then
+// going through stdio's 128-byte buffer (2026-12-29, the X3's simulator given books' fonts:
+// 80 card reads a glyph for C059 Roman's 855 glyphs, a CFF font, and 148 for DejaVu Serif
+// Italic's 275; with 4 blocks 17 and 16, with 8 12 and 7, with 16 7 and 2, with 32 4 and 1).
+static const unsigned FONT_BLOCK_BITS = BOARD_CARD_FONTS && BOARD_PSRAM ? 6 : 2;
 static FixedCache<FontBlock, FONT_BLOCK_BITS> fontBlocks;
 static CacheStats::Counter fontBlockStats("font blocks", sizeof(FontBlock) << FONT_BLOCK_BITS);
 
