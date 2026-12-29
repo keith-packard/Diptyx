@@ -29,6 +29,40 @@
 #include "psauxmod.h"
 
 
+  /* Diptyx: the builders write the outline they build, and read it    */
+  /* back, through the glyph loader's accessors (ftgloadr.h), so its   */
+  /* points may be in the point store rather than in arrays as large   */
+  /* as the glyph.  A builder's indexes are those of its `current'     */
+  /* outline, after the loader's `base'; a contour's end is kept as    */
+  /* `current' has it.                                                 */
+#define PS_BUILDER_AT( _builder, _i )                                  \
+          ( (FT_UInt)(_builder)->base->n_points + (FT_UInt)( _i ) )
+#define PS_BUILDER_AT_CONTOUR( _builder, _c )                          \
+          ( (FT_UInt)(_builder)->base->n_contours + (FT_UInt)( _c ) )
+
+#define PS_BUILDER_POINT( _builder, _i )                               \
+          FT_GLYPHLOADER_POINT( (_builder)->loader,                    \
+                                PS_BUILDER_AT( _builder, _i ) )
+#define PS_BUILDER_SET_POINT( _builder, _i, _x, _y )                   \
+          FT_GLYPHLOADER_SET_POINT( (_builder)->loader,                \
+                                    PS_BUILDER_AT( _builder, _i ),     \
+                                    _x, _y )
+#define PS_BUILDER_TAG( _builder, _i )                                 \
+          FT_GLYPHLOADER_TAG( (_builder)->loader,                      \
+                              PS_BUILDER_AT( _builder, _i ) )
+#define PS_BUILDER_SET_TAG( _builder, _i, _t )                         \
+          FT_GLYPHLOADER_SET_TAG( (_builder)->loader,                  \
+                                  PS_BUILDER_AT( _builder, _i ), _t )
+#define PS_BUILDER_CONTOUR( _builder, _c )                             \
+          FT_GLYPHLOADER_CONTOUR( (_builder)->loader,                  \
+                                  PS_BUILDER_AT_CONTOUR( _builder, _c ) )
+#define PS_BUILDER_SET_CONTOUR( _builder, _c, _end )                   \
+          FT_GLYPHLOADER_SET_CONTOUR( (_builder)->loader,              \
+                                      PS_BUILDER_AT_CONTOUR( _builder, \
+                                                             _c ),     \
+                                      _end )
+
+
   /**************************************************************************
    *
    * The macro FT_COMPONENT is used in trace mode.  It is an implicit
@@ -1629,13 +1663,10 @@
 
     if ( builder->load_points )
     {
-      FT_Vector*  point   = outline->points + outline->n_points;
-      FT_Byte*    control = outline->tags   + outline->n_points;
-
-
-      point->x = FIXED_TO_INT( x );
-      point->y = FIXED_TO_INT( y );
-      *control = (FT_Byte)( flag ? FT_CURVE_TAG_ON : FT_CURVE_TAG_CUBIC );
+      PS_BUILDER_SET_POINT( builder, outline->n_points,
+                            FIXED_TO_INT( x ), FIXED_TO_INT( y ) );
+      PS_BUILDER_SET_TAG( builder, outline->n_points,
+                          flag ? FT_CURVE_TAG_ON : FT_CURVE_TAG_CUBIC );
     }
     outline->n_points++;
   }
@@ -1683,7 +1714,8 @@
     if ( !error )
     {
       if ( outline->n_contours > 0 )
-        outline->contours[outline->n_contours - 1] = outline->n_points - 1;
+        PS_BUILDER_SET_CONTOUR( builder, outline->n_contours - 1,
+                                outline->n_points - 1 );
 
       outline->n_contours++;
     }
@@ -1729,7 +1761,8 @@
       return;
 
     first = outline->n_contours <= 1
-            ? 0 : outline->contours[outline->n_contours - 2] + 1;
+            ? 0 : PS_BUILDER_CONTOUR( builder,
+                                      outline->n_contours - 2 ) + 1;
 
     /* in malformed fonts it can happen that a contour was started */
     /* but no points were added                                    */
@@ -1743,15 +1776,17 @@
     /* is located on the first point.                       */
     if ( outline->n_points > 1 )
     {
-      FT_Vector*  p1      = outline->points + first;
-      FT_Vector*  p2      = outline->points + outline->n_points - 1;
-      FT_Byte*    control = outline->tags   + outline->n_points - 1;
+      const FT_Vector*  p1      = PS_BUILDER_POINT( builder, first );
+      const FT_Vector*  p2      = PS_BUILDER_POINT( builder,
+                                                    outline->n_points - 1 );
+      FT_Byte           control = PS_BUILDER_TAG( builder,
+                                                  outline->n_points - 1 );
 
 
       /* `delete' last point only if it coincides with the first */
       /* point and it is not a control point (which can happen). */
       if ( p1->x == p2->x && p1->y == p2->y )
-        if ( *control == FT_CURVE_TAG_ON )
+        if ( control == FT_CURVE_TAG_ON )
           outline->n_points--;
     }
 
@@ -1765,7 +1800,8 @@
         outline->n_points--;
       }
       else
-        outline->contours[outline->n_contours - 1] = outline->n_points - 1;
+        PS_BUILDER_SET_CONTOUR( builder, outline->n_contours - 1,
+                                outline->n_points - 1 );
     }
   }
 
@@ -1902,8 +1938,8 @@
 
     if ( builder->load_points )
     {
-      FT_Vector*  point   = outline->points + outline->n_points;
-      FT_Byte*    control = outline->tags   + outline->n_points;
+      FT_Vector  place;
+      FT_Vector* point = &place;
 
 #ifdef CFF_CONFIG_OPTION_OLD_ENGINE
       PS_Driver  driver   = (PS_Driver)FT_FACE_DRIVER( builder->face );
@@ -1921,7 +1957,10 @@
         point->x = x >> 10;
         point->y = y >> 10;
       }
-      *control = (FT_Byte)( flag ? FT_CURVE_TAG_ON : FT_CURVE_TAG_CUBIC );
+      PS_BUILDER_SET_POINT( builder, outline->n_points,
+                            place.x, place.y );
+      PS_BUILDER_SET_TAG( builder, outline->n_points,
+                          flag ? FT_CURVE_TAG_ON : FT_CURVE_TAG_CUBIC );
     }
 
     outline->n_points++;
@@ -1963,7 +2002,8 @@
     if ( !error )
     {
       if ( outline->n_contours > 0 )
-        outline->contours[outline->n_contours - 1] = outline->n_points - 1;
+        PS_BUILDER_SET_CONTOUR( builder, outline->n_contours - 1,
+                                outline->n_points - 1 );
 
       outline->n_contours++;
     }
@@ -2006,7 +2046,8 @@
       return;
 
     first = outline->n_contours <= 1
-            ? 0 : outline->contours[outline->n_contours - 2] + 1;
+            ? 0 : PS_BUILDER_CONTOUR( builder,
+                                      outline->n_contours - 2 ) + 1;
 
     /* in malformed fonts it can happen that a contour was started */
     /* but no points were added                                    */
@@ -2020,15 +2061,17 @@
     /* is located on the first point.                       */
     if ( outline->n_points > 1 )
     {
-      FT_Vector*  p1      = outline->points + first;
-      FT_Vector*  p2      = outline->points + outline->n_points - 1;
-      FT_Byte*    control = outline->tags   + outline->n_points - 1;
+      const FT_Vector*  p1      = PS_BUILDER_POINT( builder, first );
+      const FT_Vector*  p2      = PS_BUILDER_POINT( builder,
+                                                    outline->n_points - 1 );
+      FT_Byte           control = PS_BUILDER_TAG( builder,
+                                                  outline->n_points - 1 );
 
 
       /* `delete' last point only if it coincides with the first    */
       /* point and if it is not a control point (which can happen). */
       if ( p1->x == p2->x && p1->y == p2->y )
-        if ( *control == FT_CURVE_TAG_ON )
+        if ( control == FT_CURVE_TAG_ON )
           outline->n_points--;
     }
 
@@ -2042,7 +2085,8 @@
         outline->n_points--;
       }
       else
-        outline->contours[outline->n_contours - 1] = outline->n_points - 1;
+        PS_BUILDER_SET_CONTOUR( builder, outline->n_contours - 1,
+                                outline->n_points - 1 );
     }
   }
 
@@ -2189,8 +2233,8 @@
 
     if ( builder->load_points )
     {
-      FT_Vector*  point   = outline->points + outline->n_points;
-      FT_Byte*    control = outline->tags   + outline->n_points;
+      FT_Vector  place;
+      FT_Vector* point = &place;
 
 #ifdef CFF_CONFIG_OPTION_OLD_ENGINE
       PS_Driver  driver   = (PS_Driver)FT_FACE_DRIVER( builder->face );
@@ -2221,7 +2265,10 @@
         point->x = x >> 10;
         point->y = y >> 10;
       }
-      *control = (FT_Byte)( flag ? FT_CURVE_TAG_ON : FT_CURVE_TAG_CUBIC );
+      PS_BUILDER_SET_POINT( builder, outline->n_points,
+                            place.x, place.y );
+      PS_BUILDER_SET_TAG( builder, outline->n_points,
+                          flag ? FT_CURVE_TAG_ON : FT_CURVE_TAG_CUBIC );
     }
     outline->n_points++;
   }
@@ -2269,7 +2316,8 @@
     if ( !error )
     {
       if ( outline->n_contours > 0 )
-        outline->contours[outline->n_contours - 1] = outline->n_points - 1;
+        PS_BUILDER_SET_CONTOUR( builder, outline->n_contours - 1,
+                                outline->n_points - 1 );
 
       outline->n_contours++;
     }
@@ -2312,7 +2360,8 @@
       return;
 
     first = outline->n_contours <= 1
-            ? 0 : outline->contours[outline->n_contours - 2] + 1;
+            ? 0 : PS_BUILDER_CONTOUR( builder,
+                                      outline->n_contours - 2 ) + 1;
 
     /* in malformed fonts it can happen that a contour was started */
     /* but no points were added                                    */
@@ -2326,15 +2375,17 @@
     /* is located on the first point.                       */
     if ( outline->n_points > 1 )
     {
-      FT_Vector*  p1      = outline->points + first;
-      FT_Vector*  p2      = outline->points + outline->n_points - 1;
-      FT_Byte*    control = outline->tags   + outline->n_points - 1;
+      const FT_Vector*  p1      = PS_BUILDER_POINT( builder, first );
+      const FT_Vector*  p2      = PS_BUILDER_POINT( builder,
+                                                    outline->n_points - 1 );
+      FT_Byte           control = PS_BUILDER_TAG( builder,
+                                                  outline->n_points - 1 );
 
 
       /* `delete' last point only if it coincides with the first */
       /* point and it is not a control point (which can happen). */
       if ( p1->x == p2->x && p1->y == p2->y )
-        if ( *control == FT_CURVE_TAG_ON )
+        if ( control == FT_CURVE_TAG_ON )
           outline->n_points--;
     }
 
@@ -2348,7 +2399,8 @@
         outline->n_points--;
       }
       else
-        outline->contours[outline->n_contours - 1] = outline->n_points - 1;
+        PS_BUILDER_SET_CONTOUR( builder, outline->n_contours - 1,
+                                outline->n_points - 1 );
     }
   }
 
