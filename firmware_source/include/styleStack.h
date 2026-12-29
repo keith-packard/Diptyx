@@ -79,9 +79,52 @@ public:
     void clear();
 
 private:
+    // The styles in memory: a ring of TOP, used at both ends as a deque was, which freed and
+    // made a chunk of styles again each time the stack's depth crossed one (256,000 blocks
+    // over the corpora). A slot keeps its strings' room as styles come and go.
+    class Ring {
+    public:
+        size_t size() const { return count; }
+        bool empty() const { return count == 0; }
+        Style &operator[](size_t i) { return slots[(first + i) % TOP]; }
+        const Style &operator[](size_t i) const { return slots[(first + i) % TOP]; }
+        Style &front() { return (*this)[0]; }
+        Style &back() { return (*this)[count - 1]; }
+        const Style &back() const { return (*this)[count - 1]; }
+        void push_back(const Style &style) { slots[(first + count++) % TOP] = style; }
+        Style &emplace_back()
+        {
+            Style &slot = slots[(first + count++) % TOP];
+            slot = Style();
+            return slot;
+        }
+        void pop_back() { count--; }
+        void pop_front()
+        {
+            first = (first + 1) % TOP;
+            count--;
+        }
+        void push_front(Style &&style)
+        {
+            first = (first + TOP - 1) % TOP;
+            count++;
+            slots[first] = std::move(style);
+        }
+        void clear() { first = count = 0; }
+        void swap(Ring &other) noexcept
+        {
+            for (size_t i = 0; i < TOP; i++) std::swap(slots[i], other.slots[i]);
+            std::swap(first, other.first);
+            std::swap(count, other.count);
+        }
+
+    private:
+        Style slots[TOP];
+        size_t first = 0, count = 0;
+    };
     struct Store;
     static constexpr uint32_t NONE = UINT32_MAX;
-    std::deque<Style> top;
+    Ring top;
     std::shared_ptr<Store> store;
     uint32_t head = NONE;  // the record of the innermost style on the card
     uint32_t headEnd = 0;  // where that record ends
