@@ -364,11 +364,12 @@ private:
 // Without PSRAM, a file this small is inflated whole: the stream's window and tables (up to
 // 36 KB, besides its read buffer) cost more than the file. Inflating it whole needs no window, as
 // the file is its own, and only its compressed bytes to read from; into the frame while it is
-// lent (FrameLoan), else into the heap, but there only a file of INFLATE_HEAP or less: a
-// chapter's 20 KB in one block, in a heap that small, is often not to be had, and the card's
-// cache of inflated items (cache_item) serves the rest as files.
+// lent (FrameLoan). Otherwise it is read from the card's copy of it, inflated there once as the
+// book opened (cache_item), whatever its size: inflated in the heap, even a 2 KB dedication
+// page asked 3.7 KB of the decompressor's state of a book pool already broken up, and the book
+// was closed (In the Garden of Beasts, Magic for Beginners). The heap serves only a file the
+// card has no copy of.
 static const size_t INFLATE_WHOLE = BOARD_PSRAM ? 0 : 24 * 1024;
-static const size_t INFLATE_HEAP = BOARD_PSRAM ? 0 : 2 * 1024;
 
 // A file the zip stores without compressing it, read in place from the zip's file through a
 // handle of its own: no inflate state or window at all.
@@ -423,7 +424,7 @@ bool ZipFile::cache_item(const char *filename)
   std::unique_ptr<mz_zip_archive_file_stat> statHeld = madeStat();
   mz_zip_archive_file_stat &stat = *statHeld;
   if (!locate(m_zip_archive, filename, index) || !mz_zip_reader_file_stat(&m_zip_archive, index, &stat)) return false;
-  if (stat.m_method == 0 || stat.m_uncomp_size <= INFLATE_HEAP) return false;   // read in place, or whole
+  if (stat.m_method == 0) return false;   // stored: read in place
   std::string path = itemCachePath(stat);
   struct stat st;
   if (::stat(path.c_str(), &st) == 0 && (uint64_t)st.st_size == stat.m_uncomp_size) return true;
@@ -470,8 +471,8 @@ std::unique_ptr<ByteSource> ZipFile::open_stream(const char *filename)
   size_t size = (size_t)stat.m_uncomp_size;
   uint8_t *data = size <= INFLATE_WHOLE ? static_cast<uint8_t *>(FrameLoan::take(size + 1)) : nullptr;
   // Without PSRAM, a file not inflated into the frame is read from the card, inflated there
-  // once, unless it is small.
-  if (!BOARD_PSRAM && !data && size > INFLATE_HEAP && cache_item(filename)) {
+  // once (INFLATE_WHOLE).
+  if (!BOARD_PSRAM && !data && cache_item(filename)) {
     if (FILE *file = fopen(itemCachePath(stat).c_str(), "rb")) return std::unique_ptr<ByteSource>(new FileSource(file));
   }
   if (size <= INFLATE_WHOLE) {
