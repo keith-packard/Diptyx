@@ -3,6 +3,7 @@
 #include "profile.h"
 #include "split.h"
 #include <htmlParser.h>
+#include <exception>
 #include <strings.h>
 #include <algorithm>
 #include <esp_log.h>
@@ -2226,9 +2227,15 @@ void HtmlParser::nextPage(int remaining)
     else startsInto->append(startsChapter, start);
     if(start.usable && resumes) recordResume(currentPage);
   }
+  // The page's floats placed on every way out. Placing them can run short, which then goes
+  // to the shortage's recovery as any other (a destructor's throw, without noexcept(false),
+  // ended the program: floats-x10); while another exception unwinds, the page is abandoned
+  // and nothing is placed.
   struct PlaceFloats {
     HtmlParser *parser;
-    ~PlaceFloats() {
+    int unwinding = std::uncaught_exceptions();
+    ~PlaceFloats() noexcept(false) {
+      if (std::uncaught_exceptions() > unwinding) return;
       if (!parser->doneParsing) parser->contentParser->placePageFloats(parser->drawingPage());
     }
   } placeFloats{this};
