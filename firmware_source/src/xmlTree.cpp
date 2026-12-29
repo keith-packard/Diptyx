@@ -389,7 +389,12 @@ private:
     {
         if (BOARD_PSRAM || !outer) return nullptr;
         Stash::File &file = scannerStash();
-        if (!file.isOpen() && !file.open(SCANNERS, true, true)) return nullptr;
+        if (!file.isOpen()) {
+            // Its name is kept as long as the file, past the layout's arena, whose page a block
+            // of it left behind would hold (What If? on the X3's model).
+            Memory::Region::Use region(Memory::lasting);
+            if (!file.open(SCANNERS, true, true)) return nullptr;
+        }
         if (!file.write(scannersLent() * sizeof(Scanner), outer, sizeof(Scanner))) return nullptr;
         scannersLent()++;
         return outer;
