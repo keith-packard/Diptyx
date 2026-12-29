@@ -170,11 +170,14 @@ static const int TEXT_CHARACTERS = 20;
 
 OutlineFont *OutlineFont::first = nullptr;
 
-// The sizes added to shared faces whose hinting state is kept, without PSRAM (0, all): a
-// book's text, its italics, headings, small capitals, superscripts, and the status line each
-// hold one, about 4 KB apiece, which took 16 KB of the X3's faces pool in Dungeon Crawler
-// Carl, whose pages had used every page there was.
-static const int LIVE_SIZES = BOARD_PSRAM ? 0 : 3;
+// The sizes added to shared faces that are kept as FreeType's sizes at once (0, all). A
+// size's hinting state, about 4 KB, was the size's to hold, and a book's text, its italics,
+// headings, small capitals, superscripts, and the status line each had one, so without PSRAM
+// only three sizes were kept, the others' made again as they were next drawn with: a size's
+// record freed and allocated, 236 bytes of FreeType's pool, 21,000 times in reading five
+// books. The state is now in FreeType's own hint slots, which only the sizes hinted last hold
+// (its ttobjs.h), and a size's record is all a size keeps: every size stays.
+static const int LIVE_SIZES = 0;
 static uint32_t sizeClock = 0;
 // Without PSRAM every font's rendered glyphs are in the glyph ring (glyphRing.h), found by a
 // serial number each font takes anew whenever its glyphs change.
