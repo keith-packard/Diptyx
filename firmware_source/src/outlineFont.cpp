@@ -1847,15 +1847,16 @@ static int kindOf(FT_Face face, bool italic)
     int straight = 0, segments = 0, tolerance = std::max(1, face->units_per_EM / 500);
     for (char c : std::string("lnHE")) {
         if (!load(c)) continue;
-        const FT_Outline &outline = face->glyph->outline;
-        for (int contour = 0, first = 0; contour < outline.n_contours; first = outline.contours[contour++] + 1) {
-            int last = outline.contours[contour];
+        // Read by index: the outline's points may be in the point store (ftpstore.h).
+        const FT_Outline *outline = &face->glyph->outline;
+        for (int contour = 0, first = 0; contour < outline->n_contours; first = FT_OUTLINE_CONTOUR(outline, contour) + 1, contour++) {
+            int last = FT_OUTLINE_CONTOUR(outline, contour);
             for (int i = first; i <= last; i++) {
-                if (FT_CURVE_TAG(outline.tags[i]) != FT_CURVE_TAG_ON) continue;
+                if (FT_CURVE_TAG(FT_OUTLINE_TAG(outline, i)) != FT_CURVE_TAG_ON) continue;
                 segments++;
                 int next = i == last ? first : i + 1;
-                if (FT_CURVE_TAG(outline.tags[next]) != FT_CURVE_TAG_ON) continue;   // a curve
-                FT_Vector a = outline.points[i], b = outline.points[next];
+                if (FT_CURVE_TAG(FT_OUTLINE_TAG(outline, next)) != FT_CURVE_TAG_ON) continue;   // a curve
+                FT_Vector a = *FT_OUTLINE_POINT(outline, i), b = *FT_OUTLINE_POINT(outline, next);
                 if (std::abs(a.x - b.x) < tolerance || std::abs(a.y - b.y) < tolerance) straight++;
             }
         }
