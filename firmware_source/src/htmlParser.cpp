@@ -224,7 +224,7 @@ Style HtmlParser::elementStyle(const xml::XMLElement &element, bool &block, bool
     startStyleStats.hit();
     startStyle.element = nullptr;
     block = startStyle.block;
-    return startStyle.style;
+    return *startStyle.style;
   }
   startStyleStats.miss();
   Style style(styleHierarchy.empty() ? nullptr : &styleHierarchy.back());
@@ -536,10 +536,11 @@ bool HtmlParser::layoutInlineBlock(const xml::XMLElement &element)
   // its margins its own.
   auto setAsBlock = [&](int width) {
     int offset = parent.align == CENTERED ? (column - width - own) / 2 : parent.align == RIGHT_ALIGN ? column - width - own : 0;
-    inlineBlockAsBlock = style;
-    inlineBlockAsBlock.display = DISPLAY_BLOCK;
-    inlineBlockAsBlock.left = containerLeft + std::max(0, offset) + style.ownLeft;
-    inlineBlockAsBlock.right = EPD_HEIGHT - 2 * margin - (containerLeft + std::max(0, offset) + own + width) + style.ownRight;
+    Style &asBlock = inlineBlockAsBlock.make();
+    asBlock = style;
+    asBlock.display = DISPLAY_BLOCK;
+    asBlock.left = containerLeft + std::max(0, offset) + style.ownLeft;
+    asBlock.right = EPD_HEIGHT - 2 * margin - (containerLeft + std::max(0, offset) + own + width) + style.ownRight;
     return false;
   };
   // Without PSRAM, one that cannot be read again where its line is drawn is set as a block:
@@ -637,8 +638,9 @@ void HtmlParser::layoutImage(const std::string &imagePath, Style style)
 // letters as a box of text, and anything else is set in the lines, as before floats were.
 void HtmlParser::layoutFloat()
 {
-  FloatCapture captured = std::move(floatCapture);
-  floatCapture = FloatCapture();
+  // Moved out, so it is let go as the float is set.
+  Held<FloatCapture> held = std::move(floatCapture);
+  FloatCapture &captured = *held;
   if (previewElement >= 0 && !previewStarted) return; // before the preview's page
   bool onlySpace = std::all_of(captured.text.begin(), captured.text.end(), [](int c) { return c == ' ' || c == '\n'; });
   // A float begins after the lines before a block that floats.
@@ -750,7 +752,7 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
       if (entry >= 0) tocPending.push_back(entry);
     }
 
-  if (floatCapture.element)
+  if (floatCapture)
   {
     // Inside a float being gathered: its elements style its text, and an image is noted.
     bool block;
@@ -763,16 +765,16 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
       std::string path = src && epub ? resolve_relative_path(base_path, attributePath(src), epub->get_base_path()) : "";
       if (!path.empty())
       {
-        floatCapture.images++;
-        floatCapture.image = path;
-        floatCapture.imageStyle = style;
+        floatCapture->images++;
+        floatCapture->image = path;
+        floatCapture->imageStyle = style;
       }
       return true;
     }
     // A line break, or a block in it (a pull quote's paragraphs), begins a new line if it is
     // set in the lines after all.
-    if ((matches(tag_name, EMPTY_LINE_TAGS) || block) && !floatCapture.text.empty() && floatCapture.text.back() != '\n')
-      floatCapture.text.push_back('\n');
+    if ((matches(tag_name, EMPTY_LINE_TAGS) || block) && !floatCapture->text.empty() && floatCapture->text.back() != '\n')
+      floatCapture->text.push_back('\n');
     styleHierarchy.push_back(style);
     openElements.push_back({&element, false, false, false, false, ResumeState()});
     return true;
@@ -975,17 +977,17 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
       style.keepTogether = false;
     }
     else if (!hidden && block && sideFloat(style.floatSide) && !list && !table && !style.initialLetter &&
-             !floatCapture.element && layoutBoxFloat(element, style))
+             !floatCapture && layoutBoxFloat(element, style))
       return false;
-    else if (!hidden && style.display == DISPLAY_INLINE_BLOCK && style.floatSide == FLOAT_NONE && !floatCapture.element &&
+    else if (!hidden && style.display == DISPLAY_INLINE_BLOCK && style.floatSide == FLOAT_NONE && !floatCapture &&
              !matches(tag_name, IMAGE_TAGS))
     {
       if (layoutInlineBlock(element)) return false;
       // Too tall for a page: set as a block.
-      if (inlineBlockAsBlock.display == DISPLAY_BLOCK)
+      if (inlineBlockAsBlock)
       {
-        style = inlineBlockAsBlock;
-        inlineBlockAsBlock.display = DISPLAY_DEFAULT;
+        style = *inlineBlockAsBlock;
+        inlineBlockAsBlock.clear();
         block = true;
         if (!blockifiedInlineBlock) blockifiedInlineBlock = &element;
       }
@@ -1010,15 +1012,15 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
       // A floated element, such as a drop cap or a figure, is gathered whole and set when it
       // ends: an image in it floats as the image, a few letters float as a box of text.
       firstLetterBlock = nullptr; // a float of its own begins it
-      floatCapture = FloatCapture();
-      floatCapture.element = &element;
-      floatCapture.block = block;
-      floatCapture.flow = style;
-      floatCapture.around = styleHierarchy.back();
+      FloatCapture &capture = floatCapture.fresh();
+      capture.element = &element;
+      capture.block = block;
+      capture.flow = style;
+      capture.around = styleHierarchy.back();
       bool asBlock;
-      floatCapture.style = elementStyle(element, asBlock, true);
+      capture.style = elementStyle(element, asBlock, true);
       block = false;
-      if (!floatCapture.block) precedingWhiteSpace = element.hasPrecedingWhitespace;
+      if (!capture.block) precedingWhiteSpace = element.hasPrecedingWhitespace;
       styleHierarchy.push_back(style);
       openElements.push_back({&element, false, false, false, false, ResumeState()});
       return true;
@@ -1056,11 +1058,12 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
         if (!letter.empty())
         {
           firstLetterBlock = &element;
-          firstLetterStyle = Style(&style);
+          Style &letterStyle = firstLetterStyle.make();
+          letterStyle = Style(&style);
           bool floats = false;
           auto found = letter.find("float");
           if (found != letter.end()) floats = trim(found->second) == "left" || trim(found->second) == "right";
-          firstLetterStyle.apply(letter, floats);
+          letterStyle.apply(letter, floats);
         }
         if (!style.paragraph || !ContentParser::readerSpacesParagraphs()) contentParser->addSpace(style.marginTop);
         isNewLine = true;
@@ -1221,7 +1224,7 @@ bool HtmlParser::visitText(std::string_view textValue)
   // sets is whether it is white space alone; a spread late in a chapter decoded all the
   // chapter's text before it, a tenth of drawing it. Not preformatted text (its columns
   // count), nor text with references, which may stand for anything.
-  if(previewElement >= 0 && !previewStarted && !floatCapture.element && !keepNewlines &&
+  if(previewElement >= 0 && !previewStarted && !floatCapture && !keepNewlines &&
      (encoding == UTF8 || encoding == ISO8859_1) && textNodeIndex + 1 < previewElement &&
      (previewParagraph < 0 || textNodeIndex + 1 < previewParagraph) &&
      textValue.find('&') == std::string_view::npos)
@@ -1270,9 +1273,9 @@ bool HtmlParser::visitText(std::string_view textValue)
   preStart = false;
   textNodeIndex++;
   textNodeLength = intArray.size();
-  if(floatCapture.element)
+  if(floatCapture)
   {
-    if(floatCapture.firstTextNode < 0) floatCapture.firstTextNode = textNodeIndex;
+    if(floatCapture->firstTextNode < 0) floatCapture->firstTextNode = textNodeIndex;
     if(previewElement >= 0 && !previewStarted && textNodeIndex >= previewElement)
     {
       // The preview's page begins with this float.
@@ -1283,7 +1286,7 @@ bool HtmlParser::visitText(std::string_view textValue)
       contentParser->linePage = currentPage;
       contentParser->setBidiState(previewBidi);
     }
-    floatCapture.text.insert(floatCapture.text.end(), intArray.begin(), intArray.end());
+    floatCapture->text.insert(floatCapture->text.end(), intArray.begin(), intArray.end());
     return true;
   }
   // The text joins its bidirectional paragraph's, laid out or not. Past the pages wanted,
@@ -1374,15 +1377,15 @@ void HtmlParser::layoutFirstLetter(const std::vector<int> &text, bool newLine, b
   if (end == start) return;
   // The text goes on after the letter; what is before it, white space, is passed over.
   from = end;
-  if (firstLetterStyle.floatSide != FLOAT_NONE)
+  if (firstLetterStyle->floatSide != FLOAT_NONE)
   {
     // A drop cap. Should the page have no room left for it, it is set in the line.
     std::vector<int> letter(text.begin() + start, text.begin() + end);
-    if (contentParser->parseFloatText(letter, firstLetterStyle, draw, styleHierarchy.empty() ? nullptr : &styleHierarchy.back()) == ContentParser::FLOAT_PLACED) return;
+    if (contentParser->parseFloatText(letter, *firstLetterStyle, draw, styleHierarchy.empty() ? nullptr : &styleHierarchy.back()) == ContentParser::FLOAT_PLACED) return;
   }
   // Laid out in the text's own array, so a page ending in the letter leaves an overflow that
   // runs on from there to the text's end.
-  contentParser->parseTextBlock(text, newLine, firstLetterStyle, draw, base, start, end);
+  contentParser->parseTextBlock(text, newLine, *firstLetterStyle, draw, base, start, end);
 }
 
 void HtmlParser::emptyTextOverflow()
@@ -1413,7 +1416,7 @@ bool HtmlParser::VisitExit(const xml::XMLElement &element)
   }
   if(finishingParagraph && !contentParser->holdingLines()) doneParsing = true;
   if(doneParsing) return false;
-  if(floatCapture.element == &element) layoutFloat();
+  if(floatCapture && floatCapture->element == &element) layoutFloat();
   if(firstLetterBlock == &element) firstLetterBlock = nullptr;
   if(doneParsing) return false;
   if(!openElements.empty() && openElements.back().element == &element)
@@ -1585,12 +1588,12 @@ bool HtmlParser::streamedWidths(const xml::XMLElement &table, const Style &style
 bool HtmlParser::keptTogether(const xml::XMLElement &element)
 {
   startStyle.element = nullptr;
-  if (styleHierarchy.empty() || floatCapture.element) return false;
+  if (styleHierarchy.empty() || floatCapture) return false;
   bool block;
   Style style = elementStyle(element, block);
   startStyle.element = &element;
   startStyle.depth = styleHierarchy.size();
-  startStyle.style = style;
+  startStyle.style.make() = style;
   startStyle.block = block;
   if (style.display == DISPLAY_NONE) return false;
   // An inline block is laid out as a block of its own, so its whole content is needed: held,
@@ -1904,7 +1907,7 @@ std::shared_ptr<const BoxSource> HtmlParser::boxSource(const xml::XMLElement &el
   box->parent = styleHierarchy.back();
   box->elementIndex = currentElementIndex;
   box->textNodeIndex = textNodeIndex;
-  if (firstLetterBlock) box->firstLetter = std::make_shared<const Style>(firstLetterStyle);
+  if (firstLetterBlock) box->firstLetter = std::make_shared<const Style>(*firstLetterStyle);
   return box;
 }
 
@@ -2027,7 +2030,7 @@ void HtmlParser::drawBoxAgain(const xml::XMLElement &element, const BoxSource &b
   // The first letter as it waited at the box's start tag, not as it waits now. Pending, it
   // stands as the box's own, so it ends with the box if the box has no letter for it.
   firstLetterBlock = box.firstLetter ? &element : nullptr;
-  if (box.firstLetter) firstLetterStyle = *box.firstLetter;
+  if (box.firstLetter) firstLetterStyle.make() = *box.firstLetter;
   kept.pictured = drawBox(element, x, y, box.width);
 }
 
@@ -2078,7 +2081,7 @@ void HtmlParser::restore(State &s)
   imagePresentOnPage = s.imagePresentOnPage; doneParsing = s.doneParsing; reachedStop = s.reachedStop;
   breakPending = s.breakPending; rightPageForced = s.rightPageForced; previewStarted = s.previewStarted;
   previewFirstLetter = s.previewFirstLetter; preColumn = s.preColumn; rightPageElement = s.rightPageElement;
-  rightPageOffset = s.rightPageOffset; rightPageBidi = s.rightPageBidi; rightPageParagraph = s.rightPageParagraph; firstLetterBlock = s.firstLetterBlock; firstLetterStyle = s.firstLetterStyle;
+  rightPageOffset = s.rightPageOffset; rightPageBidi = s.rightPageBidi; rightPageParagraph = s.rightPageParagraph; firstLetterBlock = s.firstLetterBlock; firstLetterStyle = std::move(s.firstLetterStyle);
   floatCapture = std::move(s.floatCapture); styleHierarchy = std::move(s.styleHierarchy); openElements = std::move(s.openElements);
   listCounters = std::move(s.listCounters); tableColumns = std::move(s.tableColumns); bookMarks = std::move(s.bookMarks);
   renderer->framebuffer = s.framebuffer;
@@ -2312,7 +2315,7 @@ HtmlParser::ResumeState HtmlParser::resumeStateHere(const xml::XMLElement &eleme
   // Resuming, the elements reopened come before the walk's state is put back.
   if (resuming && !resumed) return ResumeState();
   const xml::XMLDocument *doc = element.GetDocument();
-  if (floatCapture.element || firstLetterBlock || boxFloatElement || blockifiedInlineBlock || settingCapturedFloat ||
+  if (floatCapture || firstLetterBlock || boxFloatElement || blockifiedInlineBlock || settingCapturedFloat ||
       settingInlinePicture || figure || breakPending || !tableColumns.empty() || !contentParser->lineEmpty() ||
       !doc || doc->SiblingsComplete() || doc->Utf16() || element.StartOffset() < 0)
     return ResumeState();

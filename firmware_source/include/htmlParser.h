@@ -4,6 +4,7 @@
 #include <list>
 #include <vector>
 #include "xmlTree.h"
+#include "held.h"
 #include <string.h>
 #include <renderer.h>
 #include "imageHandler.h"
@@ -126,11 +127,12 @@ private:
         Style flow;              // its style as it is set when it does not float
         Style around;            // the style of the lines it begins (an initial letter's)
     };
-    FloatCapture floatCapture;
+    // Held only while a float is gathered.
+    Held<FloatCapture> floatCapture;
     // A block whose first letter has a style of its own (::first-letter), until its first
     // letter is set.
     const xml::XMLElement *firstLetterBlock = nullptr;
-    Style firstLetterStyle;
+    Held<Style> firstLetterStyle;   // made at the first block that has one, then kept
     // Set the first letter of text, with the punctuation before it, in firstLetterStyle,
     // removing them from text.
     // base is the text's place in its paragraph's text (ContentParser::collectText), moved
@@ -175,8 +177,8 @@ private:
       bool doneParsing, reachedStop, breakPending, rightPageForced, previewStarted, previewFirstLetter;
       int preColumn, rightPageElement, rightPageOffset, rightPageBidi, rightPageParagraph;
       const xml::XMLElement *firstLetterBlock;
-      Style firstLetterStyle;
-      FloatCapture floatCapture;
+      Held<Style> firstLetterStyle;
+      Held<FloatCapture> floatCapture;
       Styles styleHierarchy;
       std::vector<OpenElement> openElements;
       std::vector<int> listCounters;
@@ -320,7 +322,8 @@ public:
     void drawBoxAgain(const xml::XMLElement &element, const BoxSource &box, int x, int y);
     // An inline block too tall for a page is set as a block in the flow instead, which pages
     // may break, at the width and place it would take in its line: this style.
-    Style inlineBlockAsBlock;
+    // Held only until the block's visit takes it.
+    Held<Style> inlineBlockAsBlock;
     // The inline block being set so: a page that begins in it has no usable start, as the
     // layout of a page from its start skips it.
     const xml::XMLElement *blockifiedInlineBlock = nullptr;
@@ -414,7 +417,7 @@ public:
     struct {
         const xml::XMLElement *element = nullptr;
         size_t depth = 0;
-        Style style;
+        Held<Style> style;   // made at the first start tag, then kept
         bool block = false;
     } startStyle;
     // The book whose opening notice shows how far through the chapter layout has got; empty
