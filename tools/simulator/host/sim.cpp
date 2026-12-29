@@ -508,6 +508,12 @@ static void run(const std::string &command)
         // "scenario NAME": a scenario starts, in the log (for the accounts) and the card's trace.
         ESP_LOGI("sim", "=== scenario %s", command.c_str() + 9);
         CardModel::mark(command.substr(9));
+    } else if (command == "close view") {
+        // "close view": the open book's view closed, as the X3 closes it running short, so
+        // the next spread is laid out from state opened afresh (its faces, its page data).
+        if (device.reader) device.reader->closeView();
+        printf("view closed\n");
+        fflush(stdout);
     } else if (command == "release") {
         // The caches give way, as a failed allocation would have them, until none frees more:
         // then "pools dump" shows what they cannot give back.

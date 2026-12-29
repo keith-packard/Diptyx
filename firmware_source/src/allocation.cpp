@@ -1211,8 +1211,10 @@ static void *fromHeap(std::size_t size, void *caller, bool test, const Memory::P
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_CONTENT));
 #if defined(DIPTYX_SIMULATOR) && defined(__linux__)
     // The first few, the calls that led to them, as offsets for addr2line.
+    // DUODECIMO_OOM_TRACE=N: the first N (8 without it).
     static int traced = 0;
-    if (!test && traced++ < 8) {
+    static const int tracing = getenv("DUODECIMO_OOM_TRACE") ? atoi(getenv("DUODECIMO_OOM_TRACE")) : 8;
+    if (!test && traced++ < tracing) {
         void *frames[24];
         int depth = backtrace(frames, 24);
         char line[24 * 12 + 1], *at = line;
