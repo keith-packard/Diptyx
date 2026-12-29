@@ -25,11 +25,14 @@
 #include "allocation.h"
 #include "board.h"
 #include "tokenBound.h"
+#include "stash.h"
 
 #include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <memory>
+#include <type_traits>
+#include <new>
 
 #include "xmlScan.h"
 
@@ -317,6 +320,10 @@ public:
         : doc(doc), visitor(visitor), whole(whole), current(&doc)
     {
     }
+    // A reading left by a throw gives its scanner back too (a lent one to its outer reading).
+    ~Reader() { freeParser(); }
+    Reader(const Reader &) = delete;
+    Reader &operator=(const Reader &) = delete;
     XMLError run(Source source, void *context);
     // Building the whole tree, the elements for which it returns true are kept without their
     // content (XMLDocument::Parse).
@@ -342,6 +349,9 @@ private:
     // Our reader of tokens (xmlScan.h), in the xml pool while the reading lasts: a fixed
     // object, as its buffers are the token bound's sizes.
     Scanner *scanner = nullptr;
+    // Read again within a reading of the same document, a reading uses the outer reading's
+    // scanner's storage, the outer's state stashed meanwhile (borrowScanner).
+    bool borrowed = false;
     void stopParsing()
     {
         if (scanner) scanner->stop();
@@ -351,9 +361,51 @@ private:
     {
         if (!scanner) return;
         scanner->~Scanner();
-        memoryFree(scanner);
+        if (borrowed) returnScanner(scanner);
+        else memoryFree(scanner);
         scanner = nullptr;
+        borrowed = false;
     }
+    // A scanner is about 4 KB (its token, text, entities, and open elements' table, at the
+    // token bound's sizes), and each reading had one: a figure measured by reading it again,
+    // with inline boxes in it measured so too, held three at once, and the xml pool could not
+    // give the next reading its own (The Dungeon Anarchist's Cookbook on the X3 model). Without
+    // PSRAM, a reading within another of the same document now takes the outer's storage, the
+    // outer's bytes written meanwhile to a stash file (stash.h), at a place for each depth, and
+    // read back as it ends: the outer reading is inside one of its handlers until then, and
+    // touches nothing of its scanner.
+    static constexpr const char *SCANNERS = "/sdcard/book_data/scanners.tmp";
+    static Stash::File &scannerStash()
+    {
+        static Stash::File file;
+        return file;
+    }
+    static unsigned &scannersLent()
+    {
+        static unsigned lent = 0;
+        return lent;
+    }
+    static void *borrowScanner(void *outer)
+    {
+        if (BOARD_PSRAM || !outer) return nullptr;
+        Stash::File &file = scannerStash();
+        if (!file.isOpen() && !file.open(SCANNERS, true, true)) return nullptr;
+        if (!file.write(scannersLent() * sizeof(Scanner), outer, sizeof(Scanner))) return nullptr;
+        scannersLent()++;
+        return outer;
+    }
+    static void returnScanner(void *place)
+    {
+        unsigned &lent = scannersLent();
+        lent--;
+        // A stash that cannot give the bytes back leaves the outer reading with this one's:
+        // it is stopped, so its reading ends there.
+        if (!scannerStash().read(lent * sizeof(Scanner), place, sizeof(Scanner)))
+            static_cast<Scanner *>(place)->stop();
+        if (lent == 0) scannerStash().discard();
+    }
+    static_assert(std::is_trivially_copyable<Scanner>::value && std::is_trivially_destructible<Scanner>::value,
+                  "a scanner is lent by copying its bytes out and back");
     // The document's tokens held within bounds as the scanner is fed them (tokenBound.h), and
     // its places mapped back to the document's.
     TokenBound bound;
@@ -815,8 +867,10 @@ XMLError Reader::run(Source source, void *context)
                     if (encoding) static_cast<Reader *>(r)->doc.encoding = encoding;
                 });
             };
-        if (void *place = memoryXmlAllocate(sizeof(Scanner)))
-            scanner = new (place) Scanner(h, this, doc.processEntities, knownEncoding);
+        void *place = within ? borrowScanner(doc.reading) : nullptr;
+        borrowed = place != nullptr;
+        if (!place) place = memoryXmlAllocate(sizeof(Scanner));
+        if (place) scanner = new (place) Scanner(h, this, doc.processEntities, knownEncoding);
     }
     if (!scanner) {
         if (within) return XML_ERROR_NO_MEMORY;
@@ -928,6 +982,7 @@ XMLError Reader::run(Source source, void *context)
         freeParser();
         within->DeleteChildren();
         bool read = done && doc.error == outer.error;
+        bool shortage = doc.error == XML_ERROR_NO_MEMORY;
         doc.error = outer.error;
         if (doc.error == XML_SUCCESS) doc.errorText.clear();
         doc.errorLine = outer.errorLine;
@@ -935,6 +990,7 @@ XMLError Reader::run(Source source, void *context)
         within->hadChild = outer.hadChild;
         within->elements = outer.elements;
         if (failure) std::rethrow_exception(failure);
+        if (shortage) return XML_ERROR_NO_MEMORY;
         return read ? XML_SUCCESS : XML_ERROR_PARSING;
     }
     if (failure) {
@@ -1009,7 +1065,13 @@ XMLError XMLDocument::ReadAgain(XMLElement &element, Source source, void *contex
     if (!CanReadAgain()) return XML_ERROR_PARSING;
     Reader reader(*this, visitor, nullptr);
     reader.within = &element;
-    return reader.run(source, context);
+    // An element that could not be read again for want of memory is not one that cannot be:
+    // the shortage is thrown, to its recovery, as an allocation's is. Reported as a failure,
+    // Shitshow's <h2> was drawn from other than what was measured (X3 model, books' fonts on),
+    // and the line table stopped the reader.
+    XMLError result = reader.run(source, context);
+    if (result == XML_ERROR_NO_MEMORY) throw std::bad_alloc();
+    return result;
 }
 
 }
