@@ -8050,6 +8050,39 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
         return mz_zip_file_stat_internal(pZip, file_index, mz_zip_get_cdh(pZip, file_index), pStat, NULL);
     }
 
+    /* Diptyx: the item's stat from its central directory header; a ZIP64 entry's sizes or
+       place are in its extra field, which only the full stat reads, so it is read so (on the
+       stack: it is rare). */
+    mz_bool mz_zip_reader_item_stat(mz_zip_archive *pZip, mz_uint file_index, mz_zip_item_stat *pStat)
+    {
+        const mz_uint8 *p = mz_zip_get_cdh(pZip, file_index);
+        if (!p || !pStat)
+            return mz_zip_set_error(pZip, MZ_ZIP_INVALID_PARAMETER);
+        mz_uint32 comp = MZ_READ_LE32(p + MZ_ZIP_CDH_COMPRESSED_SIZE_OFS);
+        mz_uint32 uncomp = MZ_READ_LE32(p + MZ_ZIP_CDH_DECOMPRESSED_SIZE_OFS);
+        mz_uint32 local = MZ_READ_LE32(p + MZ_ZIP_CDH_LOCAL_HEADER_OFS);
+        if (comp == MZ_UINT32_MAX || uncomp == MZ_UINT32_MAX || local == MZ_UINT32_MAX)
+        {
+            mz_zip_archive_file_stat full;
+            if (!mz_zip_reader_file_stat(pZip, file_index, &full))
+                return MZ_FALSE;
+            pStat->m_comp_size = full.m_comp_size;
+            pStat->m_uncomp_size = full.m_uncomp_size;
+            pStat->m_local_header_ofs = full.m_local_header_ofs;
+            pStat->m_crc32 = full.m_crc32;
+            pStat->m_method = full.m_method;
+            pStat->m_bit_flag = full.m_bit_flag;
+            return MZ_TRUE;
+        }
+        pStat->m_comp_size = comp;
+        pStat->m_uncomp_size = uncomp;
+        pStat->m_local_header_ofs = local;
+        pStat->m_crc32 = MZ_READ_LE32(p + MZ_ZIP_CDH_CRC32_OFS);
+        pStat->m_method = MZ_READ_LE16(p + MZ_ZIP_CDH_METHOD_OFS);
+        pStat->m_bit_flag = MZ_READ_LE16(p + MZ_ZIP_CDH_BIT_FLAG_OFS);
+        return MZ_TRUE;
+    }
+
     mz_bool mz_zip_end(mz_zip_archive *pZip)
     {
         if (!pZip)

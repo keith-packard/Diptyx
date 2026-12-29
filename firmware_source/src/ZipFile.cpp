@@ -399,14 +399,7 @@ private:
 // its CRC-32 and size, so a book's chapters, once inflated, are read from the card as files.
 static const char ITEM_CACHE[] = "/sdcard/book_data/items";
 
-// An item's stat, as cache_item and open_stream make it.
-static std::unique_ptr<mz_zip_archive_file_stat> madeStat()
-{
-  Memory::Region::Use region(Memory::modePool());
-  return std::make_unique<mz_zip_archive_file_stat>();
-}
-
-static std::string itemCachePath(const mz_zip_archive_file_stat &stat)
+static std::string itemCachePath(const mz_zip_item_stat &stat)
 {
   char name[40];
   snprintf(name, sizeof name, "/%08lx-%lu", (unsigned long)stat.m_crc32, (unsigned long)stat.m_uncomp_size);
@@ -421,9 +414,10 @@ bool ZipFile::cache_item(const char *filename)
   // pool, the book's, whatever pool is current: in kept (a linked style sheet opened as a
   // chapter's sheet is made), a block of 1 KB that comes and goes is one kept's caches, at
   // their cap, may have no room for.
-  std::unique_ptr<mz_zip_archive_file_stat> statHeld = madeStat();
-  mz_zip_archive_file_stat &stat = *statHeld;
-  if (!locate(m_zip_archive, filename, index) || !mz_zip_reader_file_stat(&m_zip_archive, index, &stat)) return false;
+  // Its small stat, on the stack: the full one, over a kilobyte, made in the book's pool for
+  // each read, was refused there (The Burden on the X3, at 15 pages), closing the book.
+  mz_zip_item_stat stat;
+  if (!locate(m_zip_archive, filename, index) || !mz_zip_reader_item_stat(&m_zip_archive, index, &stat)) return false;
   if (stat.m_method == 0) return false;   // stored: read in place
   std::string path = itemCachePath(stat);
   struct stat st;
@@ -451,9 +445,8 @@ bool ZipFile::cache_item(const char *filename)
 std::unique_ptr<ByteSource> ZipFile::open_stream(const char *filename)
 {
   mz_uint32 index;
-  std::unique_ptr<mz_zip_archive_file_stat> statHeld = madeStat();   // as cache_item's
-  mz_zip_archive_file_stat &stat = *statHeld;
-  if (!locate(m_zip_archive, filename, index) || !mz_zip_reader_file_stat(&m_zip_archive, index, &stat))
+  mz_zip_item_stat stat;   // as cache_item's
+  if (!locate(m_zip_archive, filename, index) || !mz_zip_reader_item_stat(&m_zip_archive, index, &stat))
     return nullptr;
   if (!BOARD_PSRAM && stat.m_method == 0 && !(stat.m_bit_flag & 1)) {
     // Stored: read in place, past its local header (a signature, 26 bytes, the name's and

@@ -1372,6 +1372,20 @@ extern "C"
     /* Returns detailed information about an archive file entry. */
     MINIZ_EXPORT mz_bool mz_zip_reader_file_stat(mz_zip_archive *pZip, mz_uint file_index, mz_zip_archive_file_stat *pStat);
 
+    /* Diptyx: what reading a file needs of its stat (its method, flags, CRC-32, sizes, and
+       local header's place), without its name and comment, whose buffers make a file stat
+       over a kilobyte: small enough for the stack where a reader's memory is short. */
+    typedef struct
+    {
+        mz_uint64 m_comp_size;
+        mz_uint64 m_uncomp_size;
+        mz_uint64 m_local_header_ofs;
+        mz_uint32 m_crc32;
+        mz_uint16 m_method;
+        mz_uint16 m_bit_flag;
+    } mz_zip_item_stat;
+    MINIZ_EXPORT mz_bool mz_zip_reader_item_stat(mz_zip_archive *pZip, mz_uint file_index, mz_zip_item_stat *pStat);
+
     /* MZ_TRUE if the file is in zip64 format. */
     /* A file is considered zip64 if it contained a zip64 end of central directory marker, or if it contained any zip64 extended file information fields in the central directory. */
     MINIZ_EXPORT mz_bool mz_zip_is_zip64(mz_zip_archive *pZip);
