@@ -87,7 +87,7 @@
 #define BOARD_GLYPH_CONTOURS 32
 // The rendered glyphs of every font, in memory of their own, the oldest overwritten by the
 // newest (glyphRing.h): a page of Latin text's are about 4 KB. (With the point store and
-// FreeType's hint slots, 21 KB the heap no longer has for pages: sized so that 15 pages are
+// FreeType's hint slot, 16 KB the heap no longer has for pages: sized so that 15 pages are
 // left, which the pools' caps come to, allocation.cpp's POOL_CAPS.)
 #define BOARD_GLYPH_RING (5 * 1024)
 // The heap the main task's pages leave for the other tasks and the C library (Memory's

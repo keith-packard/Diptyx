@@ -1025,13 +1025,17 @@ int main(int argc, char **argv)
 #if BOARD_PSRAM
             static const size_t FONT_MEMORY = 0;   // not the X3: it has none of these
 #else
-            // And FreeType's two hint slots, 6 KB each (its ttobjs.h, TT_HINT_SLOT_SIZE); and
-            // 120 bytes more, as the X3's firmware measures: its .data and .bss grew 21,992
-            // bytes from the branch point (375db32a) to these (5b83d42e), by the linker's map.
+            // And FreeType's hint slot, 6 KB (its ttobjs.h, TT_HINT_SLOT_SIZE); and 120
+            // bytes more, as the X3's firmware measures: its .data and .bss grew 21,992 bytes
+            // from the branch point (375db32a) to these with two slots (5b83d42e), by the
+            // linker's map.
             static const size_t FONT_MEMORY = BOARD_GLYPH_POINTS * 25 + BOARD_GLYPH_CONTOURS * 2 + 8 * 16 + BOARD_GLYPH_RING +
-                                              256 * 2 + 4 * 40 + 2 * 6272 + 120;
+                                              256 * 2 + 4 * 40 + 1 * 6272 + 120;
 #endif
-            static const size_t X3_REGIONS[] = {163876 - FONT_MEMORY, 115616, 10152, 6804};
+            // And 2,896 bytes less in DRAM than that census had: the X3 itself, on 5b83d42e
+            // (2026-12-29), had 14 pages and kept 54,684 bytes, where these figures gave it
+            // 15 and 49,388.
+            static const size_t X3_REGIONS[] = {163876 - 2896 - FONT_MEMORY, 115616, 10152, 6804};
             i++;
             if (!tlsfHeapStartRegions(X3_REGIONS, 4)) { fprintf(stderr, "no TLSF heap\n"); return 2; }
             strictHeap = true;

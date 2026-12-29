@@ -266,7 +266,12 @@ FT_BEGIN_HEADER
   /* program and CVT program ran again at every switch, about 120      */
   /* times a page turn.  Two, so FreeType's pool fits its budget       */
   /* (allocation.cpp's POOL_CAPS); the glyph cache spares most runs.   */
-#define TT_HINTED_KEPT  2
+  /* One again, now each is a hint slot of memory of its own (below):  */
+  /* the second slot's 6 KB is what the X3 lacked of a fifteenth page  */
+  /* (it booted with 14, where the pools' caps come to 15), and the    */
+  /* rendered glyphs, kept in their ring whichever size made them,     */
+  /* spare a page nearly every run.                                    */
+#define TT_HINTED_KEPT  1
 
   /* Diptyx: without PSRAM, each of the sizes that keep their bytecode   */
   /* state keeps it in a hint slot: memory set aside once, of            */

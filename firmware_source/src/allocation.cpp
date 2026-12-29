@@ -624,7 +624,7 @@ int Memory::enterMode(Pool &mode)
 // Without PSRAM, each pool's most pages: the budget table. Every component's blocks come from a
 // pool of its own (Memory::heapAllowed), and the pools present at once in each phase fit the
 // pages, 15 since the fonts' own memory came out of the heap (the point store, the glyph
-// ring, and FreeType's hint slots, 21 KB; 17 before): always lasting (with an open book's
+// ring, and FreeType's hint slot, 16 KB; 17 before): always lasting (with an open book's
 // view), faces, kept, and the mode's (9); then, laying a chapter out, xml and the layout's
 // arena (6); or making a picture's master, picture (6). The faces pool gave the two pages:
 // it no longer holds a glyph's points, its coverage, a size's hinting state, the
