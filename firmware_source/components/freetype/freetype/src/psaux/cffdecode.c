@@ -1660,8 +1660,13 @@
             /* close hints recording session */
             if ( hinter )
             {
-              if ( hinter->close( hinter->hints,
-                                  (FT_UInt)builder->current->n_points ) )
+              /* Diptyx: a want of memory while the hints were */
+              /* recorded is that, and not a fault in the font */
+              error = hinter->close( hinter->hints,
+                                     (FT_UInt)builder->current->n_points );
+              if ( FT_ERR_EQ( error, Out_Of_Memory ) )
+                goto Fail;
+              if ( error )
                 goto Syntax_Error;
 
               /* apply hints to the loaded glyph outline now */
@@ -2172,12 +2177,21 @@
               zone->base   = decoder->locals[idx];
               zone->limit  = decoder->locals[idx + 1];
             }
-            else if ( !decoder->get_subr_callback                   ||
-                      decoder->get_subr_callback(
+            else if ( !decoder->get_subr_callback )
+              zone->base = zone->limit = NULL;
+            else
+            {
+              /* Diptyx: a want of memory for the subroutine */
+              /* is that, and not a fault in the font        */
+              error = decoder->get_subr_callback(
                         (TT_Face)decoder->builder.face,
                         decoder->current_subfont, FALSE, idx,
-                        &zone->base, &zone->limit )                  )
-              zone->base = zone->limit = NULL;
+                        &zone->base, &zone->limit );
+              if ( FT_ERR_EQ( error, Out_Of_Memory ) )
+                goto Fail;
+              if ( error )
+                zone->base = zone->limit = NULL;
+            }
             zone->cursor = zone->base;
 
             if ( !zone->base || zone->limit == zone->base )
@@ -2225,12 +2239,20 @@
               zone->base   = decoder->globals[idx];
               zone->limit  = decoder->globals[idx + 1];
             }
-            else if ( !decoder->get_subr_callback                   ||
-                      decoder->get_subr_callback(
+            else if ( !decoder->get_subr_callback )
+              zone->base = zone->limit = NULL;
+            else
+            {
+              /* Diptyx: as for a local subroutine, above */
+              error = decoder->get_subr_callback(
                         (TT_Face)decoder->builder.face,
                         decoder->current_subfont, TRUE, idx,
-                        &zone->base, &zone->limit )                  )
-              zone->base = zone->limit = NULL;
+                        &zone->base, &zone->limit );
+              if ( FT_ERR_EQ( error, Out_Of_Memory ) )
+                goto Fail;
+              if ( error )
+                zone->base = zone->limit = NULL;
+            }
             zone->cursor = zone->base;
 
             if ( !zone->base || zone->limit == zone->base )

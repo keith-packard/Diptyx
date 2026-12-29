@@ -1188,8 +1188,13 @@
           /* close hints recording session */
           if ( hinter )
           {
-            if ( hinter->close( hinter->hints,
-                                (FT_UInt)builder->current->n_points ) )
+            /* Diptyx: a want of memory while the hints were */
+            /* recorded is that, and not a fault in the font */
+            error = hinter->close( hinter->hints,
+                                   (FT_UInt)builder->current->n_points );
+            if ( FT_ERR_EQ( error, Out_Of_Memory ) )
+              goto Fail;
+            if ( error )
               goto Syntax_Error;
 
             /* apply hints to the loaded glyph outline now */
