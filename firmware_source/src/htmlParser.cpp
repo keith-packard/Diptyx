@@ -1665,9 +1665,25 @@ void HtmlParser::visitWhole(const xml::XMLElement &element)
   else element.Accept(this);
 }
 
+// The page's floats waiting are set aside while a box is measured or laid out, and put back
+// however it ends: the layout's saves around the box copied them, those stored on the card
+// made again, and the copies ran short, leaving the box out (floats-x10). Floats the box adds
+// were dropped by the restores anyway, so the box sees no waiting floats and the page keeps
+// its own; measured and drawn alike.
+namespace {
+struct FloatsAside {
+  ContentParser *parser;
+  ContentParser::FloatQueue waiting;
+  explicit FloatsAside(ContentParser *parser) : parser(parser) { waiting.swap(parser->pageFloats); }
+  ~FloatsAside() { parser->pageFloats.swap(waiting); }
+};
+}
+
 bool HtmlParser::measureBox(const xml::XMLElement &element, const Style &style, int left, int contentWidth,
                             int &height, int &widest, int &words, int *baseline)
 {
+  // As drawBox lays the box out, so it is measured as it will be drawn.
+  FloatsAside aside{contentParser};
   State before = save();
   bool wasMeasuring = measuring;
   measuring = true;
@@ -1793,19 +1809,6 @@ bool HtmlParser::layoutBoxFloat(const xml::XMLElement &element, const Style &sty
 
 // Lay out the floated block into its box at (x, y), drawing it, then go back to where the
 // text was.
-//
-// The page's floats waiting are set aside while a box is laid out, and put back however it
-// ends: the layout's saves around the box copied them, those stored on the card made again,
-// and the copies ran short, leaving the box out (floats-x10). Floats the box adds were dropped
-// by the restores anyway, so the box sees no waiting floats and the page keeps its own.
-namespace {
-struct FloatsAside {
-  ContentParser *parser;
-  ContentParser::FloatQueue waiting;
-  explicit FloatsAside(ContentParser *parser) : parser(parser) { waiting.swap(parser->pageFloats); }
-  ~FloatsAside() { parser->pageFloats.swap(waiting); }
-};
-}
 bool HtmlParser::drawBox(const xml::XMLElement &element, int x, int y, int width)
 {
   int margin = contentParser->pageMargin();
