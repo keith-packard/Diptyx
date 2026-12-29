@@ -547,6 +547,10 @@ struct StyleSheet::CardSheet {
     const uint8_t *image = nullptr;
     uint32_t imageSize = 0;
     uint32_t rules = 0, headsAt = 0, firstLetterHead = 0, facesAt = 0, faceCount = 0, size = 0;
+    // Its @font-face rules, read once as it opens, shared by every sheet that links it: copied
+    // into each chapter's sheet, a book of many faces held them a chapter's worth at a time in
+    // kept, which then refused the next (As You Wish: 4,497 chapters cut short).
+    FontFaces faces;
     bool failed = false;   // a read failed: no more rules are read
 
 
@@ -1017,33 +1021,34 @@ bool StyleSheet::attachCard(const std::string &path)
     sheets.erase(std::remove_if(sheets.begin(), sheets.end(), [](const auto &w) { return w.expired(); }), sheets.end());
     for (const auto &w : sheets)
         if (auto open = w.lock(); open && open->path == path) card = open;
-    FontFaces faces;
     if (!card) {
         static bool registered = false;
         if (!registered) Memory::onShortage(releaseCardSheets);
         registered = true;
         card = std::make_shared<CardSheet>();
-        if (!card->open(path, faces)) return false;
+        if (!card->open(path, card->faces)) return false;
         sheets.push_back(card);
-    } else {
-        // Its faces, from the file, as each sheet linking it registers them.
-        uint32_t at = card->facesAt;
-        for (uint32_t i = 0; i < card->faceCount && !card->failed; i++) {
-            FontFace face;
-            face.family = card->string(at);
-            face.url = card->string(at);
-            face.base = card->string(at);
-            face.weightLow = card->half(at);
-            face.weightHigh = card->half(at);
-            face.italic = card->byte(at);
-            addFace(faces, std::move(face));
-        }
     }
     Data &sheet = writable();
-    for (FontFace &face : faces) addFace(sheet.fontFaces, std::move(face));
     sheet.cards.push_back({card, (int)(sheet.baseRules + sheet.ordered)});
     sheet.ordered += card->rules;
     return true;
+}
+
+size_t StyleSheet::fontFaceCount() const
+{
+    size_t n = data->fontFaces.size();
+    for (const Data::Card &card : data->cards) n += card.sheet->faces.size();
+    return n;
+}
+
+const StyleSheet::FontFace &StyleSheet::fontFace(size_t i) const
+{
+    for (const Data::Card &card : data->cards) {
+        if (i < card.sheet->faces.size()) return card.sheet->faces[i];
+        i -= card.sheet->faces.size();
+    }
+    return data->fontFaces[i];
 }
 
 bool StyleSheet::cardBegin(const std::string &card)
@@ -1597,10 +1602,8 @@ void StyleSheet::makeDefaults()
     // cascade asks, the rules read kept within the card sheets' budget: parsed into memory,
     // the defaults held 9 KB of what lasts for as long as the firmware ran.
     auto card = std::make_shared<CardSheet>();
-    FontFaces faces;
-    if (card->openImage("builtin:defaults", DEFAULT_SHEET, sizeof DEFAULT_SHEET, faces)) {
+    if (card->openImage("builtin:defaults", DEFAULT_SHEET, sizeof DEFAULT_SHEET, card->faces)) {
         Data &sheet = writable();
-        for (FontFace &face : faces) addFace(sheet.fontFaces, std::move(face));
         sheet.cards.push_back({card, 0});
         sheet.ordered += card->rules;
     } else {

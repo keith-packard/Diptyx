@@ -239,7 +239,10 @@ public:
     static constexpr size_t FACES_MOST = 64;
     // Adds face to faces unless it is there already or they are full; whether it did.
     static bool addFace(FontFaces &faces, FontFace &&face);
-    const FontFaces &fontFaces() const { return data->fontFaces; }
+    // Its @font-face rules: those of the sheets on the card it links, in the order linked, then
+    // its own.
+    size_t fontFaceCount() const;
+    const FontFace &fontFace(size_t i) const;
     // This returns the declarations applying to an element, resolved in cascade order: the
     // reader's defaults, then the book's rules by specificity and order, then the element's
     // style attribute, with !important declarations last.

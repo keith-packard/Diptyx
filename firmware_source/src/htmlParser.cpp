@@ -391,10 +391,12 @@ const StyleMap &HtmlParser::firstLetterOf(const xml::XMLElement &element)
 void HtmlParser::registerFontFaces()
 {
   if (!epub) return; // the sample page in Book settings has no book
-  const StyleSheet::FontFaces &faces = styleSheet.fontFaces();
-  for (; fontFacesRegistered < faces.size(); fontFacesRegistered++)
+  // Every face, each time: a sheet on the card linked after the sheet's own faces comes
+  // before them, so a count of those registered could skip it; the handler ignores a face it
+  // has (FontHandler::addEmbeddedFace).
+  for (size_t i = 0, faces = styleSheet.fontFaceCount(); i < faces; i++)
   {
-    const StyleSheet::FontFace &face = faces[fontFacesRegistered];
+    const StyleSheet::FontFace &face = styleSheet.fontFace(i);
     std::string path = resolve_relative_path(face.base, face.url, epub->get_base_path());
     if (path.empty()) continue; // on the web, outside the book
     // Written out to the card only when first needed (FontHandler::addEmbeddedFace).

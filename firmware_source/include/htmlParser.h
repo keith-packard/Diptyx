@@ -143,9 +143,8 @@ private:
     void layoutImage(const std::string &imagePath, Style style);
     // Make a shape-outside url() a path within the book, for the content parser to read.
     void resolveShapeUrl(Style &style);
-    // Hand the font handler the book's fonts that the style sheet has gained (@font-face).
+    // Hand the font handler the book's fonts the style sheet names (@font-face).
     void registerFontFaces();
-    size_t fontFacesRegistered = 0;
     // Begin a new page for a page break, unless this one is still empty.
     void breakPage();
     // After a break that asks for a side (1, left or verso; 2, right or recto, as a book read
