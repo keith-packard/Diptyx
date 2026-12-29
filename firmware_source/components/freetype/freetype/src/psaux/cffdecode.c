@@ -20,6 +20,7 @@
 #include <freetype/internal/ftcalc.h>
 #include <freetype/internal/ftdebug.h>
 #include <freetype/internal/ftserv.h>
+#include <freetype/internal/ftstream.h>   /* Diptyx: FT_Stream_ReadAt */
 #include <freetype/internal/services/svcfftl.h>
 
 #include "cffdecode.h"
@@ -493,6 +494,11 @@
    * @Return:
    *   FreeType error code.  0 means success.
    */
+  /* Diptyx: the window's size, and how much of a zone is in it before */
+  /* each number or operator is read                                   */
+#define CFF_WINDOW        64
+#define CFF_WINDOW_AHEAD  40
+
   FT_LOCAL_DEF( FT_Error )
   cff_decoder_parse_charstrings( CFF_Decoder*  decoder,
                                  FT_Byte*      charstring_base,
@@ -503,6 +509,16 @@
     CFF_Decoder_Zone*  zone;
     FT_Byte*           ip;
     FT_Byte*           limit;
+
+    /* Diptyx: the window a zone of a streamed font is read through   */
+    /* (cfftypes.h): whether the zone being run is, where in the      */
+    /* stream the window's first byte is, and where the zone ends.    */
+    FT_Byte            window[CFF_WINDOW];
+    FT_Bool            windowed      = 0;
+    FT_Bool            streamed_subr = 0;
+    FT_ULong           window_at     = 0;
+    FT_ULong           window_stop   = 0;
+
     CFF_Builder*       builder = &decoder->builder;
     FT_Pos             x, y;
     FT_Fixed*          stack;
@@ -530,12 +546,24 @@
 
     builder->path_begun = 0;
 
-    if ( !charstring_base )
+    /* Diptyx: with no base, a charstring of a font read through the */
+    /* window is at `streamed_start' in its stream (cfftypes.h)      */
+    if ( !charstring_base                                 &&
+         !( decoder->cff->windowed && charstring_len ) )
       return FT_Err_Ok;
 
     zone->base           = charstring_base;
     limit = zone->limit  = charstring_base + charstring_len;
     ip    = zone->cursor = zone->base;
+
+    if ( !charstring_base )
+    {
+      windowed     = 1;
+      window_at    = decoder->cff->streamed_start;
+      window_stop  = window_at + charstring_len;
+      zone->limit  = NULL;
+      ip = limit   = window;
+    }
 
     error = FT_Err_Ok;
 
@@ -547,9 +575,36 @@
       hinter->open( hinter->hints );
 
     /* now execute loop */
-    while ( ip < limit )
+    for (;;)
     {
       CFF_Operator  op;
+
+
+      /* Diptyx: a zone read through the window has the next        */
+      /* CFF_WINDOW_AHEAD bytes of it there, or all that is left,   */
+      /* before each number or operator: more than any one of them  */
+      /* takes (an operator and its hint mask, of 96 stems at most) */
+      if ( windowed                                                  &&
+           limit - ip < CFF_WINDOW_AHEAD                             &&
+           window_at + (FT_ULong)( limit - window ) < window_stop    )
+      {
+        FT_ULong  at    = window_at + (FT_ULong)( ip - window );
+        FT_ULong  count = window_stop - at;
+
+
+        if ( count > CFF_WINDOW )
+          count = CFF_WINDOW;
+        error = FT_Stream_ReadAt( decoder->cff->stream, at, window, count );
+        if ( error )
+          goto Fail;
+        window_at = at;
+        ip        = window;
+        limit     = window + count;
+      }
+
+      if ( ip >= limit )
+        break;
+
       FT_Byte       v;
 
 
@@ -2170,6 +2225,12 @@
             }
 
             zone->cursor = ip;  /* save current instruction pointer */
+            if ( windowed )     /* Diptyx: and where that is */
+            {
+              zone->at   = window_at + (FT_ULong)( ip - window );
+              zone->stop = window_stop;
+            }
+            streamed_subr = 0;
 
             zone++;
             if ( decoder->locals )
@@ -2191,10 +2252,13 @@
                 goto Fail;
               if ( error )
                 zone->base = zone->limit = NULL;
+              else if ( !zone->base && decoder->cff->windowed )
+                streamed_subr = 1;   /* to be read through the window */
             }
             zone->cursor = zone->base;
 
-            if ( !zone->base || zone->limit == zone->base )
+            if ( !streamed_subr                                 &&
+                 ( !zone->base || zone->limit == zone->base ) )
             {
               FT_ERROR(( "cff_decoder_parse_charstrings:"
                          " invoking empty subrs\n" ));
@@ -2204,6 +2268,14 @@
             decoder->zone = zone;
             ip            = zone->base;
             limit         = zone->limit;
+            windowed      = streamed_subr;
+            if ( windowed )
+            {
+              /* Diptyx: nothing of it read yet */
+              window_at   = decoder->cff->streamed_start;
+              window_stop = window_at + decoder->cff->streamed_length;
+              ip = limit  = window;
+            }
           }
           break;
 
@@ -2232,6 +2304,12 @@
             }
 
             zone->cursor = ip;  /* save current instruction pointer */
+            if ( windowed )     /* Diptyx: and where that is */
+            {
+              zone->at   = window_at + (FT_ULong)( ip - window );
+              zone->stop = window_stop;
+            }
+            streamed_subr = 0;
 
             zone++;
             if ( decoder->globals )
@@ -2252,10 +2330,13 @@
                 goto Fail;
               if ( error )
                 zone->base = zone->limit = NULL;
+              else if ( !zone->base && decoder->cff->windowed )
+                streamed_subr = 1;   /* to be read through the window */
             }
             zone->cursor = zone->base;
 
-            if ( !zone->base || zone->limit == zone->base )
+            if ( !streamed_subr                                 &&
+                 ( !zone->base || zone->limit == zone->base ) )
             {
               FT_ERROR(( "cff_decoder_parse_charstrings:"
                          " invoking empty subrs\n" ));
@@ -2265,6 +2346,14 @@
             decoder->zone = zone;
             ip            = zone->base;
             limit         = zone->limit;
+            windowed      = streamed_subr;
+            if ( windowed )
+            {
+              /* Diptyx: nothing of it read yet */
+              window_at   = decoder->cff->streamed_start;
+              window_stop = window_at + decoder->cff->streamed_length;
+              ip = limit  = window;
+            }
           }
           break;
 
@@ -2283,6 +2372,16 @@
           zone  = decoder->zone;
           ip    = zone->cursor;
           limit = zone->limit;
+
+          /* Diptyx: a zone with no base is read through the window, */
+          /* from where it was left                                  */
+          windowed = FT_BOOL( !zone->base );
+          if ( windowed )
+          {
+            window_at   = zone->at;
+            window_stop = zone->stop;
+            ip = limit  = window;
+          }
           break;
 
         default:

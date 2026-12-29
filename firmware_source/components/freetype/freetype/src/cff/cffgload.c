@@ -82,9 +82,42 @@
       CFF_Font  cff = (CFF_Font)( face->extra.data );
 
 
+      /* Diptyx: read by the decoder from where it is (cfftypes.h) */
+      if ( cff->windowed )
+      {
+        *pointer = NULL;
+        return cff_index_element_range( &cff->charstrings_index,
+                                        glyph_index,
+                                        &cff->streamed_start, length );
+      }
+
       return cff_index_access_element( &cff->charstrings_index, glyph_index,
                                        pointer, length );
     }
+  }
+
+
+  /* Diptyx: whether a font's charstrings and subroutines are to be  */
+  /* read by the decoder through its window: those of a font on a    */
+  /* stream, left there, where a face's tables are left in the font. */
+  /* (Only FreeType's own decoder has the window.)                   */
+  static FT_Bool
+  cff_font_windowed( TT_Face  face )
+  {
+    CFF_Font  cff = (CFF_Font)( face->extra.data );
+
+
+#ifdef FT_CONFIG_OPTION_INCREMENTAL
+    if ( face->root.internal->incremental_interface )
+      return 0;
+#endif
+    return FT_BOOL( TT_STREAMED_TABLES                 &&
+                    cff->stream                        &&
+                    cff->stream->read                  &&
+                    !cff->charstrings_index.offsets    &&
+                    !cff->charstrings_index.bytes      &&
+                    !cff->global_subrs_index.offsets   &&
+                    !cff->global_subrs_index.bytes     );
   }
 
 
@@ -104,6 +137,24 @@
 
     if ( !global && !subfont )
       return FT_THROW( Invalid_Argument );
+
+    /* read by the decoder from where it is (cfftypes.h) */
+    if ( cff->windowed )
+    {
+      FT_Error  error;
+
+
+      *start = *limit = NULL;
+      error = cff_index_element_range( global ? &cff->global_subrs_index
+                                              : &subfont->local_subrs_index,
+                                       idx,
+                                       &cff->streamed_start,
+                                       &cff->streamed_length );
+      if ( !error && !cff->streamed_length )
+        error = FT_THROW( Invalid_Table );   /* an empty subroutine */
+      return error;
+    }
+
     return cff_subr_cache_get( driver->subr_cache, cff,
                                global ? &cff->global_subrs_index
                                       : &subfont->local_subrs_index,
@@ -201,6 +252,7 @@
       /* now get load the unscaled outline */
       cff_subr_cache_begin_glyph(
         ( (PS_Driver)FT_FACE_DRIVER( face ) )->subr_cache );
+      ( (CFF_Font)face->extra.data )->windowed = cff_font_windowed( face );
       error = cff_get_glyph_data( face, glyph_index,
                                   &charstring, &charstring_len );
       if ( !error )
@@ -591,6 +643,15 @@
         goto Glyph_Build_Finished;
 
       /* now load the unscaled outline */
+      /* (Diptyx: through the decoder's window, if FreeType's own) */
+      cff->windowed = FT_BOOL(
+#ifdef CFF_CONFIG_OPTION_OLD_ENGINE
+                        driver->hinting_engine == FT_HINTING_FREETYPE &&
+                        cff_font_windowed( face )
+#else
+                        0
+#endif
+                      );
       error = cff_get_glyph_data( face, glyph_index,
                                   &charstring, &charstring_len );
       if ( error )

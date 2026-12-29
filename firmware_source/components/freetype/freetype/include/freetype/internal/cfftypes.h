@@ -340,6 +340,18 @@ FT_BEGIN_HEADER
     FT_Stream        stream;
     FT_Memory        memory;        /* TODO: take this from stream->memory? */
     FT_ULong         base_offset;   /* offset to start of CFF */
+
+    /* Diptyx: a font read from a stream, on a board whose faces    */
+    /* leave their tables in the font, has its charstrings and its  */
+    /* subroutines read by the decoder a few bytes at a time        */
+    /* (cffdecode.c) rather than brought into memory whole.  While  */
+    /* `windowed' is set, the callbacks that get a glyph's data or  */
+    /* a subroutine give no pointer, and leave here where in the    */
+    /* stream it is and how long.                                   */
+    FT_Bool          windowed;
+    FT_ULong         streamed_start;
+    FT_ULong         streamed_length;
+
     FT_UInt          num_faces;
     FT_UInt          num_glyphs;
 

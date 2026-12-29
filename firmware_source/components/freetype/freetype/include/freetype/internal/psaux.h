@@ -1185,6 +1185,12 @@ FT_BEGIN_HEADER
     FT_Byte*  limit;
     FT_Byte*  cursor;
 
+    /* Diptyx: for a zone read from its stream through the decoder's */
+    /* window (`base' is null): where in the stream it was left for  */
+    /* a subroutine, and where it ends.                              */
+    FT_ULong  at;
+    FT_ULong  stop;
+
   } CFF_Decoder_Zone;
 
 

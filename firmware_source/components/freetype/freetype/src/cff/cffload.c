@@ -724,6 +724,56 @@
   }
 
 
+  /* Where element `element' of `idx' (an index left on its stream) is */
+  /* in the stream, and how long: a length of 0 for an empty one.      */
+  FT_LOCAL_DEF( FT_Error )
+  cff_index_element_range( CFF_Index  idx,
+                           FT_UInt    element,
+                           FT_ULong*  start,
+                           FT_ULong*  length )
+  {
+    FT_Error   error = FT_Err_Ok;
+    FT_Stream  stream;
+    FT_UInt    next;
+    FT_ULong   off1, off2 = 0;
+
+
+    *start  = 0;
+    *length = 0;
+    if ( !idx || !idx->stream || element >= idx->count )
+      return FT_THROW( Invalid_Argument );
+
+    /* the element's offsets, as cff_index_access_element reads them */
+    stream = idx->stream;
+    if ( FT_STREAM_SEEK( idx->start + idx->hdr_size +
+                         element * idx->off_size ) )
+      return error;
+    off1 = cff_index_read_offset( idx, &error );
+    if ( error )
+      return error;
+    next = element;
+    if ( off1 != 0 )
+    {
+      do
+      {
+        next++;
+        off2 = cff_index_read_offset( idx, &error );
+      } while ( !error && off2 == 0 && next < idx->count );
+    }
+    if ( error )
+      return error;
+    if ( off2 > stream->size + 1                    ||
+         idx->data_offset > stream->size - off2 + 1 )
+      off2 = stream->size - idx->data_offset + 1;
+    if ( !off1 || off2 <= off1 )
+      return FT_Err_Ok;
+
+    *start  = idx->data_offset + off1 - 1;
+    *length = off2 - off1;
+    return FT_Err_Ok;
+  }
+
+
   FT_LOCAL_DEF( void* )
   cff_subr_cache_new( FT_Memory  memory )
   {

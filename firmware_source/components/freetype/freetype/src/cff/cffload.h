@@ -68,6 +68,13 @@ FT_BEGIN_HEADER
                       FT_Byte*  *start,
                       FT_Byte*  *limit );
 
+  /* Diptyx: where an element of an index left on its stream is */
+  FT_LOCAL( FT_Error )
+  cff_index_element_range( CFF_Index  idx,
+                           FT_UInt    element,
+                           FT_ULong*  start,
+                           FT_ULong*  length );
+
   FT_LOCAL( void )
   cff_index_forget_element( CFF_Index  idx,
                             FT_Byte**  pbytes );
