@@ -21,6 +21,7 @@
 
 
 #include <freetype/freetype.h>
+#include <freetype/internal/ftpstore.h>   /* Diptyx: the point store */
 
 #include "compiler-macros.h"
 
@@ -70,6 +71,14 @@ FT_BEGIN_HEADER
     FT_GlyphLoadRec  current;
 
     void*            other;            /* for possible future extension? */
+
+#if FT_STORED_POINTS
+    /* Diptyx: its points are in the point store (ftpstore.h), and it  */
+    /* has no arrays of them: set by a driver that reaches a loader's  */
+    /* points through FT_GLYPHLOADER_POINT and the rest alone, before  */
+    /* the loader is first used (the TrueType driver's, tt_slot_init). */
+    FT_Bool          stored;
+#endif
 
   } FT_GlyphLoaderRec, *FT_GlyphLoader;
 
@@ -133,6 +142,73 @@ FT_BEGIN_HEADER
   /* grow with the glyph.  A point is read through a pointer to a copy, */
   /* good for a few more reads (as a zone's, tttypes.h); the macros may */
   /* evaluate their arguments more than once.                           */
+#if FT_STORED_POINTS
+
+#define FT_GLYPHLOADER_POINT( _loader, _i )                              \
+          ( (_loader)->stored                                            \
+              ? ft_pstore_point( FT_PSTORE_CUR, (FT_UInt)( _i ) )        \
+              : (const FT_Vector*)( (_loader)->base.outline.points +     \
+                                    (_i) ) )
+#define FT_GLYPHLOADER_SET_POINT( _loader, _i, _x, _y )                 \
+          do                                                            \
+          {                                                             \
+            FT_Pos  x_ = _x;                                            \
+            FT_Pos  y_ = _y;                                            \
+                                                                        \
+                                                                        \
+            if ( (_loader)->stored )                                    \
+              ft_pstore_set( FT_PSTORE_CUR, (FT_UInt)( _i ), x_, y_ );  \
+            else                                                        \
+            {                                                           \
+              (_loader)->base.outline.points[_i].x = x_;                \
+              (_loader)->base.outline.points[_i].y = y_;                \
+            }                                                           \
+          } while ( 0 )
+#define FT_GLYPHLOADER_SET_POINT_X( _loader, _i, _x )                   \
+          do                                                            \
+          {                                                             \
+            if ( (_loader)->stored )                                    \
+              ft_pstore_set_x( FT_PSTORE_CUR, (FT_UInt)( _i ), _x );    \
+            else                                                        \
+              (_loader)->base.outline.points[_i].x = _x;                \
+          } while ( 0 )
+#define FT_GLYPHLOADER_SET_POINT_Y( _loader, _i, _y )                   \
+          do                                                            \
+          {                                                             \
+            if ( (_loader)->stored )                                    \
+              ft_pstore_set_y( FT_PSTORE_CUR, (FT_UInt)( _i ), _y );    \
+            else                                                        \
+              (_loader)->base.outline.points[_i].y = _y;                \
+          } while ( 0 )
+#define FT_GLYPHLOADER_TAG( _loader, _i )                 \
+          ( (_loader)->stored                             \
+              ? ft_pstore_tag( (FT_UInt)( _i ) )          \
+              : (_loader)->base.outline.tags[_i] )
+#define FT_GLYPHLOADER_SET_TAG( _loader, _i, _t )                        \
+          do                                                             \
+          {                                                              \
+            if ( (_loader)->stored )                                     \
+              ft_pstore_set_tag( (FT_UInt)( _i ), (FT_Byte)( _t ) );     \
+            else                                                         \
+              (_loader)->base.outline.tags[_i] = (FT_Byte)( _t );        \
+          } while ( 0 )
+#define FT_GLYPHLOADER_CONTOUR( _loader, _c )             \
+          ( (_loader)->stored                             \
+              ? ft_pstore_contour( (FT_UInt)( _c ) )      \
+              : (_loader)->base.outline.contours[_c] )
+#define FT_GLYPHLOADER_SET_CONTOUR( _loader, _c, _end )                  \
+          do                                                             \
+          {                                                              \
+            if ( (_loader)->stored )                                     \
+              ft_pstore_set_contour( (FT_UInt)( _c ),                    \
+                                     (FT_UShort)( _end ) );              \
+            else                                                         \
+              (_loader)->base.outline.contours[_c] =                     \
+                (FT_UShort)( _end );                                     \
+          } while ( 0 )
+
+#else /* !FT_STORED_POINTS */
+
 #define FT_GLYPHLOADER_POINT( _loader, _i )                           \
           ( (const FT_Vector*)( (_loader)->base.outline.points + (_i) ) )
 #define FT_GLYPHLOADER_SET_POINT( _loader, _i, _x, _y )   \
@@ -157,6 +233,8 @@ FT_BEGIN_HEADER
           ( (_loader)->base.outline.contours[_c] )
 #define FT_GLYPHLOADER_SET_CONTOUR( _loader, _c, _end )                  \
           ( (_loader)->base.outline.contours[_c] = (FT_UShort)( _end ) )
+
+#endif /* !FT_STORED_POINTS */
 
 
   /* check that there is enough space to add `n_subs' sub-glyphs to */

@@ -96,6 +96,12 @@
     base->num_subglyphs      = 0;
 
     *current = *base;
+
+#if FT_STORED_POINTS
+    /* Diptyx: the store emptied for the glyph about to be loaded. */
+    if ( loader->stored )
+      ft_pstore_reset();
+#endif
   }
 
 
@@ -214,6 +220,22 @@
 
     FT_UInt  new_max, old_max, min_new_max;
 
+
+#if FT_STORED_POINTS
+    /* Diptyx: a loader whose points are in the point store has no     */
+    /* arrays to grow (its `max_points' stays 0): the store takes any  */
+    /* number of points an outline can have.                           */
+    if ( loader->stored )
+    {
+      if ( (FT_UInt)base->n_points + (FT_UInt)current->n_points +
+             n_points > FT_OUTLINE_POINTS_MAX                        ||
+           (FT_UInt)base->n_contours + (FT_UInt)current->n_contours +
+             n_contours > FT_OUTLINE_CONTOURS_MAX                    )
+        return FT_THROW( Array_Too_Large );
+
+      return FT_Err_Ok;
+    }
+#endif
 
     error = FT_GlyphLoader_CreateExtra( loader );
     if ( error )
@@ -367,8 +389,12 @@
     current = &loader->current.outline;
 
     /* adjust contours count in newest outline */
+    /* Diptyx: by their indexes in the loader, wherever they are kept */
     for ( n = 0; n < current->n_contours; n++ )
-      current->contours[n] += base->n_points;
+      FT_GLYPHLOADER_SET_CONTOUR(
+        loader, base->n_contours + n,
+        FT_GLYPHLOADER_CONTOUR( loader, base->n_contours + n ) +
+          base->n_points );
 
     base->n_points   += current->n_points;
     base->n_contours += current->n_contours;

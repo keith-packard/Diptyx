@@ -52,8 +52,10 @@ FT_BEGIN_HEADER
 
   /* Diptyx: and a glyph's points are kept in the point store rather    */
   /* than in arrays that grow to the glyph (TT_GlyphZoneRec, below).    */
+#include <freetype/internal/ftpstore.h>
+
 #if !defined( TT_STORED_POINTS )
-#define TT_STORED_POINTS  0
+#define TT_STORED_POINTS  FT_STORED_POINTS
 #endif
 
 
@@ -1804,8 +1806,6 @@ FT_BEGIN_HEADER
   /* been read, and written whole or a coordinate at a time.  The       */
   /* macros may evaluate their arguments more than once.                */
 #if TT_STORED_POINTS
-
-#include <freetype/internal/ftpstore.h>
 
 #define TT_ZONE_COPIES  FT_PSTORE_COPIES
 

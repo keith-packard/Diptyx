@@ -281,6 +281,7 @@ typedef ptrdiff_t  FT_PtrDist;
 #include FT_CONFIG_CONFIG_H
 #include "ftgrays.h"
 #include <freetype/internal/ftobjs.h>
+#include <freetype/internal/ftpstore.h>   /* Diptyx: FT_OUTLINE_CONTOUR */
 #include <freetype/internal/ftdebug.h>
 #include <freetype/internal/ftcalc.h>
 #include <freetype/ftoutln.h>
@@ -1985,11 +1986,14 @@ typedef ptrdiff_t  FT_PtrDist;
     if ( outline->n_points == 0 || outline->n_contours == 0 )
       return Smooth_Err_Ok;
 
+    /* Diptyx: an outline in the point store has no arrays (ftpstore.h) */
+#if !FT_STORED_POINTS
     if ( !outline->contours || !outline->points )
       return FT_THROW( Invalid_Outline );
+#endif
 
     if ( outline->n_points !=
-           outline->contours[outline->n_contours - 1] + 1 )
+           FT_OUTLINE_CONTOUR( outline, outline->n_contours - 1 ) + 1 )
       return FT_THROW( Invalid_Outline );
 
     ras.outline = *outline;

@@ -1,0 +1,222 @@
+/*
+ * SPDX-License-Identifier: MIT
+ *
+ * Copyright © 2026 Keith Packard
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of this
+ * software and associated documentation files (the "Software"), to deal in the Software
+ * without restriction, including without limitation the rights to use, copy, modify, merge,
+ * publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+ * to whom the Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all copies or
+ * substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+ * PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE
+ * FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+ * OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+ * DEALINGS IN THE SOFTWARE.
+ */
+
+// FreeType's point store (its ftpstore.h): the points of the glyph being loaded, hinted, and
+// drawn, kept in fixed memory however many the font gives the glyph. Each point has three
+// positions (as it is now, as it was scaled, as the font gives it) and a tag, 25 bytes; the
+// first BOARD_GLYPH_POINTS are in memory here, with the first BOARD_GLYPH_CONTOURS contours'
+// ends, and any beyond are read and written through stash files on the card (stash.h), a
+// point's record or a contour's end at a time through the stash's blocks. A glyph that fits
+// never reaches the card; a larger one is hinted and drawn exactly as it would be from
+// arrays, more slowly. A font may declare any number of points (maxp), so nothing here is
+// sized by the font.
+//
+// The main task's alone, as loading glyphs is. FreeType calls these from C: nothing is
+// thrown back into it, and a point that cannot be kept or read back (the card failed) marks
+// the store failed, which fails the glyph (ttgload.c, OutlineFont::render).
+
+#include "allocation.h"
+#include "board.h"
+#include "stash.h"
+#include <stdint.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <ft2build.h>
+#include FT_FREETYPE_H
+#include <freetype/internal/ftpstore.h>
+
+#if FT_STORED_POINTS
+
+namespace {
+
+const uint32_t POINTS = BOARD_GLYPH_POINTS, CONTOURS = BOARD_GLYPH_CONTOURS;
+
+struct Position {
+    int32_t x, y;
+};
+Position positions[3][POINTS];   // by FT_PSTORE_CUR, FT_PSTORE_ORG, FT_PSTORE_ORUS
+uint8_t tags[POINTS];
+uint16_t contours[CONTOURS];
+
+// The points read last, each good until FT_PSTORE_COPIES - 1 more are read.
+FT_Vector copies[FT_PSTORE_COPIES];
+unsigned nextCopy = 0;
+
+// How far every current position is moved (ft_pstore_translate): added as one is read, taken
+// off as one is written.
+FT_Pos moveX = 0, moveY = 0;
+
+bool storeFailed = false;
+
+// The points past those in memory: a record each, its three positions and its tag.
+const uint32_t RECORD = 3 * sizeof(Position) + 1;
+Stash::File morePoints, moreContours;
+
+// The stash file, opened when a glyph first reaches past memory and kept open.
+bool reach(Stash::File &file, const char *path)
+{
+    if (file.isOpen() && !file.failed()) return true;
+    if (storeFailed) return false;
+    mkdir("/sdcard/book_data", 0777);   // a new card's first
+    bool opened = Memory::guarded("point store", false, [&] { return file.open(path, true, true); });
+    if (!opened) storeFailed = true;
+    return opened;
+}
+
+void readMore(Stash::File &file, const char *path, uint32_t at, void *out, uint32_t length)
+{
+    memset(out, 0, length);
+    if (!reach(file, path)) return;
+    // Past the file's end is what was never written: zeros, as an array's would be.
+    bool read = Memory::guarded("point store", false, [&] { return file.read(at, out, length); });
+    if (!read && file.failed()) storeFailed = true;
+}
+
+void writeMore(Stash::File &file, const char *path, uint32_t at, const void *in, uint32_t length)
+{
+    if (!reach(file, path)) return;
+    if (!Memory::guarded("point store", false, [&] { return file.write(at, in, length); })) storeFailed = true;
+}
+
+const char POINTS_PATH[] = "/sdcard/book_data/glyph-points.tmp";
+const char CONTOURS_PATH[] = "/sdcard/book_data/glyph-contours.tmp";
+
+uint32_t recordAt(FT_UInt index, FT_UInt which) { return (index - POINTS) * RECORD + which * sizeof(Position); }
+
+Position position(FT_UInt which, FT_UInt index)
+{
+    if (index < POINTS) return positions[which][index];
+    Position p;
+    readMore(morePoints, POINTS_PATH, recordAt(index, which), &p, sizeof p);
+    return p;
+}
+
+// A coordinate as the store keeps it; one too large for it fails the glyph.
+int32_t kept(FT_Pos v)
+{
+    if (v != (FT_Pos)(int32_t)v) storeFailed = true;
+    return (int32_t)v;
+}
+
+void keep(FT_UInt which, FT_UInt index, Position p)
+{
+    if (index < POINTS) positions[which][index] = p;
+    else writeMore(morePoints, POINTS_PATH, recordAt(index, which), &p, sizeof p);
+}
+
+}   // namespace
+
+extern "C" {
+
+const FT_Vector *ft_pstore_point(FT_UInt which, FT_UInt index)
+{
+    Position p = position(which, index);
+    FT_Vector &copy = copies[nextCopy];
+    nextCopy = (nextCopy + 1) % FT_PSTORE_COPIES;
+    copy.x = p.x;
+    copy.y = p.y;
+    if (which == FT_PSTORE_CUR) {
+        copy.x += moveX;
+        copy.y += moveY;
+    }
+    return &copy;
+}
+
+void ft_pstore_set(FT_UInt which, FT_UInt index, FT_Pos x, FT_Pos y)
+{
+    if (which == FT_PSTORE_CUR) {
+        x -= moveX;
+        y -= moveY;
+    }
+    keep(which, index, {kept(x), kept(y)});
+}
+
+void ft_pstore_set_x(FT_UInt which, FT_UInt index, FT_Pos x)
+{
+    if (which == FT_PSTORE_CUR) x -= moveX;
+    if (index < POINTS) {
+        positions[which][index].x = kept(x);
+        return;
+    }
+    int32_t value = kept(x);
+    writeMore(morePoints, POINTS_PATH, recordAt(index, which), &value, sizeof value);
+}
+
+void ft_pstore_set_y(FT_UInt which, FT_UInt index, FT_Pos y)
+{
+    if (which == FT_PSTORE_CUR) y -= moveY;
+    if (index < POINTS) {
+        positions[which][index].y = kept(y);
+        return;
+    }
+    int32_t value = kept(y);
+    writeMore(morePoints, POINTS_PATH, recordAt(index, which) + sizeof value, &value, sizeof value);
+}
+
+FT_Byte ft_pstore_tag(FT_UInt index)
+{
+    if (index < POINTS) return tags[index];
+    FT_Byte tag;
+    readMore(morePoints, POINTS_PATH, recordAt(index, 3), &tag, 1);
+    return tag;
+}
+
+void ft_pstore_set_tag(FT_UInt index, FT_Byte tag)
+{
+    if (index < POINTS) tags[index] = tag;
+    else writeMore(morePoints, POINTS_PATH, recordAt(index, 3), &tag, 1);
+}
+
+FT_UShort ft_pstore_contour(FT_UInt index)
+{
+    if (index < CONTOURS) return contours[index];
+    uint16_t end;
+    readMore(moreContours, CONTOURS_PATH, (index - CONTOURS) * sizeof end, &end, sizeof end);
+    return end;
+}
+
+void ft_pstore_set_contour(FT_UInt index, FT_UShort end)
+{
+    if (index < CONTOURS) contours[index] = end;
+    else writeMore(moreContours, CONTOURS_PATH, (index - CONTOURS) * sizeof end, &end, sizeof end);
+}
+
+void ft_pstore_translate(FT_Pos x, FT_Pos y)
+{
+    moveX += x;
+    moveY += y;
+}
+
+void ft_pstore_reset(void)
+{
+    moveX = moveY = 0;
+    storeFailed = false;
+}
+
+FT_Bool ft_pstore_failed(void)
+{
+    return storeFailed;
+}
+
+}   // extern "C"
+
+#endif   // FT_STORED_POINTS

@@ -459,6 +459,24 @@ FT_BEGIN_HEADER
 
   /**************************************************************************
    *
+   * Diptyx: whether a glyph's points are kept in the point store, which
+   * the firmware provides, rather than in arrays that grow to the largest
+   * glyph loaded (ftpstore.h): on the X3, which has no memory for arrays
+   * as large as a font may make a glyph.  The X3's reference board in the
+   * simulator, which shows what the X3 is to draw with no bounds on its
+   * memory, keeps the arrays.
+   */
+#if !defined( FT_STORED_POINTS )
+#if defined( DIPTYX_BOARD_X3 ) && !defined( DIPTYX_X3_REFERENCE )
+#define FT_STORED_POINTS  1
+#else
+#define FT_STORED_POINTS  0
+#endif
+#endif
+
+
+  /**************************************************************************
+   *
    * FT_MAX_MODULES
    *
    *   The maximum number of modules that can be registered in a single

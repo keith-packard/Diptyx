@@ -392,7 +392,7 @@
       end0 = -1;
       for ( n = 0; n < n_contours; n++ )
       {
-        end = outline->contours[n];
+        end = FT_OUTLINE_CONTOUR( outline, n );   /* Diptyx: ftpstore.h */
 
         /* note that we don't accept empty contours */
         if ( end <= end0 || end >= n_points )

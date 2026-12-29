@@ -82,54 +82,55 @@ FT_BEGIN_HEADER
 
   /* A copy of point `index', good until FT_PSTORE_COPIES - 1 more have */
   /* been read.                                                         */
-  FT_BASE( const FT_Vector* )
+  /* (The firmware defines these, outside the library: plain `extern'.) */
+  extern const FT_Vector*
   ft_pstore_point( FT_UInt  which,
                    FT_UInt  index );
 
-  FT_BASE( void )
+  extern void
   ft_pstore_set( FT_UInt  which,
                  FT_UInt  index,
                  FT_Pos   x,
                  FT_Pos   y );
 
-  FT_BASE( void )
+  extern void
   ft_pstore_set_x( FT_UInt  which,
                    FT_UInt  index,
                    FT_Pos   x );
 
-  FT_BASE( void )
+  extern void
   ft_pstore_set_y( FT_UInt  which,
                    FT_UInt  index,
                    FT_Pos   y );
 
-  FT_BASE( FT_Byte )
+  extern FT_Byte
   ft_pstore_tag( FT_UInt  index );
 
-  FT_BASE( void )
+  extern void
   ft_pstore_set_tag( FT_UInt  index,
                      FT_Byte  tag );
 
-  FT_BASE( FT_UShort )
+  extern FT_UShort
   ft_pstore_contour( FT_UInt  index );
 
-  FT_BASE( void )
+  extern void
   ft_pstore_set_contour( FT_UInt    index,
                          FT_UShort  end );
 
   /* Every point's current position moved, without touching the points: */
   /* what FT_Outline_Translate does to an outline in the store.         */
-  FT_BASE( void )
+  extern void
   ft_pstore_translate( FT_Pos  x,
                        FT_Pos  y );
 
   /* The store emptied for a new glyph, its translation undone and its  */
   /* failure forgotten.                                                 */
-  FT_BASE( void )
+  extern void
   ft_pstore_reset( void );
 
   /* Whether a point could not be kept or read back since the store was */
   /* reset (the card failed): the glyph is then not to be used.         */
-  FT_BASE( FT_Bool )
+  extern FT_Bool
   ft_pstore_failed( void );
 
 

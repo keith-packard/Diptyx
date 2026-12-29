@@ -1520,6 +1520,12 @@
   FT_LOCAL_DEF( FT_Error )
   tt_slot_init( FT_GlyphSlot  slot )
   {
+#if TT_STORED_POINTS
+    /* Diptyx: a TrueType glyph's points are kept in the point store */
+    /* (ftgloadr.h, ftpstore.h).                                     */
+    slot->internal->loader->stored = 1;
+#endif
+
     return FT_GlyphLoader_CreateExtra( slot->internal->loader );
   }
 

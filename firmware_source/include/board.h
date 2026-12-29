@@ -70,6 +70,12 @@
 // The caches of content share this (cachePool.h), each up to its own cap, the glyphs keeping
 // a page's.
 #define BOARD_CACHE_POOL (10 * 1024)
+// A glyph's points and contours kept in memory as it is loaded, hinted, and drawn
+// (pointStore.cpp): 25 bytes a point, 4 KB, in memory of its own; a glyph's points and
+// contours beyond them are kept on the card. Every glyph of the Vera faces fits (91 points,
+// with the four phantom points 95).
+#define BOARD_GLYPH_POINTS 160
+#define BOARD_GLYPH_CONTOURS 32
 // The heap the main task's pages leave for the other tasks and the C library (Memory's
 // pages, allocation.h). (The simulator may set it past the heap, for no pages, to see every
 // block in its heap's dumps.)

@@ -2691,11 +2691,14 @@
     if ( outline->n_points == 0 || outline->n_contours == 0 )
       return Raster_Err_Ok;
 
+    /* Diptyx: an outline in the point store has no arrays (ftpstore.h) */
+#if !FT_STORED_POINTS
     if ( !outline->contours || !outline->points )
       return FT_THROW( Invalid_Outline );
+#endif
 
     if ( outline->n_points !=
-           outline->contours[outline->n_contours - 1] + 1 )
+           FT_OUTLINE_CONTOUR( outline, outline->n_contours - 1 ) + 1 )
       return FT_THROW( Invalid_Outline );
 
     /* this version of the raster does not support direct rendering, sorry */

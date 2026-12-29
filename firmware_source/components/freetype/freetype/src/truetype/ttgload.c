@@ -759,13 +759,42 @@
 
 
   static void
-  tt_prepare_zone( TT_GlyphZone  zone,
-                   FT_GlyphLoad  load,
-                   FT_UInt       start_point,
-                   FT_UInt       start_contour )
+  tt_prepare_zone( TT_GlyphZone    zone,
+                   FT_GlyphLoader  gloader,
+                   FT_GlyphLoad    load,
+                   FT_UInt         start_point,
+                   FT_UInt         start_contour )
   {
     zone->n_points    = load->outline.n_points + 4 - (FT_UShort)start_point;
     zone->n_contours  = load->outline.n_contours - (FT_UShort)start_contour;
+
+#if TT_STORED_POINTS
+    /* Diptyx: over points in the point store, the zone has no arrays, */
+    /* and knows where its first point and contour are among the       */
+    /* loader's: the current glyph's come after the base glyph's.      */
+    if ( gloader->stored )
+    {
+      zone->org      = NULL;
+      zone->cur      = NULL;
+      zone->orus     = NULL;
+      zone->tags     = NULL;
+      zone->contours = NULL;
+
+      zone->stored_first   = start_point;
+      zone->stored_contour = start_contour;
+      if ( load == &gloader->current )
+      {
+        zone->stored_first   += gloader->base.outline.n_points;
+        zone->stored_contour += gloader->base.outline.n_contours;
+      }
+
+      zone->first_point = (FT_UShort)start_point;
+      return;
+    }
+#else
+    FT_UNUSED( gloader );
+#endif
+
     zone->org         = load->extra_points + start_point;
     zone->cur         = load->outline.points + start_point;
     zone->orus        = load->extra_points2 + start_point;
@@ -964,7 +993,7 @@
 
     if ( IS_HINTED( loader->load_flags ) )
     {
-      tt_prepare_zone( &loader->zone, &gloader->current, 0, 0 );
+      tt_prepare_zone( &loader->zone, gloader, &gloader->current, 0, 0 );
 
       tt_zone_keep_cur( &loader->zone, 1 );
     }
@@ -1324,7 +1353,7 @@
 
 #endif
 
-    tt_prepare_zone( &loader->zone, &loader->gloader->base,
+    tt_prepare_zone( &loader->zone, loader->gloader, &loader->gloader->base,
                      start_point, start_contour );
 
     /* Some points are likely touched during execution of  */
@@ -2742,6 +2771,15 @@
 
     /* main loading loop */
     error = load_truetype_glyph( &loader, glyph_index, 0, FALSE );
+
+#if TT_STORED_POINTS
+    /* Diptyx: points the store could not keep or read back (the card */
+    /* failed) are not a glyph to draw: as if memory had run out, so  */
+    /* that it is loaded again rather than drawn otherwise.           */
+    if ( !error && loader.gloader->stored && ft_pstore_failed() )
+      error = FT_THROW( Out_Of_Memory );
+#endif
+
     if ( !error )
     {
       if ( glyph->format == FT_GLYPH_FORMAT_COMPOSITE )
