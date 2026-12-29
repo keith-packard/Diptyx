@@ -796,6 +796,202 @@
   }
 
 
+#if FT_STORED_POINTS
+
+  /*
+   * Diptyx: the points' records, kept in the point store (afhints.h).
+   * A point's current position is the outline's point; the rest of its
+   * record is packed into its two other positions there:
+   *
+   *   FT_PSTORE_ORG   x: flags (16 bits), in_dir, out_dir
+   *                   y: fx, fy (16 bits each)
+   *   FT_PSTORE_ORUS  x: u    y: v
+   *
+   * and its scaled position is computed from fx and fy as
+   * af_glyph_hints_reload computes it.  One glyph is hinted at a time,
+   * so the hints the points belong to are these.
+   */
+  static AF_GlyphHints  af_stored_hints;
+
+
+  static void
+  af_point_write( AF_GlyphHints  hints,
+                  FT_UInt        n )
+  {
+    const AF_PointRec*  rec   = &hints->copies[n];
+    FT_UInt             index = hints->copy_of[n] - 1;
+
+
+    ft_pstore_set( FT_PSTORE_CUR, index, rec->x, rec->y );
+    ft_pstore_set( FT_PSTORE_ORG, index,
+                   (FT_Pos)( ( (FT_ULong)rec->flags << 16 )            |
+                             ( ( (FT_ULong)rec->in_dir & 0xFFU ) << 8 ) |
+                             ( (FT_ULong)rec->out_dir & 0xFFU )         ),
+                   (FT_Pos)( ( ( (FT_ULong)rec->fx & 0xFFFFU ) << 16 ) |
+                             ( (FT_ULong)rec->fy & 0xFFFFU )           ) );
+    ft_pstore_set( FT_PSTORE_ORUS, index, rec->u, rec->v );
+  }
+
+
+  FT_LOCAL_DEF( AF_PointRec* )
+  af_point_at( AF_Point  point )
+  {
+    AF_GlyphHints     hints = af_stored_hints;
+    AF_PointRec*      rec;
+    const FT_Vector*  at;
+    FT_ULong          packed;
+    FT_UInt           n;
+
+
+    for ( n = 0; n < AF_POINT_COPIES; n++ )
+      if ( hints->copy_of[n] == point )
+        return &hints->copies[n];
+
+    n                = hints->copy_next;
+    hints->copy_next = ( n + 1 ) % AF_POINT_COPIES;
+    if ( hints->copy_of[n] )
+      af_point_write( hints, n );
+
+    hints->copy_of[n] = point;
+    rec               = &hints->copies[n];
+
+    at     = ft_pstore_point( FT_PSTORE_CUR, point - 1 );
+    rec->x = at->x;
+    rec->y = at->y;
+
+    at           = ft_pstore_point( FT_PSTORE_ORG, point - 1 );
+    packed       = (FT_ULong)at->x;
+    rec->flags   = (FT_UShort)( packed >> 16 );
+    rec->in_dir  = (FT_Char)( ( packed >> 8 ) & 0xFFU );
+    rec->out_dir = (FT_Char)( packed & 0xFFU );
+    packed       = (FT_ULong)at->y;
+    rec->fx      = (FT_Short)( packed >> 16 );
+    rec->fy      = (FT_Short)( packed & 0xFFFFU );
+
+    at     = ft_pstore_point( FT_PSTORE_ORUS, point - 1 );
+    rec->u = at->x;
+    rec->v = at->y;
+
+    rec->ox = FT_MulFix( rec->fx, hints->x_scale ) + hints->x_delta;
+    rec->oy = FT_MulFix( rec->fy, hints->y_scale ) + hints->y_delta;
+
+    return rec;
+  }
+
+
+  FT_LOCAL_DEF( void )
+  af_points_flush( void )
+  {
+    AF_GlyphHints  hints = af_stored_hints;
+    FT_UInt        n;
+
+
+    if ( !hints )
+      return;
+
+    for ( n = 0; n < AF_POINT_COPIES; n++ )
+      if ( hints->copy_of[n] )
+      {
+        af_point_write( hints, n );
+        hints->copy_of[n] = 0;
+      }
+  }
+
+
+  FT_LOCAL_DEF( void )
+  af_points_begin( AF_GlyphHints  hints,
+                   FT_Outline*    outline )
+  {
+    FT_UInt  n;
+
+
+    af_stored_hints = hints;
+    hints->outline  = outline;
+    for ( n = 0; n < AF_POINT_COPIES; n++ )
+      hints->copy_of[n] = 0;
+    hints->copy_next     = 0;
+    hints->contour_first = 0;
+    hints->contour_last  = 0;
+    hints->stored_error  = FT_Err_Ok;
+  }
+
+
+  FT_LOCAL_DEF( void )
+  af_points_forget( AF_GlyphHints  hints )
+  {
+    if ( af_stored_hints == hints )
+      af_stored_hints = NULL;
+  }
+
+
+  FT_LOCAL_DEF( AF_Point )
+  af_contour_first( FT_Int  contour )
+  {
+    FT_Outline*  outline = af_stored_hints->outline;
+
+
+    return contour ? (AF_Point)FT_OUTLINE_CONTOUR( outline, contour - 1 ) + 2
+                   : 1;
+  }
+
+
+  /* the contour `point' is in: its first and last points remembered, */
+  /* as the points of a contour are gone through one after another    */
+  static void
+  af_point_contour( AF_GlyphHints  hints,
+                    AF_Point       point )
+  {
+    FT_Outline*  outline = hints->outline;
+    FT_Int       low     = 0;
+    FT_Int       high    = outline->n_contours - 1;
+
+
+    if ( point >= hints->contour_first && point <= hints->contour_last )
+      return;
+
+    /* the first contour whose end is not before the point */
+    while ( low < high )
+    {
+      FT_Int  mid = ( low + high ) >> 1;
+
+
+      if ( (AF_Point)FT_OUTLINE_CONTOUR( outline, mid ) + 1 < point )
+        low = mid + 1;
+      else
+        high = mid;
+    }
+
+    hints->contour_first = af_contour_first( low );
+    hints->contour_last  = (AF_Point)FT_OUTLINE_CONTOUR( outline, low ) + 1;
+  }
+
+
+  FT_LOCAL_DEF( AF_Point )
+  af_point_next( AF_Point  point )
+  {
+    AF_GlyphHints  hints = af_stored_hints;
+
+
+    af_point_contour( hints, point );
+
+    return point == hints->contour_last ? hints->contour_first : point + 1;
+  }
+
+
+  FT_LOCAL_DEF( AF_Point )
+  af_point_prev( AF_Point  point )
+  {
+    AF_GlyphHints  hints = af_stored_hints;
+
+
+    af_point_contour( hints, point );
+
+    return point == hints->contour_first ? hints->contour_last : point - 1;
+  }
+
+#endif /* FT_STORED_POINTS */
+
+
   FT_LOCAL_DEF( void )
   af_glyph_hints_init( AF_GlyphHints  hints,
                        FT_Memory      memory )
@@ -838,6 +1034,13 @@
         FT_FREE( axis->edges );
     }
 
+#if FT_STORED_POINTS
+    /* Diptyx: nothing of the points or contours was allocated; the */
+    /* copies of points are of no glyph now                         */
+    af_points_forget( hints );
+    hints->max_contours = 0;
+    hints->num_contours = 0;
+#else
     if ( hints->contours != hints->embedded.contours )
       FT_FREE( hints->contours );
     if ( hints->contour_y_minima != hints->embedded.contour_y_minima )
@@ -849,6 +1052,7 @@
 
     if ( hints->points != hints->embedded.points )
       FT_FREE( hints->points );
+#endif
     hints->max_points = 0;
     hints->num_points = 0;
 
@@ -892,6 +1096,27 @@
     hints->axis[1].num_segments = 0;
     hints->axis[1].num_edges    = 0;
 
+#if FT_STORED_POINTS
+    /* Diptyx: the points are the outline's, in the point store, and */
+    /* nothing is allocated for them or for the contours (afhints.h) */
+    FT_UNUSED( old_max );
+    FT_UNUSED( new_max );
+    FT_UNUSED( memory );
+
+    if ( !FT_OUTLINE_STORED( outline ) )
+    {
+      error = FT_THROW( Unimplemented_Feature );
+      goto Exit;
+    }
+
+    hints->points           = 1;
+    hints->max_points       = outline->n_points + 2;
+    hints->contour_y_minima = hints->embedded.contour_y_minima;
+    hints->contour_y_maxima = hints->embedded.contour_y_maxima;
+    hints->max_contours     = AF_CONTOURS_EMBEDDED;
+
+    af_points_begin( hints, outline );
+#else
     /* first of all, reallocate the contours array if necessary */
     new_max = outline->n_contours;
     old_max = hints->max_contours;
@@ -957,6 +1182,8 @@
       hints->max_points = new_max;
     }
 
+#endif
+
     hints->num_points   = outline->n_points;
     hints->num_contours = outline->n_contours;
 
@@ -993,57 +1220,71 @@
 
       /* compute coordinates & Bezier flags, next and prev */
       {
-        FT_Vector*  vec           = outline->points;
-        FT_Byte*    tag           = outline->tags;
-        FT_UShort   endpoint      = outline->contours[0];
+        /* Diptyx: the outline is read through its accessors, */
+        /* wherever its points are (ftpstore.h)               */
+        FT_UShort   endpoint      = FT_OUTLINE_CONTOUR( outline, 0 );
         AF_Point    end           = points + endpoint;
         AF_Point    prev          = end;
         FT_Int      contour_index = 0;
 
 
-        for ( point = points; point < point_limit; point++, vec++, tag++ )
+        for ( point = points; point < point_limit; point++ )
         {
           FT_Pos  out_x, out_y;
 
+          FT_UInt           at_ = (FT_UInt)( point - points );
+          const FT_Vector*  vec = FT_OUTLINE_POINT( outline, at_ );
+          FT_Pos            vx  = vec->x;
+          FT_Pos            vy  = vec->y;
 
-          point->in_dir  = (FT_Char)AF_DIR_NONE;
-          point->out_dir = (FT_Char)AF_DIR_NONE;
 
-          point->fx = (FT_Short)vec->x;
-          point->fy = (FT_Short)vec->y;
-          point->ox = point->x = FT_MulFix( vec->x, x_scale ) + x_delta;
-          point->oy = point->y = FT_MulFix( vec->y, y_scale ) + y_delta;
+          AF_P( point )->in_dir  = (FT_Char)AF_DIR_NONE;
+          AF_P( point )->out_dir = (FT_Char)AF_DIR_NONE;
 
-          end->fx = (FT_Short)outline->points[endpoint].x;
-          end->fy = (FT_Short)outline->points[endpoint].y;
+          AF_P( point )->fx = (FT_Short)vx;
+          AF_P( point )->fy = (FT_Short)vy;
+          AF_P( point )->ox = AF_P( point )->x = FT_MulFix( vx, x_scale ) + x_delta;
+          AF_P( point )->oy = AF_P( point )->y = FT_MulFix( vy, y_scale ) + y_delta;
 
-          switch ( FT_CURVE_TAG( *tag ) )
+          /* Diptyx: but when it is this point, whose position in the */
+          /* outline may already be the scaled one                    */
+          if ( end != point )
           {
-          case FT_CURVE_TAG_CONIC:
-            point->flags = AF_FLAG_CONIC;
-            break;
-          case FT_CURVE_TAG_CUBIC:
-            point->flags = AF_FLAG_CUBIC;
-            break;
-          default:
-            point->flags = AF_FLAG_NONE;
+            vec = FT_OUTLINE_POINT( outline, endpoint );
+
+            AF_P( end )->fx = (FT_Short)vec->x;
+            AF_P( end )->fy = (FT_Short)vec->y;
           }
 
-          out_x = point->fx - prev->fx;
-          out_y = point->fy - prev->fy;
+          switch ( FT_CURVE_TAG( FT_OUTLINE_TAG( outline, at_ ) ) )
+          {
+          case FT_CURVE_TAG_CONIC:
+            AF_P( point )->flags = AF_FLAG_CONIC;
+            break;
+          case FT_CURVE_TAG_CUBIC:
+            AF_P( point )->flags = AF_FLAG_CUBIC;
+            break;
+          default:
+            AF_P( point )->flags = AF_FLAG_NONE;
+          }
+
+          out_x = AF_P( point )->fx - AF_P( prev )->fx;
+          out_y = AF_P( point )->fy - AF_P( prev )->fy;
 
           if ( FT_ABS( out_x ) + FT_ABS( out_y ) < near_limit )
-            prev->flags |= AF_FLAG_NEAR;
+            AF_P( prev )->flags |= AF_FLAG_NEAR;
 
-          point->prev = prev;
-          prev->next  = point;
+#if !FT_STORED_POINTS
+          AF_PREV( point ) = prev;
+          AF_NEXT( prev )  = point;
+#endif
           prev        = point;
 
           if ( point == end )
           {
             if ( ++contour_index < outline->n_contours )
             {
-              endpoint = outline->contours[contour_index];
+              endpoint = FT_OUTLINE_CONTOUR( outline, contour_index );
               end      = points + endpoint;
               prev     = end;
             }
@@ -1059,6 +1300,7 @@
         }
       }
 
+#if !FT_STORED_POINTS
       /* set up the contours array */
       {
         AF_Point*   contour       = hints->contours;
@@ -1073,6 +1315,7 @@
           idx        = *end + 1;
         }
       }
+#endif
 
       {
         /*
@@ -1089,13 +1332,16 @@
 
         FT_Int  near_limit2 = 2 * near_limit - 1;
 
-        AF_Point*  contour;
-        AF_Point*  contour_limit = hints->contours + hints->num_contours;
+        AF_ContourIter  contour;
+        AF_ContourIter  contour_limit = AF_CONTOURS_BEGIN( hints ) +
+                                          hints->num_contours;
 
 
-        for ( contour = hints->contours; contour < contour_limit; contour++ )
+        for ( contour = AF_CONTOURS_BEGIN( hints );
+              contour < contour_limit;
+              contour++ )
         {
-          AF_Point  first = *contour;
+          AF_Point  first = AF_CONTOUR_AT( hints, contour );
           AF_Point  next, prev, curr;
 
           FT_Pos  out_x, out_y;
@@ -1106,12 +1352,12 @@
           /* non-near point and adjust `first'                     */
 
           point = first;
-          prev  = first->prev;
+          prev  = AF_PREV( first );
 
           while ( prev != first )
           {
-            out_x = point->fx - prev->fx;
-            out_y = point->fy - prev->fy;
+            out_x = AF_P( point )->fx - AF_P( prev )->fx;
+            out_y = AF_P( point )->fy - AF_P( prev )->fy;
 
             /*
              * We use Taxicab metrics to measure the vector length.
@@ -1125,7 +1371,7 @@
               break;
 
             point = prev;
-            prev  = prev->prev;
+            prev  = AF_PREV( prev );
           }
 
           /* adjust first point */
@@ -1144,8 +1390,8 @@
            * `first' by default as the next non-near point.
            *
            */
-          curr->u  = (FT_Pos)( first - curr );
-          first->v = -curr->u;
+          AF_P( curr )->u  = (FT_Pos)( first - curr );
+          AF_P( first )->v = -AF_P( curr )->u;
 
           out_x = 0;
           out_y = 0;
@@ -1157,34 +1403,34 @@
 
 
             point = next;
-            next  = point->next;
+            next  = AF_NEXT( point );
 
-            out_x += next->fx - point->fx;
-            out_y += next->fy - point->fy;
+            out_x += AF_P( next )->fx - AF_P( point )->fx;
+            out_y += AF_P( next )->fy - AF_P( point )->fy;
 
             if ( FT_ABS( out_x ) + FT_ABS( out_y ) < near_limit )
             {
-              next->flags |= AF_FLAG_WEAK_INTERPOLATION;
+              AF_P( next )->flags |= AF_FLAG_WEAK_INTERPOLATION;
               continue;
             }
 
-            curr->u = (FT_Pos)( next - curr );
-            next->v = -curr->u;
+            AF_P( curr )->u = (FT_Pos)( next - curr );
+            AF_P( next )->v = -AF_P( curr )->u;
 
             out_dir = af_direction_compute( out_x, out_y );
 
             /* adjust directions for all points inbetween; */
             /* the loop also updates position of `curr'    */
-            curr->out_dir = (FT_Char)out_dir;
-            for ( curr = curr->next; curr != next; curr = curr->next )
+            AF_P( curr )->out_dir = (FT_Char)out_dir;
+            for ( curr = AF_NEXT( curr ); curr != next; curr = AF_NEXT( curr ) )
             {
-              curr->in_dir  = (FT_Char)out_dir;
-              curr->out_dir = (FT_Char)out_dir;
+              AF_P( curr )->in_dir  = (FT_Char)out_dir;
+              AF_P( curr )->out_dir = (FT_Char)out_dir;
             }
-            next->in_dir = (FT_Char)out_dir;
+            AF_P( next )->in_dir = (FT_Char)out_dir;
 
-            curr->u  = (FT_Pos)( first - curr );
-            first->v = -curr->u;
+            AF_P( curr )->u  = (FT_Pos)( first - curr );
+            AF_P( first )->v = -AF_P( curr )->u;
 
             out_x = 0;
             out_y = 0;
@@ -1203,36 +1449,36 @@
 
         for ( point = points; point < point_limit; point++ )
         {
-          if ( point->flags & AF_FLAG_WEAK_INTERPOLATION )
+          if ( AF_P( point )->flags & AF_FLAG_WEAK_INTERPOLATION )
             continue;
 
-          if ( point->in_dir  == AF_DIR_NONE &&
-               point->out_dir == AF_DIR_NONE )
+          if ( AF_P( point )->in_dir  == AF_DIR_NONE &&
+               AF_P( point )->out_dir == AF_DIR_NONE )
           {
             /* check whether both vectors point into the same quadrant */
 
             FT_Pos  in_x, in_y;
             FT_Pos  out_x, out_y;
 
-            AF_Point  next_u = point + point->u;
-            AF_Point  prev_v = point + point->v;
+            AF_Point  next_u = point + AF_P( point )->u;
+            AF_Point  prev_v = point + AF_P( point )->v;
 
 
-            in_x = point->fx - prev_v->fx;
-            in_y = point->fy - prev_v->fy;
+            in_x = AF_P( point )->fx - AF_P( prev_v )->fx;
+            in_y = AF_P( point )->fy - AF_P( prev_v )->fy;
 
-            out_x = next_u->fx - point->fx;
-            out_y = next_u->fy - point->fy;
+            out_x = AF_P( next_u )->fx - AF_P( point )->fx;
+            out_y = AF_P( next_u )->fy - AF_P( point )->fy;
 
             if ( ( in_x ^ out_x ) >= 0 && ( in_y ^ out_y ) >= 0 )
             {
               /* yes, so tag current point as weak */
               /* and update index deltas           */
 
-              point->flags |= AF_FLAG_WEAK_INTERPOLATION;
+              AF_P( point )->flags |= AF_FLAG_WEAK_INTERPOLATION;
 
-              prev_v->u = (FT_Pos)( next_u - prev_v );
-              next_u->v = -prev_v->u;
+              AF_P( prev_v )->u = (FT_Pos)( next_u - prev_v );
+              AF_P( next_u )->v = -AF_P( prev_v )->u;
             }
           }
         }
@@ -1245,18 +1491,18 @@
 
         for ( point = points; point < point_limit; point++ )
         {
-          if ( point->flags & AF_FLAG_WEAK_INTERPOLATION )
+          if ( AF_P( point )->flags & AF_FLAG_WEAK_INTERPOLATION )
             continue;
 
-          if ( point->flags & AF_FLAG_CONTROL )
+          if ( AF_P( point )->flags & AF_FLAG_CONTROL )
           {
             /* control points are always weak */
           Is_Weak_Point:
-            point->flags |= AF_FLAG_WEAK_INTERPOLATION;
+            AF_P( point )->flags |= AF_FLAG_WEAK_INTERPOLATION;
           }
-          else if ( point->out_dir == point->in_dir )
+          else if ( AF_P( point )->out_dir == AF_P( point )->in_dir )
           {
-            if ( point->out_dir != AF_DIR_NONE )
+            if ( AF_P( point )->out_dir != AF_DIR_NONE )
             {
               /* current point lies on a horizontal or          */
               /* vertical segment (but doesn't start or end it) */
@@ -1264,27 +1510,27 @@
             }
 
             {
-              AF_Point  next_u = point + point->u;
-              AF_Point  prev_v = point + point->v;
+              AF_Point  next_u = point + AF_P( point )->u;
+              AF_Point  prev_v = point + AF_P( point )->v;
 
 
-              if ( ft_corner_is_flat( point->fx  - prev_v->fx,
-                                      point->fy  - prev_v->fy,
-                                      next_u->fx - point->fx,
-                                      next_u->fy - point->fy ) )
+              if ( ft_corner_is_flat( AF_P( point )->fx  - AF_P( prev_v )->fx,
+                                      AF_P( point )->fy  - AF_P( prev_v )->fy,
+                                      AF_P( next_u )->fx - AF_P( point )->fx,
+                                      AF_P( next_u )->fy - AF_P( point )->fy ) )
               {
                 /* either the `in' or the `out' vector is much more  */
                 /* dominant than the other one, so tag current point */
                 /* as weak and update index deltas                   */
 
-                prev_v->u = (FT_Pos)( next_u - prev_v );
-                next_u->v = -prev_v->u;
+                AF_P( prev_v )->u = (FT_Pos)( next_u - prev_v );
+                AF_P( next_u )->v = -AF_P( prev_v )->u;
 
                 goto Is_Weak_Point;
               }
             }
           }
-          else if ( point->in_dir == -point->out_dir )
+          else if ( AF_P( point )->in_dir == -AF_P( point )->out_dir )
           {
             /* current point forms a spike */
             goto Is_Weak_Point;
@@ -1306,22 +1552,42 @@
   {
     AF_Point    point = hints->points;
     AF_Point    limit = point + hints->num_points;
+#if FT_STORED_POINTS
+    /* Diptyx: the points' positions are the outline's already, once */
+    /* the copies of them are written back; the tags are set as      */
+    /* below, in the store                                           */
+    FT_UNUSED( outline );
+
+    for ( ; point < limit; point++ )
+    {
+      FT_UShort  flags = AF_P( point )->flags;
+
+
+      ft_pstore_set_tag( point - 1,
+                         flags & AF_FLAG_CONIC ? FT_CURVE_TAG_CONIC
+                           : flags & AF_FLAG_CUBIC ? FT_CURVE_TAG_CUBIC
+                                                   : FT_CURVE_TAG_ON );
+    }
+
+    af_points_flush();
+#else
     FT_Vector*  vec   = outline->points;
     FT_Byte*    tag   = outline->tags;
 
 
     for ( ; point < limit; point++, vec++, tag++ )
     {
-      vec->x = point->x;
-      vec->y = point->y;
+      vec->x = AF_P( point )->x;
+      vec->y = AF_P( point )->y;
 
-      if ( point->flags & AF_FLAG_CONIC )
+      if ( AF_P( point )->flags & AF_FLAG_CONIC )
         tag[0] = FT_CURVE_TAG_CONIC;
-      else if ( point->flags & AF_FLAG_CUBIC )
+      else if ( AF_P( point )->flags & AF_FLAG_CUBIC )
         tag[0] = FT_CURVE_TAG_CUBIC;
       else
         tag[0] = FT_CURVE_TAG_ON;
     }
+#endif
   }
 
 
@@ -1361,13 +1627,13 @@
         point = first;
         for (;;)
         {
-          point->x      = edge->pos;
-          point->flags |= AF_FLAG_TOUCH_X;
+          AF_P( point )->x      = edge->pos;
+          AF_P( point )->flags |= AF_FLAG_TOUCH_X;
 
           if ( point == last )
             break;
 
-          point = point->next;
+          point = AF_NEXT( point );
         }
       }
     }
@@ -1387,13 +1653,13 @@
         point = first;
         for (;;)
         {
-          point->y      = edge->pos;
-          point->flags |= AF_FLAG_TOUCH_Y;
+          AF_P( point )->y      = edge->pos;
+          AF_P( point )->flags |= AF_FLAG_TOUCH_Y;
 
           if ( point == last )
             break;
 
-          point = point->next;
+          point = AF_NEXT( point );
         }
       }
     }
@@ -1439,24 +1705,24 @@
         FT_Pos  delta;
 
 
-        if ( point->flags & touch_flag )
+        if ( AF_P( point )->flags & touch_flag )
           continue;
 
         /* if this point is candidate to weak interpolation, we       */
         /* interpolate it after all strong points have been processed */
 
-        if ( ( point->flags & AF_FLAG_WEAK_INTERPOLATION ) )
+        if ( ( AF_P( point )->flags & AF_FLAG_WEAK_INTERPOLATION ) )
           continue;
 
         if ( dim == AF_DIMENSION_VERT )
         {
-          u  = point->fy;
-          ou = point->oy;
+          u  = AF_P( point )->fy;
+          ou = AF_P( point )->oy;
         }
         else
         {
-          u  = point->fx;
-          ou = point->ox;
+          u  = AF_P( point )->fx;
+          ou = AF_P( point )->ox;
         }
 
         fu = u;
@@ -1568,11 +1834,11 @@
       Store_Point:
         /* save the point position */
         if ( dim == AF_DIMENSION_HORZ )
-          point->x = u;
+          AF_P( point )->x = u;
         else
-          point->y = u;
+          AF_P( point )->y = u;
 
-        point->flags |= touch_flag;
+        AF_P( point )->flags |= touch_flag;
       }
     }
   }
@@ -1595,17 +1861,17 @@
                 AF_Point  ref )
   {
     AF_Point  p;
-    FT_Pos    delta = ref->u - ref->v;
+    FT_Pos    delta = AF_P( ref )->u - AF_P( ref )->v;
 
 
     if ( delta == 0 )
       return;
 
     for ( p = p1; p < ref; p++ )
-      p->u = p->v + delta;
+      AF_P( p )->u = AF_P( p )->v + delta;
 
     for ( p = ref + 1; p <= p2; p++ )
-      p->u = p->v + delta;
+      AF_P( p )->u = AF_P( p )->v + delta;
   }
 
 
@@ -1629,17 +1895,17 @@
     if ( p1 > p2 )
       return;
 
-    if ( ref1->v > ref2->v )
+    if ( AF_P( ref1 )->v > AF_P( ref2 )->v )
     {
       p    = ref1;
       ref1 = ref2;
       ref2 = p;
     }
 
-    v1 = ref1->v;
-    v2 = ref2->v;
-    u1 = ref1->u;
-    u2 = ref2->u;
+    v1 = AF_P( ref1 )->v;
+    v2 = AF_P( ref2 )->v;
+    u1 = AF_P( ref1 )->u;
+    u2 = AF_P( ref2 )->u;
     d1 = u1 - v1;
     d2 = u2 - v2;
 
@@ -1647,7 +1913,7 @@
     {
       for ( p = p1; p <= p2; p++ )
       {
-        u = p->v;
+        u = AF_P( p )->v;
 
         if ( u <= v1 )
           u += d1;
@@ -1656,7 +1922,7 @@
         else
           u = u1;
 
-        p->u = u;
+        AF_P( p )->u = u;
       }
     }
     else
@@ -1666,7 +1932,7 @@
 
       for ( p = p1; p <= p2; p++ )
       {
-        u = p->v;
+        u = AF_P( p )->v;
 
         if ( u <= v1 )
           u += d1;
@@ -1675,7 +1941,7 @@
         else
           u = u1 + FT_MulFix( u - v1, scale );
 
-        p->u = u;
+        AF_P( p )->u = u;
       }
     }
   }
@@ -1690,8 +1956,8 @@
   {
     AF_Point   points        = hints->points;
     AF_Point   point_limit   = points + hints->num_points;
-    AF_Point*  contour       = hints->contours;
-    AF_Point*  contour_limit = contour + hints->num_contours;
+    AF_ContourIter  contour       = AF_CONTOURS_BEGIN( hints );
+    AF_ContourIter  contour_limit = contour + hints->num_contours;
     FT_UInt    touch_flag;
     AF_Point   point;
     AF_Point   end_point;
@@ -1706,8 +1972,8 @@
 
       for ( point = points; point < point_limit; point++ )
       {
-        point->u = point->x;
-        point->v = point->ox;
+        AF_P( point )->u = AF_P( point )->x;
+        AF_P( point )->v = AF_P( point )->ox;
       }
     }
     else
@@ -1716,8 +1982,8 @@
 
       for ( point = points; point < point_limit; point++ )
       {
-        point->u = point->y;
-        point->v = point->oy;
+        AF_P( point )->u = AF_P( point )->y;
+        AF_P( point )->v = AF_P( point )->oy;
       }
     }
 
@@ -1726,8 +1992,8 @@
       AF_Point  first_touched, last_touched;
 
 
-      point       = *contour;
-      end_point   = point->prev;
+      point       = AF_CONTOUR_AT( hints, contour );
+      end_point   = AF_PREV( point );
       first_point = point;
 
       /* find first touched point */
@@ -1736,7 +2002,7 @@
         if ( point > end_point )  /* no touched point in contour */
           goto NextContour;
 
-        if ( point->flags & touch_flag )
+        if ( AF_P( point )->flags & touch_flag )
           break;
 
         point++;
@@ -1751,7 +2017,7 @@
 
         /* skip any touched neighbours */
         while ( point < end_point                    &&
-                ( point[1].flags & touch_flag ) != 0 )
+                ( AF_P( point + 1 )->flags & touch_flag ) != 0 )
           point++;
 
         last_touched = point;
@@ -1763,7 +2029,7 @@
           if ( point > end_point )
             goto EndContour;
 
-          if ( ( point->flags & touch_flag ) != 0 )
+          if ( ( AF_P( point )->flags & touch_flag ) != 0 )
             break;
 
           point++;
@@ -1798,12 +2064,12 @@
     if ( dim == AF_DIMENSION_HORZ )
     {
       for ( point = points; point < point_limit; point++ )
-        point->x = point->u;
+        AF_P( point )->x = AF_P( point )->u;
     }
     else
     {
       for ( point = points; point < point_limit; point++ )
-        point->y = point->u;
+        AF_P( point )->y = AF_P( point )->u;
     }
   }
 

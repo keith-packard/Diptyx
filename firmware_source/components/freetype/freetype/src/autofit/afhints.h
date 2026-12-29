@@ -20,6 +20,7 @@
 #define AFHINTS_H_
 
 #include "aftypes.h"
+#include <freetype/internal/ftpstore.h>   /* Diptyx: the point store */
 
 FT_BEGIN_HEADER
 
@@ -235,7 +236,38 @@ FT_BEGIN_HEADER
 #define AF_EDGE_NO_BLUE  ( 1U << 4 ) /* do not align edge to blue zone     */
 
 
+  /*
+   * Diptyx: the autohinter keeps a record of 44 bytes for each of a
+   * glyph's points, in an array as large as the glyph (56 KB for the
+   * largest of 133 fonts' glyphs).  Without PSRAM (FT_STORED_POINTS) a
+   * glyph's points are in the point store (ftpstore.h), and so is what
+   * the autohinter keeps of each: its current position is the outline's
+   * point itself, which is thus hinted in place, and its flags,
+   * directions, position in font units, and the two working
+   * coordinates are packed into the point's two other positions there,
+   * which an unhinted outline does not use.  Its scaled position is
+   * computed from the one in font units, and its neighbors in its
+   * contour from the contours' ends.
+   *
+   * So an AF_Point is not a pointer there but the point's number and
+   * one more (zero being no point), and all the code reaches a point's
+   * fields through AF_P( point ), which gives a copy of the record,
+   * written back when the copy is given to another point, a few points
+   * later: good for a statement, never kept.  With arrays, AF_P( point )
+   * is the pointer itself, and the code is FreeType's own.
+   */
+#if FT_STORED_POINTS
+
+  typedef FT_UInt  AF_Point;
+
+#define AF_POINT_COPIES  8
+
+#else
+
   typedef struct AF_PointRec_*    AF_Point;
+
+#endif
+
   typedef struct AF_SegmentRec_*  AF_Segment;
   typedef struct AF_EdgeRec_*     AF_Edge;
 
@@ -251,8 +283,10 @@ FT_BEGIN_HEADER
     FT_Pos     x, y;     /* current position                            */
     FT_Pos     u, v;     /* current (x,y) or (y,x) depending on context */
 
+#if !FT_STORED_POINTS
     AF_Point   next;     /* next point in contour     */
     AF_Point   prev;     /* previous point in contour */
+#endif
 
 #ifdef FT_DEBUG_AUTOFIT
     /* track `before' and `after' edges for strong points */
@@ -261,6 +295,61 @@ FT_BEGIN_HEADER
 #endif
 
   } AF_PointRec;
+
+
+#if FT_STORED_POINTS
+
+  /* point `point's record, a copy (see above) */
+  FT_LOCAL( AF_PointRec* )
+  af_point_at( AF_Point  point );
+
+  /* the points after and before it in its contour */
+  FT_LOCAL( AF_Point )
+  af_point_next( AF_Point  point );
+
+  FT_LOCAL( AF_Point )
+  af_point_prev( AF_Point  point );
+
+  /* every copy written back, before the outline's points are read */
+  FT_LOCAL( void )
+  af_points_flush( void );
+
+  /* the hints whose points these are, from now on, and no longer */
+  FT_LOCAL( void )
+  af_points_begin( struct AF_GlyphHintsRec_*  hints,
+                   FT_Outline*                outline );
+
+  FT_LOCAL( void )
+  af_points_forget( struct AF_GlyphHintsRec_*  hints );
+
+#define AF_P( point )     af_point_at( point )
+#define AF_NEXT( point )  af_point_next( point )
+#define AF_PREV( point )  af_point_prev( point )
+
+  /* a contour's first point, in place of an array of them, and the */
+  /* contours gone through by number                                 */
+  FT_LOCAL( AF_Point )
+  af_contour_first( FT_Int  contour );
+
+  typedef FT_Int  AF_ContourIter;
+
+#define AF_CONTOUR( hints, n )         af_contour_first( n )
+#define AF_CONTOURS_BEGIN( hints )     0
+#define AF_CONTOUR_AT( hints, iter )   af_contour_first( iter )
+
+#else /* !FT_STORED_POINTS */
+
+#define AF_P( point )     ( point )
+#define AF_NEXT( point )  ( (point)->next )
+#define AF_PREV( point )  ( (point)->prev )
+
+  typedef AF_Point*  AF_ContourIter;
+
+#define AF_CONTOUR( hints, n )         ( (hints)->contours[n] )
+#define AF_CONTOURS_BEGIN( hints )     ( (hints)->contours )
+#define AF_CONTOUR_AT( hints, iter )   ( *(iter) )
+
+#endif /* !FT_STORED_POINTS */
 
 
   typedef struct  AF_SegmentRec_
@@ -334,8 +423,15 @@ FT_BEGIN_HEADER
   } AF_AxisHintsRec, *AF_AxisHints;
 
 
+#if FT_STORED_POINTS
+  /* Diptyx: no point's record is in the hints, and of the contours */
+  /* only their extremes, for as many contours as these             */
+#define AF_POINTS_EMBEDDED      1
+#define AF_CONTOURS_EMBEDDED   32
+#else
 #define AF_POINTS_EMBEDDED     96   /* number of embedded points   */
 #define AF_CONTOURS_EMBEDDED    8   /* number of embedded contours */
+#endif
 
   typedef struct  AF_GlyphHintsRec_
   {
@@ -363,6 +459,20 @@ FT_BEGIN_HEADER
     FT_UInt32        other_flags;   /* free for style-specific */
                                     /* implementations         */
     AF_StyleMetrics  metrics;
+
+#if FT_STORED_POINTS
+    /* Diptyx: the outline whose points these are, the copies of the  */
+    /* points' records in use and whose each is (AF_P), the contour   */
+    /* a neighbor was last asked for in, and a want of memory met     */
+    /* where no error could be returned                               */
+    FT_Outline*      outline;
+    AF_Point         copy_of[AF_POINT_COPIES];
+    AF_PointRec      copies[AF_POINT_COPIES];
+    FT_UInt          copy_next;
+    AF_Point         contour_first;
+    AF_Point         contour_last;
+    FT_Error         stored_error;
+#endif
 
     /* Some arrays to avoid allocation penalty.           */
     /* The `embedded' structure must be the last element! */

@@ -808,7 +808,7 @@
     {
       AF_Point  pt   = seg->first;
       AF_Point  last = seg->last;
-      FT_UInt   f0   = pt->flags & AF_FLAG_CONTROL;
+      FT_UInt   f0   = AF_P( pt )->flags & AF_FLAG_CONTROL;
       FT_UInt   f1;
 
 
@@ -816,8 +816,8 @@
 
       for ( ; pt != last; f0 = f1 )
       {
-        pt = pt->next;
-        f1 = pt->flags & AF_FLAG_CONTROL;
+        pt = AF_NEXT( pt );
+        f1 = AF_P( pt )->flags & AF_FLAG_CONTROL;
 
         if ( !f0 && !f1 )
           break;
@@ -2202,19 +2202,19 @@
           {
             if ( dim == AF_DIMENSION_HORZ )
             {
-              point->x      = edge->pos;
-              point->flags |= AF_FLAG_TOUCH_X;
+              AF_P( point )->x      = edge->pos;
+              AF_P( point )->flags |= AF_FLAG_TOUCH_X;
             }
             else
             {
-              point->y      = edge->pos;
-              point->flags |= AF_FLAG_TOUCH_Y;
+              AF_P( point )->y      = edge->pos;
+              AF_P( point )->flags |= AF_FLAG_TOUCH_Y;
             }
 
             if ( point == seg->last )
               break;
 
-            point = point->next;
+            point = AF_NEXT( point );
           }
 
           seg = seg->edge_next;
@@ -2235,19 +2235,19 @@
           {
             if ( dim == AF_DIMENSION_HORZ )
             {
-              point->x     += delta;
-              point->flags |= AF_FLAG_TOUCH_X;
+              AF_P( point )->x     += delta;
+              AF_P( point )->flags |= AF_FLAG_TOUCH_X;
             }
             else
             {
-              point->y     += delta;
-              point->flags |= AF_FLAG_TOUCH_Y;
+              AF_P( point )->y     += delta;
+              AF_P( point )->flags |= AF_FLAG_TOUCH_Y;
             }
 
             if ( point == seg->last )
               break;
 
-            point = point->next;
+            point = AF_NEXT( point );
           }
 
           seg = seg->edge_next;

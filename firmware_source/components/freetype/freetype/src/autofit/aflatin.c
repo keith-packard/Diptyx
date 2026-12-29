@@ -1563,8 +1563,8 @@
     FT_Error         error         = FT_Err_Ok;
     AF_Segment       segment       = NULL;
     AF_SegmentRec    seg0;
-    AF_Point*        contour       = hints->contours;
-    AF_Point*        contour_limit = contour + hints->num_contours;
+    AF_ContourIter   contour       = AF_CONTOURS_BEGIN( hints );
+    AF_ContourIter   contour_limit = contour + hints->num_contours;
     AF_Direction     major_dir, segment_dir;
 
     FT_Pos  flat_threshold = FLAT_THRESHOLD( metrics->units_per_em );
@@ -1588,8 +1588,8 @@
 
       for ( ; point < limit; point++ )
       {
-        point->u = point->fx;
-        point->v = point->fy;
+        AF_P( point )->u = AF_P( point )->fx;
+        AF_P( point )->v = AF_P( point )->fy;
       }
     }
     else
@@ -1600,16 +1600,16 @@
 
       for ( ; point < limit; point++ )
       {
-        point->u = point->fy;
-        point->v = point->fx;
+        AF_P( point )->u = AF_P( point )->fy;
+        AF_P( point )->v = AF_P( point )->fx;
       }
     }
 
     /* do each contour separately */
     for ( ; contour < contour_limit; contour++ )
     {
-      AF_Point  point   = contour[0];
-      AF_Point  last    = point->prev;
+      AF_Point  point   = AF_CONTOUR_AT( hints, contour );
+      AF_Point  last    = AF_PREV( point );
       int       on_edge = 0;
 
       /* we call values measured along a segment (point->v)    */
@@ -1638,19 +1638,19 @@
       FT_Pos     prev_max_on_coord = max_on_coord;
 
 
-      if ( !( point->flags & AF_FLAG_IGNORE )    &&
-           FT_ABS( last->out_dir )  == major_dir &&
-           FT_ABS( point->out_dir ) == major_dir )
+      if ( !( AF_P( point )->flags & AF_FLAG_IGNORE )    &&
+           FT_ABS( AF_P( last )->out_dir )  == major_dir &&
+           FT_ABS( AF_P( point )->out_dir ) == major_dir )
       {
         /* we are already on an edge, try to locate its start */
         last = point;
 
         for (;;)
         {
-          point = point->prev;
-          if ( FT_ABS( point->out_dir ) != major_dir )
+          point = AF_PREV( point );
+          if ( FT_ABS( AF_P( point )->out_dir ) != major_dir )
           {
-            point = point->next;
+            point = AF_NEXT( point );
             break;
           }
           if ( point == last )
@@ -1669,44 +1669,44 @@
         if ( on_edge )
         {
           /* get minimum and maximum position */
-          u = point->u;
+          u = AF_P( point )->u;
           if ( u < min_pos )
             min_pos = u;
           if ( u > max_pos )
             max_pos = u;
 
           /* get minimum and maximum coordinate together with flags */
-          v = point->v;
+          v = AF_P( point )->v;
           if ( v < min_coord )
           {
             min_coord = v;
-            min_flags = point->flags;
+            min_flags = AF_P( point )->flags;
           }
           if ( v > max_coord )
           {
             max_coord = v;
-            max_flags = point->flags;
+            max_flags = AF_P( point )->flags;
           }
 
           /* get minimum and maximum coordinate of `on' points */
-          if ( !( point->flags & AF_FLAG_CONTROL ) )
+          if ( !( AF_P( point )->flags & AF_FLAG_CONTROL ) )
           {
-            v = point->v;
+            v = AF_P( point )->v;
             if ( v < min_on_coord )
               min_on_coord = v;
             if ( v > max_on_coord )
               max_on_coord = v;
           }
 
-          if ( point->flags & AF_FLAG_IGNORE ||
-               point->out_dir != segment_dir ||
+          if ( AF_P( point )->flags & AF_FLAG_IGNORE ||
+               AF_P( point )->out_dir != segment_dir ||
                point == last )
           {
             /* check whether the new segment's start point is identical to */
             /* the previous segment's end point; for example, this might   */
             /* happen for spikes                                           */
 
-            if ( point->flags & AF_FLAG_IGNORE        ||
+            if ( AF_P( point )->flags & AF_FLAG_IGNORE        ||
                  !prev_segment                        ||
                  segment->first != prev_segment->last )
             {
@@ -1743,7 +1743,7 @@
               /* points are the same: we don't create a new segment but */
               /* merge the current segment with the previous one        */
 
-              if ( prev_segment->last->in_dir == point->in_dir )
+              if ( AF_P( prev_segment->last )->in_dir == AF_P( point )->in_dir )
               {
                 /* we have identical directions (this can happen for       */
                 /* degenerate outlines that move zig-zag along the main    */
@@ -1868,10 +1868,10 @@
         /* if we are not on an edge, check whether the major direction */
         /* coincides with the current point's `out' direction, or      */
         /* whether we have a single-point contour                      */
-        if ( !( point->flags & AF_FLAG_IGNORE )        &&
+        if ( !( AF_P( point )->flags & AF_FLAG_IGNORE )        &&
              !on_edge                                  &&
-             ( FT_ABS( point->out_dir ) == major_dir ||
-               point == point->prev                  ) )
+             ( FT_ABS( AF_P( point )->out_dir ) == major_dir ||
+               point == AF_PREV( point )                  ) )
         {
           /*
            * For efficiency, we restrict the number of segments to 1000,
@@ -1899,7 +1899,7 @@
           }
 
           /* this is the start of a new segment! */
-          segment_dir = (AF_Direction)point->out_dir;
+          segment_dir = (AF_Direction)AF_P( point )->out_dir;
 
           error = af_axis_hints_new_segment( axis, memory, &segment );
           if ( error )
@@ -1917,32 +1917,32 @@
           if ( prev_segment )
             prev_segment = segment - 1;
 
-          min_pos   = max_pos   = point->u;
-          min_coord = max_coord = point->v;
-          min_flags = max_flags = point->flags;
+          min_pos   = max_pos   = AF_P( point )->u;
+          min_coord = max_coord = AF_P( point )->v;
+          min_flags = max_flags = AF_P( point )->flags;
 
-          if ( point->flags & AF_FLAG_CONTROL )
+          if ( AF_P( point )->flags & AF_FLAG_CONTROL )
           {
             min_on_coord =  32000;
             max_on_coord = -32000;
           }
           else
-            min_on_coord = max_on_coord = point->v;
+            min_on_coord = max_on_coord = AF_P( point )->v;
 
           on_edge = 1;
 
-          if ( point == point->prev )
+          if ( point == AF_PREV( point ) )
           {
             /* we have a one-point segment: this is a one-point */
             /* contour with `in' and `out' direction set to     */
             /* AF_DIR_NONE                                      */
             segment->pos = (FT_Short)min_pos;
 
-            if (point->flags & AF_FLAG_CONTROL)
+            if (AF_P( point )->flags & AF_FLAG_CONTROL)
               segment->flags |= AF_EDGE_ROUND;
 
-            segment->min_coord = (FT_Short)point->v;
-            segment->max_coord = (FT_Short)point->v;
+            segment->min_coord = (FT_Short)AF_P( point )->v;
+            segment->max_coord = (FT_Short)AF_P( point )->v;
             segment->height = 0;
 
             on_edge = 0;
@@ -1950,7 +1950,7 @@
           }
         }
 
-        point = point->next;
+        point = AF_NEXT( point );
       }
 
     } /* contours */
@@ -1967,8 +1967,8 @@
       {
         AF_Point  first   = segment->first;
         AF_Point  last    = segment->last;
-        FT_Pos    first_v = first->v;
-        FT_Pos    last_v  = last->v;
+        FT_Pos    first_v = AF_P( first )->v;
+        FT_Pos    last_v  = AF_P( last )->v;
 
 
         if ( first_v < last_v )
@@ -1976,30 +1976,30 @@
           AF_Point  p;
 
 
-          p = first->prev;
-          if ( p->v < first_v )
+          p = AF_PREV( first );
+          if ( AF_P( p )->v < first_v )
             segment->height = (FT_Short)( segment->height +
-                                          ( ( first_v - p->v ) >> 1 ) );
+                                          ( ( first_v - AF_P( p )->v ) >> 1 ) );
 
-          p = last->next;
-          if ( p->v > last_v )
+          p = AF_NEXT( last );
+          if ( AF_P( p )->v > last_v )
             segment->height = (FT_Short)( segment->height +
-                                          ( ( p->v - last_v ) >> 1 ) );
+                                          ( ( AF_P( p )->v - last_v ) >> 1 ) );
         }
         else
         {
           AF_Point  p;
 
 
-          p = first->prev;
-          if ( p->v > first_v )
+          p = AF_PREV( first );
+          if ( AF_P( p )->v > first_v )
             segment->height = (FT_Short)( segment->height +
-                                          ( ( p->v - first_v ) >> 1 ) );
+                                          ( ( AF_P( p )->v - first_v ) >> 1 ) );
 
-          p = last->next;
-          if ( p->v < last_v )
+          p = AF_NEXT( last );
+          if ( AF_P( p )->v < last_v )
             segment->height = (FT_Short)( segment->height +
-                                          ( ( last_v - p->v ) >> 1 ) );
+                                          ( ( last_v - AF_P( p )->v ) >> 1 ) );
         }
       }
     }
@@ -2783,8 +2783,8 @@
     {
       do
       {
-        point->y = ADD_LONG( point->y, movement );
-        point    = point->next;
+        AF_P( point )->y = ADD_LONG( AF_P( point )->y, movement );
+        point    = AF_NEXT( point );
 
       } while ( point != first_point );
     }
@@ -2808,7 +2808,7 @@
 
       if ( min_y < max_y &&
            min_y > limit )
-        af_move_contour_vertically( hints->contours[contour],
+        af_move_contour_vertically( AF_CONTOUR( hints, contour ),
                                     delta );
     }
   }
@@ -2830,7 +2830,7 @@
 
       if ( min_y < max_y &&
            max_y < limit )
-        af_move_contour_vertically( hints->contours[contour],
+        af_move_contour_vertically( AF_CONTOUR( hints, contour ),
                                     -delta );
     }
   }
@@ -2849,21 +2849,21 @@
       FT_Pos  min_y = FT_LONG_MAX;
       FT_Pos  max_y = FT_LONG_MIN;
 
-      AF_Point  first_point = hints->contours[contour];
+      AF_Point  first_point = AF_CONTOUR( hints, contour );
       AF_Point  point       = first_point;
 
 
-      if ( !first_point || first_point->next->next == first_point )
+      if ( !first_point || AF_NEXT( AF_NEXT( first_point ) ) == first_point )
         goto End_loop;
 
       do
       {
-        if ( point->y < min_y )
-          min_y = point->y;
-        if ( point->y > max_y )
-          max_y = point->y;
+        if ( AF_P( point )->y < min_y )
+          min_y = AF_P( point )->y;
+        if ( AF_P( point )->y > max_y )
+          max_y = AF_P( point )->y;
 
-        point = point->next;
+        point = AF_NEXT( point );
 
       } while ( point != first_point );
 
@@ -3146,17 +3146,17 @@
   af_touch_contour( AF_GlyphHints  hints,
                     FT_Int         contour )
   {
-    AF_Point  first_point = hints->contours[contour];
+    AF_Point  first_point = AF_CONTOUR( hints, contour );
     AF_Point  p           = first_point;
 
 
     do
     {
-      p = p->next;
+      p = AF_NEXT( p );
 
-      p->flags |= AF_FLAG_IGNORE;
-      if ( !( p->flags & AF_FLAG_CONTROL ) )
-        p->flags |= AF_FLAG_TOUCH_Y;
+      AF_P( p )->flags |= AF_FLAG_IGNORE;
+      if ( !( AF_P( p )->flags & AF_FLAG_CONTROL ) )
+        AF_P( p )->flags |= AF_FLAG_TOUCH_Y;
 
     } while ( p != first_point );
   }
@@ -3212,7 +3212,7 @@
   af_latin_stretch_top_tilde( AF_GlyphHints  hints,
                               FT_Int         tilde_contour )
   {
-    AF_Point  p           = hints->contours[tilde_contour];
+    AF_Point  p           = AF_CONTOUR( hints, tilde_contour );
     AF_Point  first_point = p;
 
     FT_Pos  min_y = hints->contour_y_minima[tilde_contour];
@@ -3246,32 +3246,32 @@
     /* must be round extrema.                                         */
     do
     {
-      p = p->next;
+      p = AF_NEXT( p );
 
-      if ( !( p->flags & AF_FLAG_CONTROL )          &&
-           p->prev->y == p->y && p->next->y == p->y &&
-           p->y != min_y && p->y != max_y           &&
-           p->prev->flags & AF_FLAG_CONTROL         &&
-           p->next->flags & AF_FLAG_CONTROL         )
+      if ( !( AF_P( p )->flags & AF_FLAG_CONTROL )          &&
+           AF_P( AF_PREV( p ) )->y == AF_P( p )->y && AF_P( AF_NEXT( p ) )->y == AF_P( p )->y &&
+           AF_P( p )->y != min_y && AF_P( p )->y != max_y           &&
+           AF_P( AF_PREV( p ) )->flags & AF_FLAG_CONTROL         &&
+           AF_P( AF_NEXT( p ) )->flags & AF_FLAG_CONTROL         )
       {
         /* This point could be a candidate.  Find the next and previous */
         /* on-curve points, and make sure they are both either above or */
         /* below the point, then make the measurement.                  */
-        AF_Point  prev_on = p->prev;
-        AF_Point  next_on = p->next;
+        AF_Point  prev_on = AF_PREV( p );
+        AF_Point  next_on = AF_NEXT( p );
 
         FT_Pos  measurement;
 
 
-        while ( prev_on->flags & AF_FLAG_CONTROL )
-          prev_on = prev_on->prev;
-        while ( next_on->flags & AF_FLAG_CONTROL )
-          next_on = next_on->next;
+        while ( AF_P( prev_on )->flags & AF_FLAG_CONTROL )
+          prev_on = AF_PREV( prev_on );
+        while ( AF_P( next_on )->flags & AF_FLAG_CONTROL )
+          next_on = AF_NEXT( next_on );
 
-        if ( next_on->y > p->y && prev_on->y > p->y )
-          measurement = SUB_LONG( p->y, min_y );
-        else if ( next_on->y < p->y && prev_on->y < p->y )
-          measurement = SUB_LONG( max_y, p->y );
+        if ( AF_P( next_on )->y > AF_P( p )->y && AF_P( prev_on )->y > AF_P( p )->y )
+          measurement = SUB_LONG( AF_P( p )->y, min_y );
+        else if ( AF_P( next_on )->y < AF_P( p )->y && AF_P( prev_on )->y < AF_P( p )->y )
+          measurement = SUB_LONG( max_y, AF_P( p )->y );
         else
           continue;
 
@@ -3309,11 +3309,11 @@
     p = first_point;
     do
     {
-      p    = p->next;
+      p    = AF_NEXT( p );
       /* We adjust the height of the diacritic only, which means */
       /* we are never dealing with (valid) large numbers and can */
       /* thus avoid `FT_MulFix`.                                 */
-      p->y = ADD_LONG( MUL_LONG( SUB_LONG( p->y,
+      AF_P( p )->y = ADD_LONG( MUL_LONG( SUB_LONG( AF_P( p )->y,
                                            min_y ),
                                  target_height ) / height,
                        min_y );
@@ -3328,7 +3328,7 @@
   af_latin_stretch_bottom_tilde( AF_GlyphHints  hints,
                                  FT_Int         tilde_contour )
   {
-    AF_Point  p           = hints->contours[tilde_contour];
+    AF_Point  p           = AF_CONTOUR( hints, tilde_contour );
     AF_Point  first_point = p;
 
     FT_Pos  min_y = hints->contour_y_minima[tilde_contour];
@@ -3353,29 +3353,29 @@
 
     do
     {
-      p = p->next;
+      p = AF_NEXT( p );
 
-      if ( !( p->flags & AF_FLAG_CONTROL )          &&
-           p->prev->y == p->y && p->next->y == p->y &&
-           p->y != min_y && p->y != max_y           &&
-           p->prev->flags & AF_FLAG_CONTROL         &&
-           p->next->flags & AF_FLAG_CONTROL         )
+      if ( !( AF_P( p )->flags & AF_FLAG_CONTROL )          &&
+           AF_P( AF_PREV( p ) )->y == AF_P( p )->y && AF_P( AF_NEXT( p ) )->y == AF_P( p )->y &&
+           AF_P( p )->y != min_y && AF_P( p )->y != max_y           &&
+           AF_P( AF_PREV( p ) )->flags & AF_FLAG_CONTROL         &&
+           AF_P( AF_NEXT( p ) )->flags & AF_FLAG_CONTROL         )
       {
-        AF_Point  prev_on = p->prev;
-        AF_Point  next_on = p->next;
+        AF_Point  prev_on = AF_PREV( p );
+        AF_Point  next_on = AF_NEXT( p );
 
         FT_Pos  measurement;
 
 
-        while ( prev_on->flags & AF_FLAG_CONTROL )
-          prev_on = prev_on->prev;
-        while ( next_on->flags & AF_FLAG_CONTROL )
-          next_on = next_on->next;
+        while ( AF_P( prev_on )->flags & AF_FLAG_CONTROL )
+          prev_on = AF_PREV( prev_on );
+        while ( AF_P( next_on )->flags & AF_FLAG_CONTROL )
+          next_on = AF_NEXT( next_on );
 
-        if ( next_on->y > p->y && prev_on->y > p->y )
-          measurement = SUB_LONG( p->y, min_y );
-        else if ( next_on->y < p->y && prev_on->y < p->y )
-          measurement = SUB_LONG( max_y, p->y );
+        if ( AF_P( next_on )->y > AF_P( p )->y && AF_P( prev_on )->y > AF_P( p )->y )
+          measurement = SUB_LONG( AF_P( p )->y, min_y );
+        else if ( AF_P( next_on )->y < AF_P( p )->y && AF_P( prev_on )->y < AF_P( p )->y )
+          measurement = SUB_LONG( max_y, AF_P( p )->y );
         else
           continue;
 
@@ -3406,8 +3406,8 @@
     p = first_point;
     do
     {
-      p    = p->next;
-      p->y = ADD_LONG( MUL_LONG( SUB_LONG( p->y,
+      p    = AF_NEXT( p );
+      AF_P( p )->y = ADD_LONG( MUL_LONG( SUB_LONG( AF_P( p )->y,
                                            max_y ),
                                  target_height ) / height,
                        max_y );
@@ -3445,11 +3445,11 @@
   af_latin_align_top_tilde( AF_GlyphHints  hints,
                             FT_Int         tilde_contour )
   {
-    AF_Point  p           = hints->contours[tilde_contour];
+    AF_Point  p           = AF_CONTOUR( hints, tilde_contour );
     AF_Point  first_point = p;
 
-    FT_Pos  min_y = p->y;
-    FT_Pos  max_y = p->y;
+    FT_Pos  min_y = AF_P( p )->y;
+    FT_Pos  max_y = AF_P( p )->y;
 
     FT_Pos  min_y_rounded;
     FT_Pos  delta;
@@ -3459,11 +3459,11 @@
     /* Find vertical extrema of the (now stretched) tilde contour. */
     do
     {
-      p = p->next;
-      if ( p->y < min_y )
-        min_y = p->y;
-      if ( p->y > max_y )
-        max_y = p->y;
+      p = AF_NEXT( p );
+      if ( AF_P( p )->y < min_y )
+        min_y = AF_P( p )->y;
+      if ( AF_P( p )->y > max_y )
+        max_y = AF_P( p )->y;
 
     } while ( p != first_point );
 
@@ -3487,11 +3487,11 @@
   af_latin_align_bottom_tilde( AF_GlyphHints  hints,
                                FT_Int         tilde_contour )
   {
-    AF_Point  p           = hints->contours[tilde_contour];
+    AF_Point  p           = AF_CONTOUR( hints, tilde_contour );
     AF_Point  first_point = p;
 
-    FT_Pos  min_y = p->y;
-    FT_Pos  max_y = p->y;
+    FT_Pos  min_y = AF_P( p )->y;
+    FT_Pos  max_y = AF_P( p )->y;
 
     FT_Pos  max_y_rounded;
     FT_Pos  delta;
@@ -3500,11 +3500,11 @@
 
     do
     {
-      p = p->next;
-      if ( p->y < min_y )
-        min_y = p->y;
-      if ( p->y > max_y )
-        max_y = p->y;
+      p = AF_NEXT( p );
+      if ( AF_P( p )->y < min_y )
+        min_y = AF_P( p )->y;
+      if ( AF_P( p )->y > max_y )
+        max_y = AF_P( p )->y;
 
     } while ( p != first_point );
 
@@ -3540,32 +3540,32 @@
 
     for ( contour = 0; contour < hints->num_contours; contour++ )
     {
-      AF_Point  first_point = hints->contours[contour];
+      AF_Point  first_point = AF_CONTOUR( hints, contour );
       AF_Point  p           = first_point;
 
 
       /* Ignore dimensionless contours (i.e., contours with only one or */
       /* two points).                                                   */
-      if ( first_point->next->next == first_point )
+      if ( AF_NEXT( AF_NEXT( first_point ) ) == first_point )
         continue;
 
       do
       {
-        p = p->next;
+        p = AF_NEXT( p );
 
         if ( contour == contour_index )
         {
-          if ( p->x < contour_min_x )
-            contour_min_x = p->x;
-          if ( p->x > contour_max_x )
-            contour_max_x = p->x;
+          if ( AF_P( p )->x < contour_min_x )
+            contour_min_x = AF_P( p )->x;
+          if ( AF_P( p )->x > contour_max_x )
+            contour_max_x = AF_P( p )->x;
         }
         else
         {
-          if ( p->x < others_min_x )
-            others_min_x = p->x;
-          if ( p->x > others_max_x )
-            others_max_x = p->x;
+          if ( AF_P( p )->x < others_min_x )
+            others_min_x = AF_P( p )->x;
+          if ( AF_P( p )->x > others_max_x )
+            others_max_x = AF_P( p )->x;
         }
       } while ( p != first_point );
     }
@@ -4680,33 +4680,33 @@
           if ( delta < 64 + 32 )
           {
             /* take care of outline orientation while computing extrema */
-            min_pos = FT_MIN( FT_MIN( FT_MIN( top->first->first->v,
-                                              top->first->last->v ),
-                                      FT_MIN( top->last->first->v,
-                                              top->last->last->v ) ),
-                              FT_MIN( FT_MIN( bottom->first->first->v,
-                                              bottom->first->last->v ),
-                                      FT_MIN( bottom->last->first->v,
-                                              bottom->last->last->v ) ) );
-            max_pos = FT_MAX( FT_MAX( FT_MAX( top->first->first->v,
-                                              top->first->last->v ),
-                                      FT_MAX( top->last->first->v,
-                                              top->last->last->v ) ),
-                              FT_MAX( FT_MAX( bottom->first->first->v,
-                                              bottom->first->last->v ),
-                                      FT_MAX( bottom->last->first->v,
-                                              bottom->last->last->v ) ) );
+            min_pos = FT_MIN( FT_MIN( FT_MIN( AF_P( top->first->first )->v,
+                                              AF_P( top->first->last )->v ),
+                                      FT_MIN( AF_P( top->last->first )->v,
+                                              AF_P( top->last->last )->v ) ),
+                              FT_MIN( FT_MIN( AF_P( bottom->first->first )->v,
+                                              AF_P( bottom->first->last )->v ),
+                                      FT_MIN( AF_P( bottom->last->first )->v,
+                                              AF_P( bottom->last->last )->v ) ) );
+            max_pos = FT_MAX( FT_MAX( FT_MAX( AF_P( top->first->first )->v,
+                                              AF_P( top->first->last )->v ),
+                                      FT_MAX( AF_P( top->last->first )->v,
+                                              AF_P( top->last->last )->v ) ),
+                              FT_MAX( FT_MAX( AF_P( bottom->first->first )->v,
+                                              AF_P( bottom->first->last )->v ),
+                                      FT_MAX( AF_P( bottom->last->first )->v,
+                                              AF_P( bottom->last->last )->v ) ) );
 
             for ( e = bottom + 1; e < top; e++ )
             {
-              FT_Pos  e_min = FT_MIN( FT_MIN( e->first->first->v,
-                                              e->first->last->v ),
-                                      FT_MIN( e->last->first->v,
-                                              e->last->last->v ) );
-              FT_Pos  e_max = FT_MAX( FT_MAX( e->first->first->v,
-                                              e->first->last->v ),
-                                      FT_MAX( e->last->first->v,
-                                              e->last->last->v ) );
+              FT_Pos  e_min = FT_MIN( FT_MIN( AF_P( e->first->first )->v,
+                                              AF_P( e->first->last )->v ),
+                                      FT_MIN( AF_P( e->last->first )->v,
+                                              AF_P( e->last->last )->v ) );
+              FT_Pos  e_max = FT_MAX( FT_MAX( AF_P( e->first->first )->v,
+                                              AF_P( e->first->last )->v ),
+                                      FT_MAX( AF_P( e->last->first )->v,
+                                              AF_P( e->last->last )->v ) );
 
               if ( !( ( e_min < min_pos && e_max < min_pos ) ||
                       ( e_min > max_pos && e_max > max_pos ) ) )
