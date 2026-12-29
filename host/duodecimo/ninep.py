@@ -81,7 +81,10 @@ class Reader:
 class Client:
     """A session with the file server; use as a context manager."""
 
-    def __init__(self, port, msize=16384, timeout=30, console=False):
+    def __init__(self, port, msize=16384, timeout=30, console=False, private=None):
+        # private: "ro" or "rw" shows the firmware's own data (book_data), read-only or not;
+        # hidden otherwise.
+        self.private = private
         self.port = serial.Serial()
         self.port.port = port
         self.port.baudrate = 115200
@@ -178,7 +181,8 @@ class Client:
         return size
 
     def attach(self, fid):
-        return self.rpc(Tattach, struct.pack("<II", fid, NOFID) + _s(os.environ.get("USER", "diptyx")) + _s("") +
+        aname = "private=" + self.private if self.private else ""
+        return self.rpc(Tattach, struct.pack("<II", fid, NOFID) + _s(os.environ.get("USER", "diptyx")) + _s(aname) +
                         struct.pack("<I", os.getuid() if hasattr(os, "getuid") else 0)).qid()
 
     def walk(self, path, fid=None):

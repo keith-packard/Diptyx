@@ -204,15 +204,38 @@ static void noteChange(const std::string &path, bool removed, bool isDir)
 
 // --- Paths ---
 
+// The firmware's own data (book_data: records, caches, passwords and logins) is hidden, unless
+// the attach's aname asks for it (private=ro, private=rw; readAname): shown, for a developer at
+// the cable to read what the firmware keeps, read-only unless asked for read-write, as the
+// firmware has its files open while it runs. Reset with each session.
+enum class Private { HIDDEN, READ, WRITE };
+static Private privateData = Private::HIDDEN;
+static const char PRIVATE_DIR[] = "book_data";
+
+// Whether path is the firmware's own data, or within it.
+static bool isPrivate(const std::string &path)
+{
+    size_t root = strlen(ROOT), name = sizeof PRIVATE_DIR - 1;
+    return path.size() >= root + 1 + name && path.compare(0, root, ROOT) == 0 && path[root] == '/' &&
+           strncasecmp(path.c_str() + root + 1, PRIVATE_DIR, name) == 0 &&
+           (path.size() == root + 1 + name || path[root + 1 + name] == '/');
+}
+
+// Whether a write to path is refused: the firmware's data shown read-only.
+static bool readOnly(const std::string &path)
+{
+    return privateData != Private::WRITE && isPrivate(path);
+}
+
 // Whether a name may be seen: not Windows' volume information, and not the firmware's own
-// data (passwords and logins live there) at the card's top level. Names starting with a dot
+// data at the card's top level, unless the session asked for it. Names starting with a dot
 // are ordinary files to a mounting system (rsync's temporary files, editors' backups, a
 // desktop's trash), unlike over Wi-Fi, so they are shown; the library skips them anyway.
 static bool visible(const std::string &dir, const char *name)
 {
     if (!name[0] || !strcmp(name, ".") || !strcmp(name, "..") ||
         strcasecmp(name, "System Volume Information") == 0) return false;
-    if (dir == ROOT && strcasecmp(name, "book_data") == 0) return false;
+    if (dir == ROOT && strcasecmp(name, PRIVATE_DIR) == 0 && privateData == Private::HIDDEN) return false;
     return !strchr(name, '/') && !strchr(name, '\\');
 }
 
@@ -447,6 +470,7 @@ static void resetSession()
     fids.clear();
     holdsFiles = false;
     presented = Presented();
+    privateData = Private::HIDDEN;
 }
 
 // --- Transport ---
@@ -767,6 +791,7 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
         // Truncating the open book moves it aside, as writing over it does; its times alone
         // stay as they are.
         bool moved = false;
+        if (readOnly(f->path)) return fail(L_EROFS);
         if (isProtected(f->path)) {
             if (!(valid & 0x8) && (valid & 0x20)) return fail(L_EBUSY);
             if ((valid & 0x8) && !(moved = moveAside(f->path))) return fail(L_EBUSY);
@@ -801,6 +826,7 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
             f->hasPending = false;
         } else {
             bool moved = false;
+            if (writes(flags) && readOnly(f->path)) return fail(L_EROFS);
             if (writes(flags) && isProtected(f->path) && !(moved = moveAside(f->path))) return fail(L_EBUSY);
             if (openFiles() >= MAX_OPEN_FILES) return fail(L_EMFILE);
             f->fd = open(f->path.c_str(), (localFlags(flags) & ~(O_CREAT | O_EXCL)) | (moved ? O_CREAT : 0), 0644);
@@ -822,6 +848,7 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
         if (!f->isDir || f->fd >= 0 || f->dir) return fail(L_EINVAL);
         if (!visible(f->path, name.c_str())) return fail(L_EACCES);
         std::string path = f->path + "/" + name;
+        if (readOnly(path)) return fail(L_EROFS);
         if (isProtected(path) && !moveAside(path)) return fail(L_EBUSY);
         if (openFiles() >= MAX_OPEN_FILES) return fail(L_EMFILE);
         int fd = open(path.c_str(), localFlags(flags) | O_CREAT, 0644);
@@ -982,6 +1009,7 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
         if (late) return fail(late);
         if (type == Tremove) {
             if (path == ROOT) return fail(L_EACCES);
+            if (readOnly(path)) return fail(L_EROFS);
             if (isProtected(path) || openFd(path) >= 0) return fail(L_EBUSY);
             if ((isDir ? rmdir(path.c_str()) : unlink(path.c_str())) != 0) return fail(linuxErrno(errno));
             noteChange(path, true, false);
@@ -1021,6 +1049,7 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
         if (!f->isDir) return fail(L_ENOTDIR);
         if (!visible(f->path, name.c_str())) return fail(L_EACCES);
         std::string path = f->path + "/" + name;
+        if (readOnly(path)) return fail(L_EROFS);
         if (mkdir(path.c_str(), 0755) != 0) return fail(linuxErrno(errno));
         struct stat st;
         describe(path, st);
@@ -1049,6 +1078,7 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
             to = nd->path + "/" + newname;
         }
         if (!in.ok) return fail(L_EPROTO);
+        if (readOnly(from) || readOnly(to)) return fail(L_EROFS);
         if (isProtected(from) || openFd(from) >= 0 || openFd(to) >= 0) return fail(L_EBUSY);
         if (isProtected(to) && !moveAside(to)) return fail(L_EBUSY);
         struct stat st;
@@ -1077,6 +1107,7 @@ static void handle(In &in, Out &o, uint8_t type, uint16_t tag)
         if (!in.ok) return fail(L_EPROTO);
         if (!visible(d->path, name.c_str())) return fail(L_ENOENT);
         std::string path = d->path + "/" + name;
+        if (readOnly(path)) return fail(L_EROFS);
         if (isProtected(path) || openFd(path) >= 0) return fail(L_EBUSY);
         if (((flags & 0x200) ? rmdir(path.c_str()) : unlink(path.c_str())) != 0) return fail(linuxErrno(errno));
         noteChange(path, true, false);
@@ -1279,8 +1310,8 @@ static int hexDigit(char c)
 
 // The aname's key=value pairs, separated by ";", each value percent-encoded (so a time zone
 // rule's commas survive the comma-separated mount options): time and tz set the clock; uid,
-// gid (decimal), dmode, and fmode (octal) give every file its owner and modes (Presented).
-// Unknown keys are ignored.
+// gid (decimal), dmode, and fmode (octal) give every file its owner and modes (Presented);
+// private (ro or rw) shows the firmware's own data (privateData). Unknown keys are ignored.
 static void readAname(const std::string &aname)
 {
     time_t seconds = 0;
@@ -1303,6 +1334,7 @@ static void readAname(const std::string &aname)
             else value += pair[i];
         }
         if (key == "time") seconds = (time_t)strtoll(value.c_str(), nullptr, 10);
+        else if (key == "private") privateData = value == "rw" ? Private::WRITE : value == "ro" ? Private::READ : Private::HIDDEN;
         else if (key == "tz") zone = value;
         else if (key == "uid" || key == "gid" || key == "dmode" || key == "fmode") {
             char *end;

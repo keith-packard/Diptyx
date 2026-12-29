@@ -112,6 +112,19 @@ The same for folders alone; by default
 .BI fmask= bits
 The same for files alone; by default
 .BR umask= 's.
+.TP
+.BR private=ro " or " private=rw
+Shows the firmware's own folder,
+.BR book_data ,
+which it otherwise hides: the books' records, its caches, and the
+logins it keeps.
+With
+.BR ro ,
+nothing in it can be changed, as the firmware has its files open
+while it runs; with
+.BR rw ,
+it can.
+For examining what the firmware keeps, not for daily use.
 .RE
 .IP
 Without them, a mount by a user other than root (an

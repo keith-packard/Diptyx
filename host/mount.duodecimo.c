@@ -234,6 +234,9 @@ int main(int argc, char **argv)
     // attaching as themselves). Without them the user is attached alone, as above.
     const char *uid_text = NULL, *gid_text = NULL, *umask_text = NULL, *dmask_text = NULL, *fmask_text = NULL;
     bool access = false, aname_given = false;
+    // private=ro or private=rw: the firmware's own data (book_data) shown, read-only or not,
+    // for a developer to read what it keeps; hidden otherwise.
+    const char *private_text = NULL;
     // console: the port is an Xteink X3's only one, its console, which serves 9P once asked.
     bool console = false;
     size_t count = 0;
@@ -253,6 +256,8 @@ int main(int argc, char **argv)
             fmask_text = option + 6;
         else if (!strcmp(option, "console"))
             console = true;
+        else if (!strncmp(option, "private=", 8))
+            private_text = option + 8;
         else {
             aname_given |= !strncmp(option, "aname=", 6);
             if (!strncmp(option, "access=", 7) || !strncmp(option, "uname=", 6))
@@ -266,6 +271,10 @@ int main(int argc, char **argv)
         fail("-o", "uid=, gid=, and the masks set access= and uname= themselves");
     if (masked && aname_given)
         fail("-o", "the masks are sent in the aname, so they cannot be given with aname=");
+    if (private_text && strcmp(private_text, "ro") && strcmp(private_text, "rw"))
+        fail("-o", "private= takes ro or rw");
+    if (private_text && aname_given)
+        fail("-o", "private= is sent in the aname, so it cannot be given with aname=");
     unsigned umask_bits = umask_text ? mask_of("umask=", umask_text) : 022;
     unsigned dmode = 0777 & ~(dmask_text ? mask_of("dmask=", dmask_text) : umask_bits);
     unsigned fmode = 0666 & ~(fmask_text ? mask_of("fmask=", fmask_text) : umask_bits);
@@ -310,8 +319,8 @@ int main(int argc, char **argv)
         char rule[96] = "", encoded[300], *aname;
         bool zoned = zone_rule(rule, sizeof rule);
         encode(encoded, sizeof encoded, rule);
-        if (asprintf(&aname, "aname=time=%lld%s%s%s", (long long)time(NULL), zoned ? ";tz=" : "", zoned ? encoded : "",
-                     presented) < 0)
+        if (asprintf(&aname, "aname=time=%lld%s%s%s%s%s", (long long)time(NULL), zoned ? ";tz=" : "", zoned ? encoded : "",
+                     presented, private_text ? ";private=" : "", private_text ? private_text : "") < 0)
             fail(port, strerror(ENOMEM));
         kept[count++] = aname;
     }
