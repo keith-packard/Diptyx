@@ -3454,7 +3454,12 @@
     exc->IP = ADD_LONG( exc->IP, args[0] );
     if ( exc->IP < 0                                             ||
          ( exc->callTop > 0                                    &&
+#if TT_SHARED_STACK
+           /* Diptyx: the call's copy of it (ttinterp.h) */
+           exc->IP > exc->callStack[exc->callTop - 1].Def_End  ) )
+#else
            exc->IP > exc->callStack[exc->callTop - 1].Def->end ) )
+#endif
     {
       exc->error = FT_THROW( Bad_Argument );
       return;
@@ -3513,13 +3518,109 @@
    * Opcode range: 0x2C
    * Stack:        uint32 -->
    */
+  /* Diptyx: the function and instruction definitions are reached     */
+  /* through these alone: definition `index' (the functions, then the */
+  /* instructions from `maxFDefs' on) as a record, and one changed    */
+  /* written back.  Without PSRAM a record read is a copy of what is  */
+  /* kept (ttinterp.h's TT_DefKeptRec), good until one more is read.  */
+#if TT_SHARED_STACK
+
+  static TT_DefRecord*
+  tt_def_at( TT_ExecContext  exc,
+             FT_UInt         index )
+  {
+    TT_DefRecord*  def = &exc->defCopy[exc->defNext];
+
+
+    exc->defNext ^= 1;
+
+    if ( index < exc->keptDefs )
+    {
+      const TT_DefKeptRec*  kept = &exc->defs[index];
+
+
+      def->start  = (FT_Long)kept->start;
+      def->end    = (FT_Long)kept->end;
+      def->opc    = kept->opc;
+      def->range  = kept->range;
+      def->active = kept->active;
+    }
+    else
+    {
+      FT_ULong  at   = exc->defsAt + 3 * (FT_ULong)( index - exc->keptDefs );
+      FT_ULong  rest = (FT_ULong)ft_wstore_get( at + 2 );
+
+
+      def->start  = ft_wstore_get( at );
+      def->end    = ft_wstore_get( at + 1 );
+      def->opc    = (FT_UInt)( rest & 0xFFFFU );
+      def->range  = (FT_Int)( ( rest >> 16 ) & 0xFFU );
+      def->active = FT_BOOL( rest >> 24 );
+    }
+
+    return def;
+  }
+
+
+  static void
+  tt_def_put( TT_ExecContext       exc,
+              FT_UInt              index,
+              const TT_DefRecord*  def )
+  {
+    if ( index < exc->keptDefs )
+    {
+      TT_DefKeptRec*  kept = &exc->defs[index];
+
+
+      kept->start  = (FT_ULong)def->start;
+      kept->end    = (FT_ULong)def->end;
+      kept->opc    = (FT_UShort)def->opc;
+      kept->range  = (FT_Byte)def->range;
+      kept->active = def->active;
+    }
+    else
+    {
+      FT_ULong  at = exc->defsAt + 3 * (FT_ULong)( index - exc->keptDefs );
+
+
+      ft_wstore_set( at, def->start );
+      ft_wstore_set( at + 1, def->end );
+      ft_wstore_set( at + 2,
+                     (FT_Long)( ( (FT_ULong)def->opc & 0xFFFFU )           |
+                                ( ( (FT_ULong)def->range & 0xFFU ) << 16 ) |
+                                ( def->active ? 1UL << 24 : 0 )            ) );
+    }
+  }
+
+#define TT_DEF_AT( exc, index )        tt_def_at( exc, index )
+#define TT_DEF_PUT( exc, index, def )  tt_def_put( exc, index, def )
+#define TT_CALL_SET_DEF( call, def )         \
+          do                                 \
+          {                                  \
+            (call)->Def_Start = (def)->start; \
+            (call)->Def_End   = (def)->end;   \
+          } while ( 0 )
+#define TT_CALL_DEF_START( call )      ( (call)->Def_Start )
+#define TT_NO_DEFS( exc )              ( (exc)->maxFDefs + (exc)->maxIDefs == 0 )
+
+#else /* !TT_SHARED_STACK */
+
+#define TT_DEF_AT( exc, index )        ( (exc)->FDefs + (index) )
+#define TT_DEF_PUT( exc, index, def )  do { } while ( 0 )
+#define TT_CALL_SET_DEF( call, def )   ( (call)->Def = (def) )
+#define TT_CALL_DEF_START( call )      ( (call)->Def->start )
+#define TT_NO_DEFS( exc )              ( !(exc)->FDefs )
+
+#endif /* !TT_SHARED_STACK */
+
+
   static void
   Ins_FDEF( TT_ExecContext  exc,
             FT_Long*        args )
   {
     FT_ULong       n;
-    TT_DefRecord*  rec;
-    TT_DefRecord*  limit;
+    TT_DefRecord*  rec = NULL;
+    FT_UInt        i;
 
 
     /* FDEF is only allowed in `prep' or `fpgm' */
@@ -3532,17 +3633,22 @@
     /* some font programs are broken enough to redefine functions! */
     /* We will then parse the current table.                       */
 
-    rec   = exc->FDefs;
-    limit = FT_OFFSET( rec, exc->numFDefs );
-    n     = (FT_ULong)args[0];
+    n = (FT_ULong)args[0];
 
-    for ( ; rec < limit; rec++ )
-    {
-      if ( rec->opc == n )
-        break;
-    }
+    /* Diptyx: by index (above), and not at all for a number greater */
+    /* than any defined, as nearly every one is: each record looked  */
+    /* at may be read from the word store                            */
+    if ( exc->numFDefs && n > exc->maxFunc )
+      i = exc->numFDefs;
+    else
+      for ( i = 0; i < exc->numFDefs; i++ )
+      {
+        rec = TT_DEF_AT( exc, i );
+        if ( rec->opc == n )
+          break;
+      }
 
-    if ( rec == limit )
+    if ( i == exc->numFDefs )
     {
       /* check that there is enough room for new functions */
       if ( exc->numFDefs >= exc->maxFDefs )
@@ -3550,6 +3656,7 @@
         exc->error = FT_THROW( Too_Many_Function_Defs );
         return;
       }
+      rec = TT_DEF_AT( exc, i );
       exc->numFDefs++;
     }
 
@@ -3565,6 +3672,7 @@
     rec->opc    = (FT_UInt16)n;
     rec->start  = exc->IP + 1;
     rec->active = TRUE;
+    TT_DEF_PUT( exc, i, rec );
 
     if ( n > exc->maxFunc )
       exc->maxFunc = (FT_UInt16)n;
@@ -3583,6 +3691,7 @@
 
       case 0x2D:   /* ENDF */
         rec->end = exc->IP;
+        TT_DEF_PUT( exc, i, rec );
         return;
 
       default:
@@ -3619,7 +3728,7 @@
     if ( pRec->Cur_Count > 0 )
     {
       exc->callTop++;
-      exc->IP     = pRec->Def->start;
+      exc->IP     = TT_CALL_DEF_START( pRec );
       exc->length = 0;
     }
     else
@@ -3657,7 +3766,7 @@
     if ( BOUNDSL( F, exc->maxFunc + 1 ) )
       goto Fail;
 
-    if ( !exc->FDefs )
+    if ( TT_NO_DEFS( exc ) )
       goto Fail;
 
     /* Except for some old Apple fonts, all functions in a TrueType */
@@ -3669,20 +3778,23 @@
     /*                                                              */
     /* If this isn't true, we need to look up the function table.   */
 
-    def = exc->FDefs + F;
-    if ( exc->maxFunc + 1 != exc->numFDefs || def->opc != F )
+    def = NULL;
+    if ( exc->maxFunc + 1 == exc->numFDefs )
+      def = TT_DEF_AT( exc, (FT_UInt)F );
+    if ( !def || def->opc != F )
     {
       /* look up the FDefs table */
-      TT_DefRecord*  limit;
+      FT_UInt  i;
 
 
-      def   = exc->FDefs;
-      limit = def + exc->numFDefs;
+      for ( i = 0; i < exc->numFDefs; i++ )
+      {
+        def = TT_DEF_AT( exc, i );
+        if ( def->opc == F )
+          break;
+      }
 
-      while ( def < limit && def->opc != F )
-        def++;
-
-      if ( def == limit )
+      if ( i == exc->numFDefs )
         goto Fail;
     }
 
@@ -3702,7 +3814,7 @@
     pCrec->Caller_Range = exc->curRange;
     pCrec->Caller_IP    = exc->IP + 1;
     pCrec->Cur_Count    = 1;
-    pCrec->Def          = def;
+    TT_CALL_SET_DEF( pCrec, def );
 
     exc->callTop++;
 
@@ -3744,20 +3856,23 @@
     /*                                                              */
     /* If this isn't true, we need to look up the function table.   */
 
-    def = FT_OFFSET( exc->FDefs, F );
-    if ( exc->maxFunc + 1 != exc->numFDefs || def->opc != F )
+    def = NULL;
+    if ( exc->maxFunc + 1 == exc->numFDefs )
+      def = TT_DEF_AT( exc, (FT_UInt)F );
+    if ( !def || def->opc != F )
     {
       /* look up the FDefs table */
-      TT_DefRecord*  limit;
+      FT_UInt  i;
 
 
-      def   = exc->FDefs;
-      limit = FT_OFFSET( def, exc->numFDefs );
+      for ( i = 0; i < exc->numFDefs; i++ )
+      {
+        def = TT_DEF_AT( exc, i );
+        if ( def->opc == F )
+          break;
+      }
 
-      while ( def < limit && def->opc != F )
-        def++;
-
-      if ( def == limit )
+      if ( i == exc->numFDefs )
         goto Fail;
     }
 
@@ -3779,7 +3894,7 @@
       pCrec->Caller_Range = exc->curRange;
       pCrec->Caller_IP    = exc->IP + 1;
       pCrec->Cur_Count    = (FT_Int)args[0];
-      pCrec->Def          = def;
+      TT_CALL_SET_DEF( pCrec, def );
 
       exc->callTop++;
 
@@ -3807,8 +3922,8 @@
   Ins_IDEF( TT_ExecContext  exc,
             FT_Long*        args )
   {
-    TT_DefRecord*  def;
-    TT_DefRecord*  limit;
+    TT_DefRecord*  def = NULL;
+    FT_UInt        i;
 
 
     /* we enable IDEF only in `prep' or `fpgm' */
@@ -3820,14 +3935,15 @@
 
     /*  First of all, look for the same function in our table */
 
-    def   = exc->IDefs;
-    limit = FT_OFFSET( def, exc->numIDefs );
-
-    for ( ; def < limit; def++ )
+    /* Diptyx: by index (TT_DEF_AT), after the functions */
+    for ( i = 0; i < exc->numIDefs; i++ )
+    {
+      def = TT_DEF_AT( exc, exc->maxFDefs + i );
       if ( def->opc == (FT_ULong)args[0] )
         break;
+    }
 
-    if ( def == limit )
+    if ( i == exc->numIDefs )
     {
       /* check that there is enough room for a new instruction */
       if ( exc->numIDefs >= exc->maxIDefs )
@@ -3835,6 +3951,7 @@
         exc->error = FT_THROW( Too_Many_Instruction_Defs );
         return;
       }
+      def = TT_DEF_AT( exc, exc->maxFDefs + i );
       exc->numIDefs++;
     }
 
@@ -3849,6 +3966,7 @@
     def->start  = exc->IP + 1;
     def->range  = exc->curRange;
     def->active = TRUE;
+    TT_DEF_PUT( exc, exc->maxFDefs + i, def );
 
     if ( (FT_ULong)args[0] > exc->maxIns )
       exc->maxIns = (FT_Byte)args[0];
@@ -3867,6 +3985,7 @@
 
       case 0x2D:   /* ENDF */
         def->end = exc->IP;
+        TT_DEF_PUT( exc, exc->maxFDefs + i, def );
         return;
 
       default:
@@ -7066,12 +7185,14 @@
   static void
   Ins_UNKNOWN( TT_ExecContext  exc )
   {
-    TT_DefRecord*  def   = exc->IDefs;
-    TT_DefRecord*  limit = FT_OFFSET( def, exc->numIDefs );
+    FT_UInt  i;
 
 
-    for ( ; def < limit; def++ )
+    for ( i = 0; i < exc->numIDefs; i++ )
     {
+      TT_DefRecord*  def = TT_DEF_AT( exc, exc->maxFDefs + i );
+
+
       if ( (FT_Byte)def->opc == exc->opcode && def->active )
       {
         TT_CallRec*  call;
@@ -7088,7 +7209,7 @@
         call->Caller_Range = exc->curRange;
         call->Caller_IP    = exc->IP + 1;
         call->Cur_Count    = 1;
-        call->Def          = def;
+        TT_CALL_SET_DEF( call, def );
 
         Ins_Goto_CodeRange( exc, def->range, def->start );
 

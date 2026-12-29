@@ -100,6 +100,24 @@ FT_BEGIN_HEADER
 
   } TT_DefRecord, *TT_DefArray;
 
+#if TT_SHARED_STACK
+  /* Diptyx: without PSRAM a definition is kept as these twelve bytes, */
+  /* where a record is 20: a font may define any number of functions   */
+  /* (the DejaVu faces have 141, 2.8 KB), and the size's memory holds  */
+  /* the first of them, the word store (ftpstore.h) the rest, three    */
+  /* words each.  The interpreter reads one as a copy (ttinterp.c's    */
+  /* tt_def_at) and writes it back.                                    */
+  typedef struct  TT_DefKeptRec_
+  {
+    FT_ULong   start;
+    FT_ULong   end;
+    FT_UShort  opc;
+    FT_Byte    range;
+    FT_Bool    active;
+
+  } TT_DefKeptRec;
+#endif
+
 
   /**************************************************************************
    *
@@ -233,7 +251,12 @@ FT_BEGIN_HEADER
     FT_Long  Caller_IP;
     FT_Long  Cur_Count;
 
+#if TT_SHARED_STACK
+    FT_Long  Def_Start;  /* Diptyx: where the FDEF or IDEF starts and */
+    FT_Long  Def_End;    /* ends, as its record may not be in memory  */
+#else
     TT_DefRecord  *Def; /* either FDEF or IDEF */
+#endif
 
   } TT_CallRec, *TT_CallStack;
 
@@ -281,6 +304,16 @@ FT_BEGIN_HEADER
     FT_Long            stackBase;
     FT_ULong           stackAt;    /* where in the store               */
     FT_ULong           undoAt;     /* and where the notes are          */
+
+    /* Diptyx: the function and instruction definitions as they are   */
+    /* kept (TT_DefKeptRec): the first `keptDefs' here, the rest in   */
+    /* the word store from `defsAt'; `FDefs' and `IDefs' are unused.  */
+    /* `defCopy' is the records read last (tt_def_at).                */
+    TT_DefKeptRec*     defs;
+    FT_UInt            keptDefs;
+    FT_ULong           defsAt;
+    TT_DefRecord       defCopy[2];
+    FT_UInt            defNext;
 #endif
 
     FT_Long            args;

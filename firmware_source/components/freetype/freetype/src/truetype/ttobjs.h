@@ -282,11 +282,12 @@ FT_BEGIN_HEADER
   /* back all at once as the size lets go of its state.  Making a size's */
   /* state again, as text changes faces within a page, then allocates    */
   /* nothing, and cannot be refused.  A font sizes all of it, and may    */
-  /* make it any size: what the slot has no room for of the twilight     */
-  /* zone, the storage, and the CVT is kept in the word store, on the    */
-  /* card (tt_size_init_bytecode), so those need no memory beyond the    */
-  /* slot; the context and the function definitions are still taken      */
-  /* from the face's memory when the slot has no room for them.          */
+  /* make it any size: what the slot has no room for of the function     */
+  /* definitions, the twilight zone, the storage, and the CVT is kept in */
+  /* the word store, on the card (tt_size_init_bytecode), so they need   */
+  /* no memory beyond the slot.  Only the context and its call stack,    */
+  /* which no font sizes, could be taken from the face's memory, were    */
+  /* the slot not there.                                                 */
   /*                                                                     */
   /* And the interpreter's stack is on the C stack while a program runs  */
   /* (TT_Run_Context), TT_STACK_ON_STACK elements at most, where the     */

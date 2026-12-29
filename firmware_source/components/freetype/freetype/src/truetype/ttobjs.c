@@ -1364,10 +1364,11 @@
       /* it is this size's alone, the one that keeps its state      */
       ft_wstore_discard();
       exec->stack = NULL;
+      FT_FREE( exec->defs );
 #else
       FT_FREE( exec->stack );
-#endif
       FT_FREE( exec->FDefs );
+#endif
 
       TT_Done_Context( exec );
       size->context = NULL;
@@ -1434,10 +1435,32 @@
     exec->maxFDefs = maxp->maxFunctionDefs;
     exec->maxIDefs = maxp->maxInstructionDefs;
 
+#if TT_SHARED_STACK
+    {
+      /* Diptyx: as they are kept (ttinterp.h's TT_DefKeptRec), and no  */
+      /* more of them than half the room the size's slot has: the rest  */
+      /* are in the word store, as a font may define any number.        */
+      FT_ULong  defs = (FT_ULong)exec->maxFDefs + exec->maxIDefs;
+      FT_ULong  room = tt_hint_slot_room( size->hint_memory ) / 2 /
+                         sizeof ( TT_DefKeptRec );
+
+
+      if ( defs > room )
+        defs = room;
+#ifdef TT_KEPT_CELLS_MOST
+      if ( defs > TT_KEPT_CELLS_MOST )   /* for testing the word store */
+        defs = TT_KEPT_CELLS_MOST;
+#endif
+      if ( defs && FT_NEW_ARRAY( exec->defs, defs ) )
+        goto Fail;
+      exec->keptDefs = (FT_UInt)defs;
+    }
+#else
     if ( FT_NEW_ARRAY( exec->FDefs, exec->maxFDefs + exec->maxIDefs ) )
       goto Fail;
 
     exec->IDefs = exec->FDefs + exec->maxFDefs;
+#endif
 
     exec->numFDefs = 0;
     exec->numIDefs = 0;
@@ -1560,13 +1583,16 @@
       exec->keptCells = cells;
 
       /* where each lies in the store: the cells, the zone's points, */
-      /* the stack's depths, and the notes last, as they have no     */
-      /* number                                                      */
+      /* the stack's depths, the definitions, and the notes last, as */
+      /* they have no number                                         */
       size->twilight.spilt_at = TT_KEPT_CELLS( exec ) - cells;
       exec->stackAt           = size->twilight.spilt_at +
                                   ( n_twilight - held ) * TT_ZONE_SPILT_WORDS;
       /* (nearly all of a stack may lie beneath its window) */
-      exec->undoAt            = exec->stackAt + (FT_ULong)exec->stackMost;
+      exec->defsAt            = exec->stackAt + (FT_ULong)exec->stackMost;
+      exec->undoAt            = exec->defsAt +
+                                  3 * ( (FT_ULong)exec->maxFDefs +
+                                          exec->maxIDefs - exec->keptDefs );
     }
 #else
     error = tt_glyphzone_new( memory, n_twilight, 0, &size->twilight );
