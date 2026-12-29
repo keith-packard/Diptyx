@@ -744,9 +744,10 @@ void *Memory::Pool::allocate(size_t bytes, bool giveWay)
     void *block = tlsf_malloc(s.tlsf, bytes);
     // Else a page more, or a run of them for a larger block; once more after the caches
     // give way, which may free pages.
+    int more = 0;   // a page more, for a request TLSF's rounding put past its segment
     for (int tries = 0; !block && tries < 2; tries++) {
         size_t need = bytes + tlsf_pool_overhead() + 4 * tlsf_alloc_overhead() + 16;
-        int length = (int)((need + PAGE - 1) / PAGE);
+        int length = (int)((need + PAGE - 1) / PAGE) + more;
         if ((size_t)length * PAGE > MOST_SEGMENT) break;
         if (pageLimit && s.pages + length > pageLimit) {
             // At its limit: room made within its own pages, once.
@@ -772,6 +773,18 @@ void *Memory::Pool::allocate(size_t bytes, bool giveWay)
         pageInfo[first].length = (uint8_t)length;
         s.pages += length;
         block = tlsf_malloc(s.tlsf, bytes);
+        if (!block) {
+            // TLSF looks for a request rounded up to its size class (to 256 bytes between 4
+            // and 8 KB), which can pass the segment's room: a request just under a page found
+            // no room in a page of its own, and the page, holding no block, was never given
+            // back, so the pool kept it empty while it lived (What If? on the X3's model, its
+            // layout arena 4 empty pages). The segment given back, and one a page longer tried.
+            removeSegment(s, first);
+            if (!more) {
+                more = 1;
+                tries--;
+            }
+        }
     }
     if (!block) {
         PoolAccess::spill(*this, bytes);
