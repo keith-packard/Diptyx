@@ -73,6 +73,13 @@ FT_BEGIN_HEADER
     FT_Byte*  base;
     FT_Long   size;
 
+    /* Diptyx: a range of a font read from a stream is not in memory   */
+    /* (`base' is null): it is at `offset' in the stream, and read     */
+    /* through the execution context's code window as it runs          */
+    /* (tt_set_code_range_at).                                         */
+    FT_Bool   streamed;
+    FT_ULong  offset;
+
   } TT_CodeRange;
 
   typedef TT_CodeRange  TT_CodeRangeTable[TT_MAX_CODE_RANGES];
@@ -201,6 +208,18 @@ FT_BEGIN_HEADER
     FT_Long            IP;        /* current instruction pointer */
     FT_Long            codeSize;  /* size of current range       */
 
+    /* Diptyx: the current range when it is a streamed one (`code' is  */
+    /* null): where it is in the font's stream, and the bytes of it    */
+    /* last read, `codeWindowLen' of them from `codeWindowAt' in the   */
+    /* range.  The font's programs and its glyphs' instructions were   */
+    /* copies in memory for a font read from a file, as large as the   */
+    /* font makes them, the font program for as long as the face was   */
+    /* open (3.6 KB for DejaVu Serif's italics).                       */
+    FT_ULong           codeOffset;
+    FT_Long            codeWindowAt;
+    FT_Long            codeWindowLen;
+    FT_Byte            codeWindow[64];
+
     FT_Byte            opcode;    /* current opcode             */
     FT_Int             length;    /* opcode length or increment */
 
@@ -214,6 +233,9 @@ FT_BEGIN_HEADER
     FT_Bool            glyphInsInPlace;  /* Diptyx: `glyphIns' is the   */
                                          /* font's own bytes (a font in */
                                          /* memory), not a copy to free */
+    FT_Bool            glyphInsStreamed; /* Diptyx: or they are left in */
+    FT_ULong           glyphInsOffset;   /* the font's stream, at this  */
+                                         /* offset (`glyphIns' null)    */
 
     FT_UInt            numFDefs;  /* ! number of function defs         */
     FT_UInt            maxFDefs;  /* ! maximum number of function defs */
@@ -420,9 +442,10 @@ FT_BEGIN_HEADER
           {                                    \
             if ( !(exec)->glyphInsInPlace )    \
               FT_FREE( (exec)->glyphIns );     \
-            (exec)->glyphIns        = NULL;    \
-            (exec)->glyphSize       = 0;       \
-            (exec)->glyphInsInPlace = 0;       \
+            (exec)->glyphIns         = NULL;   \
+            (exec)->glyphSize        = 0;      \
+            (exec)->glyphInsInPlace  = 0;      \
+            (exec)->glyphInsStreamed = 0;      \
           } while ( 0 )
 
 
@@ -434,6 +457,14 @@ FT_BEGIN_HEADER
                     FT_Int          range,
                     FT_Byte*        base,
                     FT_Long         length );
+
+  /* Diptyx: the same for a range left in the font's stream, `length' */
+  /* bytes at `offset' (TT_CodeRange).                                */
+  FT_LOCAL( void )
+  tt_set_code_range_at( TT_ExecContext  exec,
+                        FT_Int          range,
+                        FT_ULong        offset,
+                        FT_Long         length );
 
   FT_LOCAL( void )
   TT_Clear_CodeRange( TT_ExecContext  exec,

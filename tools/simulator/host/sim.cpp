@@ -1029,7 +1029,7 @@ int main(int argc, char **argv)
             // 120 bytes more, as the X3's firmware measures: its .data and .bss grew 21,992
             // bytes from the branch point (375db32a) to these (5b83d42e), by the linker's map.
             static const size_t FONT_MEMORY = BOARD_GLYPH_POINTS * 25 + BOARD_GLYPH_CONTOURS * 2 + 8 * 16 + BOARD_GLYPH_RING +
-                                              256 * 2 + 4 * 40 + 2 * 6144 + 120;
+                                              256 * 2 + 4 * 40 + 2 * 6272 + 120;
 #endif
             static const size_t X3_REGIONS[] = {163876 - FONT_MEMORY, 115616, 10152, 6804};
             i++;

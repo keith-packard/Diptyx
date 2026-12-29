@@ -279,7 +279,8 @@ FT_BEGIN_HEADER
   /* refused.  A block the slot has no room for is taken from the face's */
   /* memory as before (and freed there), so a font of any size works: a  */
   /* slot is sized for the built-in faces, the largest of them DejaVu    */
-  /* Serif's italics, 5.7 KB with their 141 function definitions.        */
+  /* Serif's italics, 6.2 KB with their 141 function definitions and a   */
+  /* glyph program's copies of the storage and CVT.                      */
   /*                                                                     */
   /* And the interpreter's stack is on the C stack while a program runs  */
   /* (TT_Run_Context), up to TT_STACK_ON_STACK elements, where the       */
@@ -289,7 +290,7 @@ FT_BEGIN_HEADER
   /* rasterizer's pool, which is not in use at the same time.  A font    */
   /* that declares a deeper stack has the driver's, as before.           */
 #if TT_SHARED_STACK
-#define TT_HINT_SLOT_SIZE  6144
+#define TT_HINT_SLOT_SIZE  6272
 #define TT_STACK_ON_STACK  1600
 
   typedef struct  TT_HintSlotRec_

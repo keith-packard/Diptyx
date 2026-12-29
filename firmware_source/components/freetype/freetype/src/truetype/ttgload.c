@@ -560,34 +560,19 @@
           exec->glyphIns        = p;
           exec->glyphInsInPlace = 1;
         }
-        else
-        {
-          /* Diptyx: copied, what is at `p' and then what of them the */
-          /* window does not yet hold, read from the stream.          */
-          FT_ULong  have = FT_MIN( (FT_ULong)n_ins, (FT_ULong)( limit - p ) );
-
-
-          if ( FT_QALLOC( exec->glyphIns, n_ins ) )
-            return error;
-
-          FT_MEM_COPY( exec->glyphIns, p, have );
-
 #if TT_STREAMED_TABLES
-          if ( have < n_ins )
-          {
-            FT_Stream  stream = load->stream;
-
-
-            if ( FT_STREAM_READ_AT( load->window_at,
-                                    exec->glyphIns + have,
-                                    n_ins - have ) )
-            {
-              FT_FREE( exec->glyphIns );
-              return error;
-            }
-          }
-#endif
+        else if ( load->windowed )
+        {
+          /* Diptyx: and a glyph read through the window has them */
+          /* left in the font's stream, where the interpreter     */
+          /* reads them as it runs them (ttinterp.h).             */
+          exec->glyphInsStreamed = 1;
+          exec->glyphInsOffset   = TT_GLYPH_POS( load, load->stream,
+                                                 p, limit );
         }
+#endif
+        else if ( FT_DUP( exec->glyphIns, p, n_ins ) )
+          return error;
 
         exec->glyphSize  = n_ins;
       }
@@ -1084,6 +1069,11 @@
       FT_Error  error;
 
 
+      /* Diptyx: from the font's stream, where they were left there */
+      if ( exec->glyphInsStreamed )
+        tt_set_code_range_at( exec, tt_coderange_glyph,
+                              exec->glyphInsOffset, n_ins );
+      else
       TT_Set_CodeRange( exec, tt_coderange_glyph, exec->glyphIns, n_ins );
 
       exec->is_composite = is_composite;
@@ -1542,6 +1532,18 @@
         exec->glyphIns        = stream->base + FT_STREAM_POS();
         exec->glyphInsInPlace = 1;
       }
+#if TT_STREAMED_TABLES
+      /* Diptyx: and left in the stream of a font read from one, as a */
+      /* simple glyph's                                               */
+      else if ( stream == loader->face->root.stream )
+      {
+        if ( FT_STREAM_POS() + n_ins > stream->size )
+          return FT_THROW( Invalid_Stream_Operation );
+
+        exec->glyphInsStreamed = 1;
+        exec->glyphInsOffset   = FT_STREAM_POS();
+      }
+#endif
       else if ( FT_QNEW_ARRAY( exec->glyphIns, n_ins )  ||
                 FT_STREAM_READ( exec->glyphIns, n_ins ) )
         return error;

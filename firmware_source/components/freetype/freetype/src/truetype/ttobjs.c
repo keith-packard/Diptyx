@@ -962,6 +962,13 @@
     if ( face->font_program_size > 0 )
     {
       /* allow font program execution */
+      /* Diptyx: from the font's stream, where it was left there */
+      if ( !face->font_program )
+        tt_set_code_range_at( exec,
+                              tt_coderange_font,
+                              face->font_program_offset,
+                              (FT_Long)face->font_program_size );
+      else
       TT_Set_CodeRange( exec,
                         tt_coderange_font,
                         face->font_program,
@@ -1076,6 +1083,13 @@
     if ( face->cvt_program_size > 0 )
     {
       /* allow CV program execution */
+      /* Diptyx: from the font's stream, where it was left there */
+      if ( !face->cvt_program )
+        tt_set_code_range_at( exec,
+                              tt_coderange_cvt,
+                              face->cvt_program_offset,
+                              (FT_Long)face->cvt_program_size );
+      else
       TT_Set_CodeRange( exec,
                         tt_coderange_cvt,
                         face->cvt_program,

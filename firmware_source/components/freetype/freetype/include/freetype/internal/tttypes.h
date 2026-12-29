@@ -1636,6 +1636,13 @@ FT_BEGIN_HEADER
     FT_ULong              cvt_program_size;
     FT_Byte*              cvt_program;
 
+    /* Diptyx: where the two programs are in the font, for a face read */
+    /* from a stream, which does not load them (TT_STREAMED_TABLES):   */
+    /* their pointers are then null, and the interpreter reads them    */
+    /* from the stream as it runs them (ttinterp.h, TT_CodeRange).     */
+    FT_ULong              font_program_offset;
+    FT_ULong              cvt_program_offset;
+
     /* the original, unscaled, control value table */
     FT_ULong              cvt_size;
     FT_Int32*             cvt;

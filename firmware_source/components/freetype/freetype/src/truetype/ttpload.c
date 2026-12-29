@@ -482,6 +482,17 @@
     else
     {
       face->font_program_size = table_len;
+
+#if TT_STREAMED_TABLES
+      /* Diptyx: left in a font read from a stream, and run from there */
+      /* (tttypes.h).                                                  */
+      if ( stream->read )
+      {
+        face->font_program        = NULL;
+        face->font_program_offset = FT_STREAM_POS();
+      }
+      else
+#endif
       if ( FT_FRAME_EXTRACT( table_len, face->font_program ) )
         goto Exit;
 
@@ -545,6 +556,16 @@
     else
     {
       face->cvt_program_size = table_len;
+
+#if TT_STREAMED_TABLES
+      /* Diptyx: as the font program */
+      if ( stream->read )
+      {
+        face->cvt_program        = NULL;
+        face->cvt_program_offset = FT_STREAM_POS();
+      }
+      else
+#endif
       if ( FT_FRAME_EXTRACT( table_len, face->cvt_program ) )
         goto Exit;
 

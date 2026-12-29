@@ -151,14 +151,80 @@
   {
     FT_ASSERT( range >= 1 && range <= 3 );
 
-    exec->codeRangeTable[range - 1].base = base;
-    exec->codeRangeTable[range - 1].size = length;
+    exec->codeRangeTable[range - 1].base     = base;
+    exec->codeRangeTable[range - 1].size     = length;
+    exec->codeRangeTable[range - 1].streamed = 0;
 
     exec->code     = base;
     exec->codeSize = length;
     exec->IP       = 0;
     exec->curRange = range;
     exec->iniRange = range;
+  }
+
+
+  FT_LOCAL_DEF( void )
+  tt_set_code_range_at( TT_ExecContext  exec,
+                        FT_Int          range,
+                        FT_ULong        offset,
+                        FT_Long         length )
+  {
+    FT_ASSERT( range >= 1 && range <= 3 );
+
+    exec->codeRangeTable[range - 1].base     = NULL;
+    exec->codeRangeTable[range - 1].size     = length;
+    exec->codeRangeTable[range - 1].streamed = 1;
+    exec->codeRangeTable[range - 1].offset   = offset;
+
+    exec->code          = NULL;
+    exec->codeOffset    = offset;
+    exec->codeWindowLen = 0;
+    exec->codeSize      = length;
+    exec->IP            = 0;
+    exec->curRange      = range;
+    exec->iniRange      = range;
+  }
+
+
+  /* Diptyx: the byte at `ip' of the current code range: in memory, or */
+  /* for a streamed range through the code window, more of the range   */
+  /* read from the font's stream when `ip' is outside what the window  */
+  /* holds.  A byte that cannot be read fails the run (Code_Overflow). */
+  static FT_Byte
+  tt_code( TT_ExecContext  exc,
+           FT_Long         ip )
+  {
+    if ( !exc->code )
+    {
+      FT_Long  at = ip - exc->codeWindowAt;
+
+
+      if ( at < 0 || at >= exc->codeWindowLen )
+      {
+        FT_Stream  stream = exc->face->root.stream;
+        FT_Error   error;
+        FT_Long    take   = FT_MIN( (FT_Long)sizeof ( exc->codeWindow ),
+                                    exc->codeSize - ip );
+
+
+        exc->codeWindowLen = 0;
+        if ( ip < 0 || take <= 0                               ||
+             FT_STREAM_READ_AT( exc->codeOffset + (FT_ULong)ip,
+                                exc->codeWindow, take )        )
+        {
+          exc->error = FT_THROW( Code_Overflow );
+          return 0;
+        }
+
+        exc->codeWindowAt  = ip;
+        exc->codeWindowLen = take;
+        at                 = 0;
+      }
+
+      return exc->codeWindow[at];
+    }
+
+    return exc->code[ip];
   }
 
 
@@ -184,8 +250,9 @@
   {
     FT_ASSERT( range >= 1 && range <= 3 );
 
-    exec->codeRangeTable[range - 1].base = NULL;
-    exec->codeRangeTable[range - 1].size = 0;
+    exec->codeRangeTable[range - 1].base     = NULL;
+    exec->codeRangeTable[range - 1].size     = 0;
+    exec->codeRangeTable[range - 1].streamed = 0;
   }
 
 
@@ -1435,7 +1502,7 @@
 
     range = &exc->codeRangeTable[aRange - 1];
 
-    if ( !range->base )     /* invalid coderange */
+    if ( !range->base && !range->streamed )     /* invalid coderange */
     {
       exc->error = FT_THROW( Invalid_CodeRange );
       return FAILURE;
@@ -1453,6 +1520,9 @@
 
     exc->code     = range->base;
     exc->codeSize = range->size;
+    /* Diptyx: a streamed range's window is read as its code is */
+    exc->codeOffset    = range->offset;
+    exc->codeWindowLen = 0;
     exc->IP       = aIP;
     exc->length   = 0;
     exc->curRange = aRange;
@@ -3144,14 +3214,14 @@
 
     if ( exc->IP < exc->codeSize )
     {
-      exc->opcode = exc->code[exc->IP];
+      exc->opcode = tt_code( exc, exc->IP );
 
       exc->length = opcode_length[exc->opcode];
       if ( exc->length < 0 )
       {
         if ( exc->IP + 1 >= exc->codeSize )
           goto Fail_Overflow;
-        exc->length = 2 - exc->length * exc->code[exc->IP + 1];
+        exc->length = 2 - exc->length * tt_code( exc, exc->IP + 1 );
       }
 
       return SUCCESS;
@@ -3727,7 +3797,7 @@
       return;
     }
 
-    L = exc->code[IP];
+    L = tt_code( exc, IP );
 
     if ( IP + L >= exc->codeSize )
     {
@@ -3742,7 +3812,7 @@
     }
 
     for ( K = 0; K < L; K++ )
-      args[K] = exc->code[++IP];
+      args[K] = tt_code( exc, ++IP );
 
     exc->new_top += L;
     exc->IP       = IP;
@@ -3769,7 +3839,7 @@
       return;
     }
 
-    L = exc->code[IP];
+    L = tt_code( exc, IP );
 
     if ( IP + 2 * L >= exc->codeSize )
     {
@@ -3785,7 +3855,8 @@
 
     /* note casting for sign-extension */
     for ( K = 0; K < L; K++, IP += 2 )
-      args[K] = (FT_Short)( exc->code[IP + 1] << 8 ) | exc->code[IP + 2];
+      args[K] = (FT_Short)( tt_code( exc, IP + 1 ) << 8 ) |
+                tt_code( exc, IP + 2 );
 
     exc->new_top += L;
     exc->IP       = IP;
@@ -3821,7 +3892,7 @@
     }
 
     for ( K = 0; K < L; K++ )
-      args[K] = exc->code[++IP];
+      args[K] = tt_code( exc, ++IP );
 
     exc->IP = IP;
   }
@@ -3857,7 +3928,8 @@
 
     /* note casting for sign-extension */
     for ( K = 0; K < L; K++, IP += 2 )
-      args[K] = (FT_Short)( exc->code[IP + 1] << 8 ) | exc->code[IP + 2];
+      args[K] = (FT_Short)( tt_code( exc, IP + 1 ) << 8 ) |
+                tt_code( exc, IP + 2 );
 
     exc->IP = IP;
   }
@@ -6964,7 +7036,7 @@
       }
 
       exc->error  = FT_Err_Ok;
-      exc->opcode = exc->code[exc->IP];
+      exc->opcode = tt_code( exc, exc->IP );
       exc->length = 1;
 
 #ifdef FT_DEBUG_LEVEL_TRACE
