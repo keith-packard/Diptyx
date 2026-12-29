@@ -2007,6 +2007,18 @@ FT_BEGIN_HEADER
     /* since version 2.11.2 */
     FT_Byte*         widthp;
 
+    /* Diptyx: a glyph of a font read from a stream is read through    */
+    /* this window, a few bytes of it at a time, where its whole frame */
+    /* was allocated for each glyph, as large as the glyph: `cursor'   */
+    /* and `limit' are within the window, more is read into it as the  */
+    /* bytes at `cursor' run short (ttgload.c, TT_GLYPH_NEED), and     */
+    /* `window_at' is the stream's position after the window's bytes,  */
+    /* `window_left' how many of the glyph's follow them unread.       */
+    FT_Bool          windowed;
+    FT_ULong         window_at;
+    FT_ULong         window_left;
+    FT_Byte          window[128];
+
   } TT_LoaderRec;
 
 

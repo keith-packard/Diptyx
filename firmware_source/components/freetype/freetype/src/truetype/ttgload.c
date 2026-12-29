@@ -294,6 +294,32 @@
     FT_UNUSED( glyph_index );
 
 
+#if TT_STREAMED_TABLES
+    /* Diptyx: a font read from a stream has the glyph's first bytes in */
+    /* the loader's window, the rest read as they are wanted            */
+    /* (tttypes.h), and no frame.                                       */
+    loader->windowed = 0;
+    if ( stream->read )
+    {
+      FT_ULong  take = FT_MIN( byte_count, sizeof ( loader->window ) );
+
+
+      if ( offset > stream->size || byte_count > stream->size - offset )
+        return FT_THROW( Invalid_Stream_Operation );
+
+      if ( FT_STREAM_READ_AT( offset, loader->window, take ) )
+        return error;
+
+      loader->windowed    = 1;
+      loader->window_at   = offset + take;
+      loader->window_left = byte_count - take;
+      loader->cursor      = loader->window;
+      loader->limit       = loader->window + take;
+
+      return FT_Err_Ok;
+    }
+#endif
+
     /* the following line sets the `error' variable through macros! */
     if ( FT_STREAM_SEEK( offset ) || FT_FRAME_ENTER( byte_count ) )
       return error;
@@ -311,7 +337,100 @@
     FT_Stream  stream = loader->stream;
 
 
+#if TT_STREAMED_TABLES
+    if ( loader->windowed )   /* Diptyx: there was no frame */
+    {
+      loader->windowed = 0;
+      return;
+    }
+#endif
+
     FT_FRAME_EXIT();
+  }
+
+
+  /* Diptyx: a glyph's bytes at `p', read through the loader's window   */
+  /* when its font is read from a stream (tttypes.h).  TT_GLYPH_NEED    */
+  /* says whether `n' bytes are there, reading more of the glyph into   */
+  /* the window if they are not (`p' and `limit' are then moved, so     */
+  /* they are variables); TT_GLYPH_LEFT is how many of the glyph's      */
+  /* bytes follow `limit' unread; tt_glyph_skip passes over `count'     */
+  /* bytes, read or not; and TT_GLYPH_POS is the stream's position of   */
+  /* the byte at `p'.                                                   */
+#if TT_STREAMED_TABLES
+
+  static FT_Bool
+  tt_glyph_refill( TT_Loader  loader,
+                   FT_Byte**  p,
+                   FT_Byte**  limit,
+                   FT_ULong   need )
+  {
+    FT_Stream  stream = loader->stream;
+    FT_Error   error;
+    FT_ULong   have = (FT_ULong)( *limit - *p );
+    FT_ULong   take;
+
+
+    if ( !loader->windowed                  ||
+         need > sizeof ( loader->window )   ||
+         have + loader->window_left < need  )
+      return 0;
+
+    FT_MEM_MOVE( loader->window, *p, have );
+    take = FT_MIN( sizeof ( loader->window ) - have, loader->window_left );
+    if ( FT_STREAM_READ_AT( loader->window_at, loader->window + have, take ) )
+      return 0;
+
+    loader->window_at   += take;
+    loader->window_left -= take;
+
+    *p     = loader->window;
+    *limit = loader->window + have + take;
+
+    return 1;
+  }
+
+#define TT_GLYPH_NEED( loader, p, limit, n )                       \
+          ( (FT_ULong)( (limit) - (p) ) >= (FT_ULong)( n )      || \
+            tt_glyph_refill( loader, &(p), &(limit), (FT_ULong)( n ) ) )
+#define TT_GLYPH_LEFT( loader )                          \
+          ( (loader)->windowed ? (loader)->window_left : 0 )
+#define TT_GLYPH_POS( loader, stream, p, limit )                       \
+          ( (loader)->windowed                                         \
+              ? (loader)->window_at - (FT_ULong)( (limit) - (p) )      \
+              : (FT_ULong)( FT_Stream_Pos( stream ) + (p) - (limit) ) )
+
+#else /* !TT_STREAMED_TABLES */
+
+#define TT_GLYPH_NEED( loader, p, limit, n )                \
+          ( (FT_ULong)( (limit) - (p) ) >= (FT_ULong)( n ) )
+#define TT_GLYPH_LEFT( loader )  0
+#define TT_GLYPH_POS( loader, stream, p, limit )                \
+          ( (FT_ULong)( FT_Stream_Pos( stream ) + (p) - (limit) ) )
+
+#endif /* !TT_STREAMED_TABLES */
+
+
+  static void
+  tt_glyph_skip( TT_Loader  loader,
+                 FT_Byte**  p,
+                 FT_Byte*   limit,
+                 FT_ULong   count )
+  {
+    FT_ULong  have = FT_MIN( count, (FT_ULong)( limit - *p ) );
+
+
+    *p += have;
+
+#if TT_STREAMED_TABLES
+    if ( loader->windowed )
+    {
+      loader->window_at   += count - have;
+      loader->window_left -= count - have;
+    }
+#else
+    FT_UNUSED( loader );
+#endif
   }
 
 
@@ -322,7 +441,7 @@
     FT_Byte*  limit = loader->limit;
 
 
-    if ( p + 10 > limit )
+    if ( !TT_GLYPH_NEED( loader, p, limit, 10 ) )
       return FT_THROW( Invalid_Outline );
 
     loader->n_contours = FT_NEXT_SHORT( p );
@@ -338,6 +457,7 @@
     FT_TRACE5(( "  yMin: %4ld  yMax: %4ld\n", loader->bbox.yMin,
                                             loader->bbox.yMax ));
     loader->cursor = p;
+    loader->limit  = limit;
 
     return FT_Err_Ok;
   }
@@ -370,15 +490,22 @@
       goto Fail;
 
     /* check space for contours array + instructions count */
-    if ( n_contours >= 0xFFFU || p + 2 * n_contours + 2 > limit )
+    /* Diptyx: each contour's as it is read, and the count's after, */
+    /* as they may not all be in the window at once (TT_GLYPH_NEED) */
+    if ( n_contours >= 0xFFFU )
       goto Invalid_Outline;
 
     /* reading the contours' endpoints & number of points */
     n_points = 0;
     for ( i = 0; i < n_contours; i++ )
     {
-      FT_UInt  end = FT_NEXT_USHORT( p );
+      FT_UInt  end;
 
+
+      if ( !TT_GLYPH_NEED( load, p, limit, 2 ) )
+        goto Invalid_Outline;
+
+      end = FT_NEXT_USHORT( p );
 
       FT_GLYPHLOADER_SET_CONTOUR( gloader, first_contour + i, end );
 
@@ -395,13 +522,15 @@
     if ( error )
       goto Fail;
 
-    /* space checked above */
+    if ( !TT_GLYPH_NEED( load, p, limit, 2 ) )
+      goto Invalid_Outline;
+
     n_ins = FT_NEXT_USHORT( p );
 
     FT_TRACE5(( "  Instructions size: %u\n", n_ins ));
 
     /* check instructions size */
-    if ( p + n_ins > limit )
+    if ( (FT_ULong)( limit - p ) + TT_GLYPH_LEFT( load ) < n_ins )
     {
       FT_TRACE1(( "TT_Load_Simple_Glyph: excessive instruction count\n" ));
       error = FT_THROW( Too_Many_Hints );
@@ -431,8 +560,34 @@
           exec->glyphIns        = p;
           exec->glyphInsInPlace = 1;
         }
-        else if ( FT_DUP( exec->glyphIns, p, n_ins ) )
-          return error;
+        else
+        {
+          /* Diptyx: copied, what is at `p' and then what of them the */
+          /* window does not yet hold, read from the stream.          */
+          FT_ULong  have = FT_MIN( (FT_ULong)n_ins, (FT_ULong)( limit - p ) );
+
+
+          if ( FT_QALLOC( exec->glyphIns, n_ins ) )
+            return error;
+
+          FT_MEM_COPY( exec->glyphIns, p, have );
+
+#if TT_STREAMED_TABLES
+          if ( have < n_ins )
+          {
+            FT_Stream  stream = load->stream;
+
+
+            if ( FT_STREAM_READ_AT( load->window_at,
+                                    exec->glyphIns + have,
+                                    n_ins - have ) )
+            {
+              FT_FREE( exec->glyphIns );
+              return error;
+            }
+          }
+#endif
+        }
 
         exec->glyphSize  = n_ins;
       }
@@ -440,13 +595,13 @@
 
 #endif /* TT_USE_BYTECODE_INTERPRETER */
 
-    p += n_ins;
+    tt_glyph_skip( load, &p, limit, n_ins );
 
     /* reading the point tags */
     i = 0;
     while ( i < n_points )
     {
-      if ( p + 1 > limit )
+      if ( !TT_GLYPH_NEED( load, p, limit, 1 ) )
         goto Invalid_Outline;
 
       c = FT_NEXT_BYTE( p );
@@ -454,7 +609,7 @@
       i++;
       if ( c & REPEAT_FLAG )
       {
-        if ( p + 1 > limit )
+        if ( !TT_GLYPH_NEED( load, p, limit, 1 ) )
           goto Invalid_Outline;
 
         count = FT_NEXT_BYTE( p );
@@ -485,7 +640,7 @@
 
       if ( f & X_SHORT_VECTOR )
       {
-        if ( p + 1 > limit )
+        if ( !TT_GLYPH_NEED( load, p, limit, 1 ) )
           goto Invalid_Outline;
 
         delta = (FT_Pos)FT_NEXT_BYTE( p );
@@ -494,7 +649,7 @@
       }
       else if ( !( f & SAME_X ) )
       {
-        if ( p + 2 > limit )
+        if ( !TT_GLYPH_NEED( load, p, limit, 2 ) )
           goto Invalid_Outline;
 
         delta = (FT_Pos)FT_NEXT_SHORT( p );
@@ -516,7 +671,7 @@
 
       if ( f & Y_SHORT_VECTOR )
       {
-        if ( p + 1 > limit )
+        if ( !TT_GLYPH_NEED( load, p, limit, 1 ) )
           goto Invalid_Outline;
 
         delta = (FT_Pos)FT_NEXT_BYTE( p );
@@ -525,7 +680,7 @@
       }
       else if ( !( f & SAME_Y ) )
       {
-        if ( p + 2 > limit )
+        if ( !TT_GLYPH_NEED( load, p, limit, 2 ) )
           goto Invalid_Outline;
 
         delta = (FT_Pos)FT_NEXT_SHORT( p );
@@ -544,6 +699,7 @@
     outline->n_contours = (FT_UShort)n_contours;
 
     load->cursor = p;
+    load->limit  = limit;
 
   Fail:
     return error;
@@ -562,10 +718,12 @@
   static FT_Error
   tt_parse_component( TT_Loader    loader,
                       FT_Byte**    cursor,
-                      FT_Byte*     limit,
+                      FT_Byte**    end,
                       FT_SubGlyph  subglyph )
   {
     FT_Byte*  p          = *cursor;
+    FT_Byte*  limit      = *end;     /* moved with `p' as more of the */
+                                     /* glyph is read (TT_GLYPH_NEED) */
     FT_Long   num_glyphs = loader->face->root.num_glyphs;
 
 
@@ -575,7 +733,7 @@
 
 
       /* check space for the flags and a 16-bit glyph ID */
-      if ( p + 4 > limit )
+      if ( !TT_GLYPH_NEED( loader, p, limit, 4 ) )
         goto Invalid_Composite;
 
       subglyph->arg1 = subglyph->arg2 = 0;
@@ -584,7 +742,7 @@
       if ( loader->face->is_extended_glyf           &&
            ( subglyph->flags & GID_IS_24_BIT ) != 0 )
       {
-        if ( p + 3 > limit )
+        if ( !TT_GLYPH_NEED( loader, p, limit, 3 ) )
           goto Invalid_Composite;
 
         subglyph->index = (FT_Int)FT_NEXT_UOFF3( p );
@@ -608,7 +766,7 @@
       else if ( subglyph->flags & WE_HAVE_A_2X2 )
         count += 8;
 
-      if ( p + count > limit )
+      if ( !TT_GLYPH_NEED( loader, p, limit, count ) )
         goto Invalid_Composite;
 
       /* read arguments */
@@ -668,6 +826,7 @@
     }
 
     *cursor = p;
+    *end    = limit;
     return FT_Err_Ok;
 
   Invalid_Composite:
@@ -697,7 +856,7 @@
 
       subglyph = gloader->current.subglyphs + num_subglyphs;
 
-      error = tt_parse_component( loader, &p, limit, subglyph );
+      error = tt_parse_component( loader, &p, &limit, subglyph );
       if ( error )
         goto Fail;
 
@@ -765,13 +924,14 @@
       /* to the composite instructions, if we find some.   */
       /* We will process them later.                       */
       /*                                                   */
-      loader->ins_pos = (FT_ULong)( FT_STREAM_POS() +
-                                    p - limit );
+      /* Diptyx: wherever the glyph's bytes are (TT_GLYPH_POS) */
+      loader->ins_pos = TT_GLYPH_POS( loader, stream, p, limit );
     }
 
 #endif
 
     loader->cursor = p;
+    loader->limit  = limit;
 
   Fail:
     return error;
@@ -1838,14 +1998,14 @@
       /* loaded (below).                                                 */
       if ( gloader->stored )
       {
-        FT_Byte*        p = loader->cursor;
+        FT_Byte*        p     = loader->cursor;
+        FT_Byte*        limit = loader->limit;
         FT_SubGlyphRec  component;
 
 
         do
         {
-          error = tt_parse_component( loader, &p, loader->limit,
-                                      &component );
+          error = tt_parse_component( loader, &p, &limit, &component );
           if ( error )
             goto Exit;
 
@@ -1861,11 +2021,11 @@
 
 
           /* as TT_Load_Composite_Glyph leaves it */
-          loader->ins_pos = (FT_ULong)( FT_STREAM_POS() +
-                                        p - loader->limit );
+          loader->ins_pos = TT_GLYPH_POS( loader, stream, p, limit );
         }
 #endif
         loader->cursor = p;
+        loader->limit  = limit;
       }
       else
 #endif
@@ -2039,12 +2199,13 @@
               goto Exit;
 
             {
-              FT_Byte*  p = loader->cursor;
+              FT_Byte*  p     = loader->cursor;
+              FT_Byte*  limit = loader->limit;
 
 
               do
               {
-                error = tt_parse_component( loader, &p, loader->limit,
+                error = tt_parse_component( loader, &p, &limit,
                                             &stored_component );
               } while ( !error && passed-- );
             }
