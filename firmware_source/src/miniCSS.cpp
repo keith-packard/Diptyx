@@ -204,7 +204,7 @@ StyleSheet::Data &StyleSheet::writable()
         data = layer;
     } else if (data.use_count() > 1) data = std::make_shared<Data>(*data);
     Data &sheet = const_cast<Data &>(*data);
-    sheet.memo.clear();
+    sheet.identity.renew();   // the memo's entries for it as it was answer no more
     return sheet;
 }
 
@@ -772,12 +772,11 @@ std::vector<std::weak_ptr<StyleSheet::CardSheet>> &StyleSheet::cardSheets()
     return sheets;
 }
 
+static void freeSharedMemo();   // the memo's block let go (SharedMemo, below)
+
 void StyleSheet::endMode()
 {
-    if (const Data *defaults = defaultSheet().data.get()) {
-        defaults->memo.clear();
-        decltype(defaults->memo.entries)().swap(defaults->memo.entries);
-    }
+    freeSharedMemo();
     std::vector<std::weak_ptr<CardSheet>>().swap(cardSheets());
     if (Data *&probe = CardSheet::probeLayer()) {
         delete probe;
@@ -1297,74 +1296,142 @@ bool StyleSheet::matches(const Data &layer, const Rule &rule, int last, const xm
 // Hits are elements whose style was remembered; misses, those matched against the rules,
 // with "cascade unremembered" counting the misses whose result depends on where the element is.
 static CacheStats::Counter memoStats("cascade"), contextStats("cascade unremembered");
-// The most the memo holds, emptied to begin again when an entry would pass it, and at most
-// 512 entries. Without PSRAM it is a cost the opening of a book bears at its lowest: in the
-// X3's simulator, Programming Rust's memo held 53 KB, its keys an element's id among them.
-static const size_t MEMO_BUDGET = BOARD_PSRAM ? SIZE_MAX : 4 * 1024;
-// An entry's own share: its node, key, and computed styles' vector.
-static const size_t MEMO_ENTRY = 64;
+// The memo of computed styles, one for every sheet: an element's declarations by its sheet's
+// identity (Data::Identity) and its key (its name, id, classes, style attribute, and role),
+// for elements no rule with a combinator could match, whose context then does not matter. Its
+// entries are written one after another into one block of MEMO_BYTES, found through a table
+// of slots at its start, and the whole is emptied to begin again when an entry would not fit,
+// or the table fills; a hit is copied into the work's styles. Each sheet had a memo of its own,
+// a hash map of strings and declaration maps, allocated an entry at a time: 5 KB of the kept
+// pool's 16 when the cascade ran out in Turn on the Heat. Without PSRAM it is a cost the
+// opening of a book bears at its lowest; the block gives way as memory runs short between
+// lookups (SharedMemo::release), and is made again by the next entry.
+static const size_t MEMO_BYTES = BOARD_PSRAM ? 256 * 1024 : 2 * 1024;
+static const uint32_t MEMO_SLOTS = BOARD_PSRAM ? 4096 : 32;   // a power of two
 // The longest key memoized, without PSRAM.
 static const size_t MEMO_KEY_MOST = 256;
 
-// Every sheet's memo, listed as it is made, so that as memory runs short each gives up what
-// it holds but the entries in use (Memo::release): 5 KB of the kept pool's 16 when the cascade
-// ran out of it in Turn on the Heat, with nothing to free it.
-StyleSheet::Data::Memo *StyleSheet::Data::Memo::live = nullptr;
+namespace {
+// An entry: its hash and sheet, its key's length and its declarations' count, the key, then
+// each declaration as its name's length (a byte), its value's length (two), name, and value.
+struct SharedMemo {
+    uint8_t *block = nullptr;   // its slots (offset + 1, or 0), then its entries
+    size_t used = 0;            // bytes of entries
+    uint32_t count = 0;
+    uint32_t *slots() { return reinterpret_cast<uint32_t *>(block); }
+    uint8_t *entries() { return block + MEMO_SLOTS * sizeof(uint32_t); }
+    static constexpr size_t ROOM = MEMO_BYTES - MEMO_SLOTS * sizeof(uint32_t);
+    static constexpr size_t HEADER = 12;
 
-bool StyleSheet::Data::Memo::releaseAll()
-{
-    bool any = false;
-    for (Memo *m = live; m; m = m->next) any |= m->release();
-    return any;
-}
-
-StyleSheet::Data::Memo::Memo()
-{
-    static bool registered = false;
-    if (!registered) {
-        registered = true;
-        Memory::onShortage(releaseAll);
+    static uint32_t hashOf(uint32_t sheet, const std::string &key)
+    {
+        uint32_t h = 2166136261u ^ sheet * 2654435761u;
+        for (unsigned char c : key) h = (h ^ c) * 16777619u;
+        return h;
     }
-    next = live;
-    if (next) next->prev = this;
-    live = this;
-}
-
-StyleSheet::Data::Memo::Memo(const Memo &) : Memo() {}
-
-StyleSheet::Data::Memo &StyleSheet::Data::Memo::operator=(const Memo &)
-{
-    clear();
-    return *this;
-}
-
-StyleSheet::Data::Memo::~Memo()
-{
-    if (prev) prev->next = next;
-    else live = next;
-    if (next) next->prev = prev;
-}
-
-void StyleSheet::Data::Memo::clear()
-{
-    entries.clear();
-    bytes = 0;
-    filling = answer = nullptr;
-}
-
-bool StyleSheet::Data::Memo::release()
-{
-    size_t before = entries.size();
-    for (auto e = entries.begin(); e != entries.end();)
-        if (&e->second == filling || &e->second == answer) ++e;
-        else {
-            size_t share = MEMO_ENTRY + e->first.size() + e->second.styles.bytes();
-            bytes -= std::min(bytes, share);
-            e = entries.erase(e);
+    void clear()
+    {
+        used = count = 0;
+        if (block) memset(block, 0, MEMO_SLOTS * sizeof(uint32_t));
+    }
+    // The entry for sheet and key, or null.
+    const uint8_t *find(uint32_t sheet, const std::string &key)
+    {
+        if (!block) return nullptr;
+        uint32_t h = hashOf(sheet, key);
+        for (uint32_t i = h & (MEMO_SLOTS - 1), n = 0; n < MEMO_SLOTS; n++, i = (i + 1) & (MEMO_SLOTS - 1)) {
+            uint32_t at = slots()[i];
+            if (!at) return nullptr;
+            const uint8_t *e = entries() + at - 1;
+            uint32_t eh, es;
+            uint16_t length;
+            memcpy(&eh, e, 4);
+            memcpy(&es, e + 4, 4);
+            memcpy(&length, e + 8, 2);
+            if (eh == h && es == sheet && length == key.size() && memcmp(e + HEADER, key.data(), length) == 0) return e;
         }
-    if (entries.size() == before) return false;
-    memoStats.evicted((uint32_t)(before - entries.size()));
-    memoStats.holds(bytes, entries.size());
+        return nullptr;
+    }
+    // The entry's declarations into styles.
+    static void read(const uint8_t *e, StyleMap &styles)
+    {
+        uint16_t length, count;
+        memcpy(&length, e + 8, 2);
+        memcpy(&count, e + 10, 2);
+        const uint8_t *p = e + HEADER + length;
+        styles.clear();
+        for (uint16_t k = 0; k < count; k++) {
+            uint8_t name = p[0];
+            uint16_t value;
+            memcpy(&value, p + 1, 2);
+            p += 3;
+            styles[std::string_view(reinterpret_cast<const char *>(p), name)].assign(reinterpret_cast<const char *>(p) + name, value);
+            p += name + value;
+        }
+    }
+    // Kept for sheet and key, if it fits; a memo that cannot take it changes nothing.
+    void put(uint32_t sheet, const std::string &key, const StyleMap &styles)
+    {
+        size_t size = HEADER + key.size();
+        for (const auto &[name, value] : styles) {
+            if (name.size() > 255 || value.size() > 65535) return;
+            size += 3 + name.size() + value.size();
+        }
+        if (size > ROOM || key.size() > 65535 || styles.size() > 65535) return;
+        if (used + size > ROOM || count >= MEMO_SLOTS * 3 / 4) {
+            if (count) memoStats.evicted(count);
+            clear();
+        }
+        if (!block) {
+            block = static_cast<uint8_t *>(memoryCacheAllocate(MEMO_BYTES));
+            if (!block) return;
+            clear();
+        }
+        uint8_t *e = entries() + used;
+        uint32_t h = hashOf(sheet, key);
+        uint16_t length = (uint16_t)key.size(), n = (uint16_t)styles.size();
+        memcpy(e, &h, 4);
+        memcpy(e + 4, &sheet, 4);
+        memcpy(e + 8, &length, 2);
+        memcpy(e + 10, &n, 2);
+        memcpy(e + HEADER, key.data(), length);
+        uint8_t *p = e + HEADER + length;
+        for (const auto &[name, value] : styles) {
+            uint16_t v = (uint16_t)value.size();
+            p[0] = (uint8_t)name.size();
+            memcpy(p + 1, &v, 2);
+            memcpy(p + 3, name.data(), name.size());
+            memcpy(p + 3 + name.size(), value.data(), v);
+            p += 3 + name.size() + v;
+        }
+        uint32_t i = h & (MEMO_SLOTS - 1);
+        while (slots()[i]) i = (i + 1) & (MEMO_SLOTS - 1);
+        slots()[i] = (uint32_t)used + 1;
+        used += size;
+        count++;
+        memoStats.holds(used, count);
+    }
+    void free()
+    {
+        if (block) memoryFree(block);
+        block = nullptr;
+        used = count = 0;
+    }
+};
+SharedMemo sharedMemo;
+} // namespace
+
+static void freeSharedMemo()
+{
+    sharedMemo.free();
+}
+
+// As memory runs short, between lookups: the memo's block given up, made again by its next
+// entry.
+bool StyleSheet::releaseMemo()
+{
+    if (cascading.held() || !sharedMemo.block) return false;
+    sharedMemo.free();
     return true;
 }
 
@@ -1374,6 +1441,7 @@ StyleSheet::Work &StyleSheet::sharedWork()
 {
     static Work *work = nullptr;
     if (!work) {
+        Memory::onShortage(releaseMemo);
         Memory::Region::Use region(Memory::lasting);
         std::unique_ptr<Work> made(new Work);
         made->styles.reserve(Work::ENTRIES);
@@ -1405,49 +1473,23 @@ const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
     for (const char *part : {id, classes, attribute, role}) keyLength += 1 + (part ? strlen(part) : 0);
     bool memoize = BOARD_PSRAM || keyLength <= MEMO_KEY_MOST;
     std::string &memoKey = work.memoKey;
-    auto &memo = data->memo;
-    auto memoized = memo.entries.end();
-    // The entry being made is in use until the lookup ends (Memo::release).
-    struct Filling {
-        Data::Memo &memo;
-        ~Filling() { memo.filling = nullptr; }
-    } filling{memo};
     if (memoize) {
         memoKey = element.Name();
         for (const char *part : {id, classes, attribute, role}) {
             memoKey += '\0';
             if (part) memoKey += part;
         }
-        memoized = memo.entries.find(memoKey);
-        if (memoized != memo.entries.end() && memoized->second.contextFree) {
+        if (const uint8_t *hit = sharedMemo.find(data->identity.value, memoKey)) {
             memoStats.hit();
-            memo.answer = &memoized->second;
-            return memoized->second.styles;
+            SharedMemo::read(hit, work.styles);
+            return work.styles;
         }
-        if (memoized != memo.entries.end()) memo.filling = &memoized->second;
     }
     memoStats.miss();
 
     // The rules whose last compound could match: by id, by each class, by tag, and any. Each
     // layer's: the book's, and the defaults below them. Each that matches is folded into the
     // style as it is found (fold), by its rank, so none is kept.
-    if (memoize && memoized == memo.entries.end()) {
-        if (memo.entries.size() >= 512 || memo.bytes >= MEMO_BUDGET) {
-            memoStats.evicted(memo.entries.size());
-            memo.clear();
-        }
-        // A memo that cannot take the entry is not a shortage: the style is computed and
-        // returned all the same, unkept (Pargin's chapter 28 was cut short, measured, then
-        // drawn whole, as the kept pool refused the memo's copy).
-        try {
-            memoized = memo.entries.emplace(memoKey, Data::Computed{}).first;
-            memo.filling = &memoized->second;
-            memo.bytes += MEMO_ENTRY + memoKey.size();
-        } catch (const std::bad_alloc &) {
-            memoize = false;
-            memoized = memo.entries.end();
-        }
-    }
     StyleMap &folding = work.styles;
     std::vector<uint64_t> &ranks = work.ranks;
     folding.clear();
@@ -1526,23 +1568,8 @@ const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
 
     bool contextFree = !contextual;
     if (!contextFree) contextStats.miss();
-    if (!memoize) return folding;
-    memoized->second.contextFree = contextFree;
-    if (!contextFree) return folding;
-    StyleMap &styles = memoized->second.styles;
-    try {
-        styles = folding;
-        styles.shrink();
-    } catch (const std::bad_alloc &) {
-        memo.filling = nullptr;
-        memo.bytes -= MEMO_ENTRY + memoKey.size();
-        memo.entries.erase(memoized);
-        return folding;
-    }
-    memo.bytes += styles.bytes();
-    memoStats.holds(memo.bytes, memo.entries.size());
-    memo.answer = &memoized->second;
-    return styles;
+    if (memoize && contextFree) sharedMemo.put(data->identity.value, memoKey, folding);
+    return folding;
 }
 
 void StyleSheet::foldOne(StyleMap &styles, std::vector<uint64_t> &ranks, std::string_view property,

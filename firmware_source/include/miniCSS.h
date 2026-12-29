@@ -211,6 +211,7 @@ private:
     Compiler *compiling = nullptr;   // while a sheet is compiled for the card
     static std::vector<std::weak_ptr<CardSheet>> &cardSheets();
     static bool releaseProbe();
+    static bool releaseMemo();
     bool attachCard(const std::string &path);
     // The sheet named card attached if it was compiled before (true), else its compiling
     // begun, if the card can take it; ended, the compiled sheet attached (finish) or dropped.
@@ -380,35 +381,26 @@ private:
         // candidates, which matching then sets aside.
         std::vector<std::pair<uint32_t, uint32_t>> index;
         std::vector<int> firstLetterRules;
-        // Computed declarations by an element's name, id, classes, and style attribute, for
-        // elements no rule with a combinator could match, whose context then does not matter.
-        // An entry with contextFree false marks elements whose rules must be matched each time.
-        struct Computed {
-            bool contextFree;
-            StyleMap styles;
+        // Who this sheet's data is, for the memo of computed styles that every sheet shares
+        // (miniCSS.cpp's SharedMemo): a number new to each Data made, copied, or changed
+        // (writable), so no entry made for a sheet answers for another, nor for itself as it was.
+        struct Identity {
+            uint32_t value = next();
+            Identity() = default;
+            Identity(const Identity &) : value(next()) {}
+            Identity &operator=(const Identity &)
+            {
+                value = next();
+                return *this;
+            }
+            void renew() { value = next(); }
+            static uint32_t next()
+            {
+                static uint32_t made = 0;
+                return ++made;
+            }
         };
-        // The memo, listed with every sheet's so that as memory runs short each gives up its
-        // entries but those in use (releaseMemos): the one a lookup is making, and the one
-        // computed returned last, which its caller reads until it asks again. A copy of a
-        // sheet starts with an empty memo.
-        struct Memo {
-            std::unordered_map<std::string, Computed> entries;
-            size_t bytes = 0;                    // about what its entries hold (MEMO_BUDGET)
-            const Computed *filling = nullptr;   // the entry a lookup is making
-            const Computed *answer = nullptr;    // the entry computed returned last
-            Memo *prev = nullptr, *next = nullptr;
-            Memo();
-            Memo(const Memo &);
-            Memo &operator=(const Memo &);
-            ~Memo();
-            void clear();
-            // Its entries but those in use given up; whether any were.
-            bool release();
-            // Every memo's, as memory runs short (Memory::onShortage).
-            static bool releaseAll();
-            static Memo *live;   // every memo, listed as it is made (no allocation)
-        };
-        mutable Memo memo;
+        Identity identity;
     };
     std::shared_ptr<const Data> data;
     Data &writable();
