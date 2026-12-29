@@ -1527,10 +1527,12 @@
       if ( !exc->backward_compatibility ||
            exc->GS.projVector.y == 0    )
 #endif
-        zone->cur[point].x = ADD_LONG( zone->cur[point].x,
-                                       FT_MulFix( distance, v ) );
+        TT_ZONE_SET_CUR_X( zone, point,
+                           ADD_LONG( TT_ZONE_CUR( zone, point )->x,
+                                     FT_MulFix( distance, v ) ) );
 
-      zone->tags[point] |= FT_CURVE_TAG_TOUCH_X;
+      TT_ZONE_SET_TAG( zone, point,
+                       TT_ZONE_TAG( zone, point ) | FT_CURVE_TAG_TOUCH_X );
     }
 
     v = exc->moveVector.y;
@@ -1542,10 +1544,12 @@
       if ( exc->backward_compatibility != 0x7 ||
            exc->GS.projVector.y == 0          )
 #endif
-        zone->cur[point].y = ADD_LONG( zone->cur[point].y,
-                                       FT_MulFix( distance, v ) );
+        TT_ZONE_SET_CUR_Y( zone, point,
+                           ADD_LONG( TT_ZONE_CUR( zone, point )->y,
+                                     FT_MulFix( distance, v ) ) );
 
-      zone->tags[point] |= FT_CURVE_TAG_TOUCH_Y;
+      TT_ZONE_SET_TAG( zone, point,
+                       TT_ZONE_TAG( zone, point ) | FT_CURVE_TAG_TOUCH_Y );
     }
   }
 
@@ -1582,14 +1586,16 @@
     v = exc->moveVector.x;
 
     if ( v != 0 )
-      zone->org[point].x = ADD_LONG( zone->org[point].x,
-                                     FT_MulFix( distance, v ) );
+      TT_ZONE_SET_ORG_X( zone, point,
+                         ADD_LONG( TT_ZONE_ORG( zone, point )->x,
+                                   FT_MulFix( distance, v ) ) );
 
     v = exc->moveVector.y;
 
     if ( v != 0 )
-      zone->org[point].y = ADD_LONG( zone->org[point].y,
-                                     FT_MulFix( distance, v ) );
+      TT_ZONE_SET_ORG_Y( zone, point,
+                         ADD_LONG( TT_ZONE_ORG( zone, point )->y,
+                                   FT_MulFix( distance, v ) ) );
   }
 
 
@@ -1613,9 +1619,12 @@
 #ifdef TT_SUPPORT_SUBPIXEL_HINTING_MINIMAL
     if ( !exc->backward_compatibility )
 #endif
-      zone->cur[point].x = ADD_LONG( zone->cur[point].x, distance );
+      TT_ZONE_SET_CUR_X( zone, point,
+                         ADD_LONG( TT_ZONE_CUR( zone, point )->x,
+                                   distance ) );
 
-    zone->tags[point]  |= FT_CURVE_TAG_TOUCH_X;
+    TT_ZONE_SET_TAG( zone, point,
+                     TT_ZONE_TAG( zone, point ) | FT_CURVE_TAG_TOUCH_X );
   }
 
 
@@ -1631,9 +1640,12 @@
     /* See `ttinterp.h' for details on backward compatibility mode. */
     if ( exc->backward_compatibility != 0x7 )
 #endif
-      zone->cur[point].y = ADD_LONG( zone->cur[point].y, distance );
+      TT_ZONE_SET_CUR_Y( zone, point,
+                         ADD_LONG( TT_ZONE_CUR( zone, point )->y,
+                                   distance ) );
 
-    zone->tags[point] |= FT_CURVE_TAG_TOUCH_Y;
+    TT_ZONE_SET_TAG( zone, point,
+                     TT_ZONE_TAG( zone, point ) | FT_CURVE_TAG_TOUCH_Y );
   }
 
 
@@ -1655,7 +1667,8 @@
   {
     FT_UNUSED( exc );
 
-    zone->org[point].x = ADD_LONG( zone->org[point].x, distance );
+    TT_ZONE_SET_ORG_X( zone, point,
+                       ADD_LONG( TT_ZONE_ORG( zone, point )->x, distance ) );
   }
 
 
@@ -1667,7 +1680,8 @@
   {
     FT_UNUSED( exc );
 
-    zone->org[point].y = ADD_LONG( zone->org[point].y, distance );
+    TT_ZONE_SET_ORG_Y( zone, point,
+                       ADD_LONG( TT_ZONE_ORG( zone, point )->y, distance ) );
   }
 
 
@@ -3859,8 +3873,8 @@
              FT_UnitVector*  Vec )
   {
     FT_Long     A, B, C;
-    FT_Vector*  p1;
-    FT_Vector*  p2;
+    const FT_Vector*  p1;
+    const FT_Vector*  p2;
 
     FT_Byte  opcode = exc->opcode;
 
@@ -3873,8 +3887,8 @@
       return FAILURE;
     }
 
-    p1 = exc->zp1.cur + aIdx2;
-    p2 = exc->zp2.cur + aIdx1;
+    p1 = TT_ZONE_CUR( &exc->zp1, aIdx2 );
+    p2 = TT_ZONE_CUR( &exc->zp2, aIdx1 );
 
     A = SUB_LONG( p1->x, p2->x );
     B = SUB_LONG( p1->y, p2->y );
@@ -4391,9 +4405,9 @@
     else
     {
       if ( exc->opcode & 1 )
-        R = FAST_DUALPROJ( &exc->zp2.org[L] );
+        R = FAST_DUALPROJ( TT_ZONE_ORG( &exc->zp2, L ) );
       else
-        R = FAST_PROJECT( &exc->zp2.cur[L] );
+        R = FAST_PROJECT( TT_ZONE_CUR( &exc->zp2, L ) );
     }
 
     args[0] = R;
@@ -4427,14 +4441,19 @@
       return;
     }
 
-    K = FAST_PROJECT( &exc->zp2.cur[L] );
+    K = FAST_PROJECT( TT_ZONE_CUR( &exc->zp2, L ) );
 
     exc->func_move( exc, &exc->zp2, L, SUB_LONG( args[1], K ) );
 
     /* UNDOCUMENTED!  The MS rasterizer does that with */
     /* twilight points (confirmed by Greg Hitchcock)   */
     if ( exc->GS.gep2 == 0 )
-      exc->zp2.org[L] = exc->zp2.cur[L];
+    {
+      const FT_Vector*  moved = TT_ZONE_CUR( &exc->zp2, L );
+
+
+      TT_ZONE_SET_ORG( &exc->zp2, L, moved->x, moved->y );
+    }
   }
 
 
@@ -4474,23 +4493,24 @@
     else
     {
       if ( exc->opcode & 1 )
-        D = PROJECT( exc->zp0.cur + L, exc->zp1.cur + K );
+        D = PROJECT( TT_ZONE_CUR( &exc->zp0, L ),
+                     TT_ZONE_CUR( &exc->zp1, K ) );
       else
       {
         /* XXX: UNDOCUMENTED: twilight zone special case */
 
         if ( exc->GS.gep0 == 0 || exc->GS.gep1 == 0 )
         {
-          FT_Vector*  vec1 = exc->zp0.org + L;
-          FT_Vector*  vec2 = exc->zp1.org + K;
+          const FT_Vector*  vec1 = TT_ZONE_ORG( &exc->zp0, L );
+          const FT_Vector*  vec2 = TT_ZONE_ORG( &exc->zp1, K );
 
 
           D = DUALPROJ( vec1, vec2 );
         }
         else
         {
-          FT_Vector*  vec1 = exc->zp0.orus + L;
-          FT_Vector*  vec2 = exc->zp1.orus + K;
+          const FT_Vector*  vec1 = TT_ZONE_ORUS( &exc->zp0, L );
+          const FT_Vector*  vec2 = TT_ZONE_ORUS( &exc->zp1, K );
 
 
           if ( exc->metrics.x_scale == exc->metrics.y_scale )
@@ -4545,8 +4565,8 @@
     }
 
     {
-      FT_Vector*  v1 = exc->zp1.org + p2;
-      FT_Vector*  v2 = exc->zp2.org + p1;
+      const FT_Vector*  v1 = TT_ZONE_ORG( &exc->zp1, p2 );
+      const FT_Vector*  v2 = TT_ZONE_ORG( &exc->zp2, p1 );
 
 
       A = SUB_LONG( v1->x, v2->x );
@@ -4574,8 +4594,8 @@
     Normalize( A, B, &exc->GS.dualVector );
 
     {
-      FT_Vector*  v1 = exc->zp1.cur + p2;
-      FT_Vector*  v2 = exc->zp2.cur + p1;
+      const FT_Vector*  v1 = TT_ZONE_CUR( &exc->zp1, p2 );
+      const FT_Vector*  v2 = TT_ZONE_CUR( &exc->zp2, p1 );
 
 
       A = SUB_LONG( v1->x, v2->x );
@@ -4904,7 +4924,8 @@
         }
       }
       else
-        exc->pts.tags[point] ^= FT_CURVE_TAG_ON;
+        TT_ZONE_SET_TAG( &exc->pts, point,
+                         TT_ZONE_TAG( &exc->pts, point ) ^ FT_CURVE_TAG_ON );
     }
 
   Fail:
@@ -4943,7 +4964,8 @@
     }
 
     for ( I = L; I <= K; I++ )
-      exc->pts.tags[I] |= FT_CURVE_TAG_ON;
+      TT_ZONE_SET_TAG( &exc->pts, I,
+                       TT_ZONE_TAG( &exc->pts, I ) | FT_CURVE_TAG_ON );
   }
 
 
@@ -4978,7 +5000,8 @@
     }
 
     for ( I = L; I <= K; I++ )
-      exc->pts.tags[I] &= ~FT_CURVE_TAG_ON;
+      TT_ZONE_SET_TAG( &exc->pts, I,
+                       TT_ZONE_TAG( &exc->pts, I ) & ~FT_CURVE_TAG_ON );
   }
 
 
@@ -5017,7 +5040,7 @@
       *refp = cur == zp->cur ? p
                              : ~0U;  /* nan */
 
-    d = PROJECT( zp->cur + p, zp->org + p );
+    d = PROJECT( TT_ZONE_CUR( zp, p ), TT_ZONE_ORG( zp, p ) );
 
     *x = FT_MulFix( d, exc->moveVector.x );
     *y = FT_MulFix( d, exc->moveVector.y );
@@ -5039,9 +5062,13 @@
       /* See `ttinterp.h' for details on backward compatibility mode. */
       if ( !exc->backward_compatibility )
 #endif
-        exc->zp2.cur[point].x = ADD_LONG( exc->zp2.cur[point].x, dx );
+        TT_ZONE_SET_CUR_X( &exc->zp2, point,
+                           ADD_LONG( TT_ZONE_CUR( &exc->zp2, point )->x,
+                                     dx ) );
 
-      exc->zp2.tags[point] |= FT_CURVE_TAG_TOUCH_X;
+      TT_ZONE_SET_TAG( &exc->zp2, point,
+                       TT_ZONE_TAG( &exc->zp2, point ) |
+                         FT_CURVE_TAG_TOUCH_X );
     }
 
     if ( exc->GS.freeVector.y != 0 )
@@ -5050,9 +5077,13 @@
       /* See `ttinterp.h' for details on backward compatibility mode. */
       if ( exc->backward_compatibility != 0x7 )
 #endif
-        exc->zp2.cur[point].y = ADD_LONG( exc->zp2.cur[point].y, dy );
+        TT_ZONE_SET_CUR_Y( &exc->zp2, point,
+                           ADD_LONG( TT_ZONE_CUR( &exc->zp2, point )->y,
+                                     dy ) );
 
-      exc->zp2.tags[point] |= FT_CURVE_TAG_TOUCH_Y;
+      TT_ZONE_SET_TAG( &exc->zp2, point,
+                       TT_ZONE_TAG( &exc->zp2, point ) |
+                         FT_CURVE_TAG_TOUCH_Y );
     }
   }
 
@@ -5142,13 +5173,15 @@
     if ( contour == 0 )
       start = 0;
     else
-      start = exc->zp2.contours[contour - 1] + 1 - exc->zp2.first_point;
+      start = TT_ZONE_CONTOUR( &exc->zp2, contour - 1 ) + 1U -
+                exc->zp2.first_point;
 
     /* we use the number of points if in the twilight zone */
     if ( exc->GS.gep2 == 0 )
       limit = exc->zp2.n_points;
     else
-      limit = exc->zp2.contours[contour] + 1 - exc->zp2.first_point;
+      limit = TT_ZONE_CONTOUR( &exc->zp2, contour ) + 1U -
+                exc->zp2.first_point;
 
     for ( i = start; i < limit; i++ )
     {
@@ -5168,7 +5201,7 @@
   Ins_SHZ( TT_ExecContext  exc,
            FT_Long*        args )
   {
-    FT_Vector*       cur;
+    TT_GlyphZone     zone;
     FT_UInt          refp, i, limit;
     FT_F26Dot6       dx, dy;
 
@@ -5178,12 +5211,12 @@
     switch ( (FT_Int)args[0] )
     {
     case 0:
-      cur   = exc->twilight.cur;
+      zone  = &exc->twilight;
       limit = exc->twilight.n_points;
       break;
 
     case 1:
-      cur   = exc->pts.cur;
+      zone  = &exc->pts;
       limit = exc->pts.n_points > 4U ? exc->pts.n_points - 4U : 0;
       break;
 
@@ -5193,7 +5226,7 @@
       return;
     }
 
-    if ( Compute_Point_Displacement( exc, &dx, &dy, cur, &refp ) )
+    if ( Compute_Point_Displacement( exc, &dx, &dy, zone->cur, &refp ) )
       return;
 
     /* XXX: UNDOCUMENTED! SHZ doesn't touch the points. */
@@ -5206,7 +5239,8 @@
         for ( i = 0; i < limit; i++ )
         {
           if ( refp != i )
-            cur[i].x = ADD_LONG( cur[i].x, dx );
+            TT_ZONE_SET_CUR_X( zone, i,
+                               ADD_LONG( TT_ZONE_CUR( zone, i )->x, dx ) );
         }
     }
 
@@ -5219,7 +5253,8 @@
         for ( i = 0; i < limit; i++ )
         {
           if ( refp != i )
-            cur[i].y = ADD_LONG( cur[i].y, dy );
+            TT_ZONE_SET_CUR_Y( zone, i,
+                               ADD_LONG( TT_ZONE_CUR( zone, i )->y, dy ) );
         }
     }
   }
@@ -5281,7 +5316,8 @@
         if ( in_twilight                                                ||
              ( exc->backward_compatibility != 0x7                     &&
                ( ( exc->is_composite && exc->GS.freeVector.y != 0 ) ||
-                 ( exc->zp2.tags[point] & FT_CURVE_TAG_TOUCH_Y )    ) ) )
+                 ( TT_ZONE_TAG( &exc->zp2, point ) &
+                     FT_CURVE_TAG_TOUCH_Y )                         ) ) )
           Move_Zp2_Point( exc, point, 0, dy );
       }
       else
@@ -5322,12 +5358,17 @@
     /* twilight points (confirmed by Greg Hitchcock)   */
     if ( exc->GS.gep1 == 0 )
     {
-      exc->zp1.org[point] = exc->zp0.org[exc->GS.rp0];
+      const FT_Vector*  from = TT_ZONE_ORG( &exc->zp0, exc->GS.rp0 );
+
+
+      TT_ZONE_SET_ORG( &exc->zp1, point, from->x, from->y );
       exc->func_move_orig( exc, &exc->zp1, point, args[1] );
-      exc->zp1.cur[point] = exc->zp1.org[point];
+      from = TT_ZONE_ORG( &exc->zp1, point );
+      TT_ZONE_SET_CUR( &exc->zp1, point, from->x, from->y );
     }
 
-    distance = PROJECT( exc->zp1.cur + point, exc->zp0.cur + exc->GS.rp0 );
+    distance = PROJECT( TT_ZONE_CUR( &exc->zp1, point ),
+                        TT_ZONE_CUR( &exc->zp0, exc->GS.rp0 ) );
 
     exc->func_move( exc,
                     &exc->zp1,
@@ -5368,7 +5409,7 @@
 
     if ( ( exc->opcode & 1 ) != 0 )
     {
-      cur_dist = FAST_PROJECT( &exc->zp0.cur[point] );
+      cur_dist = FAST_PROJECT( TT_ZONE_CUR( &exc->zp0, point ) );
 #ifdef TT_SUPPORT_SUBPIXEL_HINTING_MINIMAL
       if ( exc->native_cleartype_x )
         distance = 0;
@@ -5437,14 +5478,16 @@
 
     if ( exc->GS.gep0 == 0 )   /* If in twilight zone */
     {
-      exc->zp0.org[point].x = TT_MulFix14( distance,
-                                           exc->GS.freeVector.x );
-      exc->zp0.org[point].y = TT_MulFix14( distance,
-                                           exc->GS.freeVector.y );
-      exc->zp0.cur[point]   = exc->zp0.org[point];
+      FT_Vector  placed;
+
+
+      placed.x = TT_MulFix14( distance, exc->GS.freeVector.x );
+      placed.y = TT_MulFix14( distance, exc->GS.freeVector.y );
+      TT_ZONE_SET_ORG( &exc->zp0, point, placed.x, placed.y );
+      TT_ZONE_SET_CUR( &exc->zp0, point, placed.x, placed.y );
     }
 
-    org_dist = FAST_PROJECT( &exc->zp0.cur[point] );
+    org_dist = FAST_PROJECT( TT_ZONE_CUR( &exc->zp0, point ) );
 
     if ( ( exc->opcode & 1 ) != 0 )   /* rounding and control cut-in flag */
     {
@@ -5511,16 +5554,16 @@
 
     if ( exc->GS.gep0 == 0 || exc->GS.gep1 == 0 )
     {
-      FT_Vector*  vec1 = &exc->zp1.org[point];
-      FT_Vector*  vec2 = &exc->zp0.org[exc->GS.rp0];
+      const FT_Vector*  vec1 = TT_ZONE_ORG( &exc->zp1, point );
+      const FT_Vector*  vec2 = TT_ZONE_ORG( &exc->zp0, exc->GS.rp0 );
 
 
       org_dist = DUALPROJ( vec1, vec2 );
     }
     else
     {
-      FT_Vector*  vec1 = &exc->zp1.orus[point];
-      FT_Vector*  vec2 = &exc->zp0.orus[exc->GS.rp0];
+      const FT_Vector*  vec1 = TT_ZONE_ORUS( &exc->zp1, point );
+      const FT_Vector*  vec2 = TT_ZONE_ORUS( &exc->zp0, exc->GS.rp0 );
 
 
       if ( exc->metrics.x_scale == exc->metrics.y_scale )
@@ -5602,7 +5645,8 @@
 
     /* now move the point */
 
-    org_dist = PROJECT( exc->zp1.cur + point, exc->zp0.cur + exc->GS.rp0 );
+    org_dist = PROJECT( TT_ZONE_CUR( &exc->zp1, point ),
+                        TT_ZONE_CUR( &exc->zp0, exc->GS.rp0 ) );
 
     exc->func_move( exc, &exc->zp1, point, SUB_LONG( distance, org_dist ) );
 
@@ -5674,19 +5718,22 @@
     /* twilight points (confirmed by Greg Hitchcock)   */
     if ( exc->GS.gep1 == 0 )
     {
-      exc->zp1.org[point].x = ADD_LONG(
-                                exc->zp0.org[exc->GS.rp0].x,
-                                TT_MulFix14( cvt_dist,
-                                             exc->GS.freeVector.x ) );
-      exc->zp1.org[point].y = ADD_LONG(
-                                exc->zp0.org[exc->GS.rp0].y,
-                                TT_MulFix14( cvt_dist,
-                                             exc->GS.freeVector.y ) );
-      exc->zp1.cur[point]   = exc->zp1.org[point];
+      const FT_Vector*  from = TT_ZONE_ORG( &exc->zp0, exc->GS.rp0 );
+      FT_Vector         placed;
+
+
+      placed.x = ADD_LONG( from->x,
+                           TT_MulFix14( cvt_dist, exc->GS.freeVector.x ) );
+      placed.y = ADD_LONG( from->y,
+                           TT_MulFix14( cvt_dist, exc->GS.freeVector.y ) );
+      TT_ZONE_SET_ORG( &exc->zp1, point, placed.x, placed.y );
+      TT_ZONE_SET_CUR( &exc->zp1, point, placed.x, placed.y );
     }
 
-    org_dist = DUALPROJ( &exc->zp1.org[point], &exc->zp0.org[exc->GS.rp0] );
-    cur_dist = PROJECT ( &exc->zp1.cur[point], &exc->zp0.cur[exc->GS.rp0] );
+    org_dist = DUALPROJ( TT_ZONE_ORG( &exc->zp1, point ),
+                         TT_ZONE_ORG( &exc->zp0, exc->GS.rp0 ) );
+    cur_dist = PROJECT ( TT_ZONE_CUR( &exc->zp1, point ),
+                         TT_ZONE_CUR( &exc->zp0, exc->GS.rp0 ) );
 
     /* auto-flip test */
 
@@ -5832,8 +5879,8 @@
       }
       else
       {
-        distance = PROJECT( exc->zp1.cur + point,
-                            exc->zp0.cur + exc->GS.rp0 );
+        distance = PROJECT( TT_ZONE_CUR( &exc->zp1, point ),
+                            TT_ZONE_CUR( &exc->zp0, exc->GS.rp0 ) );
 
         exc->func_move( exc, &exc->zp1, point, NEG_LONG( distance ) );
       }
@@ -5867,6 +5914,7 @@
     FT_F26Dot6  val;
 
     FT_Vector   R;
+    FT_Vector   pa0, pa1, pb0, pb1;
 
 
     point = (FT_UShort)args[0];
@@ -5889,14 +5937,20 @@
 
     /* Cramer's rule */
 
-    dbx = SUB_LONG( exc->zp0.cur[b1].x, exc->zp0.cur[b0].x );
-    dby = SUB_LONG( exc->zp0.cur[b1].y, exc->zp0.cur[b0].y );
+    /* Diptyx: the four points copied, as a zone's are read (tttypes.h). */
+    pa0 = *TT_ZONE_CUR( &exc->zp1, a0 );
+    pa1 = *TT_ZONE_CUR( &exc->zp1, a1 );
+    pb0 = *TT_ZONE_CUR( &exc->zp0, b0 );
+    pb1 = *TT_ZONE_CUR( &exc->zp0, b1 );
 
-    dax = SUB_LONG( exc->zp1.cur[a1].x, exc->zp1.cur[a0].x );
-    day = SUB_LONG( exc->zp1.cur[a1].y, exc->zp1.cur[a0].y );
+    dbx = SUB_LONG( pb1.x, pb0.x );
+    dby = SUB_LONG( pb1.y, pb0.y );
 
-    dx = SUB_LONG( exc->zp0.cur[b0].x, exc->zp1.cur[a0].x );
-    dy = SUB_LONG( exc->zp0.cur[b0].y, exc->zp1.cur[a0].y );
+    dax = SUB_LONG( pa1.x, pa0.x );
+    day = SUB_LONG( pa1.y, pa0.y );
+
+    dx = SUB_LONG( pb0.x, pa0.x );
+    dy = SUB_LONG( pb0.y, pa0.y );
 
     discriminant = ADD_LONG( FT_MulDiv( dax, NEG_LONG( dby ), 0x40 ),
                              FT_MulDiv( day, dbx, 0x40 ) );
@@ -5920,23 +5974,24 @@
       R.y = FT_MulDiv( val, day, discriminant );
 
       /* XXX: Block in backward_compatibility and/or post-IUP? */
-      exc->zp2.cur[point].x = ADD_LONG( exc->zp1.cur[a0].x, R.x );
-      exc->zp2.cur[point].y = ADD_LONG( exc->zp1.cur[a0].y, R.y );
+      TT_ZONE_SET_CUR( &exc->zp2, point,
+                       ADD_LONG( pa0.x, R.x ), ADD_LONG( pa0.y, R.y ) );
     }
     else
     {
       /* else, take the middle of the middles of A and B */
 
       /* XXX: Block in backward_compatibility and/or post-IUP? */
-      exc->zp2.cur[point].x =
-        ADD_LONG( ADD_LONG( exc->zp1.cur[a0].x, exc->zp1.cur[a1].x ),
-                  ADD_LONG( exc->zp0.cur[b0].x, exc->zp0.cur[b1].x ) ) / 4;
-      exc->zp2.cur[point].y =
-        ADD_LONG( ADD_LONG( exc->zp1.cur[a0].y, exc->zp1.cur[a1].y ),
-                  ADD_LONG( exc->zp0.cur[b0].y, exc->zp0.cur[b1].y ) ) / 4;
+      TT_ZONE_SET_CUR( &exc->zp2, point,
+                       ADD_LONG( ADD_LONG( pa0.x, pa1.x ),
+                                 ADD_LONG( pb0.x, pb1.x ) ) / 4,
+                       ADD_LONG( ADD_LONG( pa0.y, pa1.y ),
+                                 ADD_LONG( pb0.y, pb1.y ) ) / 4 );
     }
 
-    exc->zp2.tags[point] |= FT_CURVE_TAG_TOUCH_BOTH;
+    TT_ZONE_SET_TAG( &exc->zp2, point,
+                     TT_ZONE_TAG( &exc->zp2, point ) |
+                       FT_CURVE_TAG_TOUCH_BOTH );
   }
 
 
@@ -5965,7 +6020,8 @@
       return;
     }
 
-    distance = PROJECT( exc->zp0.cur + p2, exc->zp1.cur + p1 ) / 2;
+    distance = PROJECT( TT_ZONE_CUR( &exc->zp0, p2 ),
+                        TT_ZONE_CUR( &exc->zp1, p1 ) ) / 2;
 
     exc->func_move( exc, &exc->zp1, p1, distance );
     exc->func_move( exc, &exc->zp0, p2, NEG_LONG( distance ) );
@@ -5987,8 +6043,11 @@
   {
     FT_Long     loop = exc->GS.loop;
     FT_F26Dot6  old_range, cur_range;
-    FT_Vector*  orus_base;
-    FT_Vector*  cur_base;
+    /* Diptyx: copies, kept through the loop, as a zone's points are */
+    /* read (tttypes.h).                                             */
+    FT_Vector   orus_copy, cur_copy;
+    FT_Vector*  orus_base = &orus_copy;
+    FT_Vector*  cur_base  = &cur_copy;
     FT_Int      twilight;
 
 
@@ -6018,11 +6077,11 @@
                  exc->GS.gep2 == 0 );
 
     if ( twilight )
-      orus_base = &exc->zp0.org[exc->GS.rp1];
+      orus_copy = *TT_ZONE_ORG( &exc->zp0, exc->GS.rp1 );
     else
-      orus_base = &exc->zp0.orus[exc->GS.rp1];
+      orus_copy = *TT_ZONE_ORUS( &exc->zp0, exc->GS.rp1 );
 
-    cur_base = &exc->zp0.cur[exc->GS.rp1];
+    cur_copy = *TT_ZONE_CUR( &exc->zp0, exc->GS.rp1 );
 
     /* XXX: There are some glyphs in some braindead but popular */
     /*      fonts out there (e.g. [aeu]grave in monotype.ttf)   */
@@ -6036,25 +6095,27 @@
     else
     {
       if ( twilight )
-        old_range = DUALPROJ( &exc->zp1.org[exc->GS.rp2], orus_base );
+        old_range = DUALPROJ( TT_ZONE_ORG( &exc->zp1, exc->GS.rp2 ),
+                              orus_base );
       else if ( exc->metrics.x_scale == exc->metrics.y_scale )
-        old_range = DUALPROJ( &exc->zp1.orus[exc->GS.rp2], orus_base );
+        old_range = DUALPROJ( TT_ZONE_ORUS( &exc->zp1, exc->GS.rp2 ),
+                              orus_base );
       else
       {
         FT_Vector  vec;
 
 
-        vec.x = FT_MulFix( SUB_LONG( exc->zp1.orus[exc->GS.rp2].x,
+        vec.x = FT_MulFix( SUB_LONG( TT_ZONE_ORUS( &exc->zp1, exc->GS.rp2 )->x,
                                      orus_base->x ),
                            exc->metrics.x_scale );
-        vec.y = FT_MulFix( SUB_LONG( exc->zp1.orus[exc->GS.rp2].y,
+        vec.y = FT_MulFix( SUB_LONG( TT_ZONE_ORUS( &exc->zp1, exc->GS.rp2 )->y,
                                      orus_base->y ),
                            exc->metrics.y_scale );
 
         old_range = FAST_DUALPROJ( &vec );
       }
 
-      cur_range = PROJECT( &exc->zp1.cur[exc->GS.rp2], cur_base );
+      cur_range = PROJECT( TT_ZONE_CUR( &exc->zp1, exc->GS.rp2 ), cur_base );
     }
 
     while ( loop-- )
@@ -6075,25 +6136,25 @@
       }
 
       if ( twilight )
-        org_dist = DUALPROJ( &exc->zp2.org[point], orus_base );
+        org_dist = DUALPROJ( TT_ZONE_ORG( &exc->zp2, point ), orus_base );
       else if ( exc->metrics.x_scale == exc->metrics.y_scale )
-        org_dist = DUALPROJ( &exc->zp2.orus[point], orus_base );
+        org_dist = DUALPROJ( TT_ZONE_ORUS( &exc->zp2, point ), orus_base );
       else
       {
         FT_Vector  vec;
 
 
-        vec.x = FT_MulFix( SUB_LONG( exc->zp2.orus[point].x,
+        vec.x = FT_MulFix( SUB_LONG( TT_ZONE_ORUS( &exc->zp2, point )->x,
                                      orus_base->x ),
                            exc->metrics.x_scale );
-        vec.y = FT_MulFix( SUB_LONG( exc->zp2.orus[point].y,
+        vec.y = FT_MulFix( SUB_LONG( TT_ZONE_ORUS( &exc->zp2, point )->y,
                                      orus_base->y ),
                            exc->metrics.y_scale );
 
         org_dist = FAST_DUALPROJ( &vec );
       }
 
-      cur_dist = PROJECT( &exc->zp2.cur[point], cur_base );
+      cur_dist = PROJECT( TT_ZONE_CUR( &exc->zp2, point ), cur_base );
 
       if ( org_dist )
       {
@@ -6165,19 +6226,41 @@
     if ( exc->GS.freeVector.y != 0 )
       mask &= ~FT_CURVE_TAG_TOUCH_Y;
 
-    exc->zp0.tags[point] &= mask;
+    TT_ZONE_SET_TAG( &exc->zp0, point,
+                     TT_ZONE_TAG( &exc->zp0, point ) & mask );
   }
 
 
   /* Local variables for Ins_IUP: */
   typedef struct  IUP_WorkerRec_
   {
-    FT_Vector*  orgs;   /* original and current coordinate */
-    FT_Vector*  curs;   /* arrays                          */
-    FT_Vector*  orus;
-    FT_UInt     max_points;
+    /* Diptyx: the zone and the coordinate worked on, rather than       */
+    /* pointers into the zone's arrays (offset by a coordinate for y),  */
+    /* as a zone's points are reached through TT_ZONE_CUR and the rest. */
+    TT_GlyphZone  zone;
+    FT_Bool       y;
+    FT_UInt       max_points;
 
   } IUP_WorkerRec, *IUP_Worker;
+
+
+#define IUP_ORG( w, i )                                \
+          ( (w)->y ? TT_ZONE_ORG( (w)->zone, i )->y    \
+                   : TT_ZONE_ORG( (w)->zone, i )->x )
+#define IUP_CUR( w, i )                                \
+          ( (w)->y ? TT_ZONE_CUR( (w)->zone, i )->y    \
+                   : TT_ZONE_CUR( (w)->zone, i )->x )
+#define IUP_ORUS( w, i )                               \
+          ( (w)->y ? TT_ZONE_ORUS( (w)->zone, i )->y   \
+                   : TT_ZONE_ORUS( (w)->zone, i )->x )
+#define IUP_SET_CUR( w, i, v )                         \
+          do                                           \
+          {                                            \
+            if ( (w)->y )                              \
+              TT_ZONE_SET_CUR_Y( (w)->zone, i, v );    \
+            else                                       \
+              TT_ZONE_SET_CUR_X( (w)->zone, i, v );    \
+          } while ( 0 )
 
 
   static void
@@ -6190,14 +6273,14 @@
     FT_F26Dot6  dx;
 
 
-    dx = SUB_LONG( worker->curs[p].x, worker->orgs[p].x );
+    dx = SUB_LONG( IUP_CUR( worker, p ), IUP_ORG( worker, p ) );
     if ( dx != 0 )
     {
       for ( i = p1; i < p; i++ )
-        worker->curs[i].x = ADD_LONG( worker->curs[i].x, dx );
+        IUP_SET_CUR( worker, i, ADD_LONG( IUP_CUR( worker, i ), dx ) );
 
       for ( i = p + 1; i <= p2; i++ )
-        worker->curs[i].x = ADD_LONG( worker->curs[i].x, dx );
+        IUP_SET_CUR( worker, i, ADD_LONG( IUP_CUR( worker, i ), dx ) );
     }
   }
 
@@ -6220,8 +6303,8 @@
          BOUNDS( ref2, worker->max_points ) )
       return;
 
-    orus1 = worker->orus[ref1].x;
-    orus2 = worker->orus[ref2].x;
+    orus1 = IUP_ORUS( worker, ref1 );
+    orus2 = IUP_ORUS( worker, ref2 );
 
     if ( orus1 > orus2 )
     {
@@ -6238,10 +6321,10 @@
       ref2  = tmp_r;
     }
 
-    org1   = worker->orgs[ref1].x;
-    org2   = worker->orgs[ref2].x;
-    cur1   = worker->curs[ref1].x;
-    cur2   = worker->curs[ref2].x;
+    org1   = IUP_ORG( worker, ref1 );
+    org2   = IUP_ORG( worker, ref2 );
+    cur1   = IUP_CUR( worker, ref1 );
+    cur2   = IUP_CUR( worker, ref2 );
     delta1 = SUB_LONG( cur1, org1 );
     delta2 = SUB_LONG( cur2, org2 );
 
@@ -6251,7 +6334,7 @@
       /* trivial snap or shift of untouched points */
       for ( i = p1; i <= p2; i++ )
       {
-        FT_F26Dot6  x = worker->orgs[i].x;
+        FT_F26Dot6  x = IUP_ORG( worker, i );
 
 
         if ( x <= org1 )
@@ -6263,7 +6346,7 @@
         else
           x = cur1;
 
-        worker->curs[i].x = x;
+        IUP_SET_CUR( worker, i, x );
       }
     }
     else
@@ -6275,7 +6358,7 @@
       /* interpolation */
       for ( i = p1; i <= p2; i++ )
       {
-        FT_F26Dot6  x = worker->orgs[i].x;
+        FT_F26Dot6  x = IUP_ORG( worker, i );
 
 
         if ( x <= org1 )
@@ -6294,10 +6377,10 @@
           }
 
           x = ADD_LONG( cur1,
-                        FT_MulFix( SUB_LONG( worker->orus[i].x, orus1 ),
+                        FT_MulFix( SUB_LONG( IUP_ORUS( worker, i ), orus1 ),
                                    scale ) );
         }
-        worker->curs[i].x = x;
+        IUP_SET_CUR( worker, i, x );
       }
     }
   }
@@ -6341,18 +6424,15 @@
 
     if ( exc->opcode & 1 )
     {
-      mask   = FT_CURVE_TAG_TOUCH_X;
-      V.orgs = exc->pts.org;
-      V.curs = exc->pts.cur;
-      V.orus = exc->pts.orus;
+      mask = FT_CURVE_TAG_TOUCH_X;
+      V.y  = 0;
     }
     else
     {
-      mask   = FT_CURVE_TAG_TOUCH_Y;
-      V.orgs = (FT_Vector*)( (FT_Pos*)exc->pts.org + 1 );
-      V.curs = (FT_Vector*)( (FT_Pos*)exc->pts.cur + 1 );
-      V.orus = (FT_Vector*)( (FT_Pos*)exc->pts.orus + 1 );
+      mask = FT_CURVE_TAG_TOUCH_Y;
+      V.y  = 1;
     }
+    V.zone       = &exc->pts;
     V.max_points = exc->pts.n_points;
 
     contour = 0;
@@ -6360,13 +6440,15 @@
 
     do
     {
-      end_point   = exc->pts.contours[contour] - exc->pts.first_point;
+      end_point   = (FT_UInt)TT_ZONE_CONTOUR( &exc->pts, contour ) -
+                      exc->pts.first_point;
       first_point = point;
 
       if ( BOUNDS( end_point, exc->pts.n_points ) )
         end_point = exc->pts.n_points - 1;
 
-      while ( point <= end_point && ( exc->pts.tags[point] & mask ) == 0 )
+      while ( point <= end_point                             &&
+              ( TT_ZONE_TAG( &exc->pts, point ) & mask ) == 0 )
         point++;
 
       if ( point <= end_point )
@@ -6378,7 +6460,7 @@
 
         while ( point <= end_point )
         {
-          if ( ( exc->pts.tags[point] & mask ) != 0 )
+          if ( ( TT_ZONE_TAG( &exc->pts, point ) & mask ) != 0 )
           {
             iup_worker_interpolate_( &V,
                                      cur_touched + 1,
@@ -6498,7 +6580,8 @@
           {
             if ( exc->backward_compatibility != 0x7                     &&
                  ( ( exc->is_composite && exc->GS.freeVector.y != 0 ) ||
-                   ( exc->zp0.tags[A] & FT_CURVE_TAG_TOUCH_Y )        ) )
+                   ( TT_ZONE_TAG( &exc->zp0, A ) &
+                       FT_CURVE_TAG_TOUCH_Y )                         ) )
               exc->func_move( exc, &exc->zp0, A, B );
           }
           else

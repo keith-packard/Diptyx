@@ -50,6 +50,12 @@ FT_BEGIN_HEADER
 #endif
 #endif
 
+  /* Diptyx: and a glyph's points are kept in the point store rather    */
+  /* than in arrays that grow to the glyph (TT_GlyphZoneRec, below).    */
+#if !defined( TT_STORED_POINTS )
+#define TT_STORED_POINTS  0
+#endif
+
 
   /*************************************************************************/
   /*************************************************************************/
@@ -1779,7 +1785,144 @@ FT_BEGIN_HEADER
 
     FT_UShort   first_point; /* offset of first (#0) point  */
 
+#if TT_STORED_POINTS
+    FT_UInt     stored_first;   /* Diptyx: with no arrays (`cur' null), */
+                                /* its first point in the point store   */
+    FT_UInt     stored_contour; /* and its first contour there          */
+#endif
+
   } TT_GlyphZoneRec, *TT_GlyphZone;
+
+
+  /* Diptyx: a zone's points, their tags, and its contours' ends are    */
+  /* reached through these alone, so that a glyph's need not lie in     */
+  /* arrays as large as the glyph: without PSRAM (TT_STORED_POINTS)     */
+  /* they are in the point store (ftpstore.h), a fixed number of them   */
+  /* in memory and the rest on the card, and a zone over them has no    */
+  /* arrays; the twilight zone keeps its own.  A point is read through  */
+  /* a pointer to a copy of it, good until TT_ZONE_COPIES - 1 more have */
+  /* been read, and written whole or a coordinate at a time.  The       */
+  /* macros may evaluate their arguments more than once.                */
+#if TT_STORED_POINTS
+
+#include <freetype/internal/ftpstore.h>
+
+#define TT_ZONE_COPIES  FT_PSTORE_COPIES
+
+#define TT_ZONE_STORED( z )  ( !(z)->cur )
+
+#define TT_ZONE_CUR( z, i )                                          \
+          ( TT_ZONE_STORED( z )                                      \
+              ? ft_pstore_point( FT_PSTORE_CUR,                      \
+                                 (z)->stored_first + (FT_UInt)(i) )  \
+              : (const FT_Vector*)( (z)->cur + (i) ) )
+#define TT_ZONE_ORG( z, i )                                          \
+          ( TT_ZONE_STORED( z )                                      \
+              ? ft_pstore_point( FT_PSTORE_ORG,                      \
+                                 (z)->stored_first + (FT_UInt)(i) )  \
+              : (const FT_Vector*)( (z)->org + (i) ) )
+#define TT_ZONE_ORUS( z, i )                                         \
+          ( TT_ZONE_STORED( z )                                      \
+              ? ft_pstore_point( FT_PSTORE_ORUS,                     \
+                                 (z)->stored_first + (FT_UInt)(i) )  \
+              : (const FT_Vector*)( (z)->orus + (i) ) )
+
+#define TT_ZONE_SET_( z, array, which, i, vx, vy )                    \
+          do                                                          \
+          {                                                           \
+            if ( TT_ZONE_STORED( z ) )                                \
+              ft_pstore_set( which, (z)->stored_first + (FT_UInt)(i), \
+                             vx, vy );                                \
+            else                                                      \
+            {                                                         \
+              FT_Pos  x_ = vx;                                        \
+              FT_Pos  y_ = vy;                                        \
+                                                                      \
+                                                                      \
+              (z)->array[i].x = x_;                                   \
+              (z)->array[i].y = y_;                                   \
+            }                                                         \
+          } while ( 0 )
+#define TT_ZONE_SET_X_( z, array, which, i, v )                         \
+          do                                                            \
+          {                                                             \
+            if ( TT_ZONE_STORED( z ) )                                  \
+              ft_pstore_set_x( which, (z)->stored_first + (FT_UInt)(i), \
+                               v );                                     \
+            else                                                        \
+              (z)->array[i].x = v;                                      \
+          } while ( 0 )
+#define TT_ZONE_SET_Y_( z, array, which, i, v )                         \
+          do                                                            \
+          {                                                             \
+            if ( TT_ZONE_STORED( z ) )                                  \
+              ft_pstore_set_y( which, (z)->stored_first + (FT_UInt)(i), \
+                               v );                                     \
+            else                                                        \
+              (z)->array[i].y = v;                                      \
+          } while ( 0 )
+
+#define TT_ZONE_TAG( z, i )                                        \
+          ( TT_ZONE_STORED( z )                                    \
+              ? ft_pstore_tag( (z)->stored_first + (FT_UInt)(i) )  \
+              : (z)->tags[i] )
+#define TT_ZONE_SET_TAG( z, i, t )                                    \
+          do                                                          \
+          {                                                           \
+            if ( TT_ZONE_STORED( z ) )                                \
+              ft_pstore_set_tag( (z)->stored_first + (FT_UInt)(i),    \
+                                 (FT_Byte)( t ) );                    \
+            else                                                      \
+              (z)->tags[i] = (FT_Byte)( t );                          \
+          } while ( 0 )
+
+#define TT_ZONE_CONTOUR( z, c )                                          \
+          ( TT_ZONE_STORED( z )                                          \
+              ? ft_pstore_contour( (z)->stored_contour + (FT_UInt)(c) )  \
+              : (z)->contours[c] )
+
+#else /* !TT_STORED_POINTS */
+
+#define TT_ZONE_COPIES  0x7FFFFFFF
+
+#define TT_ZONE_CUR( z, i )   ( (const FT_Vector*)( (z)->cur + (i) ) )
+#define TT_ZONE_ORG( z, i )   ( (const FT_Vector*)( (z)->org + (i) ) )
+#define TT_ZONE_ORUS( z, i )  ( (const FT_Vector*)( (z)->orus + (i) ) )
+
+#define TT_ZONE_SET_( z, array, which, i, vx, vy )  \
+          do                                        \
+          {                                         \
+            FT_Pos  x_ = vx;                        \
+            FT_Pos  y_ = vy;                        \
+                                                    \
+                                                    \
+            (z)->array[i].x = x_;                   \
+            (z)->array[i].y = y_;                   \
+          } while ( 0 )
+#define TT_ZONE_SET_X_( z, array, which, i, v )  ( (z)->array[i].x = v )
+#define TT_ZONE_SET_Y_( z, array, which, i, v )  ( (z)->array[i].y = v )
+
+#define TT_ZONE_TAG( z, i )         ( (z)->tags[i] )
+#define TT_ZONE_SET_TAG( z, i, t )  ( (z)->tags[i] = (FT_Byte)( t ) )
+
+#define TT_ZONE_CONTOUR( z, c )  ( (z)->contours[c] )
+
+#endif /* !TT_STORED_POINTS */
+
+#define TT_ZONE_SET_CUR( z, i, vx, vy )                    \
+          TT_ZONE_SET_( z, cur, FT_PSTORE_CUR, i, vx, vy )
+#define TT_ZONE_SET_CUR_X( z, i, v )                   \
+          TT_ZONE_SET_X_( z, cur, FT_PSTORE_CUR, i, v )
+#define TT_ZONE_SET_CUR_Y( z, i, v )                   \
+          TT_ZONE_SET_Y_( z, cur, FT_PSTORE_CUR, i, v )
+#define TT_ZONE_SET_ORG( z, i, vx, vy )                    \
+          TT_ZONE_SET_( z, org, FT_PSTORE_ORG, i, vx, vy )
+#define TT_ZONE_SET_ORG_X( z, i, v )                   \
+          TT_ZONE_SET_X_( z, org, FT_PSTORE_ORG, i, v )
+#define TT_ZONE_SET_ORG_Y( z, i, v )                   \
+          TT_ZONE_SET_Y_( z, org, FT_PSTORE_ORG, i, v )
+#define TT_ZONE_SET_ORUS( z, i, vx, vy )                     \
+          TT_ZONE_SET_( z, orus, FT_PSTORE_ORUS, i, vx, vy )
 
 
   /* handle to execution context */
