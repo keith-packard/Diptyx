@@ -136,9 +136,12 @@ static FT_Library library()
 {
     static FT_MemoryRec_ memory = { nullptr, psramAlloc, psramFree, psramRealloc };
     if (ftLibrary) return ftLibrary;
-    if (FT_New_Library(&memory, &ftLibrary) != 0)
+    if (FT_Error error = FT_New_Library(&memory, &ftLibrary))
     {
         ESP_LOGE(TAG, "FreeType failed to start");
+        ftLibrary = nullptr;
+        // For want of memory, a shortage, as a face's opening is (opening, below).
+        if (error == FT_Err_Out_Of_Memory) throw std::bad_alloc();
         return nullptr;
     }
     FT_Add_Default_Modules(ftLibrary);
@@ -154,6 +157,23 @@ static FT_Library library()
         FT_Property_Set(ftLibrary, "type1", "hinting-engine", &engine);
     }
     return ftLibrary;
+}
+
+// A face or a size opened: FreeType's call made, and made once more after what gives way has
+// when it found no memory. A face that cannot be opened for want of memory is not a font
+// that is missing: its caller cleans up and throws the shortage (shortOf), so the page is
+// laid out again, where returning false had text set in another face: with the faces' pool
+// at one page, every book's spreads were drawn otherwise, and their page counts changed.
+template <typename Call>
+static FT_Error opening(Call call)
+{
+    FT_Error error = call();
+    if (error == FT_Err_Out_Of_Memory && Memory::release()) error = call();
+    return error;
+}
+static void shortOf(FT_Error error)
+{
+    if (error == FT_Err_Out_Of_Memory) throw std::bad_alloc();
 }
 
 // These are the blocks where icon and symbol fonts put their glyphs: arrows, technical
@@ -289,7 +309,10 @@ bool OutlineFont::openFile(const std::string &path)
     if (const OutlineFont *open = openOn(nullptr, path)) return openShared(*open);
     int index;
     std::string file = faceFile(path, index);
-    if (FT_New_Face(library(), file.c_str(), index, &face) == 0) {
+    FT_Error error = opening([&] { return FT_New_Face(library(), file.c_str(), index, &face); });
+    if (error) face = nullptr;
+    shortOf(error);
+    if (!error) {
         size = face->size;
         filePath.assign(path.data(), path.size());
         reserveCodes();
@@ -306,7 +329,10 @@ bool OutlineFont::openMemory(const uint8_t *data, size_t size)
     close();
     if (!library()) return false;
     if (const OutlineFont *open = openOn(data, std::string())) return openShared(*open);
-    if (FT_New_Memory_Face(library(), data, size, 0, &face) == 0)
+    FT_Error error = opening([&] { return FT_New_Memory_Face(library(), data, size, 0, &face); });
+    if (error) face = nullptr;
+    shortOf(error);
+    if (!error)
     {
         this->data = data;
         dataSize = size;
@@ -499,9 +525,11 @@ bool OutlineFont::openStream(const std::string &path)
     FT_Open_Args args = {};
     args.flags = FT_OPEN_STREAM;
     args.stream = &source->rec;
-    if (FT_Open_Face(library(), &args, index, &face) != 0) {
+    if (FT_Error error = opening([&] { return FT_Open_Face(library(), &args, index, &face); })) {
         ESP_LOGE(TAG, "Could not open %s", path.c_str());
         face = nullptr;
+        if (error == FT_Err_Out_Of_Memory) delete source;
+        shortOf(error);
         delete source;
         return false;
     }
@@ -522,10 +550,11 @@ bool OutlineFont::openShared(const OutlineFont &source)
     close();
     if (!source.face || FT_Reference_Face(source.face) != 0) return false;
     face = source.face;
-    if (FT_New_Size(face, &size) != 0) {
+    if (FT_Error error = opening([&] { return FT_New_Size(face, &size); })) {
         FT_Done_Face(face);
         face = nullptr;
         size = nullptr;
+        shortOf(error);
         return false;
     }
     ownSize = true;
