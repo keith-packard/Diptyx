@@ -223,6 +223,10 @@ public:
     void keepResumes(int chapter, std::vector<Resume> &&points, int nearChapter);
     // Add resume points found to a chapter's, keeping a few, evenly spread through it.
     void addResumes(int chapter, std::vector<Resume> &&found, int nearChapter);
+    // The same with a copy of found, made in the current region (the points outlast the
+    // chapter's arena, where they were found). They save only time, so when memory runs short
+    // the chapter's points are let go, its spreads laid out from its start, and nothing thrown.
+    void keepFoundResumes(int chapter, std::vector<Resume> &found, int nearChapter);
     // The page within its chapter of each entry of the table of contents, found while the
     // chapter is counted: -1 not yet looked for, -2 its element not found (its chapter's
     // start stands for it). Saved with the page starts, and made again with them.

@@ -1695,8 +1695,7 @@ bool EpubParser::renderChapterPages(int pageNumber, unsigned char *leftScreenBuf
         if(resume) resumesTaken++;
         if(!passed.empty() && !parser->ranOutOfMemory) keepPassedStarts(currentChapter, passed);
         if(!found.empty())
-            activeBook->addResumes(currentChapter, BOARD_PSRAM ? std::move(found) : std::vector<Book::Resume>(found),
-                                   getCurrentChapter(activeBook->currentPage));
+            activeBook->keepFoundResumes(currentChapter, found, getCurrentChapter(activeBook->currentPage));
         pageImagePixels[pageCacheIndex] = Device::getInstance().renderer->imagePixels;
         pageElementIndex[pageCacheIndex] = parser->currentElementIndex;
         pageChapterIndex[pageCacheIndex] = currentChapter;
@@ -1978,8 +1977,7 @@ bool EpubParser::countChapter(int chapter, bool abandonOnInput)
         // A few of the places reading may resume, evenly through the chapter, in place of any
         // found before.
         if(chapter < (int)book->resumes.size()) decltype(book->resumes)::value_type().swap(book->resumes[chapter]);
-        book->addResumes(chapter, BOARD_PSRAM ? std::move(resumePoints) : std::vector<Book::Resume>(resumePoints),
-                         getCurrentChapter(book->currentPage));
+        book->keepFoundResumes(chapter, resumePoints, getCurrentChapter(book->currentPage));
         // The entries' pages: the first place each was found, else not found.
         parser->placeTocEntries();
         if(book->tocPages.size() != (size_t)m_index.tocCount()) book->tocPages.assign(m_index.tocCount(), -1);

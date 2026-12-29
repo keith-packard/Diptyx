@@ -611,6 +611,21 @@ void Book::addResumes(int chapter, std::vector<Resume> &&found, int nearChapter)
     keepResumes(chapter, std::move(all), nearChapter);
 }
 
+void Book::keepFoundResumes(int chapter, std::vector<Resume> &found, int nearChapter)
+{
+    if (BOARD_PSRAM) {
+        addResumes(chapter, std::move(found), nearChapter);
+        return;
+    }
+    try {
+        addResumes(chapter, std::vector<Resume>(found), nearChapter);
+    } catch (const std::bad_alloc &) {
+        // Kept, a copy in a full book pool closed the book (What If? on the X3).
+        ESP_LOGW(TAG, "chapter %d: no memory to keep its resume points; they are let go", chapter);
+        if (chapter >= 0 && chapter < (int)resumes.size()) std::vector<Resume>().swap(resumes[chapter]);
+    }
+}
+
 bool Book::matchesRenderSettings(const RenderSettings &current) const {
     return renderSettings.fontSize == current.fontSize &&
            renderSettings.fontBold == current.fontBold &&
