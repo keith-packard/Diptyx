@@ -2067,6 +2067,12 @@ void EpubParser::locatePosition(int chapter)
         if(!text.ok()) return;
         int64_t began = esp_timer_get_time();
         Style::bookLanguage = m_language;
+        // Laid out in an arena, as countChapter lays a chapter out, given back whole once the
+        // position is found; what it found kept under a Pause. Made in the book's pool, its
+        // parser was refused there after counting the chapters before the position (The Burden
+        // on the X3, reopened after a layout change).
+        std::optional<Memory::Arena> pass;
+        if(!BOARD_PSRAM) pass.emplace();
         // On the heap, as every layout's parser is: on the main task's stack, the X3's
         // overran it into the heap once the parser grew.
         std::unique_ptr<HtmlParser> owned(new HtmlParser(ChapterReader::read, &text, text.size(), path, -2, this, nullptr, nullptr));
@@ -2105,6 +2111,7 @@ void EpubParser::locatePosition(int chapter)
             parser.pageStarts = &starts;
         }
         parser.parse();
+        Memory::Arena::Pause keeping;
         if(!streamed) book->pageStarts.assign(chapter, starts.data(), starts.size());
         else if(book->pageStarts.count(scratch) > book->pageStarts.count(chapter)) book->pageStarts.move(scratch, chapter);
         else book->pageStarts.clear(scratch);
