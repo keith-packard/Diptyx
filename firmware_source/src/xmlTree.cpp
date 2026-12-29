@@ -62,7 +62,7 @@ void XMLNode::remove(XMLNode *child)
     else first = child->next;
     if (child->next) child->next->prev = child->prev;
     else last = child->prev;
-    delete child;
+    document->dispose(child);
 }
 
 void XMLNode::DeleteChildren()
@@ -208,7 +208,91 @@ XMLDocument::XMLDocument(bool processEntities, Whitespace whitespace)
 
 XMLDocument::~XMLDocument()
 {
+    streaming = false;   // let go, not kept
     DeleteChildren();
+    freeSpares();
+}
+
+void XMLDocument::dispose(XMLNode *node)
+{
+    XMLElement *element = node->ToElement();
+    XMLText *text = node->ToText();
+    if (!streaming || !(element || text)) {
+        delete node;
+        return;
+    }
+    node->DeleteChildren();
+    node->parent = node->first = node->last = node->prev = nullptr;
+    node->hadChild = false;
+    if (element) {
+        dispose(element->attributes);
+        element->attributes = nullptr;
+        element->name.clear();
+        element->index = element->elements = 0;
+        element->startOffset = -1;
+        element->released = false;
+        element->hasPrecedingWhitespace = false;
+    } else {
+        text->text.clear();
+        text->cdata = false;
+    }
+    XMLNode *&spare = spareNodes[element ? 0 : 1];
+    node->next = spare;
+    spare = node;
+}
+
+void XMLDocument::dispose(XMLAttribute *attributes)
+{
+    while (attributes) {
+        XMLAttribute *next = attributes->next;
+        attributes->name.clear();
+        attributes->value.clear();
+        attributes->next = spareAttributes;
+        spareAttributes = attributes;
+        attributes = next;
+    }
+}
+
+XMLElement *XMLDocument::newElement()
+{
+    if (!spareNodes[0]) return new XMLElement(this);
+    XMLElement *element = static_cast<XMLElement *>(spareNodes[0]);
+    spareNodes[0] = element->next;
+    element->next = nullptr;
+    return element;
+}
+
+XMLText *XMLDocument::newText()
+{
+    if (!spareNodes[1]) return new XMLText(this);
+    XMLText *text = static_cast<XMLText *>(spareNodes[1]);
+    spareNodes[1] = text->next;
+    text->next = nullptr;
+    return text;
+}
+
+XMLAttribute *XMLDocument::newAttribute()
+{
+    if (!spareAttributes) return new XMLAttribute();
+    XMLAttribute *a = spareAttributes;
+    spareAttributes = a->next;
+    a->next = nullptr;
+    return a;
+}
+
+void XMLDocument::freeSpares()
+{
+    for (XMLNode *&spare : spareNodes)
+        while (XMLNode *node = spare) {
+            spare = node->next;
+            node->next = nullptr;
+            delete node;
+        }
+    while (XMLAttribute *a = spareAttributes) {
+        spareAttributes = a->next;
+        a->next = nullptr;
+        delete a;
+    }
 }
 
 bool XMLDocument::Accept(XMLVisitor *visitor) const
@@ -221,6 +305,12 @@ bool XMLDocument::Accept(XMLVisitor *visitor) const
 }
 
 // One reading of a document, through our reader of its tokens (xmlScan.h).
+// An element made but not yet in the tree, given back to its document should reading it fail.
+struct Disposer {
+    XMLDocument *doc;
+    void operator()(XMLElement *element) const { doc->dispose(element); }
+};
+
 class Reader {
 public:
     Reader(XMLDocument &doc, XMLVisitor *visitor, bool (*whole)(const XMLElement &))
@@ -488,7 +578,7 @@ void Reader::flushText(bool cdata, bool closing)
         precedingWhitespace = true;
         return;
     }
-    XMLText *node = new XMLText(&doc);
+    XMLText *node = doc.newText();
     node->text.swap(text);
     node->cdata = cdata;
     text.clear();
@@ -593,7 +683,7 @@ void Reader::startElement(const char *name, const char **attributes)
     flushText();
     // Owned here until it joins the tree, so its name or an attribute that cannot be
     // allocated does not leave it behind.
-    std::unique_ptr<XMLElement> made(new XMLElement(&doc));
+    std::unique_ptr<XMLElement, Disposer> made(doc.newElement(), Disposer{&doc});
     XMLElement *element = made.get();
     element->name = name;
     // Read again, the input begins at the element's own start tag: offsets stay the outer
@@ -603,7 +693,7 @@ void Reader::startElement(const char *name, const char **attributes)
     precedingWhitespace = false;
     XMLAttribute **tail = &element->attributes;
     for (int i = 0; attributes[i]; i += 2) {
-        XMLAttribute *a = new XMLAttribute();
+        XMLAttribute *a = doc.newAttribute();
         *tail = a;   // the element's before its strings are copied, which may fail
         tail = &a->next;
         a->name = attributes[i];
@@ -850,6 +940,7 @@ XMLError Reader::run(Source source, void *context)
         doc.DeleteChildren();
         doc.streaming = false;
         doc.wholeDepth = 0;
+        doc.freeSpares();
         std::rethrow_exception(failure);
     }
     if (visitor) {
@@ -857,6 +948,7 @@ XMLError Reader::run(Source source, void *context)
         doc.DeleteChildren();
         doc.streaming = false;
         doc.wholeDepth = 0;
+        doc.freeSpares();
     }
     doc.reading = nullptr;
     doc.readingBound = nullptr;

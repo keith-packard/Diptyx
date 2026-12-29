@@ -44,6 +44,7 @@ class XMLElement;
 class XMLText;
 class XMLComment;
 class XMLVisitor;
+struct Disposer;
 
 // As TinyXML-2: text is as written, but white space alone before markup is not text, in
 // either mode; PEDANTIC_WHITESPACE keeps it where it is an element's whole content.
@@ -69,6 +70,7 @@ public:
 private:
     friend class XMLElement;
     friend class Reader;
+    friend class XMLDocument;
     Memory::XmlString name, value;
     XMLAttribute *next = nullptr;
 };
@@ -133,6 +135,7 @@ protected:
 
 private:
     friend class Reader;
+    friend class XMLDocument;
     XMLDocument *document;
     XMLNode *parent = nullptr, *first = nullptr, *last = nullptr, *prev = nullptr, *next = nullptr;
     bool hadChild = false;   // any child, even one since let go
@@ -169,6 +172,7 @@ public:
 
 private:
     friend class Reader;
+    friend class XMLDocument;
     explicit XMLElement(XMLDocument *document) : XMLNode(document) {}
     Memory::XmlString name;
     XMLAttribute *attributes = nullptr;
@@ -188,6 +192,7 @@ public:
 
 private:
     friend class Reader;
+    friend class XMLDocument;
     explicit XMLText(XMLDocument *document) : XMLNode(document) {}
     Memory::XmlString text;
     bool cdata = false;
@@ -308,6 +313,20 @@ public:
 
 private:
     friend class Reader;
+    friend class XMLNode;
+    // While a document is read as a stream, the nodes and attributes it lets go are kept here,
+    // cleared, their strings keeping their room, and made again from here: a reading then
+    // allocates only as it reaches more nodes at once than it has held before, which its open
+    // elements and the siblings kept of each bound. Freed as the reading ends.
+    XMLNode *spareNodes[2] = {nullptr, nullptr};   // elements, texts; linked through next
+    XMLAttribute *spareAttributes = nullptr;
+    void dispose(XMLNode *node);
+    void dispose(XMLAttribute *attributes);
+    XMLElement *newElement();
+    XMLText *newText();
+    XMLAttribute *newAttribute();
+    void freeSpares();
+    friend struct Disposer;
     bool processEntities;
     Whitespace whitespace;
     bool streaming = false;
