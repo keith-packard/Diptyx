@@ -20,6 +20,7 @@
 #include <freetype/internal/ftobjs.h>
 #include <freetype/internal/ftstream.h>
 #include <freetype/tttags.h>
+#include <freetype/internal/tttypes.h>   /* Diptyx: TT_STREAMED_TABLES */
 #include <freetype/t1tables.h>
 #include <freetype/internal/psaux.h>
 
@@ -2483,6 +2484,10 @@
     CFF_IndexRec     string_index;
     FT_UInt          subfont_index;
 
+    /* Diptyx: what only a font with no wrapper needs is left out */
+    /* (below), where a face's tables are left in the font.       */
+    FT_Bool          lean = FT_BOOL( TT_STREAMED_TABLES && !pure_cff );
+
 
     FT_ZERO( font );
     FT_ZERO( &string_index );
@@ -2594,17 +2599,26 @@
         goto Exit;
       }
 
+      /* Diptyx: where a face's tables are left in the font              */
+      /* (TT_STREAMED_TABLES), a font within an sfnt wrapper does not    */
+      /* load its strings: its names come from the wrapper's `name'      */
+      /* table and its characters from its `cmap', and the strings (its  */
+      /* glyphs' names, and the font's as PostScript has them) were 16   */
+      /* KB of a face of 855 glyphs, kept while it was open.  They are   */
+      /* then as if the font had none (cff_index_get_string).            */
       if ( FT_SET_ERROR( cff_index_init( &font->font_dict_index,
                                          stream, 0, cff2 ) )                 ||
            FT_SET_ERROR( cff_index_init( &string_index,
-                                         stream, 1, cff2 ) )                 ||
+                                         stream, !lean, cff2 ) )             ||
            FT_SET_ERROR( cff_index_init( &font->global_subrs_index,
                                          stream, stream->base != NULL,
-                                         cff2 ) )                 ||
-           FT_SET_ERROR( cff_index_get_pointers( &string_index,
-                                                 &font->strings,
-                                                 &font->string_pool,
-                                                 &font->string_pool_size ) ) )
+                                         cff2 ) )                            ||
+           ( !lean                                                       &&
+             FT_SET_ERROR( cff_index_get_pointers(
+                             &string_index,
+                             &font->strings,
+                             &font->string_pool,
+                             &font->string_pool_size ) )                 )   )
         goto Exit;
 
       /* there must be a Top DICT index entry for each name index entry */
@@ -2617,7 +2631,7 @@
       }
     }
 
-    font->num_strings = string_index.count;
+    font->num_strings = lean ? 0 : string_index.count;
 
     if ( pure_cff )
     {
@@ -2782,7 +2796,11 @@
         goto Exit;
 
       /* CID-keyed CFFs don't have an encoding */
-      if ( dict->cid_registry == 0xFFFFU )
+      /* Diptyx: nor is one loaded for a font whose characters come */
+      /* from its wrapper's `cmap' (its table of glyphs by code was */
+      /* 2 KB): the charset alone, for the accented glyphs made of  */
+      /* two others by their standard codes.                        */
+      if ( dict->cid_registry == 0xFFFFU && !lean )
       {
         error = cff_encoding_load( &font->encoding,
                                    &font->charset,
