@@ -339,6 +339,8 @@ private:
     // is at least the one there (ranks beside, by place): the cascade's result, the rules
     // taken in any order.
     static void fold(StyleMap &styles, std::vector<uint64_t> &ranks, const StyleMap &declarations, uint64_t rank);
+    static void foldOne(StyleMap &styles, std::vector<uint64_t> &ranks, std::string_view property, const std::string &value,
+                        uint64_t rank);
     // A rule's rank: its priority (origin, importance, and specificity), then its order; the
     // style attribute ranks just below the !important rules.
     static uint64_t rank(int priority, int order) { return (uint64_t)(2 * (int64_t)priority) << 32 | (uint32_t)order; }

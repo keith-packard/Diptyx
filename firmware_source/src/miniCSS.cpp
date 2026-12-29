@@ -530,12 +530,7 @@ static const char *CARD_DIR = "/sdcard/book_data/styles";
 static const uint64_t CARD_BUDGET = 4ull << 20;
 static const char CARD_MAGIC[8] = {'D', 'X', 'C', 'S', 'S', ' ', '2', '\n'};   // 2: rules by chain
 static const uint32_t CARD_HEADER = 32, HEADS = 256;
-// The rules read from a sheet on the card are kept in memory up to this, then forgotten to
-// begin again, as are the memo's computed styles.
-// Without PSRAM, a part of the caches' pool (POOL_CAPS' kept: two pages, with the glyphs and
-// the memo below), so the whole fits.
-static const size_t LOADED_BUDGET = BOARD_PSRAM ? 8 * 1024 : 4 * 1024;
-static CacheStats::Counter cardStats("css rules read"), cardBlockStats("css blocks");
+static CacheStats::Counter cardBlockStats("css blocks");
 
 // The card's sheets' bytes are read through the stash's blocks (stash.h), a block at a time,
 // the least recently used given up first.
@@ -552,12 +547,6 @@ struct StyleSheet::CardSheet {
     const uint8_t *image = nullptr;
     uint32_t imageSize = 0;
     uint32_t rules = 0, headsAt = 0, firstLetterHead = 0, facesAt = 0, faceCount = 0, size = 0;
-    // The rules read so far, as a layer of their own that matching reads as it reads any
-    // other's; by where each was in the file; and their declarations, by where they were.
-    Data loaded;
-    std::unordered_map<uint32_t, uint32_t> ruleAt;
-    std::unordered_map<uint32_t, std::shared_ptr<const StyleMap>> declarationsAt;
-    size_t loadedBytes = 0;
     bool failed = false;   // a read failed: no more rules are read
 
 
@@ -612,6 +601,28 @@ struct StyleSheet::CardSheet {
         at += length;
         return s;
     }
+    void string(uint32_t &at, std::string &into)
+    {
+        uint32_t length = half(at);
+        into.resize(length);
+        if (length && !read(at, &into[0], length)) failed = true;
+        at += length;
+    }
+    // The declarations of the rule at at, each given in turn, read from the card, with its
+    // order and priority: none is kept, so a lookup's rules cost no memory (their chunks,
+    // places, and shared declarations took more than the cascade's page in the tight books).
+    template <typename F> void declarations(uint32_t at, int &order, int &priority, F &&each)
+    {
+        uint32_t q = word(at + 8);
+        order = (int)word(at + 12);
+        priority = (int)word(at + 16);
+        for (uint32_t n = half(q); n > 0 && !failed; n--) {
+            string(q, property);
+            string(q, value);
+            if (!failed) each(property, value);
+        }
+    }
+    std::string property, value;   // a declaration read (declarations), keeping their room
 
     bool open(const std::string &name, FontFaces &faces)
     {
@@ -690,10 +701,10 @@ struct StyleSheet::CardSheet {
         }
     }
 
-    // Whether the rule at at, not read yet, matches element, its selector read alone into
-    // the probe layer, which holds one rule's at a time; and whether it depends on where the
-    // element is. Only the rules that match are read and kept: 10,000 rules under one key
-    // (".rN p") were all kept while one element was looked up. One probe serves every sheet,
+    // Whether the rule at at matches element, its selector read alone into the probe layer,
+    // which holds one rule's at a time; and whether it depends on where the element is. No
+    // rule is kept: a match's declarations are folded from the card (declarations). One
+    // probe serves every sheet,
     // as lookups come one at a time, and gives way as memory runs short (releaseCardSheets):
     // one a sheet held a kilobyte of names each.
     // A pointer rather than a static: making a Data allocates, which can make memory short,
@@ -722,48 +733,8 @@ struct StyleSheet::CardSheet {
         return !failed && matches(probeLayer, rule, rule.compoundCount - 1, &element);
     }
 
-    // The rule at at, read into the loaded layer if it is not there.
-    const Rule *load(uint32_t at)
-    {
-        auto known = ruleAt.find(at);
-        if (known != ruleAt.end()) return &loaded.rules[known->second];
-        cardStats.miss();
-        Rule rule;
-        uint32_t declarations;
-        size_t bytes;
-        readSelector(at, loaded, rule, declarations, bytes);
-        auto block = declarationsAt.find(declarations);
-        if (block != declarationsAt.end()) rule.declarations = block->second;
-        else {
-            StyleMap styles;
-            uint32_t q = declarations;
-            for (uint32_t n = half(q); n > 0 && !failed; n--) {
-                std::string property = string(q);
-                std::string value = string(q);
-                styles[property] = value;
-            }
-            styles.shrink();
-            bytes += styles.bytes() + 48;
-            rule.declarations = std::make_shared<const StyleMap>(std::move(styles));
-            declarationsAt[declarations] = rule.declarations;
-        }
-        if (failed) return nullptr;
-        // The rule first, then its place, the rule taken back if its place is refused: its
-        // place recorded first, the rule refused, named a rule past the end, which the next
-        // lookup read as one, and a garbage StyleMap's count was changed through it.
-        loaded.rules.push_back(std::move(rule));
-        try {
-            ruleAt[at] = (uint32_t)loaded.rules.size() - 1;
-        } catch (...) {
-            loaded.rules.pop_back();
-            throw;
-        }
-        loadedBytes += bytes;
-        return &loaded.rules.back();
-    }
-
-    // Each rule of the chain from head whose key's hash is hash (any, for ::first-letter's)
-    // that matches element, read and kept; contextual set if any rule of the key (matching or
+    // The place of each rule of the chain from head whose key's hash is hash (any, for
+    // ::first-letter's) that matches element; contextual set if any rule of the key (matching or
     // not) depends on where an element is, as the memo must know.
     template <typename F>
     void matching(uint32_t head, uint32_t hash, bool any, const xml::XMLElement &element, bool &contextual, F &&each)
@@ -771,42 +742,16 @@ struct StyleSheet::CardSheet {
         for (uint32_t at = head, steps = 0; at && !failed && steps < rules; steps++) {
             uint32_t next = word(at);
             if (any || word(at + 4) == hash) {
-                auto known = ruleAt.find(at);
-                if (known != ruleAt.end()) {
-                    const Rule &rule = loaded.rules[known->second];
-                    contextual |= rule.contextual;
-                    if (matches(loaded, rule, rule.compoundCount - 1, &element)) each(&rule);
-                } else {
-                    bool depends = false;
-                    if (probe(at, element, depends))
-                        if (const Rule *rule = load(at)) each(rule);
-                    contextual |= depends;
-                }
-                // Each is folded as it is given, kept by nothing after: past the budget, the
-                // rules read are let go at once, so any number may match one element.
-                if (loadedBytes > LOADED_BUDGET) trim();
+                // Its selector read into the probe alone; matching, its place given, for its
+                // declarations to be folded from the card (declarations).
+                bool depends = false;
+                if (probe(at, element, depends)) each(at);
+                contextual |= depends;
             }
             at = next;
         }
     }
     uint32_t head(uint32_t hash) { return word(headsAt + (hash % HEADS) * 4); }
-
-    // Forget the rules read, past the budget (or all of them, as memory runs short): at the
-    // start of a lookup, so none a lookup found is forgotten while it is matched, or outside
-    // any lookup (cascading).
-    void trim(bool all = false)
-    {
-        if (!all && loadedBytes <= LOADED_BUDGET) return;
-        if (loaded.rules.empty()) return;
-        cardStats.evicted(loaded.rules.size());
-        loaded.rules.clear();
-        loaded.compounds.clear();
-        loaded.classNames.clear();
-        loaded.names = NamePool();
-        ruleAt.clear();
-        declarationsAt.clear();
-        loadedBytes = 0;
-    }
 };
 
 // One CardSheet a file, shared by every sheet that links it while any does.
@@ -840,11 +785,6 @@ bool StyleSheet::releaseCardSheets()
 {
     if (cascading.held()) return false;
     bool any = false;
-    for (const auto &w : cardSheets())
-        if (auto sheet = w.lock()) {
-            any |= !sheet->loaded.rules.empty();
-            sheet->trim(true);
-        }
     if (Data *&probe = CardSheet::probeLayer()) {
         delete probe;
         probe = nullptr;
@@ -1492,9 +1432,6 @@ const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
     // caption) is kept together as <figure> is, at the reader's origin, which the book's
     // rules override.
     if (role && strcasecmp(role, "figure") == 0) folding["break-inside"] = "avoid";
-    // A sheet kept on the card forgets the rules it read past its budget as they are folded.
-    for (const Data *layer = data.get(); layer; layer = layer->base.get())
-        for (const Data::Card &card : layer->cards) card.sheet->trim();
     // Whether the result depends on where the element is: a combinator, or a position among
     // siblings, in any rule of a key it has (matching or not), as the memo must know.
     bool contextual = false;
@@ -1513,7 +1450,12 @@ const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
             for (const Data::Card &card : layer->cards) {
                 CardSheet &sheet = *card.sheet;
                 int base = card.orderBase;
-                sheet.matching(sheet.head(hash), hash, false, element, contextual, [&](const Rule *rule) { take(*rule, base); });
+                sheet.matching(sheet.head(hash), hash, false, element, contextual, [&](uint32_t at) {
+                    int order, priority;
+                    sheet.declarations(at, order, priority, [&](const std::string &property, const std::string &value) {
+                        foldOne(folding, ranks, property, value, rank(priority, base + order));
+                    });
+                });
             }
         }
     };
@@ -1579,16 +1521,20 @@ const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
     return styles;
 }
 
+void StyleSheet::foldOne(StyleMap &styles, std::vector<uint64_t> &ranks, std::string_view property,
+                         const std::string &value, uint64_t rank)
+{
+    size_t i = styles.slot(property);
+    if (i >= ranks.size()) ranks.resize(i + 1, 0);
+    if (rank >= ranks[i]) {
+        styles.at(i).second = value;
+        ranks[i] = rank;
+    }
+}
+
 void StyleSheet::fold(StyleMap &styles, std::vector<uint64_t> &ranks, const StyleMap &declarations, uint64_t rank)
 {
-    for (const auto &[property, value] : declarations) {
-        size_t i = styles.slot(property);
-        if (i >= ranks.size()) ranks.resize(i + 1, 0);
-        if (rank >= ranks[i]) {
-            styles.at(i).second = value;
-            ranks[i] = rank;
-        }
-    }
+    for (const auto &[property, value] : declarations) foldOne(styles, ranks, property, value, rank);
 }
 
 const StyleMap &StyleSheet::firstLetter(const xml::XMLElement &element) const
@@ -1601,7 +1547,6 @@ const StyleMap &StyleSheet::firstLetter(const xml::XMLElement &element) const
     ranks.clear();
     // Folded as computed's are.
     for (const Data *layer = data.get(); layer; layer = layer->base.get()) {
-        for (const Data::Card &card : layer->cards) card.sheet->trim();
         for (int index : layer->firstLetterRules) {
             const Rule &rule = layer->rules[index];
             if (matches(*layer, rule, rule.compoundCount - 1, &element))
@@ -1611,8 +1556,11 @@ const StyleMap &StyleSheet::firstLetter(const xml::XMLElement &element) const
             CardSheet &sheet = *card.sheet;
             bool contextual = false;
             int base = card.orderBase;
-            sheet.matching(sheet.firstLetterHead, 0, true, element, contextual, [&](const Rule *rule) {
-                fold(styles, ranks, *rule->declarations, rank(rule->priority, base + rule->order));
+            sheet.matching(sheet.firstLetterHead, 0, true, element, contextual, [&](uint32_t at) {
+                int order, priority;
+                sheet.declarations(at, order, priority, [&](const std::string &property, const std::string &value) {
+                    foldOne(styles, ranks, property, value, rank(priority, base + order));
+                });
             });
         }
     }
