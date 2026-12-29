@@ -106,6 +106,10 @@ bool prepare(const std::string &bookPath)
         Memory::released(f, fclose);
         if (!ok) return false;
     }
+    // Kept until the mode ends (endMode), so in the mode's pool: made in the region of whoever
+    // asked, a chapter's arena, its 32 bytes kept the arena's page from the pools once the
+    // arena had ended (What If? on the X3 model, whose next chapter's arena then ran short).
+    Memory::Region::Use region(Memory::modePool());
     checked = bookPath;
     return true;
 }
