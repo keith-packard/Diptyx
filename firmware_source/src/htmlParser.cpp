@@ -390,6 +390,10 @@ const StyleMap &HtmlParser::firstLetterOf(const xml::XMLElement &element)
 void HtmlParser::registerFontFaces()
 {
   if (!epub) return; // the sample page in Book settings has no book
+  // A board without books' fonts (board.h) could open none of these faces, and their families
+  // resolve by kind; registered, their records ran short in a full book pool (What If? on the
+  // X3: 180 chapters cut).
+  if (!BOARD_CARD_FONTS) return;
   // Every face, whenever the sheet's faces have grown: a sheet on the card linked after the
   // sheet's own faces comes before them, so registering only those after the last count could
   // skip it; the handler ignores a face it has (FontHandler::addEmbeddedFace). Unchanged, as
