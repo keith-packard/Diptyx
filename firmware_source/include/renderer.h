@@ -4,6 +4,7 @@
 #include "epd5in83b_V2.h"
 #include "imageHandler.h"
 #include "string"
+#include <functional>
 #include <set>
 #include "fontHandler.h"
 #include "textSetter.h"
@@ -202,12 +203,12 @@ public:
     void endMode();
     int pictureWidth(Art::Picture picture);
     int pictureHeight(Art::Picture picture);
-    // What is drawn from begin to end, each pixel's ink at its darkest, kept in a rectangle
-    // (page coordinates, its top a row's y, counting up from the page's bottom) rather than
-    // drawn into a frame or recorded, and returned in the art's form: text set once, to be
-    // drawn as a picture after.
-    void beginCapture(int x, int top, int width, int height);
-    std::vector<uint8_t> endCapture();
+    // What draw draws, each pixel's ink at its darkest, kept in a rectangle (page coordinates,
+    // its top a row's y, counting up from the page's bottom) rather than drawn into a frame or
+    // recorded, and returned in the art's form: text set once, to be drawn as a picture after.
+    // draw is called once for each band of the rectangle's rows, a few at a time, so it must
+    // draw the same each time.
+    std::vector<uint8_t> capture(int x, int top, int width, int height, const std::function<void()> &draw);
     void drawProgressBar(int y, int percent); // across the page, sized for the menu text
     // Returns the progress bar's left edge and width. Its partial updates are limited to
     // them, so they send nothing else in its rows.

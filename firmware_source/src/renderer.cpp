@@ -38,48 +38,67 @@ static const char *TAG = "renderer";
 // which it is not to record again.
 static int quietDrawing = 0;
 
-// What Renderer::beginCapture keeps: while on, drawing goes into it, not a frame.
+// What Renderer::capture keeps (capturing): while on, drawing goes into it, not a frame, a band of its rows
+// at a time (from band, bandRows of them).
 static struct Capture {
     bool on = false;
     int x = 0, top = 0, width = 0, height = 0;
-    std::vector<uint8_t> levels;   // a pixel's ink a byte, 0 to 3, rows from the top
+    int band = 0, bandRows = 0;
+    std::vector<uint8_t> levels;   // a pixel's ink a byte, 0 to 3, the band's rows from its top
     uint8_t *at(int px, int y)
     {
         int column = px - x, row = top - y;
-        if (column < 0 || column >= width || row < 0 || row >= height) return nullptr;
-        return &levels[row * width + column];
+        if (column < 0 || column >= width || row < band || row >= band + bandRows) return nullptr;
+        return &levels[(row - band) * width + column];
     }
-} capture;
+} capturing;
 
 // Whether drawing into frame now goes into the display list (displayList.h).
 static bool recordInto(const unsigned char *frame)
 {
-    return BOARD_ONE_PLANE && !quietDrawing && !capture.on && DisplayList::recording(frame);
+    return BOARD_ONE_PLANE && !quietDrawing && !capturing.on && DisplayList::recording(frame);
 }
 
-void Renderer::beginCapture(int x, int top, int width, int height)
+std::vector<uint8_t> Renderer::capture(int x, int top, int width, int height, const std::function<void()> &draw)
 {
-    capture.on = true;
-    capture.x = x;
-    capture.top = top;
-    capture.width = width;
-    capture.height = height;
-    capture.levels.assign((size_t)width * height, 0);
-}
-
-std::vector<uint8_t> Renderer::endCapture()
-{
-    capture.on = false;
-    std::vector<uint8_t> runs = {(uint8_t)capture.width, (uint8_t)(capture.width >> 8), (uint8_t)capture.height,
-                                 (uint8_t)(capture.height >> 8)};
-    for (size_t i = 0; i < capture.levels.size();) {
-        uint8_t level = capture.levels[i];
-        size_t length = 1;
-        while (length < 64 && i + length < capture.levels.size() && capture.levels[i + length] == level) length++;
-        runs.push_back((uint8_t)(level << 6 | (length - 1)));
-        i += length;
+    // A band of CAPTURE_BAND rows at a time, drawn again for each, its runs going on from the
+    // last band's: the whole area held at once, a byte a pixel, was 5 KB of the menus' pool for
+    // a menu's title, which it could not give.
+    static constexpr int CAPTURE_BAND = 8;
+    std::vector<uint8_t> runs = {(uint8_t)width, (uint8_t)(width >> 8), (uint8_t)height, (uint8_t)(height >> 8)};
+    capturing.x = x;
+    capturing.top = top;
+    capturing.width = width;
+    capturing.height = height;
+    capturing.levels.assign((size_t)width * std::min(height, CAPTURE_BAND), 0);
+    struct Off {
+        ~Off()
+        {
+            capturing.on = false;
+            std::vector<uint8_t>().swap(capturing.levels);
+        }
+    } off;
+    int level = -1, length = 0;   // the run being made
+    for (int band = 0; band < height; band += CAPTURE_BAND) {
+        int rows = std::min(CAPTURE_BAND, height - band);
+        capturing.band = band;
+        capturing.bandRows = rows;
+        std::fill(capturing.levels.begin(), capturing.levels.begin() + (size_t)width * rows, 0);
+        capturing.on = true;
+        draw();
+        capturing.on = false;
+        for (size_t i = 0; i < (size_t)width * rows; i++) {
+            uint8_t ink = capturing.levels[i];
+            if (ink == level && length < 64) {
+                length++;
+                continue;
+            }
+            if (length) runs.push_back((uint8_t)(level << 6 | (length - 1)));
+            level = ink;
+            length = 1;
+        }
     }
-    std::vector<uint8_t>().swap(capture.levels);
+    if (length) runs.push_back((uint8_t)(level << 6 | (length - 1)));
     return runs;
 }
 
@@ -740,7 +759,7 @@ void Renderer::drawOutlineGlyph(int x, int baseline, const OutlineFont::Glyph &g
                                 bool color)
 {
     if (!framebuffer) return;   // a page the board does not have (board.h)
-    if (capture.on) {
+    if (capturing.on) {
         // Each pixel's ink, the darker kept (white text, the lighter), into the capture.
         for (int r = 0; r < glyph.rows; r++) {
             int k = glyph.top - 1 - r;
@@ -751,7 +770,7 @@ void Renderer::drawOutlineGlyph(int x, int baseline, const OutlineFont::Glyph &g
                 for (int pass = 0; pass <= overstrike; pass++)
                     for (int sy = 0; sy < scale; sy++)
                         for (int sx = 0; sx < scale; sx++)
-                            if (uint8_t *at = capture.at(x + (glyph.left + c + slant + pass) * scale + sx, baseline + k * scale + sy))
+                            if (uint8_t *at = capturing.at(x + (glyph.left + c + slant + pass) * scale + sx, baseline + k * scale + sy))
                                 *at = color ? std::max<uint8_t>(*at, level) : std::min<uint8_t>(*at, 3 - level);
             }
         }
@@ -1557,8 +1576,8 @@ void Renderer::drawPixel(int x, int y, bool ink)
     int byteLoc = (flippedY / 8) + flippedX * (EPD_WIDTH / 8);
     int bitLoc = 7 - (flippedY % 8);
 
-    if (capture.on) {
-        if (uint8_t *level = capture.at(x, y)) *level = ink ? 3 : 0;
+    if (capturing.on) {
+        if (uint8_t *level = capturing.at(x, y)) *level = ink ? 3 : 0;
         return;
     }
     if (recordInto(framebuffer)) DisplayList::rect(x, y, 1, 1, ink);
@@ -1629,8 +1648,8 @@ void Renderer::drawLevel(int x, int y, int level)
     if (!framebuffer) return;
     if (x < 0 || x >= EPD_HEIGHT) return;
     if (y < 0 || y >= EPD_WIDTH) return;
-    if (capture.on) {
-        if (uint8_t *at = capture.at(x, y)) *at = (uint8_t)level;
+    if (capturing.on) {
+        if (uint8_t *at = capturing.at(x, y)) *at = (uint8_t)level;
         return;
     }
     int flippedX = (EPD_HEIGHT - 1) - x;

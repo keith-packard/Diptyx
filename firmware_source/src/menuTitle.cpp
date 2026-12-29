@@ -119,9 +119,8 @@ bool menuTitle(Renderer &renderer, const std::string &text, int pixels, int smal
     title.ascent = style.pixels + 2;
     int descent = style.pixels / 2 + 2;
     int baseline = 0;
-    renderer.beginCapture(-title.margin, baseline + title.ascent - 1, title.width + 2 * title.margin, title.ascent + descent);
-    renderer.drawTextIn(0, baseline, shown, style);
-    std::vector<uint8_t> runs = renderer.endCapture();
+    std::vector<uint8_t> runs = renderer.capture(-title.margin, baseline + title.ascent - 1, title.width + 2 * title.margin,
+                                                 title.ascent + descent, [&] { renderer.drawTextIn(0, baseline, shown, style); });
     if (runs.size() + TITLE_HEADER > TITLE_MOST) return false;
     writeTitle(path, title, runs);
     title.picture = renderer.holdPicture(std::move(runs));
