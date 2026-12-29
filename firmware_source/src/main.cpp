@@ -3,6 +3,7 @@
 #include "stdioFix.h"
 #include "profile.h"
 #include "allocation.h"
+#include "pointStore.h"
 #include <map>
 #include <sys/stat.h>
 #include <stdio.h>
@@ -678,6 +679,7 @@ void main_task(void *param) {
     // Tables kept as long as the firmware runs, made now, so they lie at the bottom of the
     // heap rather than among the first book's memory, holding it apart once that is freed.
     StyleSheet::prepareDefaults();
+    PointStore::prepare();   // the paths of FreeType's stash files, on a board that has them
     srgbTable();
     renderer->fontHandler.indexFonts(); //load the fonts
     memoryCheckpoint("fonts indexed");

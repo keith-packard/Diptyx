@@ -36,6 +36,7 @@
 
 #include "allocation.h"
 #include "board.h"
+#include "pointStore.h"
 #include "stash.h"
 #include <stdint.h>
 #include <string.h>
@@ -80,7 +81,13 @@ bool reach(Stash::File &file, const char *path)
     if (file.isOpen() && !file.failed()) return true;
     if (storeFailed) return false;
     mkdir("/sdcard/book_data", 0777);   // a new card's first
-    bool opened = Memory::guarded("point store", false, [&] { return file.open(path, true, true); });
+    // By the path the file already keeps (PointStore::prepare), which takes no block: a path
+    // made here would be one, in whatever pool this glyph's page is drawn from, and the
+    // file's copy of it would hold a page of that pool for good.
+    bool opened = Memory::guarded("point store", false, [&] {
+        if (file.path().empty()) return file.open(path, true, true);
+        return file.open(file.path(), true, true);
+    });
     if (!opened) storeFailed = true;
     return opened;
 }
@@ -301,5 +308,22 @@ FT_Bool ft_wstore_failed(void)
 }
 
 }   // extern "C"
+
+void PointStore::prepare()
+{
+    // An open for reading alone keeps the path and makes no file; closed again (or never
+    // opened, the file not being there), the path stays, and an open of the same path
+    // later has the room for it.
+    morePoints.open(POINTS_PATH);
+    morePoints.close();
+    moreContours.open(CONTOURS_PATH);
+    moreContours.close();
+    moreWords.open(WORDS_PATH);
+    moreWords.close();
+}
+
+#else   // !FT_STORED_POINTS
+
+void PointStore::prepare() {}
 
 #endif   // FT_STORED_POINTS

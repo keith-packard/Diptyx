@@ -58,6 +58,7 @@
 #include "systemFonts.h"
 #include "sim.h"
 #include "miniCSS.h"
+#include "pointStore.h"
 #include "clock.h"
 #include "cardModel.h"
 #include "response.h"
@@ -634,6 +635,7 @@ static void start()
     Translation::scan();
     Translation::use(Device::savedLanguage());
     StyleSheet::prepareDefaults();  // as app_main makes them, before the fonts
+    PointStore::prepare();
     srgbTable();
     renderer->fontHandler.indexFonts();
     BookFontCache::emptyIfAsked();

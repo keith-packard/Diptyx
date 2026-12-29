@@ -37,6 +37,7 @@
 #include "frame.h"
 #include "menuHandler.h"
 #include "miniCSS.h"
+#include "pointStore.h"
 #include "ninep.h"
 #include "notificationHandler.h"
 #include "reader.h"
@@ -730,6 +731,7 @@ static void mainTask(void *) noexcept
         Translation::use(Device::savedLanguage());
         memoryReport("translations");
         StyleSheet::prepareDefaults();
+        PointStore::prepare();   // the paths of FreeType's stash files, kept from here on
         memoryReport("default style sheet");
         renderer->fontHandler.indexFonts();
         memoryReport("fonts");
