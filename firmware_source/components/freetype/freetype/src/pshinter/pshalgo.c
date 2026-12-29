@@ -164,19 +164,32 @@
 
   /* create hints table */
   static FT_Error
-  psh_hint_table_init( PSH_Hint_Table  table,
-                       PS_Hint_Table   hints,
-                       PS_Mask_Table   hint_masks,
-                       PS_Mask_Table   counter_masks,
-                       FT_Memory       memory )
+  psh_hint_table_init_in( PSH_Hint_Table  table,
+                          PS_Hint_Table   hints,
+                          PS_Mask_Table   hint_masks,
+                          PS_Mask_Table   counter_masks,
+                          FT_Memory       memory,
+                          PSH_Hint        room_hints,
+                          PSH_Hint*       room_sort )
   {
     FT_UInt   count;
-    FT_Error  error;
+    FT_Error  error = FT_Err_Ok;
 
     FT_UNUSED( counter_masks );
 
 
     count = hints->num_hints;
+
+    /* Diptyx: given room for `count' hints and twice as many places */
+    /* to sort them in, the table is made there (and is not to be    */
+    /* freed); its zones, which nothing uses, are then left out.     */
+    if ( room_hints )
+    {
+      table->sort  = room_sort;
+      table->hints = room_hints;
+      table->zones = NULL;
+    }
+    else
 
     /* allocate our tables */
     if ( FT_QNEW_ARRAY( table->sort,  2 * count     ) ||
@@ -233,6 +246,18 @@
 
   Exit:
     return error;
+  }
+
+
+  static FT_Error
+  psh_hint_table_init( PSH_Hint_Table  table,
+                       PS_Hint_Table   hints,
+                       PS_Mask_Table   hint_masks,
+                       PS_Mask_Table   counter_masks,
+                       FT_Memory       memory )
+  {
+    return psh_hint_table_init_in( table, hints, hint_masks, counter_masks,
+                                   memory, NULL, NULL );
   }
 
 
@@ -1992,8 +2017,11 @@
   psh_glyph_init_stored( PSH_Glyph    glyph,
                          FT_Outline*  outline,
                          PS_Hints     ps_hints,
-                         PSH_Globals  globals )
+                         PSH_Globals  globals,
+                         PSH_Hint     room_hints,
+                         PSH_Hint*    room_sort )
   {
+    FT_UInt    count0 = ps_hints->dimension[0].hints.num_hints;
     FT_Error   error;
     FT_Memory  memory;
     FT_UInt    c, n, covered = 0;
@@ -2075,20 +2103,23 @@
     glyph->outline = outline;
     glyph->globals = globals;
 
-    /* now deal with hints tables */
-    error = psh_hint_table_init( &glyph->hint_tables [0],
-                                 &ps_hints->dimension[0].hints,
-                                 &ps_hints->dimension[0].masks,
-                                 &ps_hints->dimension[0].counters,
-                                 memory );
+    /* now deal with hints tables, made in the room given */
+    error = psh_hint_table_init_in( &glyph->hint_tables [0],
+                                    &ps_hints->dimension[0].hints,
+                                    &ps_hints->dimension[0].masks,
+                                    &ps_hints->dimension[0].counters,
+                                    memory,
+                                    room_hints, room_sort );
     if ( error )
       goto Exit;
 
-    error = psh_hint_table_init( &glyph->hint_tables [1],
-                                 &ps_hints->dimension[1].hints,
-                                 &ps_hints->dimension[1].masks,
-                                 &ps_hints->dimension[1].counters,
-                                 memory );
+    error = psh_hint_table_init_in( &glyph->hint_tables [1],
+                                    &ps_hints->dimension[1].hints,
+                                    &ps_hints->dimension[1].masks,
+                                    &ps_hints->dimension[1].counters,
+                                    memory,
+                                    room_hints + count0,
+                                    room_sort + 2 * count0 );
     if ( error )
       goto Exit;
 
@@ -2882,11 +2913,16 @@
 #endif /* FT_STORED_POINTS */
 
 
-  FT_Error
-  ps_hints_apply( PS_Hints        ps_hints,
-                  FT_Outline*     outline,
-                  PSH_Globals     globals,
-                  FT_Render_Mode  hint_mode )
+  /* Diptyx: `room_hints' and `room_sort', if given, are where an    */
+  /* outline in the point store has its two hint tables made (see    */
+  /* ps_hints_apply, below).                                         */
+  static FT_Error
+  ps_hints_apply_in( PS_Hints        ps_hints,
+                     FT_Outline*     outline,
+                     PSH_Globals     globals,
+                     FT_Render_Mode  hint_mode,
+                     PSH_Hint        room_hints,
+                     PSH_Hint*       room_sort )
   {
     PSH_GlyphRec  glyphrec;
     PSH_Glyph     glyph = &glyphrec;
@@ -2922,7 +2958,8 @@
     /* Diptyx: an outline with no arrays is in the point store */
     if ( !outline->points )
     {
-      error = psh_glyph_init_stored( glyph, outline, ps_hints, globals );
+      error = psh_glyph_init_stored( glyph, outline, ps_hints, globals,
+                                     room_hints, room_sort );
       if ( error )
         goto Exit;
     }
@@ -3039,11 +3076,59 @@
 
   Exit:
 
+    /* Diptyx: tables made in room lent are not the glyph's to free */
+    if ( room_hints )
+    {
+      glyph->hint_tables[0].hints = glyph->hint_tables[1].hints = NULL;
+      glyph->hint_tables[0].sort  = glyph->hint_tables[1].sort  = NULL;
+    }
+
 #ifndef DEBUG_HINTER
     psh_glyph_done( glyph );
 #endif
 
     return error;
+  }
+
+
+  /* Diptyx: for an outline in the point store the hint tables (a    */
+  /* record for each of the glyph's stem hints, and two places to    */
+  /* sort it in) are made on the stack rather than allocated for     */
+  /* each glyph.  A Type 2 charstring has at most 96 stem hints; a   */
+  /* glyph with more than PSH_STORED_HINTS is not hinted here, and   */
+  /* so not loaded.                                                  */
+#define PSH_STORED_HINTS  192
+
+  FT_Error
+  ps_hints_apply( PS_Hints        ps_hints,
+                  FT_Outline*     outline,
+                  PSH_Globals     globals,
+                  FT_Render_Mode  hint_mode )
+  {
+#if FT_STORED_POINTS
+    if ( !outline->points                                &&
+         outline->n_points != 0 && outline->n_contours != 0 )
+    {
+      FT_UInt  count = ps_hints->dimension[0].hints.num_hints +
+                       ps_hints->dimension[1].hints.num_hints;
+
+
+      if ( count > PSH_STORED_HINTS )
+        return FT_THROW( Array_Too_Large );
+
+      {
+        PSH_HintRec  room_hints[count + 1];
+        PSH_Hint     room_sort[2 * count + 1];
+
+
+        return ps_hints_apply_in( ps_hints, outline, globals, hint_mode,
+                                  room_hints, room_sort );
+      }
+    }
+#endif
+
+    return ps_hints_apply_in( ps_hints, outline, globals, hint_mode,
+                              NULL, NULL );
   }
 
 
