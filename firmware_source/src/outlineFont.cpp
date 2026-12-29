@@ -1884,10 +1884,17 @@ bool OutlineFont::describe(const std::string &path, std::string &family, std::st
                            bool &bold, bool &italic, bool &setsText, std::vector<int> &strikes, int &fontClass,
                            int *kind, int *weight, uint32_t *ranges, uint32_t *langs)
 {
-    FT_Face probe;
-    int index;
-    std::string file = faceFile(path, index);
-    if (!library() || FT_New_Face(library(), file.c_str(), index, &probe) != 0) return false;
+    // Opened as a face drawn with is, its file read through the font blocks (streamBlock):
+    // FreeType's own stream read it through stdio's buffer alone, a card read for every 128
+    // bytes of everything describing it touches (30,000 for C059 Roman, a CFF font, on the
+    // X3's simulator). A font that cannot be opened for want of memory is not described.
+    OutlineFont opened;
+    try {
+        if (!opened.openStream(path)) return false;
+    } catch (const std::bad_alloc &) {
+        return false;
+    }
+    FT_Face probe = opened.face;
     family = probe->family_name ? probe->family_name : "";
     style = probe->style_name ? probe->style_name : "";
     // Bold and italic come from the style bits, then the weight and the style's name, since
@@ -1935,6 +1942,5 @@ bool OutlineFont::describe(const std::string &path, std::string &family, std::st
         for (int i = 0; i < probe->num_fixed_sizes; i++) strikes.push_back((probe->available_sizes[i].y_ppem + 32) >> 6);
     fontClass = classify(probe, family);
     if (kind) *kind = kindOf(probe, italic);
-    FT_Done_Face(probe);
-    return !family.empty();
+    return !family.empty();   // the face closes with the font it was opened as
 }
