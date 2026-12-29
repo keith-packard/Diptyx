@@ -2404,11 +2404,30 @@ void Image::convertOwed()
         Image image(std::string(o.imagePath), std::string(o.basePath));
         image.zip = o.zip;
         Converted result = Converted::UNDECODED;
+        bool shortOfMemory = false;
         try {
             image.prepare();
             if (image.imageWidth > 0) result = image.convert(std::string(o.file), o.w, o.h);
         } catch (const std::bad_alloc &) {
-            Memory::report(o.imagePath.c_str(), "out of memory converting it; the picture is left out");
+            shortOfMemory = true;
+        }
+        // Its decoder and the resampler together did not fit (a large PNG's window beside a
+        // page's rows of sums): decoded alone into its master on the card, then resized from
+        // the master alone, as a compiled book's pictures were.
+        if (shortOfMemory) {
+            try {
+                std::string master = image.masterPath();
+                if (!master.empty() && image.writeMaster(master) == Mastered::WRITTEN) {
+                    image.prepare();
+                    if (image.imageWidth > 0) result = image.convert(std::string(o.file), o.w, o.h);
+                    shortOfMemory = false;
+                }
+            } catch (const std::bad_alloc &) {
+            }
+            if (shortOfMemory) Memory::report(o.imagePath.c_str(), "out of memory converting it; the picture is left out");
+            else if (result == Converted::WRITTEN)
+                ESP_LOGI(TAG, "%s: converted from its master, as decoding and resizing it at once was short of memory",
+                         o.imagePath.c_str());
         }
         PictureNames &failed = result == Converted::UNWRITTEN ? uncached : unconvertible;
         if (result != Converted::WRITTEN && failed.size() < 64) failed.push_back(o.file);
