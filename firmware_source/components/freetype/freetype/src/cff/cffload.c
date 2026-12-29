@@ -32,6 +32,12 @@
 #include "cffload.h"
 #include "cffparse.h"
 
+  /* Diptyx: whether a stream is a font in memory, whose subroutines   */
+  /* are used where they lie, rather than one read as it is needed.    */
+  /* (A stream that is read has a `base' too, while a frame of it is   */
+  /* entered: that is not the test.)                                   */
+#define CFF_IN_MEMORY( _stream )  FT_BOOL( !(_stream)->read )
+
 #include "cfferrs.h"
 
 
@@ -2484,11 +2490,11 @@
 
       /* Diptyx: a streamed font's are read as they are called */
       error = cff_index_init( &subfont->local_subrs_index, stream,
-                              stream->base != NULL, cff2 );
+                              CFF_IN_MEMORY( stream ), cff2 );
       if ( error )
         goto Exit;
 
-      if ( stream->base )
+      if ( CFF_IN_MEMORY( stream ) )
         error = cff_index_get_pointers( &subfont->local_subrs_index,
                                         &subfont->local_subrs, NULL, NULL );
       if ( error )
@@ -2631,7 +2637,7 @@
 
       /* next, read the global subrs index */
       if ( FT_SET_ERROR( cff_index_init( &font->global_subrs_index,
-                                         stream, stream->base != NULL,
+                                         stream, CFF_IN_MEMORY( stream ),
                                          cff2 ) ) )
         goto Exit;
     }
@@ -2673,7 +2679,7 @@
            FT_SET_ERROR( cff_index_init( &string_index,
                                          stream, !lean, cff2 ) )             ||
            FT_SET_ERROR( cff_index_init( &font->global_subrs_index,
-                                         stream, stream->base != NULL,
+                                         stream, CFF_IN_MEMORY( stream ),
                                          cff2 ) )                            ||
            ( !lean                                                       &&
              FT_SET_ERROR( cff_index_get_pointers(
@@ -2839,7 +2845,7 @@
 
     font->num_glyphs = font->charstrings_index.count;
 
-    if ( stream->base )   /* Diptyx: else read as they are called */
+    if ( CFF_IN_MEMORY( stream ) )   /* Diptyx: else read as they are called */
       error = cff_index_get_pointers( &font->global_subrs_index,
                                       &font->global_subrs, NULL, NULL );
 
