@@ -145,6 +145,10 @@ private:
     void resolveShapeUrl(Style &style);
     // Hand the font handler the book's fonts the style sheet names (@font-face).
     void registerFontFaces();
+public:
+    // The book's mode ends: the text buffer lent from parser to parser is let go.
+    static void endMode();
+private:
     // Begin a new page for a page break, unless this one is still empty.
     void breakPage();
     // After a break that asks for a side (1, left or verso; 2, right or recto, as a book read

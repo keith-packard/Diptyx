@@ -130,23 +130,22 @@ struct {
   std::vector<int> codePoints;
   bool lent = false;
 } spareText;
-bool releaseSpareText()
-{
-  if (spareText.lent || !spareText.codePoints.capacity()) return false;
-  std::vector<int>().swap(spareText.codePoints);
-  return true;
-}
 } // namespace
+
+// The spare text is let go only as the book's mode ends: given way as memory ran short, the
+// next layout pass needed its 4.3 KB whole again in a book pool already broken up, and was
+// refused (The Burden, reopened on the X3, its chapters counted again: the startup's
+// shortage).
+void HtmlParser::endMode()
+{
+  if (!spareText.lent) std::vector<int>().swap(spareText.codePoints);
+}
 
 HtmlParser::HtmlParser(const char *html, int length, const std::string &base_path,int page, EpubParser *epub, unsigned char *leftScreenBuffer, unsigned char *rightScreenBuffer)
   : chapterSheet(epub, base_path)
 {
   if (!BOARD_PSRAM && !spareText.lent) {
-    static bool registered = false;
-    if (!registered) Memory::onShortage(releaseSpareText);
-    registered = true;
-    // Lent before it is made, so the caches giving way to make it (releaseSpareText) do not
-    // free it from under its own reserve; kept lent unless making it fails.
+    // Lent before it is made; kept lent unless making it fails.
     spareText.lent = true;
     auto unlend = Memory::onUnwind([] { spareText.lent = false; });
     if (spareText.codePoints.capacity() < CODE_POINTS_RESERVED) {

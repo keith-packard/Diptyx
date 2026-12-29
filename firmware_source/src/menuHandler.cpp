@@ -1265,6 +1265,7 @@ static void endMode(MenuHandler &menus)
     Hyphenator::forgetAll();
     PictureSizes::shared().endMode();
     BookFolder::endMode();
+    HtmlParser::endMode();
     StyleSheet::endMode();
     BookFontCache::endMode();
     ContentParser::forgetPictureShapes();
