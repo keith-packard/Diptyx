@@ -196,8 +196,11 @@ OutlineFont *OutlineFont::first = nullptr;
 // only three sizes were kept, the others' made again as they were next drawn with: a size's
 // record freed and allocated, 236 bytes of FreeType's pool, 21,000 times in reading five
 // books. The state is now in FreeType's own hint slots, which only the sizes hinted last hold
-// (its ttobjs.h), and a size's record is all a size keeps: every size stays.
-static const int LIVE_SIZES = 0;
+// (its ttobjs.h), and a size's record is all a size keeps. But every size kept, the records
+// gathered through a long book until the faces' pool was full of them, and a size or a face
+// then could not be opened (Gut, As You Wish): eight are kept, 2 KB, more than a page of
+// text draws with, so sizes are remade only as the book moves on to others.
+static const int LIVE_SIZES = BOARD_PSRAM ? 0 : 8;
 static uint32_t sizeClock = 0;
 // Without PSRAM every font's rendered glyphs are in the glyph ring (glyphRing.h), found by a
 // serial number each font takes anew whenever its glyphs change.
@@ -599,12 +602,7 @@ void OutlineFont::activate()
 
 void OutlineFont::remakeSize()
 {
-    static bool registered = false;
-    if (!registered) {
-        Memory::onShortage(releaseHinting);
-        registered = true;
-    }
-    if (FT_New_Size(face, &size) != 0) {
+    if (opening([&] { return FT_New_Size(face, &size); }) != 0) {
         size = nullptr;
         throw std::bad_alloc();
     }
@@ -622,6 +620,14 @@ void OutlineFont::remakeSize()
 // this font's.
 void OutlineFont::limitLiveSizes()
 {
+    // As memory runs short the sizes not drawing are let go (releaseHinting): from the first
+    // size any font owns. (It was told of only when a size was first made again, which with
+    // more sizes kept came late or never, and a full pool then had nothing to give.)
+    static bool registered = false;
+    if (!registered) {
+        Memory::onShortage(releaseHinting);
+        registered = true;
+    }
     if (!LIVE_SIZES) return;
     for (;;) {
         int live = 0;
