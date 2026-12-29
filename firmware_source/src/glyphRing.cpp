@@ -37,6 +37,7 @@ struct Entry {
     uint8_t depth;
     uint8_t place;    // where in the table of places it was put
     uint16_t size;    // of the entry, bitmap and all
+    uint16_t bandTop, bandRows;   // the rows its bitmap holds, of a glyph kept a band at a time
 };
 
 const uint32_t RING = BOARD_GLYPH_RING;
@@ -93,13 +94,15 @@ OutlineFont::Glyph *give(Entry *e)
     g.rows = e->rows;
     g.pitch = e->pitch;
     g.depth = e->depth;
+    g.bandTop = e->bandTop;
+    g.bandRows = e->bandRows;
     g.bits = e->size > sizeof(Entry) ? reinterpret_cast<uint8_t *>(e + 1) : nullptr;
     return &g;
 }
 
 }   // namespace
 
-const OutlineFont::Glyph *GlyphRing::find(uint32_t serial, int key)
+OutlineFont::Glyph *GlyphRing::find(uint32_t serial, int key)
 {
     unsigned place[2];
     placesOf(serial, key, place[0], place[1]);
@@ -136,6 +139,8 @@ OutlineFont::Glyph *GlyphRing::add(uint32_t serial, int key, const OutlineFont::
     e->rows = metrics.rows;
     e->pitch = metrics.pitch;
     e->depth = metrics.depth;
+    e->bandTop = 0;
+    e->bandRows = metrics.bandRows;
     e->size = (uint16_t)size;
     memset(e + 1, 0, size - sizeof(Entry));
     unsigned first, second;
@@ -159,6 +164,13 @@ void GlyphRing::dropLast()
     if (places[e->place] == at / 4 + 1) places[e->place] = 0;
     head = at;
     count--;
+}
+
+void GlyphRing::banded(const OutlineFont::Glyph &glyph, unsigned top)
+{
+    // Its entry is just before its bits.
+    Entry *e = reinterpret_cast<Entry *>(glyph.bits) - 1;
+    e->bandTop = (uint16_t)top;
 }
 
 void GlyphRing::clear()

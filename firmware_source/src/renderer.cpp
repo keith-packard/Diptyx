@@ -789,7 +789,7 @@ void Renderer::drawOutlineGlyph(int x, int baseline, const OutlineFont::Glyph &g
             if (y < 0 || y >= EPD_WIDTH) continue;
             int bitY = (EPD_WIDTH - 1) - y;
             unsigned char bit = 1 << (7 - (bitY & 7));
-            const uint8_t *bits = glyph.bits + r * glyph.pitch;
+            const uint8_t *bits = glyph.rowBits(r);
             for (int c = 0; c < glyph.width; c++)
             {
                 int level = (bits[c >> 2] >> (6 - 2 * (c & 3))) & 3;
@@ -825,7 +825,7 @@ void Renderer::drawOutlineGlyph(int x, int baseline, const OutlineFont::Glyph &g
             int bitY = (EPD_WIDTH - 1) - y;
             unsigned char bit = 1 << (7 - (bitY & 7));
             unsigned char *column = framebuffer + (bitY >> 3);
-            const uint8_t *bits = glyph.bits + r * glyph.pitch;
+            const uint8_t *bits = glyph.rowBits(r);
             for (int c = 0; c < glyph.width; c++)
             {
                 uint8_t byte = bits[c >> 3];

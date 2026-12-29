@@ -65,14 +65,32 @@ public:
         uint8_t depth = 1;        // bits a pixel: 1, inked or not, or 2, a level of ink
         bool failed = false;      // FreeType could not load or render it: drawn as nothing, not kept
         GlyphOrder::iterator used;  // its place in the order of use
+        // Without PSRAM, a glyph too large to be kept whole has a band of its rows at a time:
+        // bits hold rows bandTop to bandTop + bandRows - 1 (bandRows 0: every row), and
+        // rowBits draws the band the row asked for is in, in the same memory, from the font
+        // again (OutlineFont::band): any glyph is drawn right in the glyphs' fixed memory, a
+        // large one more slowly. Its rows are read through rowBits (or level and pixel) alone.
+        mutable uint16_t bandTop = 0;
+        uint16_t bandRows = 0;
+        OutlineFont *bandFont = nullptr;
+        int bandKey = 0;
+        // A row's bytes: pitch of them, the leftmost pixel in the high bit(s).
+        const uint8_t *rowBits(int row) const
+        {
+            if (bandRows && (unsigned)(row - bandTop) >= bandRows) bandFont->band(*this, row);
+            return bits + (row - bandTop) * pitch;
+        }
         bool pixel(int row, int col) const { return level(row, col) != 0; }
         // The pixel's ink, 0 (none) to 3 (black).
         int level(int row, int col) const
         {
-            if (depth == 1) return bits[row * pitch + (col >> 3)] & (0x80 >> (col & 7)) ? 3 : 0;
-            return (bits[row * pitch + (col >> 2)] >> (6 - 2 * (col & 3))) & 3;
+            const uint8_t *line = rowBits(row);
+            if (depth == 1) return line[col >> 3] & (0x80 >> (col & 7)) ? 3 : 0;
+            return (line[col >> 2] >> (6 - 2 * (col & 3))) & 3;
         }
     };
+    // A banded glyph's bits made the band row is in (Glyph::rowBits).
+    void band(const Glyph &glyph, int row);
 
     OutlineFont();
     ~OutlineFont();
@@ -186,6 +204,7 @@ public:
 private:
     void clearCache();
     const Glyph &render(int key, uint32_t index, bool gray, int scaled, int codepoint);
+    int loadToDraw(uint32_t index, int flags);   // FreeType's error
     hb_font_t *harfbuzzFont();
     // Glyphs asked for by index are cached under their index with this bit, apart from code
     // points (below 2^21) and below the gray bit (2^30).

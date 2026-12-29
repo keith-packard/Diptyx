@@ -43,16 +43,26 @@ namespace GlyphRing {
 
 #if BOARD_PSRAM
 // None with PSRAM: nothing is found, and nothing kept.
-inline const OutlineFont::Glyph *find(uint32_t, int) { return nullptr; }
+inline OutlineFont::Glyph *find(uint32_t, int) { return nullptr; }
 inline OutlineFont::Glyph *add(uint32_t, int, const OutlineFont::Glyph &, size_t) { return nullptr; }
 inline void dropLast() {}
+inline void banded(const OutlineFont::Glyph &, unsigned) {}
 inline void clear() {}
+const size_t WHOLE_MOST = 0;
 inline void held(size_t &glyphs, size_t &bytes) { glyphs = bytes = 0; }
 }   // namespace GlyphRing
 #else
 
+// The most bytes of bitmap a glyph is kept whole with, so that the newest glyphs are never
+// overwritten by the next: a larger one is kept a band of its rows at a time (the glyph's
+// bandRows, as it is added), the bitmap's memory that band's.
+const size_t WHOLE_MOST = BOARD_GLYPH_RING / 4;
+
 // The glyph kept under serial and key, or null.
-const OutlineFont::Glyph *find(uint32_t serial, int key);
+OutlineFont::Glyph *find(uint32_t serial, int key);
+
+// The rows a banded glyph's bitmap now holds begin at top.
+void banded(const OutlineFont::Glyph &glyph, unsigned top);
 
 // Room for a glyph of bytes of bitmap, zeroed, its metrics as given (bits aside), kept
 // under serial and key: the glyph, its bits to be drawn into; or null if it is larger than

@@ -940,8 +940,10 @@ const OutlineFont::Glyph &OutlineFont::glyph(int codepoint, bool gray)
     gray = gray && face && FT_IS_SCALABLE(face);
     int key = gray ? codepoint | (1 << 30) : codepoint;   // code points are below 2^21
     if (RINGED)
-        if (const Glyph *kept = GlyphRing::find(glyphSerial, key)) {
+        if (Glyph *kept = GlyphRing::find(glyphSerial, key)) {
             glyphStats.hit();
+            kept->bandFont = this;
+            kept->bandKey = key;
             return *kept;
         }
     auto found = cache.find(key);
@@ -963,8 +965,10 @@ const OutlineFont::Glyph &OutlineFont::glyphById(uint32_t index, bool gray)
     gray = gray && face && FT_IS_SCALABLE(face);
     int key = (int)(index | GLYPH_ID_KEY | (gray ? 1u << 30 : 0));
     if (RINGED)
-        if (const Glyph *kept = GlyphRing::find(glyphSerial, key)) {
+        if (Glyph *kept = GlyphRing::find(glyphSerial, key)) {
             glyphStats.hit();
+            kept->bandFont = this;
+            kept->bandKey = key;
             return *kept;
         }
     auto found = cache.find(key);
@@ -1000,8 +1004,9 @@ namespace {
 inline int inkLevel(unsigned coverage) { return (coverage * 3 + 127) / 255; }
 
 struct GrayTarget {
-    uint8_t *bits;       // the glyph's rows, two bits a pixel, the top row first
+    uint8_t *bits;       // the glyph's rows held, two bits a pixel, the highest first
     int pitch, width, rows;
+    int top, count;      // the rows held: count of them from top (all, or a band)
     // Drawn at OVERSAMPLE times the size: the coverage of the row of pixels being drawn,
     // summed over its samples, for the pixels from sumsFrom on.
     uint8_t *sums = nullptr;
@@ -1015,8 +1020,8 @@ const int OVERSAMPLE = 4;
 void graySpans(int y, int count, const FT_Span *spans, void *user) noexcept
 {
     GrayTarget &target = *static_cast<GrayTarget *>(user);
-    int row = target.rows - 1 - y;
-    if (row < 0 || row >= target.rows) return;
+    int row = target.rows - 1 - y - target.top;
+    if (row < 0 || row >= target.count) return;
     uint8_t *line = target.bits + row * target.pitch;
     for (; count--; spans++) {
         int level = inkLevel(spans->coverage);
@@ -1080,8 +1085,9 @@ void oversample(FT_Outline *outline, bool on)
 }
 
 // The slot's outline drawn into bits (zeroed, pitch bytes a row), as FT_Render_Glyph would
-// draw it into the bitmap ft_glyphslot_preset_bitmap described: FreeType's error.
-FT_Error drawGray(FT_Library library, FT_GlyphSlot slot, uint8_t *bits, int pitch)
+// draw it into the bitmap ft_glyphslot_preset_bitmap described: count rows of it from top,
+// the first of them at bits. FreeType's error.
+FT_Error drawGray(FT_Library library, FT_GlyphSlot slot, uint8_t *bits, int pitch, int top, int count)
 {
     FT_Outline *outline = &slot->outline;
     GrayTarget target;
@@ -1089,6 +1095,10 @@ FT_Error drawGray(FT_Library library, FT_GlyphSlot slot, uint8_t *bits, int pitc
     target.pitch = pitch;
     target.width = slot->bitmap.width;
     target.rows = slot->bitmap.rows;
+    target.top = top;
+    target.count = count;
+    // The rasterizer's rows are counted up from the bitmap's bottom one.
+    int yFrom = target.rows - (top + count), yTo = target.rows - top;
     // The outline moved so the bitmap's bottom left pixel is the rasterizer's first, and
     // moved back, as ft_smooth_render does.
     FT_Pos xShift = 64 * -slot->bitmap_left, yShift = 64 * (-slot->bitmap_top + target.rows);
@@ -1100,7 +1110,7 @@ FT_Error drawGray(FT_Library library, FT_GlyphSlot slot, uint8_t *bits, int pitc
     if (!(outline->flags & FT_OUTLINE_OVERLAP)) {
         // Each pixel has one span, so a box drawn again draws the same.
         params.gray_spans = graySpans;
-        error = drawBox(library, outline, params, 0, 0, target.width, target.rows, 1, [](int, int) {});
+        error = drawBox(library, outline, params, 0, yFrom, target.width, yTo, 1, [](int, int) {});
     } else {
         // A row of pixels at a time, some pixels of it at a time: OVERSAMPLE rows of
         // samples summed into a few bytes here, then set down as levels.
@@ -1108,7 +1118,7 @@ FT_Error drawGray(FT_Library library, FT_GlyphSlot slot, uint8_t *bits, int pitc
         target.sums = sums;
         params.gray_spans = oversampledSpans;
         oversample(outline, true);
-        for (int y = 0; y < target.rows && !error; y++)
+        for (int y = yFrom; y < yTo && !error; y++)
             for (int from = 0; from < target.width && !error; from += (int)sizeof sums) {
                 int to = std::min(target.width, from + (int)sizeof sums);
                 target.sumsFrom = from;
@@ -1117,7 +1127,7 @@ FT_Error drawGray(FT_Library library, FT_GlyphSlot slot, uint8_t *bits, int pitc
                                 (y + 1) * OVERSAMPLE, OVERSAMPLE, [&](int x0, int x1) {
                                     for (int x = x0 / OVERSAMPLE; x < x1 / OVERSAMPLE; x++) sums[x - from] = 0;
                                 });
-                uint8_t *line = bits + (target.rows - 1 - y) * pitch;
+                uint8_t *line = bits + (target.rows - 1 - y - top) * pitch;
                 for (int x = from; x < to && !error; x++) line[x >> 2] |= inkLevel(sums[x - from]) << (6 - 2 * (x & 3));
             }
         oversample(outline, false);
@@ -1127,6 +1137,58 @@ FT_Error drawGray(FT_Library library, FT_GlyphSlot slot, uint8_t *bits, int pitc
 }
 
 }   // namespace
+
+// The glyph loaded into the face's slot, to be drawn: FreeType's error if it could not be.
+// Memory running short is not a glyph's failing: what is kept only to save time gives way
+// and the glyph is loaded again as it was asked for; failing still, it fails whole (a
+// shortage, thrown), never drawn otherwise (unhinted), as what is drawn must not depend on
+// memory. The spread is then laid out again once more is free (Device's shortage recovery).
+int OutlineFont::loadToDraw(uint32_t index, int flags)
+{
+    auto load = [&](FT_Int32 how) {
+        FT_Error error = FT_Load_Glyph(face, index, how);
+        if (error == FT_Err_Out_Of_Memory && Memory::release()) {
+            activate();
+            error = FT_Load_Glyph(face, index, how);
+        }
+        if (error == FT_Err_Out_Of_Memory) throw std::bad_alloc();
+        return error;
+    };
+    FT_Error error = load(flags);
+    if (!error) return 0;
+    // A font whose hinting cannot run (its programs overrun the interpreter's stack,
+    // which without PSRAM is no deeper than the font declares) has the glyph drawn
+    // unhinted rather than not at all.
+    if (load(flags | FT_LOAD_NO_HINTING) != 0) return error;
+    static int said = 0;
+    if (said++ < 4) ESP_LOGW(TAG, "%s: glyph %u drawn unhinted, its hinting failed: FreeType error %d", filePath.c_str(), index, error);
+    return 0;
+}
+
+// A glyph kept a band of rows at a time (Glyph::rowBits) given the band row is in: loaded
+// and hinted again as it was when first drawn, and those rows drawn into its bits.
+void OutlineFont::band(const Glyph &glyph, int row)
+{
+    int top = row - row % glyph.bandRows;
+    int rows = std::min<int>(glyph.bandRows, glyph.rows - top);
+    int key = glyph.bandKey;
+    uint32_t index = (uint32_t)key & GLYPH_ID_KEY ? (uint32_t)key & (GLYPH_ID_KEY - 1) : glyphIndex(key & ~(1 << 30));
+    memset(glyph.bits, 0, (size_t)glyph.bandRows * glyph.pitch);
+    activate();
+    FT_Error error = face ? loadToDraw(index, FT_LOAD_TARGET_MONO) : FT_Err_Invalid_Face_Handle;
+    FT_GlyphSlot slot = face ? face->glyph : nullptr;
+    if (!error && (slot->format != FT_GLYPH_FORMAT_OUTLINE || ft_glyphslot_preset_bitmap(slot, FT_RENDER_MODE_NORMAL, nullptr)))
+        error = FT_Err_Raster_Overflow;
+    if (!error) error = drawGray(ftLibrary, slot, glyph.bits, glyph.pitch, top, rows);
+#if FT_STORED_POINTS
+    if (!error && ft_pstore_failed()) error = FT_Err_Out_Of_Memory;
+#endif
+    // A band that cannot be drawn now, when the glyph's first could: a shortage, so the
+    // spread is laid out again, as no part of the glyph is to be left out.
+    if (error) throw std::bad_alloc();
+    glyph.bandTop = (uint16_t)top;
+    GlyphRing::banded(glyph, top);
+}
 
 // Render glyph index into the cache under key; codepoint names it in a warning (-1 for one
 // asked for by index).
@@ -1167,8 +1229,11 @@ const OutlineFont::Glyph &OutlineFont::render(int key, uint32_t index, bool gray
             return glyph;
         }
         Glyph *kept = GlyphRing::add(glyphSerial, key, glyph, bytes);
-        // Larger than the whole ring: a shortage, until such a glyph is drawn in bands.
+        // Larger than the whole ring (a glyph not drawn from an outline in levels, which is
+        // kept in bands: a bitmap font's, or one inked or not, neither large on this board).
         if (!kept) throw std::bad_alloc();
+        kept->bandFont = this;
+        kept->bandKey = key;
         ringHolds();
         return *kept;
     };
@@ -1205,28 +1270,7 @@ const OutlineFont::Glyph &OutlineFont::render(int key, uint32_t index, bool gray
         return failed;
     };
     FT_Int32 flags = gray ? FT_LOAD_TARGET_MONO : FT_LOAD_RENDER | FT_LOAD_TARGET_MONO;
-    // Memory running short is not a glyph's failing: what is kept only to save time gives way
-    // and the glyph is loaded again as it was asked for; failing still, it fails whole, never
-    // drawn otherwise (unhinted), as what is drawn must not depend on memory. The spread is
-    // then laid out again once more is free (Device's shortage recovery).
-    auto load = [&](FT_Int32 how) {
-        FT_Error error = FT_Load_Glyph(face, index, how);
-        if (error == FT_Err_Out_Of_Memory && Memory::release()) {
-            activate();
-            error = FT_Load_Glyph(face, index, how);
-        }
-        if (error == FT_Err_Out_Of_Memory) throw std::bad_alloc();
-        return error;
-    };
-    if (FT_Error error = load(flags))
-    {
-        // A font whose hinting cannot run (its programs overrun the interpreter's stack,
-        // which without PSRAM is no deeper than the font declares) has the glyph drawn
-        // unhinted rather than not at all.
-        if (load(flags | FT_LOAD_NO_HINTING) != 0) return failure(error);
-        static int said = 0;
-        if (said++ < 4) ESP_LOGW(TAG, "%s: glyph %u drawn unhinted, its hinting failed: FreeType error %d", filePath.c_str(), index, error);
-    }
+    if (FT_Error error = loadToDraw(index, flags)) return failure(error);
     FT_GlyphSlot slot = face->glyph;
     if (gray && DIRECT_GRAY && slot->format == FT_GLYPH_FORMAT_OUTLINE) {
         // Drawn straight into its bitmap here (drawGray).
@@ -1240,10 +1284,17 @@ const OutlineFont::Glyph &OutlineFont::render(int key, uint32_t index, bool gray
         glyph.pitch = (glyph.width + 3) / 4;
         size_t bytes = (size_t)glyph.pitch * glyph.rows;
         if (!bytes) glyph.width = glyph.rows = 0;
+        if (RINGED && bytes > GlyphRing::WHOLE_MOST) {
+            // Too large to keep whole: a band of its rows at a time (Glyph::rowBits). (A
+            // glyph a row of which is too large is many times the page's width.)
+            if ((size_t)glyph.pitch > GlyphRing::WHOLE_MOST) return failure(FT_Err_Raster_Overflow);
+            glyph.bandRows = (uint16_t)(GlyphRing::WHOLE_MOST / glyph.pitch);
+            bytes = (size_t)glyph.bandRows * glyph.pitch;
+        }
         Glyph &kept = keep(bytes);
         if (!bytes) return kept;
         if (!kept.bits) throw std::bad_alloc();
-        FT_Error error = drawGray(ftLibrary, slot, kept.bits, kept.pitch);
+        FT_Error error = drawGray(ftLibrary, slot, kept.bits, kept.pitch, 0, kept.bandRows ? kept.bandRows : kept.rows);
 #if FT_STORED_POINTS
         // Points the card could not give back are no glyph to draw.
         if (!error && ft_pstore_failed()) error = FT_Err_Out_Of_Memory;
