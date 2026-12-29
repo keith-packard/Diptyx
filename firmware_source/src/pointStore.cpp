@@ -64,6 +64,9 @@ unsigned nextCopy = 0;
 // How far every current position is moved (ft_pstore_translate): added as one is read, taken
 // off as one is written.
 FT_Pos moveX = 0, moveY = 0;
+// And what each is multiplied by as it is read, once moved (ft_pstore_scale): 1, but while an
+// outline is drawn oversampled, when nothing is written.
+FT_Pos drawScale = 1;
 
 bool storeFailed = false;
 
@@ -135,8 +138,8 @@ const FT_Vector *ft_pstore_point(FT_UInt which, FT_UInt index)
     copy.x = p.x;
     copy.y = p.y;
     if (which == FT_PSTORE_CUR) {
-        copy.x += moveX;
-        copy.y += moveY;
+        copy.x = (copy.x + moveX) * drawScale;
+        copy.y = (copy.y + moveY) * drawScale;
     }
     return &copy;
 }
@@ -206,9 +209,15 @@ void ft_pstore_translate(FT_Pos x, FT_Pos y)
     moveY += y;
 }
 
+void ft_pstore_scale(FT_Int scale)
+{
+    drawScale = scale;
+}
+
 void ft_pstore_reset(void)
 {
     moveX = moveY = 0;
+    drawScale = 1;
     storeFailed = false;
 }
 

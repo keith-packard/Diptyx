@@ -947,6 +947,150 @@ const OutlineFont::Glyph &OutlineFont::glyphById(uint32_t index, bool gray)
     return render(key, index, gray, scaled, -1);
 }
 
+// Without PSRAM, a glyph in four levels of ink is drawn by FreeType's rasterizer straight
+// into its own bitmap here, two bits a pixel, a span of coverage at a time (the rasterizer's
+// direct mode), where FT_Render_Glyph first made a bitmap of the coverage, a byte a pixel
+// (5 KB for a letter 72 pixels to the em), in FreeType's pool for as long as it took to copy:
+// the largest block FreeType asked for while a page was drawn, and with the pool full the
+// glyph ran short. The pixels are those FT_Render_Glyph gives, to the nearest level: the same
+// bitmap's place and size (ft_glyphslot_preset_bitmap), the same rasterizer, and for an
+// outline whose contours overlap, the same drawing at four times the size, averaged.
+static const bool DIRECT_GRAY = !BOARD_PSRAM;
+
+namespace {
+
+// A level of ink for a pixel's coverage, 0 to 255: the nearest of four.
+inline int inkLevel(unsigned coverage) { return (coverage * 3 + 127) / 255; }
+
+struct GrayTarget {
+    uint8_t *bits;       // the glyph's rows, two bits a pixel, the top row first
+    int pitch, width, rows;
+    // Drawn at OVERSAMPLE times the size: the coverage of the row of pixels being drawn,
+    // summed over its samples, for the pixels from sumsFrom on.
+    uint8_t *sums = nullptr;
+    int sumsFrom = 0, sumsCount = 0;
+};
+
+// As ft_smooth_overlap_spans (FreeType's ftsmooth.c) averages them.
+const int OVERSAMPLE = 4;
+
+// The rasterizer's spans of one row, y counted up from the bitmap's bottom row. Called from C.
+void graySpans(int y, int count, const FT_Span *spans, void *user) noexcept
+{
+    GrayTarget &target = *static_cast<GrayTarget *>(user);
+    int row = target.rows - 1 - y;
+    if (row < 0 || row >= target.rows) return;
+    uint8_t *line = target.bits + row * target.pitch;
+    for (; count--; spans++) {
+        int level = inkLevel(spans->coverage);
+        if (!level) continue;
+        int from = spans->x, to = spans->x + spans->len;
+        if (from < 0) from = 0;
+        if (to > target.width) to = target.width;
+        for (int x = from; x < to; x++) line[x >> 2] |= level << (6 - 2 * (x & 3));
+    }
+}
+
+void oversampledSpans(int, int count, const FT_Span *spans, void *user) noexcept
+{
+    GrayTarget &target = *static_cast<GrayTarget *>(user);
+    for (; count--; spans++) {
+        unsigned cover = (spans->coverage + OVERSAMPLE * OVERSAMPLE / 2) / (OVERSAMPLE * OVERSAMPLE);
+        for (unsigned x = 0; x < spans->len; x++) {
+            int i = (int)(((unsigned short)spans->x + x) / OVERSAMPLE) - target.sumsFrom;
+            if (i < 0 || i >= target.sumsCount) continue;
+            unsigned sum = target.sums[i] + cover;
+            target.sums[i] = (uint8_t)(sum - (sum >> 8));
+        }
+    }
+}
+
+// The outline drawn within a box of the rasterizer's pixels. A row too intricate for the
+// rasterizer's pool (which splits a box into bands of rows itself, down to one) is drawn in
+// halves, left and right, each a whole number of steps wide (the samples of a pixel stay in
+// one half); reset clears what a failed attempt left of a box before it is drawn again.
+template <typename Reset>
+FT_Error drawBox(FT_Library library, FT_Outline *outline, FT_Raster_Params &params, int x0, int y0, int x1, int y1, int step,
+                 Reset reset)
+{
+    reset(x0, x1);
+    params.clip_box.xMin = x0;
+    params.clip_box.yMin = y0;
+    params.clip_box.xMax = x1;
+    params.clip_box.yMax = y1;
+    FT_Error error = FT_Outline_Render(library, outline, &params);
+    if (error != FT_Err_Raster_Overflow || x1 - x0 < 2 * step) return error;
+    int middle = x0 + (x1 - x0) / step / 2 * step;
+    error = drawBox(library, outline, params, x0, y0, middle, y1, step, reset);
+    return error ? error : drawBox(library, outline, params, middle, y0, x1, y1, step, reset);
+}
+
+// An outline's points multiplied (or divided again) for drawing it oversampled: in the point
+// store, as they are read; in arrays, as FreeType's own renderer does it.
+void oversample(FT_Outline *outline, bool on)
+{
+#if FT_STORED_POINTS
+    if (FT_OUTLINE_STORED(outline)) {
+        ft_pstore_scale(on ? OVERSAMPLE : 1);
+        return;
+    }
+#endif
+    for (int i = 0; i < outline->n_points; i++) {
+        FT_Vector &point = outline->points[i];
+        if (on) point.x *= OVERSAMPLE, point.y *= OVERSAMPLE;
+        else point.x /= OVERSAMPLE, point.y /= OVERSAMPLE;
+    }
+}
+
+// The slot's outline drawn into bits (zeroed, pitch bytes a row), as FT_Render_Glyph would
+// draw it into the bitmap ft_glyphslot_preset_bitmap described: FreeType's error.
+FT_Error drawGray(FT_Library library, FT_GlyphSlot slot, uint8_t *bits, int pitch)
+{
+    FT_Outline *outline = &slot->outline;
+    GrayTarget target;
+    target.bits = bits;
+    target.pitch = pitch;
+    target.width = slot->bitmap.width;
+    target.rows = slot->bitmap.rows;
+    // The outline moved so the bitmap's bottom left pixel is the rasterizer's first, and
+    // moved back, as ft_smooth_render does.
+    FT_Pos xShift = 64 * -slot->bitmap_left, yShift = 64 * (-slot->bitmap_top + target.rows);
+    FT_Outline_Translate(outline, xShift, yShift);
+    FT_Raster_Params params = {};
+    params.flags = FT_RASTER_FLAG_AA | FT_RASTER_FLAG_DIRECT | FT_RASTER_FLAG_CLIP;
+    params.user = &target;
+    FT_Error error = 0;
+    if (!(outline->flags & FT_OUTLINE_OVERLAP)) {
+        // Each pixel has one span, so a box drawn again draws the same.
+        params.gray_spans = graySpans;
+        error = drawBox(library, outline, params, 0, 0, target.width, target.rows, 1, [](int, int) {});
+    } else {
+        // A row of pixels at a time, some pixels of it at a time: OVERSAMPLE rows of
+        // samples summed into a few bytes here, then set down as levels.
+        uint8_t sums[128];
+        target.sums = sums;
+        params.gray_spans = oversampledSpans;
+        oversample(outline, true);
+        for (int y = 0; y < target.rows && !error; y++)
+            for (int from = 0; from < target.width && !error; from += (int)sizeof sums) {
+                int to = std::min(target.width, from + (int)sizeof sums);
+                target.sumsFrom = from;
+                target.sumsCount = to - from;
+                error = drawBox(library, outline, params, from * OVERSAMPLE, y * OVERSAMPLE, to * OVERSAMPLE,
+                                (y + 1) * OVERSAMPLE, OVERSAMPLE, [&](int x0, int x1) {
+                                    for (int x = x0 / OVERSAMPLE; x < x1 / OVERSAMPLE; x++) sums[x - from] = 0;
+                                });
+                uint8_t *line = bits + (target.rows - 1 - y) * pitch;
+                for (int x = from; x < to && !error; x++) line[x >> 2] |= inkLevel(sums[x - from]) << (6 - 2 * (x & 3));
+            }
+        oversample(outline, false);
+    }
+    FT_Outline_Translate(outline, -xShift, -yShift);
+    return error;
+}
+
+}   // namespace
+
 // Render glyph index into the cache under key; codepoint names it in a warning (-1 for one
 // asked for by index).
 const OutlineFont::Glyph &OutlineFont::render(int key, uint32_t index, bool gray, int scaled, int codepoint)
@@ -1019,6 +1163,32 @@ const OutlineFont::Glyph &OutlineFont::render(int key, uint32_t index, bool gray
         if (said++ < 4) ESP_LOGW(TAG, "%s: glyph %u drawn unhinted, its hinting failed: FreeType error %d", filePath.c_str(), index, error);
     }
     FT_GlyphSlot slot = face->glyph;
+    if (gray && DIRECT_GRAY && slot->format == FT_GLYPH_FORMAT_OUTLINE) {
+        // Drawn straight into its bitmap here (drawGray).
+        if (ft_glyphslot_preset_bitmap(slot, FT_RENDER_MODE_NORMAL, nullptr)) return failure(FT_Err_Raster_Overflow);
+        glyph.advance = scaled;
+        glyph.left = slot->bitmap_left;
+        glyph.top = slot->bitmap_top;
+        glyph.width = slot->bitmap.width;
+        glyph.rows = slot->bitmap.rows;
+        glyph.depth = 2;
+        glyph.pitch = (glyph.width + 3) / 4;
+        size_t bytes = (size_t)glyph.pitch * glyph.rows;
+        if (!bytes) { glyph.width = glyph.rows = 0; return glyph; }
+        glyph.bits = glyphBits(bytes);
+        if (!glyph.bits) throw std::bad_alloc();
+        memset(glyph.bits, 0, bytes);
+        glyphBytes += bytes;
+        glyphStats.holds(glyphBytes, glyphCount);
+        FT_Error error = drawGray(ftLibrary, slot, glyph.bits, glyph.pitch);
+#if FT_STORED_POINTS
+        // Points the card could not give back are no glyph to draw.
+        if (!error && ft_pstore_failed()) error = FT_Err_Out_Of_Memory;
+#endif
+        if (error == FT_Err_Out_Of_Memory) throw std::bad_alloc();
+        if (error) return failure(error);
+        return glyph;
+    }
     if (gray) if (FT_Error error = FT_Render_Glyph(slot, FT_RENDER_MODE_NORMAL)) {
         if (error == FT_Err_Out_Of_Memory) throw std::bad_alloc();
         return failure(error);

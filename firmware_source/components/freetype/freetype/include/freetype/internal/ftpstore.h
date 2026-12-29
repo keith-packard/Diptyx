@@ -123,8 +123,15 @@ FT_BEGIN_HEADER
   ft_pstore_translate( FT_Pos  x,
                        FT_Pos  y );
 
-  /* The store emptied for a new glyph, its translation undone and its  */
-  /* failure forgotten.                                                 */
+  /* Every point's current position, as moved, multiplied by `scale'    */
+  /* as it is read, until 1 is given: for drawing an outline in the     */
+  /* store at several times its size (a renderer's oversampling), which */
+  /* reads its points and writes none.                                  */
+  extern void
+  ft_pstore_scale( FT_Int  scale );
+
+  /* The store emptied for a new glyph, its translation and scale       */
+  /* undone and its failure forgotten.                                  */
   extern void
   ft_pstore_reset( void );
 
