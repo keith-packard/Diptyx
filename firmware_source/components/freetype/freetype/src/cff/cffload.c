@@ -615,10 +615,22 @@
   /*                                                                       */
   /*************************************************************************/
 
+  /* Where a face's tables are left in the font (TT_STREAMED_TABLES, a   */
+  /* board with no PSRAM) the cache is 2 KB, with what one glyph calls   */
+  /* over it for that glyph's while, and its table of 32 places: at 128  */
+  /* KB, with a table of 4 KB, 400 glyphs of C059 left 27 KB in it.      */
 #ifndef CFF_SUBR_CACHE_SIZE
+#if TT_STREAMED_TABLES
+#define CFF_SUBR_CACHE_SIZE  ( 2 * 1024 )
+#else
 #define CFF_SUBR_CACHE_SIZE  ( 128 * 1024 )
 #endif
+#endif
+#if TT_STREAMED_TABLES
+#define CFF_SUBR_BUCKETS  32
+#else
 #define CFF_SUBR_BUCKETS  1024
+#endif
 
   typedef struct  CFF_SubrEntryRec_
   {
