@@ -208,6 +208,8 @@ private:
     uint32_t sizeUsed = 0;
     void remakeSize();
     void limitLiveSizes();
+    static bool releaseHinting();
+    bool ownFirstSize();
     const uint8_t *data = nullptr; // the font data the face reads, wherever it is
     size_t dataSize = 0;
     std::shared_ptr<void> stream;  // the FreeType stream of a face opened by openStream

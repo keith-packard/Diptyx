@@ -285,7 +285,7 @@ bool OutlineFont::openFile(const std::string &path)
         filePath.assign(path.data(), path.size());
         reserveCodes();
         trimFace(face);
-        return true;
+        return ownFirstSize();
     }
     ESP_LOGE(TAG, "Could not open %s", path.c_str());
     face = nullptr;
@@ -304,7 +304,7 @@ bool OutlineFont::openMemory(const uint8_t *data, size_t size)
         this->size = face->size;
         reserveCodes();
         trimFace(face);
-        return true;
+        return ownFirstSize();
     }
     ESP_LOGE(TAG, "Could not open an embedded font");
     face = nullptr;
@@ -501,7 +501,7 @@ bool OutlineFont::openStream(const std::string &path)
     streamPath.assign(path.data(), path.size());
     reserveCodes();
     trimFace(face);
-    return true;
+    return ownFirstSize();
 }
 
 // Each size of a font once opened a face of its own, parsing the font's tables again: about
@@ -531,6 +531,22 @@ bool OutlineFont::openShared(const OutlineFont &source)
     return true;
 }
 
+// A scalable face's first font takes the size FreeType made with the face as its own, as the
+// fonts sharing the face own theirs (openShared), so its hinting state is among the live
+// sizes, which give way as memory runs short (limitLiveSizes, releaseHinting) and are made
+// again as they are next activated. Kept as the face's, nothing could let it go: the X3's
+// faces pool filled with the faces' first sizes' hinting, and FreeType, refused, drew glyphs
+// blank or unhinted.
+bool OutlineFont::ownFirstSize()
+{
+    if (FT_IS_SCALABLE(face)) {
+        ownSize = true;
+        sizeUsed = ++sizeClock;
+        limitLiveSizes();
+    }
+    return true;
+}
+
 // Make this font's size the face's current one, making it again if it was let go.
 void OutlineFont::activate()
 {
@@ -545,6 +561,11 @@ void OutlineFont::activate()
 
 void OutlineFont::remakeSize()
 {
+    static bool registered = false;
+    if (!registered) {
+        Memory::onShortage(releaseHinting);
+        registered = true;
+    }
     if (FT_New_Size(face, &size) != 0) {
         size = nullptr;
         throw std::bad_alloc();
@@ -576,6 +597,21 @@ void OutlineFont::limitLiveSizes()
         FT_Done_Size(oldest->size);
         oldest->size = nullptr;
     }
+}
+
+// As memory runs short, the hinting state of every size added to a shared face let go but
+// the one activated last, which is drawing: each is made again as it is next activated
+// (remakeSize), running its font's prep program again, so what is drawn does not change.
+bool OutlineFont::releaseHinting()
+{
+    bool any = false;
+    for (OutlineFont *f = first; f; f = f->next)
+        if (f->ownSize && f->size && f->face && f->sizeUsed != sizeClock) {
+            FT_Done_Size(f->size);
+            f->size = nullptr;
+            any = true;
+        }
+    return any;
 }
 
 bool OutlineFont::isScalable() const
@@ -955,17 +991,33 @@ const OutlineFont::Glyph &OutlineFont::render(int key, uint32_t index, bool gray
         return failed;
     };
     FT_Int32 flags = gray ? FT_LOAD_TARGET_MONO : FT_LOAD_RENDER | FT_LOAD_TARGET_MONO;
-    if (FT_Error error = FT_Load_Glyph(face, index, flags))
+    // Memory running short is not a glyph's failing: what is kept only to save time gives way
+    // and the glyph is loaded again as it was asked for; failing still, it fails whole, never
+    // drawn otherwise (unhinted), as what is drawn must not depend on memory. The spread is
+    // then laid out again once more is free (Device's shortage recovery).
+    auto load = [&](FT_Int32 how) {
+        FT_Error error = FT_Load_Glyph(face, index, how);
+        if (error == FT_Err_Out_Of_Memory && Memory::release()) {
+            activate();
+            error = FT_Load_Glyph(face, index, how);
+        }
+        if (error == FT_Err_Out_Of_Memory) throw std::bad_alloc();
+        return error;
+    };
+    if (FT_Error error = load(flags))
     {
         // A font whose hinting cannot run (its programs overrun the interpreter's stack,
         // which without PSRAM is no deeper than the font declares) has the glyph drawn
         // unhinted rather than not at all.
-        if (FT_Load_Glyph(face, index, flags | FT_LOAD_NO_HINTING) != 0) return failure(error);
+        if (load(flags | FT_LOAD_NO_HINTING) != 0) return failure(error);
         static int said = 0;
         if (said++ < 4) ESP_LOGW(TAG, "%s: glyph %u drawn unhinted, its hinting failed: FreeType error %d", filePath.c_str(), index, error);
     }
     FT_GlyphSlot slot = face->glyph;
-    if (gray) if (FT_Error error = FT_Render_Glyph(slot, FT_RENDER_MODE_NORMAL)) return failure(error);
+    if (gray) if (FT_Error error = FT_Render_Glyph(slot, FT_RENDER_MODE_NORMAL)) {
+        if (error == FT_Err_Out_Of_Memory) throw std::bad_alloc();
+        return failure(error);
+    }
     if (gray && slot->bitmap.pixel_mode == FT_PIXEL_MODE_GRAY)
     {
         // Each pixel's coverage, 0 to 255, to the nearest of four levels of ink.
