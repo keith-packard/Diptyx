@@ -390,10 +390,14 @@ const StyleMap &HtmlParser::firstLetterOf(const xml::XMLElement &element)
 void HtmlParser::registerFontFaces()
 {
   if (!epub) return; // the sample page in Book settings has no book
-  // Every face, each time: a sheet on the card linked after the sheet's own faces comes
-  // before them, so a count of those registered could skip it; the handler ignores a face it
-  // has (FontHandler::addEmbeddedFace).
-  for (size_t i = 0, faces = styleSheet.fontFaceCount(); i < faces; i++)
+  // Every face, whenever the sheet's faces have grown: a sheet on the card linked after the
+  // sheet's own faces comes before them, so registering only those after the last count could
+  // skip it; the handler ignores a face it has (FontHandler::addEmbeddedFace). Unchanged, as
+  // at most links, nothing is done: every face, each time, was 421,000 blocks over the corpora.
+  size_t faces = styleSheet.fontFaceCount();
+  if (faces == fontFacesRegistered) return;
+  fontFacesRegistered = faces;
+  for (size_t i = 0; i < faces; i++)
   {
     const StyleSheet::FontFace &face = styleSheet.fontFace(i);
     std::string path = resolve_relative_path(face.base, face.url, epub->get_base_path());

@@ -145,6 +145,7 @@ private:
     void resolveShapeUrl(Style &style);
     // Hand the font handler the book's fonts the style sheet names (@font-face).
     void registerFontFaces();
+    size_t fontFacesRegistered = 0;   // the sheet's faces when last registered
 public:
     // The book's mode ends: the text buffer lent from parser to parser is let go.
     static void endMode();
