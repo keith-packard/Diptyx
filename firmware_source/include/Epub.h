@@ -66,6 +66,7 @@ private:
   mutable BookIndex m_index;   // read through its cache, which changes as it reads
   using TocRecord = BookIndex::TocRecord;
   std::vector<std::string> m_styleSheetItems;   // without PSRAM, the CSS files to cache as it loads
+  std::vector<std::string> m_fontItems;         // and, using books' fonts, the fonts to unpack
   enum class TocSource : uint8_t { None, Ncx, Nav } m_tocSource = TocSource::None;
   static const int TOC_TITLE_WINDOW = 32;
   int m_tocTitlesFirst = -1;               // the first entry the window's titles are for, or -1

@@ -529,6 +529,22 @@ struct Spine {
 // The manifest and spine of a package, read as they stream past rather than held as a tree:
 // a manifest can list hundreds of files, at about 300 bytes each as elements with their
 // attributes. Each item keeps its id and path (Manifest).
+// Whether a manifest item is a font: by its media type (the EPUB core types, font/* and
+// application/font-*, and the older application/x-font-* and vnd.ms-opentype), or, as books
+// often mislabel them, by its extension.
+static bool isFontItem(const char *mediaType, const std::string &href)
+{
+  if (mediaType && (strncmp(mediaType, "font/", 5) == 0 || strncmp(mediaType, "application/font-", 17) == 0 ||
+                    strncmp(mediaType, "application/x-font", 18) == 0 || strcmp(mediaType, "application/vnd.ms-opentype") == 0))
+    return true;
+  size_t dot = href.find_last_of('.');
+  if (dot == std::string::npos) return false;
+  std::string extension = href.substr(dot + 1);
+  for (char &c : extension) c = tolower((unsigned char)c);
+  return extension == "ttf" || extension == "otf" || extension == "woff" || extension == "woff2";
+}
+
+// attributes. Each item keeps its id and path (Manifest).
 struct OpfStream : xml::XMLVisitor {
   std::string base;          // the package's folder, which its paths are relative to
   const char *coverId;       // the cover's item, from the metadata
@@ -538,6 +554,7 @@ struct OpfStream : xml::XMLVisitor {
   std::string toc;           // the spine's toc attribute
   std::string cover, nav, ncxByMediaType;
   std::vector<std::string> styleSheets;   // its CSS files, for a board without PSRAM to cache
+  std::vector<std::string> fonts;         // its fonts, for a board without PSRAM that uses them
   bool pictures = false;     // whether its pictures go to the book's table to be measured
 
   bool VisitEnter(const xml::XMLElement &element, const xml::XMLAttribute *) override
@@ -562,6 +579,7 @@ struct OpfStream : xml::XMLVisitor {
       const char *mediaType = element.Attribute("media-type");
       if (mediaType && strcmp(mediaType, "application/x-dtbncx+xml") == 0 && ncxByMediaType.empty()) ncxByMediaType = href;
       if (!BOARD_PSRAM && mediaType && strcmp(mediaType, "text/css") == 0) styleSheets.push_back(href);
+      if (!BOARD_PSRAM && BOARD_CARD_FONTS && isFontItem(mediaType, href)) fonts.push_back(href);
       if (pictures) PictureSizes::shared().add(href);
       // The properties attribute is a space-separated list, such as "nav scripted".
       if (const char *value = element.Attribute("properties")) {
@@ -1031,6 +1049,7 @@ while (cover)
   }
   m_cover_image_item = opf.cover;
   m_styleSheetItems = std::move(opf.styleSheets);
+  m_fontItems = std::move(opf.fonts);
   if (!opf.nav.empty()) m_nav_item = opf.nav;
   if (!opf.toc.empty())
   {
@@ -1324,6 +1343,12 @@ bool EpubParser::load(Book *activeBook)
     for (int i = 0; i < m_index.spineCount(); i++) cached += zip.cache_item(m_index.href(i).c_str());
     for (const auto &sheet : m_styleSheetItems) cached += zip.cache_item(sheet.c_str());
     std::vector<std::string>().swap(m_styleSheetItems);
+    // The book's fonts unpacked into the font cache now too: unpacked as a face was first
+    // needed, inside a chapter, a font's window of up to 32 KB came from the pools beside the
+    // chapter reader's, and was refused (Gut's four fonts, on the X3 with books' fonts).
+    int fontClass;
+    for (const auto &font : m_fontItems) cache_font(font, fontClass);
+    std::vector<std::string>().swap(m_fontItems);
     ESP_LOGI(TAG, "%d chapters inflated on the card, in %lld ms", cached, (long long)((esp_timer_get_time() - from) / 1000));
   }
   return true;
