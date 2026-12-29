@@ -1061,10 +1061,11 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
       else precedingWhiteSpace = element.hasPrecedingWhitespace;
       // Set a row's cells at their columns, or an em space apart.
       if (!block && (strcasecmp(tag_name, "td") == 0 || strcasecmp(tag_name, "th") == 0) &&
-          element.PreviousSiblingElement() && !(previewElement >= 0 && !previewStarted))
+          element.ElementIndex() > 0 && !(previewElement >= 0 && !previewStarted))
       {
-        int column = 0;
-        for (const xml::XMLElement *cell = element.PreviousSiblingElement(); cell; cell = cell->PreviousSiblingElement()) column++;
+        // Its column, counted by the reader among all its row's cells, kept or let go: walked
+        // back through the kept ones, the tenth cell on had the ninth's column.
+        int column = (int)element.ElementIndex();
         if (!tableColumns.empty() && column < (int)tableColumns.back().start.size())
         {
           // The cell's text set in its column by its own text-align.
