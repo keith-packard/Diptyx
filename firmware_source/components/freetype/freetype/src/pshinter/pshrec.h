@@ -33,6 +33,7 @@
 
 
 #include <freetype/internal/pshints.h>
+#include <freetype/internal/ftpstore.h>   /* Diptyx */
 #include "pshglob.h"
 
 
@@ -101,13 +102,45 @@ FT_BEGIN_HEADER
 
 
   /* masks and counters table descriptor */
+  /* Diptyx: a glyph may change its hint mask any number of times, and */
+  /* the table kept every mask in memory, a record and a block of bits */
+  /* each: 10 KB for a glyph of 176.  Where a glyph's points are kept  */
+  /* in the point store (ftpstore.h) its hint masks are too, sixteen   */
+  /* bytes a mask in the store's third position of two points, which   */
+  /* only TrueType's interpreter otherwise uses: the table holds the   */
+  /* mask being made (`last') and the rest are read back one at a time */
+  /* (ps_mask_table_get).  A mask then has at most PS_STORED_MASK_BITS */
+  /* bits, the most stem hints a Type 2 charstring may have.  Counter  */
+  /* masks, which the hinter does not use, are then not recorded.      */
+#if FT_STORED_POINTS
+#define PS_STORED_MASK_BITS   96
+#define PS_STORED_MASK_BYTES  ( PS_STORED_MASK_BITS / 8 )
+#endif
+
   typedef struct  PS_Mask_TableRec_
   {
     FT_UInt  num_masks;
     FT_UInt  max_masks;
     PS_Mask  masks;
 
+#if FT_STORED_POINTS
+    FT_UInt     slot;       /* which of the store's two runs of masks */
+    PS_MaskRec  last;
+    FT_Byte     last_bytes[PS_STORED_MASK_BYTES];
+#endif
+
   } PS_Mask_TableRec, *PS_Mask_Table;
+
+
+#if FT_STORED_POINTS
+  /* Mask `k' of a table, in `room' with its bits in `bytes' (of */
+  /* PS_STORED_MASK_BYTES).                                      */
+  FT_LOCAL( void )
+  ps_mask_table_get( PS_Mask_Table  table,
+                     FT_UInt        k,
+                     PS_Mask        room,
+                     FT_Byte*       bytes );
+#endif
 
 
  /* dimension-specific hints descriptor */

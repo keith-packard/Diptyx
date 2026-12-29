@@ -136,6 +136,16 @@
     FT_Error  error   = FT_Err_Ok;
 
 
+#if FT_STORED_POINTS
+    /* Diptyx: a mask's bits are in its table, as many as a mask may */
+    /* have (pshrec.h)                                               */
+    FT_UNUSED( memory );
+    FT_UNUSED( old_max );
+    FT_UNUSED( new_max );
+    if ( count > mask->max_bits )
+      error = FT_THROW( Array_Too_Large );
+    return error;
+#else
     if ( new_max > old_max )
     {
       new_max = FT_PAD_CEIL( new_max, 8 );
@@ -144,6 +154,7 @@
         mask->max_bits = new_max * 8;
     }
     return error;
+#endif
   }
 
 
@@ -225,6 +236,81 @@
   }
 
 
+#if FT_STORED_POINTS
+
+  /* Diptyx: masks in the point store (pshrec.h).  Mask `k' of the    */
+  /* table whose slot is `s' is the store's third position of points  */
+  /* 4k + 2s and the next: its end point, its number of bits, and its */
+  /* bits, sixteen bytes as four 32-bit numbers.                      */
+  typedef struct  PS_StoredMaskRec_
+  {
+    FT_UShort  end_point;
+    FT_Byte    num_bits;
+    FT_Byte    unused;
+    FT_Byte    bits[PS_STORED_MASK_BYTES];
+
+  } PS_StoredMaskRec;
+
+
+  static void
+  ps_mask_table_put( PS_Mask_Table  table,
+                     FT_UInt        k )
+  {
+    PS_StoredMaskRec  kept;
+    FT_Int32          words[4];
+    FT_UInt           at = 4 * k + 2 * table->slot;
+
+
+    kept.end_point = (FT_UShort)FT_MIN( table->last.end_point, 0xFFFFU );
+    kept.num_bits  = (FT_Byte)table->last.num_bits;
+    kept.unused    = 0;
+    FT_MEM_COPY( kept.bits, table->last_bytes, PS_STORED_MASK_BYTES );
+    FT_MEM_COPY( words, &kept, sizeof ( words ) );
+    ft_pstore_set( FT_PSTORE_ORUS, at,     words[0], words[1] );
+    ft_pstore_set( FT_PSTORE_ORUS, at + 1, words[2], words[3] );
+  }
+
+
+  FT_LOCAL_DEF( void )
+  ps_mask_table_get( PS_Mask_Table  table,
+                     FT_UInt        k,
+                     PS_Mask        room,
+                     FT_Byte*       bytes )
+  {
+    room->max_bits = PS_STORED_MASK_BITS;
+    room->bytes    = bytes;
+
+    /* the last is still in its table, until the glyph's hints end */
+    if ( k + 1 == table->num_masks )
+    {
+      room->num_bits  = table->last.num_bits;
+      room->end_point = table->last.end_point;
+      FT_MEM_COPY( bytes, table->last_bytes, PS_STORED_MASK_BYTES );
+    }
+    else
+    {
+      PS_StoredMaskRec  kept;
+      FT_Int32          words[4];
+      FT_UInt           at = 4 * k + 2 * table->slot;
+      const FT_Vector*  half;
+
+
+      half     = ft_pstore_point( FT_PSTORE_ORUS, at );
+      words[0] = (FT_Int32)half->x;
+      words[1] = (FT_Int32)half->y;
+      half     = ft_pstore_point( FT_PSTORE_ORUS, at + 1 );
+      words[2] = (FT_Int32)half->x;
+      words[3] = (FT_Int32)half->y;
+      FT_MEM_COPY( &kept, words, sizeof ( words ) );
+      room->num_bits  = kept.num_bits;
+      room->end_point = kept.end_point;
+      FT_MEM_COPY( bytes, kept.bits, PS_STORED_MASK_BYTES );
+    }
+  }
+
+#endif /* FT_STORED_POINTS */
+
+
   /* allocate a new mask in a table */
   static FT_Error
   ps_mask_table_alloc( PS_Mask_Table  table,
@@ -235,6 +321,23 @@
     FT_Error  error = FT_Err_Ok;
     PS_Mask   mask  = NULL;
 
+
+#if FT_STORED_POINTS
+    /* Diptyx: the mask before goes to the store, and the new one is */
+    /* made in its place                                             */
+    FT_UNUSED( memory );
+    count = table->num_masks;
+    if ( count )
+      ps_mask_table_put( table, count - 1 );
+    mask            = &table->last;
+    mask->num_bits  = 0;
+    mask->max_bits  = PS_STORED_MASK_BITS;
+    mask->bytes     = table->last_bytes;
+    mask->end_point = 0;
+    FT_MEM_ZERO( table->last_bytes, PS_STORED_MASK_BYTES );
+    table->num_masks = count + 1;
+    goto Exit;
+#endif
 
     count = table->num_masks;
     count++;
@@ -280,7 +383,11 @@
         goto Exit;
     }
     else
+#if FT_STORED_POINTS
+      mask = &table->last;   /* Diptyx: the one being made (pshrec.h) */
+#else
       mask = table->masks + count - 1;
+#endif
 
   Exit:
     *amask = mask;
@@ -572,7 +679,11 @@
 
     if ( count > 0 )
     {
+#if FT_STORED_POINTS
+      PS_Mask  mask = &dim->masks.last;   /* Diptyx (pshrec.h) */
+#else
       PS_Mask  mask = dim->masks.masks + count - 1;
+#endif
 
 
       mask->end_point = end_point;
@@ -705,6 +816,18 @@
     PS_Mask   counter = dim->counters.masks;
 
 
+#if FT_STORED_POINTS
+    /* Diptyx: counter masks, which the hinter makes no use of, are */
+    /* not recorded where masks are kept in the store (pshrec.h)    */
+    FT_UNUSED( hint1 );
+    FT_UNUSED( hint2 );
+    FT_UNUSED( hint3 );
+    FT_UNUSED( memory );
+    FT_UNUSED( count );
+    FT_UNUSED( counter );
+    return error;
+#endif
+
     /* try to find an existing counter mask that already uses */
     /* one of these stems here                                */
     for ( ; count > 0; count--, counter++ )
@@ -795,6 +918,13 @@
   {
     hints->error     = FT_Err_Ok;
     hints->hint_type = hint_type;
+
+#if FT_STORED_POINTS
+    /* Diptyx: each direction's hint masks have their own places in */
+    /* the point store (pshrec.h)                                   */
+    hints->dimension[0].masks.slot = 0;
+    hints->dimension[1].masks.slot = 1;
+#endif
 
     ps_dimension_init( &hints->dimension[0] );
     ps_dimension_init( &hints->dimension[1] );

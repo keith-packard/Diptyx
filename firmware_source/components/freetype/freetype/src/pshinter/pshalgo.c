@@ -87,6 +87,41 @@
   }
 
 
+  /* Diptyx: mask `k' of a recorder's table.  Where masks are kept in */
+  /* the point store (pshrec.h) it is read into `room', with its bits */
+  /* in `bytes', and is good until the next is.                       */
+#if FT_STORED_POINTS
+#define PSH_MASK_BYTES  PS_STORED_MASK_BYTES
+#else
+#define PSH_MASK_BYTES  1
+#endif
+
+  static PS_Mask
+  psh_mask_at( PS_Mask_Table  masks,
+               FT_UInt        k,
+               PS_Mask        room,
+               FT_Byte*       bytes )
+  {
+#if FT_STORED_POINTS
+    if ( k < masks->num_masks )
+      ps_mask_table_get( masks, k, room, bytes );
+    else
+    {
+      /* past the last: nothing, and never used */
+      room->num_bits  = 0;
+      room->max_bits  = 0;
+      room->bytes     = bytes;
+      room->end_point = 0;
+    }
+    return room;
+#else
+    FT_UNUSED( room );
+    FT_UNUSED( bytes );
+    return masks->masks + k;
+#endif
+  }
+
+
   /* internal function to record a new hint */
   static void
   psh_hint_table_record( PSH_Hint_Table  table,
@@ -221,14 +256,17 @@
     /* activate the hints that are given by the initial hint masks */
     if ( hint_masks )
     {
-      PS_Mask  mask = hint_masks->masks;
+      PS_MaskRec  mask_room;
+      FT_Byte     mask_bytes[PSH_MASK_BYTES];
+      FT_UInt     k;
 
 
       count             = hint_masks->num_masks;
       table->hint_masks = hint_masks;
 
-      for ( ; count > 0; count--, mask++ )
-        psh_hint_table_record_mask( table, mask );
+      for ( k = 0; k < count; k++ )
+        psh_hint_table_record_mask(
+          table, psh_mask_at( hint_masks, k, &mask_room, mask_bytes ) );
     }
 
     /* finally, do a linear parse in case some hints were left alone */
@@ -1393,7 +1431,11 @@
     /* has an `in' or `out' tangent parallel to the hint's direction */
 
     PSH_Hint_Table  table     = &glyph->hint_tables[dimension];
-    PS_Mask         mask      = table->hint_masks->masks;
+    PS_MaskRec      mask_room;
+    FT_Byte         mask_bytes[PSH_MASK_BYTES];
+    FT_UInt         mask_at   = 0;
+    PS_Mask         mask      = psh_mask_at( table->hint_masks, 0,
+                                             &mask_room, mask_bytes );
     FT_UInt         num_masks = table->hint_masks->num_masks;
     FT_UInt         first     = 0;
     PSH_Dir         major_dir = ( dimension == 0 ) ? PSH_DIR_VERTICAL
@@ -1414,8 +1456,12 @@
       first = mask->end_point > glyph->num_points
                 ? glyph->num_points
                 : mask->end_point;
-      mask++;
-      for ( ; num_masks > 1; num_masks--, mask++ )
+      mask = psh_mask_at( table->hint_masks, ++mask_at,
+                          &mask_room, mask_bytes );
+      for ( ; num_masks > 1;
+              num_masks--,
+              mask = psh_mask_at( table->hint_masks, ++mask_at,
+                                  &mask_room, mask_bytes ) )
       {
         FT_UInt  next = FT_MIN( mask->end_point, glyph->num_points );
 
@@ -1442,7 +1488,9 @@
       PSH_Point  point = glyph->points;
 
 
-      psh_hint_table_activate_mask( table, table->hint_masks->masks );
+      psh_hint_table_activate_mask(
+        table,
+        psh_mask_at( table->hint_masks, 0, &mask_room, mask_bytes ) );
 
       psh_hint_table_find_strong_points( table, point, count,
                                          threshold, major_dir );
@@ -2372,7 +2420,11 @@
                                        FT_Int     dimension )
   {
     PSH_Hint_Table  table     = &glyph->hint_tables[dimension];
-    PS_Mask         mask      = table->hint_masks->masks;
+    PS_MaskRec      mask_room;
+    FT_Byte         mask_bytes[PSH_MASK_BYTES];
+    FT_UInt         mask_at   = 0;
+    PS_Mask         mask      = psh_mask_at( table->hint_masks, 0,
+                                             &mask_room, mask_bytes );
     FT_UInt         num_masks = table->hint_masks->num_masks;
     FT_UInt         first     = 0;
     PSH_Dir         major_dir = ( dimension == 0 ) ? PSH_DIR_VERTICAL
@@ -2394,8 +2446,12 @@
       first = mask->end_point > glyph->num_points
                 ? glyph->num_points
                 : mask->end_point;
-      mask++;
-      for ( ; num_masks > 1; num_masks--, mask++ )
+      mask = psh_mask_at( table->hint_masks, ++mask_at,
+                          &mask_room, mask_bytes );
+      for ( ; num_masks > 1;
+              num_masks--,
+              mask = psh_mask_at( table->hint_masks, ++mask_at,
+                                  &mask_room, mask_bytes ) )
       {
         FT_UInt  next = FT_MIN( mask->end_point, glyph->num_points );
 
@@ -2415,7 +2471,9 @@
     /* process primary hints for all points */
     if ( num_masks == 1 )
     {
-      psh_hint_table_activate_mask( table, table->hint_masks->masks );
+      psh_hint_table_activate_mask(
+        table,
+        psh_mask_at( table->hint_masks, 0, &mask_room, mask_bytes ) );
 
       psh_hint_table_find_strong_points_stored( table, dimension,
                                                 0, glyph->num_points,
