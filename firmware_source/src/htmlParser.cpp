@@ -765,7 +765,7 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
     if ((matches(tag_name, EMPTY_LINE_TAGS) || block) && !floatCapture.text.empty() && floatCapture.text.back() != '\n')
       floatCapture.text.push_back('\n');
     styleHierarchy.push_back(style);
-    openElements.push_back({&element, false, false, false, false, std::string()});
+    openElements.push_back({&element, false, false, false, false, ResumeState()});
     return true;
   }
 
@@ -944,7 +944,7 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
   {
     // Any other element in the body is styled by the style sheet, and laid out as a block
     // or as text in its parent's lines.
-    std::string resumeState = resumeStateHere(element);
+    ResumeState resumeState = resumeStateHere(element);
     bool block;
     Style style = elementStyle(element, block);
     const char* hiddenAttr = element.Attribute("hidden");
@@ -1011,7 +1011,7 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
       block = false;
       if (!floatCapture.block) precedingWhiteSpace = element.hasPrecedingWhitespace;
       styleHierarchy.push_back(style);
-      openElements.push_back({&element, false, false, false, false, std::string()});
+      openElements.push_back({&element, false, false, false, false, ResumeState()});
       return true;
     }
     if (!hidden)
@@ -1108,7 +1108,7 @@ bool HtmlParser::VisitEnter(const xml::XMLElement &element, const xml::XMLAttrib
     }
     styleHierarchy.push_back(style);
     openElements.push_back({&element, block && !hidden, matches(tag_name, HEADER_TAGS), list && !hidden, table && !hidden,
-                            block && !hidden && !table ? std::move(resumeState) : std::string()});
+                            block && !hidden && !table ? resumeState : ResumeState()});
     if (hidden) return false;
   }
 
@@ -2275,29 +2275,45 @@ void HtmlParser::nextPage(int remaining)
 // float, first letter, figure, or table being set, no break waiting, no line begun, the
 // element read as it streams (not inside one read whole), and no style sheet in the body
 // before it. The state is the walk's counters and line state, and the open elements' count.
-std::string HtmlParser::resumeStateHere(const xml::XMLElement &element) const
+HtmlParser::ResumeState HtmlParser::resumeStateHere(const xml::XMLElement &element) const
 {
   // While counting, or skipping to a page from its start (the state a resumed reading skips on
   // from, as it was).
   if (!resumes || !(indexingMode || (previewElement >= 0 && !previewStarted)) || measuring || noResumes || drawingAhead)
-    return std::string();
+    return ResumeState();
   // Resuming, the elements reopened come before the walk's state is put back.
-  if (resuming && !resumed) return std::string();
+  if (resuming && !resumed) return ResumeState();
   const xml::XMLDocument *doc = element.GetDocument();
   if (floatCapture.element || firstLetterBlock || boxFloatElement || blockifiedInlineBlock || settingCapturedFloat ||
       settingInlinePicture || figure || breakPending || !tableColumns.empty() || !contentParser->lineEmpty() ||
       !doc || doc->SiblingsComplete() || doc->Utf16() || element.StartOffset() < 0)
-    return std::string();
+    return ResumeState();
   // Nor while floats wait for a page or are set beside the lines: the state does not carry
   // them, and reading resumed there lost them (floats-x1's boxes waiting for its second page).
-  if (!contentParser->pageFloats.empty() || contentParser->hasFloats()) return std::string();
-  char state[160];
-  snprintf(state, sizeof state, "t=%d e=%d i=%d a=%d p=%d n=%d c=%d h=%d d=%u l=", textNodeIndex, currentElementIndex,
-           isNewLine, afterBreak, preStart, precedingWhiteSpace, preColumn, contentParser->afterHeading,
-           (unsigned)openElements.size());
-  std::string out(state);
-  for (size_t i = 0; i < listCounters.size(); i++) out += (i ? "," : "") + std::to_string(listCounters[i]);
-  return out;
+  if (!contentParser->pageFloats.empty() || contentParser->hasFloats()) return ResumeState();
+  if (listCounters.size() > ResumeState::LISTS_MOST) return ResumeState();
+  ResumeState state;
+  state.set = true;
+  state.t = textNodeIndex;
+  state.e = currentElementIndex;
+  state.i = isNewLine;
+  state.a = afterBreak;
+  state.p = preStart;
+  state.n = precedingWhiteSpace;
+  state.c = preColumn;
+  state.h = contentParser->afterHeading;
+  state.d = (unsigned)openElements.size();
+  state.lists = (unsigned)listCounters.size();
+  for (size_t i = 0; i < listCounters.size(); i++) state.counters[i] = listCounters[i];
+  return state;
+}
+
+std::string HtmlParser::ResumeState::text() const
+{
+  char state[160 + LISTS_MOST * 12];
+  int at = snprintf(state, sizeof state, "t=%d e=%d i=%d a=%d p=%d n=%d c=%d h=%d d=%u l=", t, e, i, a, p, n, c, h, d);
+  for (unsigned k = 0; k < lists; k++) at += snprintf(state + at, sizeof state - at, k ? ",%d" : "%d", counters[k]);
+  return std::string(state, at);
 }
 
 // An element's start tag, its attributes escaped as XML asks; false for a character other
@@ -2367,7 +2383,7 @@ void HtmlParser::recordResume(int page)
   if (!resumes) return;
   const OpenElement *at = nullptr;
   for (auto open = openElements.rbegin(); open != openElements.rend() && !at; ++open)
-    if (!open->resumeState.empty()) at = &*open;
+    if (open->resumeState.set) at = &*open;
   if (!at) return;
   long long offset = at->element->StartOffset() + offsetShift;
   if (!resumes->empty() && resumes->back().offset == offset) return;
@@ -2375,7 +2391,7 @@ void HtmlParser::recordResume(int page)
   for (const xml::XMLNode *n = at->element->Parent(); n && n->ToElement() && !body; n = n->Parent())
     if (matches(n->ToElement()->Name(), BODY_TAGS)) body = n->ToElement();
   if (!body || body->StartOffset() < 0) return;
-  std::string reopen = reopeningText(*at->element, at->resumeState);
+  std::string reopen = reopeningText(*at->element, at->resumeState.text());
   if (reopen.empty()) return;
   resumes->push_back({page, offset, body->StartOffset(), std::move(reopen)});
   // Within the book's budget as they are found, as Book::keepResumes keeps them after: past

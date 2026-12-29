@@ -65,17 +65,27 @@ private:
     using Styles = StyleStack;
     // An element in the body whose style is on styleHierarchy. openElements holds them,
     // innermost last.
+    // The walk's state just before a block's start tag, which resuming there puts back
+    // (Resumed), as the data of the reopening text's diptyx-resume: kept as its values, and
+    // written out only for a resume point recorded (one string a block entered was 1.4 million
+    // blocks over the corpora). With lists nested deeper than LISTS_MOST, none is kept.
+    struct ResumeState {
+        static constexpr unsigned LISTS_MOST = 8;
+        bool set = false;
+        int t = 0, e = 0, i = 0, a = 0, p = 0, n = 0, c = 0, h = 0;
+        unsigned d = 0, lists = 0;
+        int counters[LISTS_MOST] = {};
+        std::string text() const;
+    };
     struct OpenElement {
         const xml::XMLElement *element;
         bool block, heading, list, table;
-        // While counting, a block where reading may resume (resumes): the walk's state just
-        // before its start tag, which resuming there puts back (Resumed), as the data of the
-        // reopening text's diptyx-resume.
-        std::string resumeState;
+        // While counting, a block where reading may resume (resumes).
+        ResumeState resumeState;
     };
-    // The state the walk has before an element's start tag, as resumeState holds it; empty
-    // when reading cannot resume there.
-    std::string resumeStateHere(const xml::XMLElement &element) const;
+    // The state the walk has before an element's start tag; unset when reading cannot resume
+    // there.
+    ResumeState resumeStateHere(const xml::XMLElement &element) const;
     // The text that reopens the elements open around element, from the body down, with their
     // earlier siblings kept, then element's own earlier siblings, ending with diptyx-resume
     // and state; empty if it cannot be written (a character other than ASCII).
