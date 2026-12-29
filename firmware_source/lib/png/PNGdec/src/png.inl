@@ -863,6 +863,11 @@ PNG_STATIC int DecodePNG(PNGIMAGE *pPage, void *pUser, int iOptions)
     y += pPage->iPitch + 1; // both lines are 16-byte (minus 1)
     y += (15 - (((intptr_t)&pPage->pPixels[y]) & 15));
     pPrev = &pPage->pPixels[y];
+    // Diptyx: the line before the first is zeros (PNG's filters, section 9.2), which the first
+    // line's Up, Average, and Paeth filters read. The rows were a buffer in the decoder's
+    // object, which began zeroed; allocated, they began as whatever the heap held, so a
+    // picture's columns came out differently from run to run (What If?'s laser pointer).
+    memset(pPrev, 0, pPage->iPitch + 1);
     pPage->iError = PNG_SUCCESS;
     // Start decoding the image
     bDone = FALSE;
