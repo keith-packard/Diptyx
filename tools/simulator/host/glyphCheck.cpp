@@ -21,7 +21,7 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
  * THE SOFTWARE.
  */
-// "glyphs FONT PIXELS [gray] [held] [from FIRST] [to LAST]": every glyph of a font (a built-in face,
+// "glyphs FONT PIXELS [gray] [held] [sleepy] [from FIRST] [to LAST]": every glyph of a font (a built-in face,
 // "builtin:Vera.ttf", read in place, or a file, FONT#N for a face of a collection, read as
 // glyphs need it), by its index, loaded and drawn as the firmware draws it (OutlineFont, at
 // PIXELS to the em; with gray, the hinted outline as four levels
@@ -84,11 +84,12 @@ void glyphCheck(const std::string &arguments)
     std::string path, word;
     int pixels = 0;
     long from = 0, to = -1;
-    bool gray = false, hold = false;
+    bool gray = false, hold = false, sleepy = false;
     in >> path >> pixels;
     while (in >> word) {
         if (word == "gray") gray = true;
         else if (word == "held") hold = true;
+        else if (word == "sleepy") sleepy = true;
         else if (word == "from") in >> from;
         else if (word == "to") in >> to;
     }
@@ -119,6 +120,10 @@ void glyphCheck(const std::string &arguments)
     for (long index = from; index <= to; index++) {
         Hash one;
         const char *state = "ok";
+        // "sleepy": every font's face closed before every third glyph (as a board without
+        // PSRAM closes them when one cannot be opened), so this font's is opened again for
+        // it: the glyphs must be what they are from a face never closed.
+        if (sleepy && index % 3 == 0) OutlineFont::sleepOthers(nullptr);
         try {
             Memory::NoAllocation scope("glyphs");
             try {

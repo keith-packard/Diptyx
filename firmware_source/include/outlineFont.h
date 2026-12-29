@@ -116,7 +116,10 @@ public:
     // This returns a bitmap-only font's strike sizes, in pixels per em.
     std::vector<int> strikeSizes() const;
     void close();
-    bool isOpen() const { return face != nullptr; }
+    bool isOpen() const { return face != nullptr || asleep; }
+    // Without PSRAM: every font's FreeType face but keep's closed, each font left asleep, to
+    // be opened again when it is next drawn with (sleep, in outlineFont.cpp). Whether any was.
+    static bool sleepOthers(const OutlineFont *keep);
     bool setPixelSize(int pixels);
 
     bool hasGlyph(int codepoint);
@@ -205,6 +208,13 @@ private:
     void clearCache();
     const Glyph &render(int key, uint32_t index, bool gray, int scaled, int codepoint);
     int loadToDraw(uint32_t index, int flags);   // FreeType's error
+    // Asleep: its face closed, the font otherwise as it was (sleep, wake). What its face
+    // said of itself as it opened is kept for the while.
+    bool asleep = false;
+    int unitsEm = 0;
+    long glyphsInFace = 0;
+    bool sleep();
+    void wake();
     hb_font_t *harfbuzzFont();
     // Glyphs asked for by index are cached under their index with this bit, apart from code
     // points (below 2^21) and below the gray bit (2^30).

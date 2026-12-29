@@ -164,11 +164,16 @@ static FT_Library library()
 // that is missing: its caller cleans up and throws the shortage (shortOf), so the page is
 // laid out again, where returning false had text set in another face: with the faces' pool
 // at one page, every book's spreads were drawn otherwise, and their page counts changed.
+// And once more with every other font's face put to sleep (OutlineFont::sleepOthers): the
+// faces a book has open at once are more than the faces' pool holds (2 KB each, eight and
+// more in As You Wish and Gut, in two pages), and one that is not drawing is opened again
+// when it next is.
 template <typename Call>
-static FT_Error opening(Call call)
+static FT_Error opening(const OutlineFont *self, Call call)
 {
     FT_Error error = call();
     if (error == FT_Err_Out_Of_Memory && Memory::release()) error = call();
+    if (error == FT_Err_Out_Of_Memory && OutlineFont::sleepOthers(self)) error = call();
     return error;
 }
 static void shortOf(FT_Error error)
@@ -312,7 +317,7 @@ bool OutlineFont::openFile(const std::string &path)
     if (const OutlineFont *open = openOn(nullptr, path)) return openShared(*open);
     int index;
     std::string file = faceFile(path, index);
-    FT_Error error = opening([&] { return FT_New_Face(library(), file.c_str(), index, &face); });
+    FT_Error error = opening(this, [&] { return FT_New_Face(library(), file.c_str(), index, &face); });
     if (error) face = nullptr;
     shortOf(error);
     if (!error) {
@@ -332,7 +337,7 @@ bool OutlineFont::openMemory(const uint8_t *data, size_t size)
     close();
     if (!library()) return false;
     if (const OutlineFont *open = openOn(data, std::string())) return openShared(*open);
-    FT_Error error = opening([&] { return FT_New_Memory_Face(library(), data, size, 0, &face); });
+    FT_Error error = opening(this, [&] { return FT_New_Memory_Face(library(), data, size, 0, &face); });
     if (error) face = nullptr;
     shortOf(error);
     if (!error)
@@ -528,7 +533,7 @@ bool OutlineFont::openStream(const std::string &path)
     FT_Open_Args args = {};
     args.flags = FT_OPEN_STREAM;
     args.stream = &source->rec;
-    if (FT_Error error = opening([&] { return FT_Open_Face(library(), &args, index, &face); })) {
+    if (FT_Error error = opening(this, [&] { return FT_Open_Face(library(), &args, index, &face); })) {
         ESP_LOGE(TAG, "Could not open %s", path.c_str());
         face = nullptr;
         if (error == FT_Err_Out_Of_Memory) delete source;
@@ -553,7 +558,7 @@ bool OutlineFont::openShared(const OutlineFont &source)
     close();
     if (!source.face || FT_Reference_Face(source.face) != 0) return false;
     face = source.face;
-    if (FT_Error error = opening([&] { return FT_New_Size(face, &size); })) {
+    if (FT_Error error = opening(this, [&] { return FT_New_Size(face, &size); })) {
         FT_Done_Face(face);
         face = nullptr;
         size = nullptr;
@@ -567,9 +572,83 @@ bool OutlineFont::openShared(const OutlineFont &source)
     filePath = source.filePath;
     data = source.data;
     dataSize = source.dataSize;
+    unitsEm = face->units_per_EM;
+    glyphsInFace = face->num_glyphs;
     reserveCodes();
     limitLiveSizes();
     return true;
+}
+
+// Without PSRAM, a font's FreeType face (its record, table directory, glyph slot, and size,
+// about 2 KB of the faces' pool) can be closed while the font stays what it was: asleep. It
+// keeps its source, its size and metrics, and what it knows of its glyphs (those in the glyph
+// ring are found and drawn without the face; their indexes and advances are in the code
+// table), and the face is opened again when something of it is next needed (wake). So the
+// faces open at once are those being drawn with, however many a book sets its pages in:
+// when a face cannot be opened for want of memory, every other font's is put to sleep and the
+// opening tried again (opening, above).
+bool OutlineFont::sleep()
+{
+    if (BOARD_PSRAM || !face || !FT_IS_SCALABLE(face) || hbFont) return false;
+    if (ownSize && size) FT_Done_Size(size);
+    FT_Done_Face(face);   // a shared face closes when the last font on it sleeps
+    face = nullptr;
+    size = nullptr;
+    stream.reset();
+    asleep = true;
+    return true;
+}
+
+bool OutlineFont::sleepOthers(const OutlineFont *keep)
+{
+    bool any = false;
+    for (OutlineFont *f = first; f; f = f->next)
+        if (f != keep && f->sleep()) any = true;
+    return any;
+}
+
+// The face opened again as it was first opened, on the same source and at the same size.
+// What the font knows of its glyphs is as it was: the ring's and the code table's serials
+// are put back, which opening took anew.
+void OutlineFont::wake()
+{
+    if (!asleep) return;
+    const uint8_t *wasData = data;
+    size_t wasDataSize = dataSize;
+    std::string wasStream(streamPath.data(), streamPath.size()), wasFile(filePath.data(), filePath.size());
+    int wasPixels = pixels;
+    uint32_t wasGlyphs = glyphSerial;
+#if !BOARD_PSRAM
+    uint32_t wasCodes = codesSerial;
+#endif
+    // Asleep again, as it was, if the face cannot be opened (a shortage, thrown on).
+    auto again = Memory::onUnwind([&] {
+        close();
+        data = wasData;
+        dataSize = wasDataSize;
+        streamPath.assign(wasStream.data(), wasStream.size());
+        filePath.assign(wasFile.data(), wasFile.size());
+        pixels = wasPixels;
+        glyphSerial = wasGlyphs;
+#if !BOARD_PSRAM
+        codesSerial = wasCodes;
+#endif
+        asleep = true;
+    });
+    asleep = false;
+    bool opened = wasData ? openMemory(wasData, wasDataSize) : !wasStream.empty() ? openStream(wasStream) : openFile(wasFile);
+    if (!opened) {
+        // Its file is gone: closed, as a font that could not be opened.
+        ESP_LOGE(TAG, "A font asleep could not be opened again");
+        return;
+    }
+    glyphSerial = wasGlyphs;
+#if !BOARD_PSRAM
+    codesSerial = wasCodes;
+#endif
+    if (size && face->size != size) FT_Activate_Size(size);
+    if (wasPixels > 0 && FT_Set_Pixel_Sizes(face, 0, wasPixels) != 0) throw std::bad_alloc();
+    pixels = wasPixels;
 }
 
 // A scalable face's first font takes the size FreeType made with the face as its own, as the
@@ -580,6 +659,8 @@ bool OutlineFont::openShared(const OutlineFont &source)
 // blank or unhinted.
 bool OutlineFont::ownFirstSize()
 {
+    unitsEm = face->units_per_EM;
+    glyphsInFace = face->num_glyphs;
     if (FT_IS_SCALABLE(face)) {
         ownSize = true;
         sizeUsed = ++sizeClock;
@@ -591,6 +672,7 @@ bool OutlineFont::ownFirstSize()
 // Make this font's size the face's current one, making it again if it was let go.
 void OutlineFont::activate()
 {
+    wake();
     if (!face) return;
     if (ownSize && !size) {
         liveSizeStats.miss();
@@ -602,7 +684,7 @@ void OutlineFont::activate()
 
 void OutlineFont::remakeSize()
 {
-    if (opening([&] { return FT_New_Size(face, &size); }) != 0) {
+    if (opening(this, [&] { return FT_New_Size(face, &size); }) != 0) {
         size = nullptr;
         throw std::bad_alloc();
     }
@@ -660,7 +742,7 @@ bool OutlineFont::releaseHinting()
 
 bool OutlineFont::isScalable() const
 {
-    return face && FT_IS_SCALABLE(face);
+    return asleep || (face && FT_IS_SCALABLE(face));   // only a scalable face sleeps
 }
 
 std::vector<int> OutlineFont::strikeSizes() const
@@ -688,6 +770,7 @@ void OutlineFont::close()
     face = nullptr;
     size = nullptr;
     ownSize = false;
+    asleep = false;
     releaseCodes();
     stream.reset();
     streamPath.clear();
@@ -819,10 +902,11 @@ void OutlineFont::clearCache()
 
 bool OutlineFont::setPixelSize(int size)
 {
-    if (!face) return false;
+    if (!isOpen()) return false;
     if (size == pixels) return true;
     clearCache();
     activate();
+    if (!face) return false;
     if (FT_IS_SCALABLE(face))
     {
         if (FT_Set_Pixel_Sizes(face, 0, size) != 0) return false;
@@ -858,6 +942,7 @@ uint32_t OutlineFont::glyphIndex(int codepoint)
         return known->index;
     }
     indexStats.miss();
+    wake();
     uint32_t index = face ? FT_Get_Char_Index(face, codepoint) : 0;
     if (CodeInfo *slot = claimCode(codepoint)) {
         slot->index = index;
@@ -868,16 +953,17 @@ uint32_t OutlineFont::glyphIndex(int codepoint)
 
 long OutlineFont::faceGlyphs() const
 {
-    return face ? face->num_glyphs : 0;
+    return isOpen() ? glyphsInFace : 0;   // as the face said when it opened: it may be asleep
 }
 
 int OutlineFont::unitsPerEm() const
 {
-    return face ? face->units_per_EM : 0;
+    return isOpen() ? unitsEm : 0;
 }
 
 int OutlineFont::capHeightUnits()
 {
+    wake();
     if (!face || !FT_IS_SCALABLE(face)) return 0;
     if (const TT_OS2 *os2 = (const TT_OS2 *)FT_Get_Sfnt_Table(face, FT_SFNT_OS2))
         if (os2->version >= 2 && os2->sCapHeight > 0) return os2->sCapHeight;
@@ -893,7 +979,7 @@ int OutlineFont::capHeightUnits()
 
 bool OutlineFont::hasGlyph(int codepoint)
 {
-    return face && glyphIndex(codepoint) != 0;
+    return isOpen() && glyphIndex(codepoint) != 0;
 }
 
 // An outline's advance is its unhinted one, read from the font's horizontal metrics
@@ -913,9 +999,9 @@ int OutlineFont::advance(int codepoint)
 {
     auto found = cache.find(codepoint);
     if (found != cache.end()) return found->second.advance;
-    if (!face) return 0;
+    if (!isOpen()) return 0;
     // A bitmap strike's advance comes with its glyph.
-    if (!FT_IS_SCALABLE(face)) return glyph(codepoint).advance;
+    if (!isScalable()) return glyph(codepoint).advance;
     CodeInfo *known = findCode(codepoint);
     if (known && (known->known & ADVANCE_KNOWN)) {
         advanceStats.hit();
@@ -975,7 +1061,7 @@ void OutlineFont::trim(const OutlineFont *, int)
 
 const OutlineFont::Glyph &OutlineFont::glyph(int codepoint, bool gray)
 {
-    gray = gray && face && FT_IS_SCALABLE(face);
+    gray = gray && isScalable();
     int key = gray ? codepoint | (1 << 30) : codepoint;   // code points are below 2^21
     if (RINGED)
         if (Glyph *kept = GlyphRing::find(glyphSerial, key)) {
@@ -992,15 +1078,15 @@ const OutlineFont::Glyph &OutlineFont::glyph(int codepoint, bool gray)
         return found->second;
     }
     glyphStats.miss();
-    int scaled = face && FT_IS_SCALABLE(face) ? advance(codepoint) : 0;
-    return render(key, face ? glyphIndex(codepoint) : 0, gray, scaled, codepoint);
+    int scaled = isScalable() ? advance(codepoint) : 0;
+    return render(key, isOpen() ? glyphIndex(codepoint) : 0, gray, scaled, codepoint);
 }
 
 // A glyph by its index in the font, as shaping gives it, kept beside the code points' glyphs
 // (its key marked GLYPH_ID_KEY).
 const OutlineFont::Glyph &OutlineFont::glyphById(uint32_t index, bool gray)
 {
-    gray = gray && face && FT_IS_SCALABLE(face);
+    gray = gray && isScalable();
     int key = (int)(index | GLYPH_ID_KEY | (gray ? 1u << 30 : 0));
     if (RINGED)
         if (Glyph *kept = GlyphRing::find(glyphSerial, key)) {
@@ -1018,10 +1104,10 @@ const OutlineFont::Glyph &OutlineFont::glyphById(uint32_t index, bool gray)
     }
     glyphStats.miss();
     int scaled = 0;
-    if (face && FT_IS_SCALABLE(face)) {
+    if (isScalable()) {
         FT_Fixed linear = 0;
         activate();
-        if (FT_Get_Advance(face, index, FT_LOAD_NO_HINTING, &linear) == 0) scaled = (linear + 0x8000) >> 16;
+        if (face && FT_Get_Advance(face, index, FT_LOAD_NO_HINTING, &linear) == 0) scaled = (linear + 0x8000) >> 16;
     }
     return render(key, index, gray, scaled, -1);
 }
@@ -1189,6 +1275,11 @@ int OutlineFont::loadToDraw(uint32_t index, int flags)
             activate();
             error = FT_Load_Glyph(face, index, how);
         }
+        // And with the other fonts' faces asleep, which are opened again when next drawn with.
+        if (error == FT_Err_Out_Of_Memory && sleepOthers(this)) {
+            activate();
+            error = FT_Load_Glyph(face, index, how);
+        }
         if (error == FT_Err_Out_Of_Memory) throw std::bad_alloc();
         return error;
     };
@@ -1275,6 +1366,7 @@ const OutlineFont::Glyph &OutlineFont::render(int key, uint32_t index, bool gray
         ringHolds();
         return *kept;
     };
+    wake();
     if (!face) {
         if (!RINGED) return glyph;
         static Glyph none;
