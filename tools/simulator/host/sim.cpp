@@ -1018,7 +1018,17 @@ int main(int argc, char **argv)
             // what DRAM, the retention RAM, the ROM's startup stack, and RTC memory each have
             // free, tried in that order, as ESP-IDF's priorities for the C3 try them; and
             // strict, as the device's refusals are.
-            static const size_t X3_REGIONS[] = {163876, 115616, 10152, 6804};
+            // Less what the firmware has since set aside as memory of its own, which on the
+            // device comes out of DRAM before the heap is made: the point store's points and
+            // contours (25 bytes and 2) and the glyph ring with its places and the glyphs
+            // given out (pointStore.cpp, glyphRing.cpp).
+#if BOARD_PSRAM
+            static const size_t FONT_MEMORY = 0;   // not the X3: it has none of these
+#else
+            static const size_t FONT_MEMORY = BOARD_GLYPH_POINTS * 25 + BOARD_GLYPH_CONTOURS * 2 + 8 * 16 + BOARD_GLYPH_RING +
+                                              256 * 2 + 4 * 40;
+#endif
+            static const size_t X3_REGIONS[] = {163876 - FONT_MEMORY, 115616, 10152, 6804};
             i++;
             if (!tlsfHeapStartRegions(X3_REGIONS, 4)) { fprintf(stderr, "no TLSF heap\n"); return 2; }
             strictHeap = true;
