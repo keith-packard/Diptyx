@@ -159,8 +159,187 @@ static void load()
 // Books' fonts, written out whole on the card, and found there again.
 static CacheStats::Counter cardFontStats("book fonts on the card");
 
+// Without PSRAM the index is not held in memory at all: an entry for every font the card
+// has cached, however many books' that is, it took 2 KB of the book's pool for a book of 15
+// fonts on the X3's simulator, in a pool whose every refusal ends a spread's layout. It is
+// the same file, read through for the one font looked for, and rewritten a line at a time
+// when a font is added or removed. Fonts are then removed oldest added first, as no use is
+// counted between: counting would write the file at every font a book opens.
+
+// Each entry of the index, until f says to stop.
+template <class F> static void eachEntry(F f)
+{
+    FILE *file = fopen(INDEX_PATH, "r");
+    auto unwind_file = Memory::onUnwind([&] { if (file) fclose(file); });
+    if (!file) return;
+    char key[64];
+    int fontClass;
+    unsigned long size, used;
+    while (fscanf(file, "%63s %d %lu %lu", key, &fontClass, &size, &used) == 4)
+        if (!f(key, fontClass, size, used)) break;
+    Memory::released(file, fclose);
+}
+
+// The index written again without the entry for a key, and whether that could be done.
+static bool withoutEntry(const char *without)
+{
+    FILE *out = fopen(INDEX_TEMP, "w");
+    auto unwind_out = Memory::onUnwind([&] { if (out) fclose(out); });
+    if (!out) return false;
+    bool ok = true;
+    eachEntry([&](const char *key, int fontClass, unsigned long size, unsigned long used) {
+        if (strcmp(key, without) != 0) ok &= fprintf(out, "%s %d %lu %lu\n", key, fontClass, size, used) > 0;
+        return true;
+    });
+    ok &= Memory::released(out, fclose) == 0;
+    unlink(INDEX_PATH);
+    return ok && rename(INDEX_TEMP, INDEX_PATH) == 0;
+}
+
+// The folder made and, if forgetAtStart asked, emptied: once, as load does.
+static void prepareOnCard()
+{
+    if (checked) return;
+    checked = true;
+    mkdir("/sdcard/book_data", 0777);
+    mkdir(CACHE_DIR, 0777);
+    struct stat forget;
+    bool emptying = stat(FORGET_PATH, &forget) == 0;
+    if (emptying) {
+        unlink(INDEX_PATH);
+        unlink(FORGET_PATH);
+        ESP_LOGI(TAG, "Emptying the cache, as asked");
+    }
+    // Files a cut-off write left, and when emptying every font: each removed as it is
+    // listed, the listing begun again after, as removing changes the folder under it.
+    for (bool removed = true; removed;) {
+        removed = false;
+        DIR *dir = opendir(CACHE_DIR);
+        auto unwind_dir = Memory::onUnwind([&] { if (dir) closedir(dir); });
+        if (!dir) break;
+        char name[96] = "";
+        while (struct dirent *e = readdir(dir)) {
+            size_t length = strlen(e->d_name);
+            bool temp = length > 4 && strcmp(e->d_name + length - 4, ".tmp") == 0;
+            bool font = length > 4 && strcmp(e->d_name + length - 4, ".fnt") == 0;
+            if ((temp || (emptying && font)) && length < sizeof name) {
+                memcpy(name, e->d_name, length + 1);
+                break;
+            }
+        }
+        Memory::released(dir, closedir);
+        if (name[0]) {
+            char path[sizeof CACHE_DIR + sizeof name + 1];
+            snprintf(path, sizeof path, "%s/%s", CACHE_DIR, name);
+            removed = unlink(path) == 0;
+        }
+    }
+}
+
+static std::string findOnCard(const std::string &key, int &fontClass)
+{
+    prepareOnCard();
+    bool found = false;
+    unsigned long kept = 0;
+    eachEntry([&](const char *entry, int entryClass, unsigned long size, unsigned long) {
+        if (key != entry) return true;
+        found = true;
+        fontClass = entryClass;
+        kept = size;
+        return false;
+    });
+    if (!found) {
+        cardFontStats.miss();
+        return "";
+    }
+    std::string path = fontPath(key);
+    struct stat st;
+    if (stat(path.c_str(), &st) != 0 || (unsigned long)st.st_size != kept) {
+        withoutEntry(key.c_str());
+        cardFontStats.miss();
+        return "";
+    }
+    cardFontStats.hit();
+    return path;
+}
+
+static std::string addOnCard(const std::string &key, size_t size, const std::function<bool(FILE *)> &write, int &fontClass)
+{
+    prepareOnCard();
+    uint64_t total = 0, available = 0;
+    if (esp_vfs_fat_info(CardFs::UNDER, &total, &available) != ESP_OK) return "";
+    // The cache may hold a tenth of the card, and may not fill the card past nine tenths.
+    for (;;) {
+        uint64_t used = 0;
+        unsigned long newest = 0, oldest = ~0ul;
+        char oldestKey[64] = "";
+        unsigned long oldestSize = 0;
+        eachEntry([&](const char *entry, int, unsigned long entrySize, unsigned long entryUsed) {
+            if (key == entry) return true;   // replaced, below
+            used += entrySize;
+            newest = std::max(newest, entryUsed);
+            if (entryUsed < oldest) {
+                oldest = entryUsed;
+                oldestSize = entrySize;
+                snprintf(oldestKey, sizeof oldestKey, "%s", entry);
+            }
+            return true;
+        });
+        uint64_t tenth = total / 10;
+        uint64_t room = used + available > tenth ? used + available - tenth : 0;
+        if (used + size <= std::min(tenth, room)) {
+            useCount = std::max(useCount, (uint32_t)newest);
+            break;
+        }
+        if (!oldestKey[0]) {
+            ESP_LOGW(TAG, "A font of %u bytes does not fit in the cache", (unsigned)size);
+            return "";
+        }
+        ESP_LOGI(TAG, "Removing %s to make room", oldestKey);
+        unlink(fontPath(oldestKey).c_str());
+        if (!withoutEntry(oldestKey)) return "";
+        available += oldestSize;
+    }
+
+    std::string temp = std::string(CACHE_DIR) + "/" + key + ".tmp";
+    FILE *file = fopen(temp.c_str(), "wb");
+    bool ok = file != nullptr;
+    if (file) {
+        ok = write(file);
+        ok &= fclose(file) == 0;
+    }
+    std::string family, style;
+    bool bold, italic, setsText;
+    std::vector<int> strikes;
+    if (ok) ok = OutlineFont::describe(temp, family, style, bold, italic, setsText, strikes, fontClass);
+    std::string path = fontPath(key);
+    if (ok) {
+        unlink(path.c_str());
+        ok = rename(temp.c_str(), path.c_str()) == 0;
+    }
+    // Its entry last, any it had before taken out: a font with no entry is found again
+    // by none, and written over when next added.
+    if (ok) ok = withoutEntry(key.c_str()) || access(INDEX_PATH, F_OK) != 0;
+    if (ok) {
+        FILE *index = fopen(INDEX_PATH, "a");
+        ok = index != nullptr;
+        if (index) {
+            ok = fprintf(index, "%s %d %lu %lu\n", key.c_str(), fontClass, (unsigned long)size, (unsigned long)++useCount) > 0;
+            ok &= fclose(index) == 0;
+        }
+    }
+    if (!ok) {
+        ESP_LOGW(TAG, "Could not cache a font of %u bytes", (unsigned)size);
+        unlink(temp.c_str());
+        return "";
+    }
+    ESP_LOGI(TAG, "Cached %s (%s, %u bytes)", key.c_str(), family.c_str(), (unsigned)size);
+    return path;
+}
+
 std::string BookFontCache::find(const std::string &key, int &fontClass)
 {
+    if (!BOARD_PSRAM) return findOnCard(key, fontClass);
     load();
     auto it = entries.find(key);
     if (it == entries.end()) {
@@ -189,6 +368,7 @@ std::string BookFontCache::find(const std::string &key, int &fontClass)
 std::string BookFontCache::add(const std::string &key, size_t size, const std::function<bool(FILE *)> &write,
                                int &fontClass)
 {
+    if (!BOARD_PSRAM) return addOnCard(key, size, write, fontClass);
     load();
     uint64_t total = 0, available = 0;
     if (esp_vfs_fat_info(CardFs::UNDER, &total, &available) != ESP_OK) return "";
@@ -249,7 +429,9 @@ std::string BookFontCache::add(const std::string &key, size_t size, const std::f
 void BookFontCache::emptyIfAsked()
 {
     struct stat st;
-    if (stat(FORGET_PATH, &st) == 0) load();
+    if (stat(FORGET_PATH, &st) != 0) return;
+    if (BOARD_PSRAM) load();
+    else prepareOnCard();
 }
 
 void BookFontCache::forgetAtStart()
