@@ -1701,6 +1701,10 @@ FT_BEGIN_HEADER
 
     FT_Byte*              sbit_table;
     FT_ULong              sbit_table_size;
+    FT_ULong              sbit_table_at;  /* Diptyx: where it is in the   */
+                                          /* stream, when it is left      */
+                                          /* there (`sbit_table' null,    */
+                                          /* TT_STREAMED_TABLES)          */
     TT_SbitTableType      sbit_table_type;
     FT_UInt               sbit_num_strikes;
     FT_UInt*              sbit_strike_map;

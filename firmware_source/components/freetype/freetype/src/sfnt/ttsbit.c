@@ -45,6 +45,76 @@
 #define FT_COMPONENT  ttsbit
 
 
+  /*
+   * Diptyx: a font read from a stream had its bitmap location table
+   * (`EBLC') read whole into memory for as long as the face was open,
+   * 150 KB for Kochi Mincho, and each bitmap decoded from a copy of its
+   * data into a block as large as the bitmap.  Without PSRAM the table
+   * could not be had, and the face opened without its bitmaps, its
+   * glyphs drawn from their outlines at the sizes the font has bitmaps
+   * for.  With TT_STREAMED_TABLES the table of such a font stays in its
+   * stream (`sbit_table' null, `sbit_table_at' where it is) and is read
+   * through a window of a few bytes (tt_sbit_table_at), and a bitmap's
+   * data and the bitmap itself are in the point store's memory
+   * (ftpstore.h), which a glyph without points leaves idle: the data
+   * from its start, the bitmap at its end.  A bitmap too large for it
+   * is short of memory.
+   */
+  typedef struct  TT_SBitWindowRec_
+  {
+    FT_ULong  at;
+    FT_ULong  len;
+    FT_Byte   bytes[64];
+
+  } TT_SBitWindowRec;
+
+
+  /* `count' bytes of the table at `offset', no more than the window */
+  /* holds when the table is not in memory; they are good until the  */
+  /* next are asked for.  NULL if the table does not have them.      */
+  static const FT_Byte*
+  tt_sbit_table_at( TT_Face            face,
+                    TT_SBitWindowRec*  window,
+                    FT_ULong           offset,
+                    FT_ULong           count )
+  {
+    if ( offset > face->sbit_table_size         ||
+         count > face->sbit_table_size - offset )
+      return NULL;
+
+    if ( face->sbit_table )
+      return face->sbit_table + offset;
+
+#if TT_STREAMED_TABLES
+    if ( count > sizeof ( window->bytes ) )
+      return NULL;
+
+    if ( offset < window->at                         ||
+         offset + count > window->at + window->len )
+    {
+      FT_ULong  len = FT_MIN( sizeof ( window->bytes ),
+                              face->sbit_table_size - offset );
+
+
+      window->len = 0;
+      if ( FT_Stream_ReadAt( face->root.stream,
+                             face->sbit_table_at + offset,
+                             window->bytes, len ) )
+        return NULL;
+
+      window->at  = offset;
+      window->len = len;
+    }
+
+    return window->bytes + ( offset - window->at );
+#else
+    FT_UNUSED( window );
+
+    return NULL;
+#endif
+  }
+
+
   FT_LOCAL_DEF( FT_Error )
   tt_face_load_sbit( TT_Face    face,
                      FT_Stream  stream )
@@ -98,14 +168,29 @@
         FT_Fixed  version;
         FT_ULong  num_strikes;
         FT_UInt   count;
+#if TT_STREAMED_TABLES
+        FT_Byte   head[8];
 
 
-        if ( FT_FRAME_EXTRACT( table_size, face->sbit_table ) )
-          goto Exit;
+        /* Diptyx: left in a stream that is read (above) */
+        if ( stream->read )
+        {
+          if ( FT_STREAM_READ( head, 8 ) )
+            goto Exit;
+
+          face->sbit_table_at = table_start;
+          p                   = head;
+        }
+        else
+#endif
+        {
+          if ( FT_FRAME_EXTRACT( table_size, face->sbit_table ) )
+            goto Exit;
+
+          p = face->sbit_table;
+        }
 
         face->sbit_table_size = table_size;
-
-        p = face->sbit_table;
 
         version     = FT_NEXT_LONG( p );
         num_strikes = FT_NEXT_ULONG( p );
@@ -305,12 +390,19 @@
     case TT_SBIT_TABLE_TYPE_EBLC:
     case TT_SBIT_TABLE_TYPE_CBLC:
       {
-        FT_Byte*  strike;
-        FT_Char   max_before_bl;
-        FT_Char   min_after_bl;
+        const FT_Byte*    strike;
+        FT_Char           max_before_bl;
+        FT_Char           min_after_bl;
+        TT_SBitWindowRec  window;
 
 
-        strike = face->sbit_table + 8 + strike_index * 48;
+        /* Diptyx: wherever the table is (tt_sbit_table_at) */
+        window.at  = 0;
+        window.len = 0;
+        strike     = tt_sbit_table_at( face, &window,
+                                       8 + strike_index * 48, 48 );
+        if ( !strike )
+          return FT_THROW( Invalid_File_Format );
 
         metrics->x_ppem = (FT_UShort)strike[44];
         metrics->y_ppem = (FT_UShort)strike[45];
@@ -464,8 +556,16 @@
 
     FT_ULong         strike_index_array;
     FT_ULong         strike_index_count;
-    FT_Byte*         eblc_base;
-    FT_Byte*         eblc_limit;
+
+    /* Diptyx: the table is read through this, wherever it is, and   */
+    /* without PSRAM the bitmap and its data are in the point store's */
+    /* memory, `scratch': the data from its start, `scratch_low'      */
+    /* bytes of it, and the bitmap at its end (see the top)           */
+    TT_SBitWindowRec  window;
+    FT_Byte*          scratch;
+    FT_ULong          scratch_size;
+    FT_ULong          scratch_low;
+    FT_ULong          scratch_high;
 
   } TT_SBitDecoderRec, *TT_SBitDecoder;
 
@@ -498,12 +598,16 @@
     decoder->ebdt_start = face->ebdt_start;
     decoder->ebdt_size  = face->ebdt_size;
 
-    decoder->eblc_base  = face->sbit_table;
-    decoder->eblc_limit = face->sbit_table + face->sbit_table_size;
+    decoder->window.at    = 0;
+    decoder->window.len   = 0;
+    decoder->scratch      = NULL;
+    decoder->scratch_size = 0;
+    decoder->scratch_low  = 0;
+    decoder->scratch_high = 0;
 
     /* now find the strike corresponding to the index */
     {
-      FT_Byte*  p;
+      const FT_Byte*  p;
 
 
       if ( 8 + 48 * strike_index + 3 * 4 + 34 + 1 > face->sbit_table_size )
@@ -512,7 +616,13 @@
         goto Exit;
       }
 
-      p = decoder->eblc_base + 8 + 48 * strike_index;
+      p = tt_sbit_table_at( face, &decoder->window,
+                            8 + 48 * strike_index, 48 );
+      if ( !p )
+      {
+        error = FT_THROW( Invalid_File_Format );
+        goto Exit;
+      }
 
       decoder->strike_index_array = FT_NEXT_ULONG( p );
       p                          += 4;
@@ -601,9 +711,37 @@
     if ( metrics_only )
       goto Exit;     /* only metrics are requested */
 
+#if TT_STREAMED_TABLES && FT_STORED_POINTS
+    {
+      /* Diptyx: in the point store's memory, at its end (see the top) */
+      FT_ULong  bytes = (FT_ULong)map->rows * (FT_ULong)map->pitch;
+
+
+      if ( !decoder->scratch )
+        decoder->scratch = ft_pstore_scratch( &decoder->scratch_size );
+
+      if ( bytes > decoder->scratch_size                        ||
+           decoder->scratch_low > decoder->scratch_size - bytes )
+      {
+        error = FT_THROW( Out_Of_Memory );
+        goto Exit;
+      }
+
+      ft_glyphslot_set_bitmap( decoder->face->root.glyph,
+                               bytes ? decoder->scratch +
+                                         decoder->scratch_size - bytes
+                                     : NULL );
+      if ( !map->buffer )
+        goto Exit;
+
+      FT_MEM_ZERO( map->buffer, bytes );
+      decoder->scratch_high = bytes;
+    }
+#else
     error = ft_glyphslot_alloc_bitmap( decoder->face->root.glyph );
     if ( error || !map->buffer )
       goto Exit;
+#endif
 
     decoder->bitmap_allocated = 1;
 
@@ -1105,6 +1243,31 @@
       goto Exit;
     }
 
+#if TT_STREAMED_TABLES && FT_STORED_POINTS
+    /* Diptyx: a stream's bytes into the point store's memory, after */
+    /* those of the glyphs this one is a component of (see the top)  */
+    if ( stream->read )
+    {
+      if ( !decoder->scratch )
+        decoder->scratch = ft_pstore_scratch( &decoder->scratch_size );
+
+      if ( glyph_size > decoder->scratch_size                    ||
+           decoder->scratch_low + decoder->scratch_high >
+             decoder->scratch_size - glyph_size                  )
+      {
+        error = FT_THROW( Out_Of_Memory );
+        goto Exit;
+      }
+
+      data = decoder->scratch + decoder->scratch_low;
+      if ( FT_STREAM_READ_AT( decoder->ebdt_start + glyph_start,
+                              data, glyph_size ) )
+        goto Exit;
+
+      decoder->scratch_low += glyph_size;
+    }
+    else
+#endif
     if ( FT_STREAM_SEEK( decoder->ebdt_start + glyph_start ) ||
          FT_FRAME_EXTRACT( glyph_size, data )                )
       goto Exit;
@@ -1223,6 +1386,11 @@
     }
 
   Fail:
+#if TT_STREAMED_TABLES && FT_STORED_POINTS
+    if ( stream->read )
+      decoder->scratch_low -= glyph_size;   /* Diptyx: the last taken */
+    else
+#endif
     FT_FRAME_RELEASE( data );
 
   Exit:
@@ -1238,9 +1406,18 @@
                               FT_UInt         recurse_count,
                               FT_Bool         metrics_only )
   {
-    FT_Byte*  p          = decoder->eblc_base + decoder->strike_index_array;
-    FT_Byte*  p_limit    = decoder->eblc_limit;
-    FT_ULong  num_ranges = decoder->strike_index_count;
+    /* Diptyx: the table is walked by offset, `at', each piece of it */
+    /* had where it is (tt_sbit_table_at): `p' is that piece, good   */
+    /* until the next is asked for, and `size' the table's size.     */
+    TT_Face         face       = decoder->face;
+    FT_ULong        size       = face->sbit_table_size;
+    FT_ULong        at         = decoder->strike_index_array;
+    const FT_Byte*  p;
+    FT_ULong        num_ranges = decoder->strike_index_count;
+
+#define TT_SBIT_AT( count )                                        \
+          tt_sbit_table_at( face, &decoder->window, at, count )
+
     FT_UInt   start, end, index_format, image_format;
     FT_ULong  image_start = 0, image_end = 0, image_offset;
 
@@ -1256,15 +1433,17 @@
 
     /* First, we find the correct strike range that applies to this */
     /* glyph index.                                                 */
-    for ( ; num_ranges > 0; num_ranges-- )
+    for ( ; num_ranges > 0; num_ranges--, at += 8 )
     {
+      p = TT_SBIT_AT( 8 );
+      if ( !p )
+        goto Failure;
+
       start = FT_NEXT_USHORT( p );
       end   = FT_NEXT_USHORT( p );
 
       if ( glyph_index >= start && glyph_index <= end )
         goto FoundRange;
-
-      p += 4;  /* ignore index offset */
     }
     goto NoBitmap;
 
@@ -1272,26 +1451,33 @@
     image_offset = FT_NEXT_ULONG( p );
 
     /* overflow check */
-    p = decoder->eblc_base + decoder->strike_index_array;
-    if ( image_offset > (FT_ULong)( p_limit - p ) )
+    at = decoder->strike_index_array;
+    if ( image_offset > size - at )
       goto Failure;
 
-    p += image_offset;
-    if ( p + 8 > p_limit )
+    at += image_offset;
+    if ( at + 8 > size )
       goto NoBitmap;
 
     /* now find the glyph's location and extend within the ebdt table */
+    p = TT_SBIT_AT( 8 );
+    if ( !p )
+      goto Failure;
     index_format = FT_NEXT_USHORT( p );
     image_format = FT_NEXT_USHORT( p );
     image_offset = FT_NEXT_ULONG ( p );
+    at          += 8;
 
     switch ( index_format )
     {
     case 1: /* 4-byte offsets relative to `image_offset' */
-      p += 4 * ( glyph_index - start );
-      if ( p + 8 > p_limit )
+      at += 4 * ( glyph_index - start );
+      if ( at + 8 > size )
         goto NoBitmap;
 
+      p = TT_SBIT_AT( 8 );
+      if ( !p )
+        goto Failure;
       image_start = FT_NEXT_ULONG( p );
       image_end   = FT_NEXT_ULONG( p );
 
@@ -1302,14 +1488,19 @@
     case 2: /* big metrics, constant image size */
       {
         FT_ULong  image_size;
+        FT_Byte*  q;
 
 
-        if ( p + 12 > p_limit )
+        if ( at + 12 > size )
           goto NoBitmap;
 
+        p = TT_SBIT_AT( 12 );
+        if ( !p )
+          goto Failure;
         image_size = FT_NEXT_ULONG( p );
 
-        if ( tt_sbit_decoder_load_metrics( decoder, &p, p_limit, 1 ) )
+        q = (FT_Byte*)p;
+        if ( tt_sbit_decoder_load_metrics( decoder, &q, q + 8, 1 ) )
           goto NoBitmap;
 
         image_start = image_size * ( glyph_index - start );
@@ -1318,10 +1509,13 @@
       break;
 
     case 3: /* 2-byte offsets relative to 'image_offset' */
-      p += 2 * ( glyph_index - start );
-      if ( p + 4 > p_limit )
+      at += 2 * ( glyph_index - start );
+      if ( at + 4 > size )
         goto NoBitmap;
 
+      p = TT_SBIT_AT( 4 );
+      if ( !p )
+        goto Failure;
       image_start = FT_NEXT_USHORT( p );
       image_end   = FT_NEXT_USHORT( p );
 
@@ -1334,20 +1528,30 @@
         FT_ULong  mm, num_glyphs;
 
 
-        if ( p + 4 > p_limit )
+        if ( at + 4 > size )
           goto NoBitmap;
 
+        p = TT_SBIT_AT( 4 );
+        if ( !p )
+          goto Failure;
         num_glyphs = FT_NEXT_ULONG( p );
+        at        += 4;
 
-        /* overflow check for p + ( num_glyphs + 1 ) * 4 */
-        if ( p + 4 > p_limit                                         ||
-             num_glyphs > (FT_ULong)( ( ( p_limit - p ) >> 2 ) - 1 ) )
+        /* overflow check for at + ( num_glyphs + 1 ) * 4 */
+        if ( at + 4 > size                              ||
+             num_glyphs > ( ( size - at ) >> 2 ) - 1 )
           goto NoBitmap;
 
-        for ( mm = 0; mm < num_glyphs; mm++ )
+        for ( mm = 0; mm < num_glyphs; mm++, at += 4 )
         {
-          FT_UInt  gindex = FT_NEXT_USHORT( p );
+          FT_UInt  gindex;
 
+
+          /* a pair and the pair after it, which there always is */
+          p = TT_SBIT_AT( 8 );
+          if ( !p )
+            goto Failure;
+          gindex = FT_NEXT_USHORT( p );
 
           if ( gindex == glyph_index )
           {
@@ -1356,7 +1560,6 @@
             image_end   = FT_PEEK_USHORT( p );
             break;
           }
-          p += 2;
         }
 
         if ( mm >= num_glyphs )
@@ -1368,26 +1571,37 @@
     case 19:
       {
         FT_ULong  image_size, mm, num_glyphs;
+        FT_Byte*  q;
 
 
-        if ( p + 16 > p_limit )
+        if ( at + 16 > size )
           goto NoBitmap;
 
+        p = TT_SBIT_AT( 16 );
+        if ( !p )
+          goto Failure;
         image_size = FT_NEXT_ULONG( p );
 
-        if ( tt_sbit_decoder_load_metrics( decoder, &p, p_limit, 1 ) )
+        q = (FT_Byte*)p;
+        if ( tt_sbit_decoder_load_metrics( decoder, &q, q + 8, 1 ) )
           goto NoBitmap;
 
-        num_glyphs = FT_NEXT_ULONG( p );
+        num_glyphs = FT_NEXT_ULONG( q );
+        at        += 16;
 
-        /* overflow check for p + 2 * num_glyphs */
-        if ( num_glyphs > (FT_ULong)( ( p_limit - p ) >> 1 ) )
+        /* overflow check for at + 2 * num_glyphs */
+        if ( num_glyphs > ( ( size - at ) >> 1 ) )
           goto NoBitmap;
 
-        for ( mm = 0; mm < num_glyphs; mm++ )
+        for ( mm = 0; mm < num_glyphs; mm++, at += 2 )
         {
-          FT_UInt  gindex = FT_NEXT_USHORT( p );
+          FT_UInt  gindex;
 
+
+          p = TT_SBIT_AT( 2 );
+          if ( !p )
+            goto Failure;
+          gindex = FT_NEXT_USHORT( p );
 
           if ( gindex == glyph_index )
             break;

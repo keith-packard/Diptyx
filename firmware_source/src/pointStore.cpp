@@ -270,6 +270,13 @@ FT_Bool ft_pstore_failed(void)
     return storeFailed;
 }
 
+// The points' memory, lent to a glyph that has none (an embedded bitmap, ftpstore.h).
+FT_Byte *ft_pstore_scratch(FT_ULong *size)
+{
+    *size = sizeof positions;
+    return (FT_Byte *)positions;
+}
+
 // The word store (ftpstore.h): the hinting state a font sizes beyond the memory set aside
 // for it, a word at an index, in a stash file of its own. Unlike a glyph's points it lasts
 // from one glyph to the next, until the interpreter discards it with the size's state.

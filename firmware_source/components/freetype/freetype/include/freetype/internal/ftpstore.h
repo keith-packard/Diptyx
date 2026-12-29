@@ -141,6 +141,14 @@ FT_BEGIN_HEADER
   ft_pstore_failed( void );
 
 
+  /* The store's memory, of `*size' bytes, for a glyph that has no      */
+  /* points: an embedded bitmap, decoded there in place of a block as   */
+  /* large as the bitmap (ttsbit.c).  It is good until a glyph is next  */
+  /* loaded, as a glyph's points are.                                   */
+  extern FT_Byte*
+  ft_pstore_scratch( FT_ULong*  size );
+
+
   /*
    * The word store: an array of FT_Long of any length, kept wherever
    * the firmware can keep it (the card), for what of a font's hinting

@@ -2884,6 +2884,10 @@
       }
       else if ( !FT_IS_SCALABLE( glyph->face ) )
         goto Exit;
+      /* Diptyx: a bitmap that memory was short for is not to be had */
+      /* from the outline in its place, unseen                       */
+      else if ( FT_ERR_EQ( error, Out_Of_Memory ) )
+        goto Exit;
     }
 
     if ( load_flags & FT_LOAD_SBITS_ONLY )
