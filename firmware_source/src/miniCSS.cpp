@@ -346,6 +346,7 @@ void StyleSheet::parseStream(const std::function<size_t(char *, size_t)> &read, 
     std::string piece;
     piece.reserve(PIECE_MOST);
     char buffer[512];
+    ParseState state;
     int depth = 0;
     bool comment = false;
     char quote = 0, previous = 0;
@@ -374,18 +375,23 @@ void StyleSheet::parseStream(const std::function<size_t(char *, size_t)> &read, 
                 quote = c;
             } else if (c == '{') {
                 depth++;
-            } else if (c == '}' && depth > 0 && --depth == 0 && piece.size() >= 1024) {
-                parsedText += piece.size();
-                parseText(piece, ORIGIN_BOOK, base);
-                piece.clear();
+            } else if (c == '}' && depth > 0) {
+                depth--;
             }
-            if (piece.size() >= PIECE_MOST) {
+            // Parsed once a kilobyte is held, after a block's end, or at PIECE_MOST: what the
+            // parse could not finish (a prelude or a rule cut) begins the next piece, so no
+            // cut splits a rule, and the open blocks carry in state. A rule longer than a
+            // piece is dropped whole, as malformed.
+            if ((c == '}' && piece.size() >= 1024) || piece.size() >= PIECE_MOST) {
                 parsedText += piece.size();
-                parseText(piece, ORIGIN_BOOK, base);
-                piece.clear();
-                depth = 0;
-                comment = false;
-                quote = 0;
+                size_t read = parseText(piece, ORIGIN_BOOK, base, state);
+                piece.erase(0, read);
+                if (piece.size() >= PIECE_MOST) {
+                    piece.clear();
+                    depth = 0;
+                    comment = false;
+                    quote = 0;
+                }
             }
             previous = c;
         }
@@ -395,7 +401,7 @@ void StyleSheet::parseStream(const std::function<size_t(char *, size_t)> &read, 
             break;
         }
     }
-    if (!piece.empty()) parseText(piece, ORIGIN_BOOK, base);
+    if (!piece.empty()) parseText(piece, ORIGIN_BOOK, base, state);
     done.finished = true;
     cardEnd(true);
 }
@@ -408,34 +414,77 @@ void StyleSheet::parse(const std::string &rawCss, int origin, const std::string 
 // Each rule's prelude and block are read in place: a piece of a streamed sheet (4 KB) copied
 // three times over, its prelude, block, and comments left out, asked kept for 4 KB blocks the
 // caches at their cap could not give (Shitshow's selector lists).
+//
+// Without recursion: an @media block that applies is read on into, as if its rules stood
+// where it does, and its "}" counted off (state.entered); one that does not is skipped,
+// counting its braces (state.skipping). Both are counters, so @media nested to any depth costs
+// no stack, and both carry from piece to piece, so a streamed sheet's pieces may begin and end
+// inside such a block (parseStream), which gives the next piece what is returned as not yet
+// read (a prelude or rule the piece cut). Nesting is a conjunction: a rule is read only when every
+// block around it applies, as only applying blocks are entered.
 void StyleSheet::parseText(std::string_view css, int origin, const std::string &base)
+{
+    ParseState state;
+    parseText(css, origin, base, state);
+}
+
+size_t StyleSheet::parseText(std::string_view css, int origin, const std::string &base, ParseState &state)
 {
     size_t pos = 0;
     while (pos < css.size()) {
+        // Within a block being skipped, to its end.
+        while (state.skipping > 0 && pos < css.size()) {
+            if (css[pos] == '{') state.skipping++;
+            else if (css[pos] == '}') state.skipping--;
+            pos++;
+        }
+        if (pos >= css.size()) return pos;
         size_t open = css.find('{', pos);
         size_t semicolon = css.find(';', pos);
-        if (open == std::string_view::npos) break;
+        size_t shut = css.find('}', pos);
+        // The end of a block entered.
+        if (state.entered > 0 && shut < open) {
+            state.entered--;
+            pos = shut + 1;
+            continue;
+        }
+        // What is left (a prelude without its block yet) waits for the next piece.
+        if (open == std::string_view::npos) return pos;
         std::string_view prelude = trimmed(css.substr(pos, open - pos));
         if (!prelude.empty() && prelude[0] == '@' && semicolon < open) {
             pos = semicolon + 1; // @import, @charset, @namespace
             continue;
         }
-        size_t close = blockEnd(css, open);
-        if (close == std::string_view::npos) break;
-        std::string_view body = css.substr(open + 1, close - open - 1);
         if (!prelude.empty() && prelude[0] == '@') {
             // A screen's @media rules apply. Kindle, print, and other at-rules do not.
             std::string query = lower(std::string(prelude));
             if (query.compare(0, 6, "@media") == 0 && query.find("amzn") == std::string::npos &&
-                query.find("print") == std::string::npos && query.find("kindle") == std::string::npos)
-                parseText(body, origin, base);
-            else if (query.compare(0, 10, "@font-face") == 0)
-                addFontFace(parse_declarations(body), base);
-        } else {
-            addRule(prelude, withSheetUrls(parse_declarations(body), base), origin);
+                query.find("print") == std::string::npos && query.find("kindle") == std::string::npos) {
+                state.entered++;
+                pos = open + 1;
+                continue;
+            }
+            size_t close = blockEnd(css, open);
+            bool fontFace = query.compare(0, 10, "@font-face") == 0;
+            // An @font-face cut waits for its block's end in the next piece; another at-rule
+            // is skipped on into it.
+            if (close == std::string_view::npos && fontFace) return pos;
+            if (close == std::string_view::npos) {
+                state.skipping = 1;
+                pos = open + 1;
+                continue;
+            }
+            if (fontFace)
+                addFontFace(parse_declarations(css.substr(open + 1, close - open - 1)), base);
+            pos = close + 1;
+            continue;
         }
+        size_t close = blockEnd(css, open);
+        if (close == std::string_view::npos) return pos;   // its block's end in the next piece
+        addRule(prelude, withSheetUrls(parse_declarations(css.substr(open + 1, close - open - 1)), base), origin);
         pos = close + 1;
     }
+    return pos;
 }
 
 uint32_t StyleSheet::NamePool::add(const std::string &text)

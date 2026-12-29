@@ -323,7 +323,15 @@ private:
     };
     void parse(const std::string &css, int origin, const std::string &base);
     // The same, of text without comments, read where it is.
+    // What parseText leaves open at a piece's end: the @media blocks entered, and the depth
+    // of a block being skipped.
+    struct ParseState {
+        uint32_t entered = 0;
+        uint32_t skipping = 0;
+    };
     void parseText(std::string_view css, int origin, const std::string &base);
+    // How much of css was read: what follows waits for more (a prelude or rule cut short).
+    size_t parseText(std::string_view css, int origin, const std::string &base, ParseState &state);
     void addFontFace(const StyleMap &declarations, const std::string &base);
     void addRule(std::string_view selectors, const StyleMap &declarations, int origin);
     static bool matches(const Data &layer, const Rule &rule, int last, const xml::XMLElement *element);
