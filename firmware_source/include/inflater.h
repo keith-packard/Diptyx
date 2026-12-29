@@ -39,9 +39,12 @@ extern "C" {
 
 // A 32 KB window in pieces of a little less than 4 KB, so two of them, each with its heap's
 // few bytes, fill one page of the pools' (allocation.h): at 4 KB each piece took a page of
-// its own, and the window eight pages rather than five. Its last piece reaches past the
-// window's end, which nothing reads.
-enum { INFLATER_WINDOW = 32768, INFLATER_PIECE = 4064, INFLATER_PIECES = (INFLATER_WINDOW + INFLATER_PIECE - 1) / INFLATER_PIECE };
+// its own, and the window eight pages rather than five. A piece is a multiple of 128 bytes:
+// a pool's TLSF heap (16 second-level classes, as its segments are under 256 KB) looks for
+// a block of 2 to 4 KB as one rounded up to that, so a piece of 4,064 bytes was looked for as
+// 4,096, which the 4,084 left beside another piece in its page could not give. The last
+// piece is only as long as the window needs.
+enum { INFLATER_WINDOW = 32768, INFLATER_PIECE = 3968, INFLATER_PIECES = (INFLATER_WINDOW + INFLATER_PIECE - 1) / INFLATER_PIECE };
 
 typedef enum {
     INFLATER_MORE = 0,        // all input taken or all output given; call again with more

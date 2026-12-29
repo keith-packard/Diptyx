@@ -31,7 +31,7 @@ enum { Z_OK = 0, Z_STREAM_END = 1, Z_STREAM_ERROR = -2, Z_DATA_ERROR = -3, Z_MEM
 #include "frame.h"
 static void *pngAllocate(void *, size_t size)
 {
-    if (size >= 4096)
+    if (size >= INFLATER_PIECE)   // Diptyx: a whole piece, which is less than 4 KB
         if (void *lent = FrameLoan::take(size)) return lent;
     return memoryAllocate(size);
 }

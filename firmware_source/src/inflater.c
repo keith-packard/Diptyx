@@ -168,7 +168,11 @@ static uint32_t adler32(uint32_t adler, const uint8_t *p, size_t n)
 static uint8_t *pieceAt(Inflater *s, unsigned position)
 {
     uint8_t **piece = &s->pieces[position / INFLATER_PIECE];
-    if (!*piece) *piece = (uint8_t *)s->allocate(s->opaque, INFLATER_PIECE);
+    if (!*piece) {
+        unsigned start = position - position % INFLATER_PIECE;
+        unsigned length = INFLATER_WINDOW - start < INFLATER_PIECE ? INFLATER_WINDOW - start : INFLATER_PIECE;
+        *piece = (uint8_t *)s->allocate(s->opaque, length);
+    }
     return *piece;
 }
 
