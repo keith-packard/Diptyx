@@ -326,6 +326,12 @@
     }
 
     /* first, locate the sid in the charset table */
+    /* (Diptyx: which a font may have left in its stream) */
+    if ( !font->charset.sids )
+    {
+      error = FT_THROW( Unimplemented_Feature );
+      goto Exit;
+    }
     sid = font->charset.sids[glyph_index];
 
     /* now, look up the name itself */
@@ -381,6 +387,10 @@
 
     FT_FACE_FIND_GLOBAL_SERVICE( face, psnames, POSTSCRIPT_CMAPS );
     if ( !psnames )
+      return 0;
+
+    /* Diptyx: a font may have left its charset in its stream */
+    if ( !charset->sids )
       return 0;
 
     for ( i = 0; i < cff->num_glyphs; i++ )
@@ -770,6 +780,12 @@
         goto Fail;
       }
 
+      /* Diptyx: a font may have left its charset in its stream */
+      if ( !cff->charset.sids )
+      {
+        error = FT_THROW( Unimplemented_Feature );
+        goto Fail;
+      }
       c = cff->charset.sids[glyph_index];
 
       if ( cid )

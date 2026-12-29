@@ -430,12 +430,21 @@
 
 
     /* CID-keyed fonts don't have glyph names */
-    if ( !cff->charset.sids )
+    /* (Diptyx: nor has a font that left its charset in its stream, */
+    /* which finds a name there.)                                   */
+    if ( !cff->charset.sids && !cff->find_sid )
       return -1;
 
     /* check range of standard char code */
     if ( charcode < 0 || charcode > 255 )
       return -1;
+
+    if ( !cff->charset.sids )
+    {
+      cffload = (FT_Service_CFFLoad)cff->cffload;
+      return cff->find_sid(
+               cff, cffload->get_standard_encoding( (FT_UInt)charcode ) );
+    }
 
 #if 0
     /* retrieve cffload from list of current modules */

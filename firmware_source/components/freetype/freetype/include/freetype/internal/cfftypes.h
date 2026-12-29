@@ -352,6 +352,12 @@ FT_BEGIN_HEADER
     FT_ULong         streamed_start;
     FT_ULong         streamed_length;
 
+    /* Diptyx: set for a font that did not load its charset (two     */
+    /* bytes a glyph): the first glyph named `sid', or -1, from the  */
+    /* charset in the stream (cffload.c).                            */
+    FT_Int         (*find_sid)( void*    font,
+                                FT_UInt  sid );
+
     FT_UInt          num_faces;
     FT_UInt          num_glyphs;
 

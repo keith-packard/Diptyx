@@ -780,6 +780,113 @@
   }
 
 
+  /* Diptyx: the first glyph whose name is `sid', or -1, found in the  */
+  /* font's charset where it is in the stream: for a font that did not */
+  /* load its charset (cff_font_load), whose only use of it is to find */
+  /* the two glyphs of an accented one by their standard codes.  It    */
+  /* reads the formats as cff_charset_load does.                       */
+  static FT_Int
+  cff_charset_find_sid( void*    font_,
+                        FT_UInt  sid )
+  {
+    CFF_Font   font       = (CFF_Font)font_;
+    FT_Stream  stream     = font->stream;
+    FT_ULong   offset     = font->top_font.font_dict.charset_offset;
+    FT_UInt    num_glyphs = font->num_glyphs;
+    FT_Error   error      = FT_Err_Ok;
+    FT_UInt    j;
+
+
+    if ( sid == 0 )
+      return num_glyphs ? 0 : -1;
+
+    if ( offset > 2 )
+    {
+      FT_Byte  format;
+
+
+      if ( FT_STREAM_SEEK( font->base_offset + offset ) ||
+           FT_READ_BYTE( format )                       )
+        return -1;
+
+      if ( format == 0 )
+      {
+        for ( j = 1; j < num_glyphs; j++ )
+        {
+          FT_UShort  glyph_sid;
+
+
+          if ( FT_READ_USHORT( glyph_sid ) )
+            return -1;
+          if ( glyph_sid == sid )
+            return (FT_Int)j;
+        }
+      }
+      else if ( format == 1 || format == 2 )
+      {
+        j = 1;
+        while ( j < num_glyphs )
+        {
+          FT_UShort  glyph_sid;
+          FT_UInt    nleft;
+
+
+          if ( FT_READ_USHORT( glyph_sid ) )
+            return -1;
+          if ( format == 2 )
+          {
+            if ( FT_READ_USHORT( nleft ) )
+              return -1;
+          }
+          else
+          {
+            if ( FT_READ_BYTE( nleft ) )
+              return -1;
+          }
+          if ( glyph_sid > 0xFFFFL - nleft )
+            nleft = (FT_UInt)( 0xFFFFL - glyph_sid );
+
+          if ( sid >= glyph_sid && sid - glyph_sid <= nleft )
+          {
+            j += sid - glyph_sid;
+            return j < num_glyphs ? (FT_Int)j : -1;
+          }
+          j += nleft + 1;
+        }
+      }
+    }
+    else
+    {
+      const FT_UShort*  table;
+      FT_UInt           count;
+
+
+      if ( offset == 0 )
+      {
+        table = cff_isoadobe_charset;
+        count = 229;
+      }
+      else if ( offset == 1 )
+      {
+        table = cff_expert_charset;
+        count = 166;
+      }
+      else
+      {
+        table = cff_expertsubset_charset;
+        count = 87;
+      }
+      if ( num_glyphs > count )
+        return -1;
+      for ( j = 0; j < num_glyphs; j++ )
+        if ( table[j] == sid )
+          return (FT_Int)j;
+    }
+
+    return -1;
+  }
+
+
   FT_LOCAL_DEF( void* )
   cff_subr_cache_new( FT_Memory  memory )
   {
@@ -2858,17 +2965,26 @@
       FT_Bool  invert = FT_BOOL( dict->cid_registry != 0xFFFFU && pure_cff );
 
 
+      /* Diptyx: a font whose characters come from its wrapper's      */
+      /* `cmap' loads neither.  Its charset, two bytes a glyph (6.8   */
+      /* KB of a font of 3,397 glyphs), is wanted only to find the    */
+      /* two glyphs of an accented one by their standard codes, and   */
+      /* is then read where it is (cff_charset_find_sid); the table   */
+      /* of glyphs by code its encoding makes was 2 KB.               */
+      if ( lean )
+      {
+        if ( dict->cid_registry == 0xFFFFU )
+          font->find_sid = cff_charset_find_sid;
+        goto Charset_Done;
+      }
+
       error = cff_charset_load( &font->charset, font->num_glyphs, stream,
                                 base_offset, dict->charset_offset, invert );
       if ( error )
         goto Exit;
 
       /* CID-keyed CFFs don't have an encoding */
-      /* Diptyx: nor is one loaded for a font whose characters come */
-      /* from its wrapper's `cmap' (its table of glyphs by code was */
-      /* 2 KB): the charset alone, for the accented glyphs made of  */
-      /* two others by their standard codes.                        */
-      if ( dict->cid_registry == 0xFFFFU && !lean )
+      if ( dict->cid_registry == 0xFFFFU )
       {
         error = cff_encoding_load( &font->encoding,
                                    &font->charset,
@@ -2881,6 +2997,7 @@
       }
     }
 
+  Charset_Done:
     /* get the font name (/CIDFontName for CID-keyed fonts, */
     /* /FontName otherwise)                                 */
     font->font_name = cff_index_get_name( font, subfont_index );
