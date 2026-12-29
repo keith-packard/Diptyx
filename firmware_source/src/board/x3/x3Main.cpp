@@ -770,11 +770,22 @@ static void mainTask(void *) noexcept
             path = firstBook();
         }
         ESP_LOGI(TAG, "opening %s", path.c_str());
-        // Without a book open, the menus (changeToBook, failing, has changed to them).
+        // Watched from here, so a startup that stops (opening the book) is caught as a pass is.
+        xTaskCreate(stallMonitor, "stall", 2048, xTaskGetCurrentTaskHandle(), 10, nullptr);   // TEMPORARY
+        // Without a book open, the menus (changeToBook, failing, has changed to them). Opening
+        // that runs short goes to the shortage's recovery, as a pass's does, and the loop starts
+        // all the same: it ended the main task, its guard saying only "main: out of memory", and
+        // the X3 was left at "starting" (The Burden reopened after a layout change, its chapters
+        // before the position counted again).
         if (path.empty()) device.menuHandler->changeToMenus();
-        else openBook(path);
-        Console::mainLoopRunning = true;
-        xTaskCreate(stallMonitor, "stall", 2048, xTaskGetCurrentTaskHandle(), 10, nullptr);   // TEMPORARY        // A pass that throws is abandoned, as on the Diptyx (main.cpp's loop), and the loop
+        else try {
+            openBook(path);
+        } catch (const std::bad_alloc &) {
+            recoverFromShortage("out of memory opening the book");
+        } catch (const std::exception &e) {
+            recoverFromShortage(e.what());
+        }
+        Console::mainLoopRunning = true;        // A pass that throws is abandoned, as on the Diptyx (main.cpp's loop), and the loop
         // goes on; a throw that ended the task left the X3 drawn but deaf.
         while (true) try {
             passes++;
