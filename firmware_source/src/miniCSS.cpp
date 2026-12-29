@@ -5,6 +5,7 @@
 #include "board.h"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
+#include <optional>
 #include <cstdint>
 #include "xmlTree.h"
 #include "split.h"
@@ -319,7 +320,7 @@ static StyleMap withSheetUrls(StyleMap declarations, const std::string &base)
 }
 
 void StyleSheet::parseStream(const std::function<size_t(char *, size_t)> &read, const std::string &base,
-                             const std::string &card)
+                             const std::string &card, Memory::Pool *reading)
 {
     // Without PSRAM, a sheet the caller names is kept on the card: compiled the first time,
     // from then on only opened. A sheet that cannot be is parsed into memory, within the
@@ -343,8 +344,14 @@ void StyleSheet::parseStream(const std::function<size_t(char *, size_t)> &read, 
     static const size_t PIECE_MOST = 4 * 1024, IN_MEMORY_TEXT = 8 * 1024;
     size_t parsedText = 0;
     bool bounded = !BOARD_PSRAM && !compiling;
+    // In reading's pool: in the sheet's, kept, its 4 KB was refused beside what is kept,
+    // cutting a chapter short (Peace Talks).
     std::string piece;
-    piece.reserve(PIECE_MOST);
+    {
+        std::optional<Memory::Region::Use> region;
+        if (reading) region.emplace(*reading);
+        piece.reserve(PIECE_MOST);
+    }
     char buffer[512];
     ParseState state;
     int depth = 0;

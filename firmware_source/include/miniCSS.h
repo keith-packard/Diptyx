@@ -17,6 +17,10 @@ namespace xml { class XMLElement; }
 // doubles as it grows; but which, unlike libstdc++'s deque (a 512-byte node and its map made
 // with it), takes nothing until its first element: a style sheet's layer of rules, empty or
 // nearly, cost 1.5 KB for its four.
+namespace Memory {
+class Pool;
+}
+
 template <typename T, size_t N = 16>
 class Chunks {
 public:
@@ -203,8 +207,10 @@ public:
     // kept in a file on the card, compiled once (the first time any book's chapter links it)
     // and read as the cascade asks for them, so a sheet of any length costs a few KB of
     // memory (CardSheet); its @font-face rules are read into memory.
+    // Its pieces of text held, as they are parsed, in reading's pool, if given, rather than the
+    // current one (the sheet's): what lasts no longer than the reading.
     void parseStream(const std::function<size_t(char *, size_t)> &read, const std::string &base = "",
-                     const std::string &card = "");
+                     const std::string &card = "", Memory::Pool *reading = nullptr);
 private:
     struct CardSheet;
     struct Compiler;

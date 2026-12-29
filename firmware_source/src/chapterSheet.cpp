@@ -69,7 +69,7 @@ void ChapterSheet::readStyle(const xml::XMLElement &element)
         memcpy(buffer, text + at, n);
         at += n;
         return n;
-      }, basePath, name);
+      }, basePath, name, region.was);
     }
   shared = false; // no other chapter has this sheet
 }
@@ -122,7 +122,7 @@ void ChapterSheet::readStyleText(const std::function<bool(const Pieces &each)> &
       if (!spill) ESP_LOGW(TAG, "%s: the style's text could not be kept on the card", name);
     }
     return spill ? fread(buffer, 1, size, spill) : 0;
-  }, basePath, name);
+  }, basePath, name, region.was);
   if (spill) fclose(spill);
   spill = nullptr;
   if (spilled) remove(SPILL);

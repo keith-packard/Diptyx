@@ -2791,7 +2791,7 @@ long EpubParser::parseStyleSheet(const std::string &item_href, StyleSheet &sheet
   sheet.parseStream([&](char *buffer, size_t n) -> size_t {
     if (!open()) return 0;
     return stream->read(reinterpret_cast<uint8_t *>(buffer), n);
-  }, base, card);
+  }, base, card, reading);
   if (opened && !stream) return -1;
   return (long)(stream ? stream->size() : size);
 }
