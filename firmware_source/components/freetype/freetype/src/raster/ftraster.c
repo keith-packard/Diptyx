@@ -223,6 +223,7 @@
 
 
 #include <freetype/internal/ftobjs.h>
+#include <freetype/internal/ftpstore.h> /* Diptyx: FT_OUTLINE_POINT */
 #include <freetype/internal/ftdebug.h> /* for FT_TRACE, FT_ERROR, and FT_THROW */
 
 #include "rasterrs.h"
@@ -1589,21 +1590,25 @@
     FT_Vector   v_control;
     FT_Vector   v_start;
 
-    FT_Vector*  points;
-    FT_Vector*  point;
-    FT_Vector*  limit;
-    FT_Byte*    tags;
+    /* Diptyx: the points and their tags by index, through             */
+    /* FT_OUTLINE_POINT and FT_OUTLINE_TAG (ftpstore.h), so an outline */
+    /* whose points are in the point store is drawn as well: `point'   */
+    /* is the index of the point the walk is at, as the pointer was.   */
+    Int         point;
+    Int         limit;
 
     UInt        tag;       /* current point's state           */
 
+#define RAS_POINT( i )  FT_OUTLINE_POINT( &ras.outline, i )
+#define RAS_TAG( i )    FT_OUTLINE_TAG( &ras.outline, i )
 
-    points = ras.outline.points;
-    limit  = points + last;
 
-    v_start.x = SCALED( points[first].x );
-    v_start.y = SCALED( points[first].y );
-    v_last.x  = SCALED( points[last].x );
-    v_last.y  = SCALED( points[last].y );
+    limit = last;
+
+    v_start.x = SCALED( RAS_POINT( first )->x );
+    v_start.y = SCALED( RAS_POINT( first )->y );
+    v_last.x  = SCALED( RAS_POINT( last )->x );
+    v_last.y  = SCALED( RAS_POINT( last )->y );
 
     if ( flipped )
     {
@@ -1613,19 +1618,18 @@
 
     v_control = v_start;
 
-    point = points + first;
-    tags  = ras.outline.tags + first;
+    point = first;
 
     /* set scan mode if necessary */
-    if ( tags[0] & FT_CURVE_TAG_HAS_SCANMODE )
-      ras.dropOutControl = (Byte)tags[0] >> 5;
+    if ( RAS_TAG( point ) & FT_CURVE_TAG_HAS_SCANMODE )
+      ras.dropOutControl = (Byte)RAS_TAG( point ) >> 5;
 
-    tag = FT_CURVE_TAG( tags[0] );
+    tag = FT_CURVE_TAG( RAS_TAG( point ) );
 
     /* check first point to determine origin */
     if ( tag != FT_CURVE_TAG_ON )
     {
-      UInt  last_tag = FT_CURVE_TAG( ras.outline.tags[last] );
+      UInt  last_tag = FT_CURVE_TAG( RAS_TAG( last ) );
 
 
       /* first point is a control point.  Yes, this happens. */
@@ -1649,7 +1653,6 @@
      /* v_last = v_start; */
       }
       point--;
-      tags--;
     }
 
     ras.lastX = v_start.x;
@@ -1658,9 +1661,8 @@
     while ( point < limit )
     {
       point++;
-      tags++;
 
-      tag = FT_CURVE_TAG( tags[0] );
+      tag = FT_CURVE_TAG( RAS_TAG( point ) );
 
       switch ( tag )
       {
@@ -1669,8 +1671,8 @@
           Long  x, y;
 
 
-          x = SCALED( point->x );
-          y = SCALED( point->y );
+          x = SCALED( RAS_POINT( point )->x );
+          y = SCALED( RAS_POINT( point )->y );
           if ( flipped )
             SWAP_( x, y );
 
@@ -1680,8 +1682,8 @@
         }
 
       case FT_CURVE_TAG_CONIC:  /* consume conic arcs */
-        v_control.x = SCALED( point[0].x );
-        v_control.y = SCALED( point[0].y );
+        v_control.x = SCALED( RAS_POINT( point )->x );
+        v_control.y = SCALED( RAS_POINT( point )->y );
 
         if ( flipped )
           SWAP_( v_control.x, v_control.y );
@@ -1694,11 +1696,10 @@
 
 
           point++;
-          tags++;
-          tag = FT_CURVE_TAG( tags[0] );
+          tag = FT_CURVE_TAG( RAS_TAG( point ) );
 
-          x = SCALED( point[0].x );
-          y = SCALED( point[0].y );
+          x = SCALED( RAS_POINT( point )->x );
+          y = SCALED( RAS_POINT( point )->y );
 
           if ( flipped )
             SWAP_( x, y );
@@ -1737,17 +1738,16 @@
           Long  x1, y1, x2, y2, x3, y3;
 
 
-          if ( point + 1 > limit                             ||
-               FT_CURVE_TAG( tags[1] ) != FT_CURVE_TAG_CUBIC )
+          if ( point + 1 > limit                                        ||
+               FT_CURVE_TAG( RAS_TAG( point + 1 ) ) != FT_CURVE_TAG_CUBIC )
             goto Invalid_Outline;
 
           point += 2;
-          tags  += 2;
 
-          x1 = SCALED( point[-2].x );
-          y1 = SCALED( point[-2].y );
-          x2 = SCALED( point[-1].x );
-          y2 = SCALED( point[-1].y );
+          x1 = SCALED( RAS_POINT( point - 2 )->x );
+          y1 = SCALED( RAS_POINT( point - 2 )->y );
+          x2 = SCALED( RAS_POINT( point - 1 )->x );
+          y2 = SCALED( RAS_POINT( point - 1 )->y );
 
           if ( flipped )
           {
@@ -1757,10 +1757,10 @@
 
           if ( point <= limit )
           {
-            tag = FT_CURVE_TAG( tags[0] );
+            tag = FT_CURVE_TAG( RAS_TAG( point ) );
 
-            x3 = SCALED( point[0].x );
-            y3 = SCALED( point[0].y );
+            x3 = SCALED( RAS_POINT( point )->x );
+            y3 = SCALED( RAS_POINT( point )->y );
 
             if ( flipped )
               SWAP_( x3, y3 );
@@ -1777,10 +1777,7 @@
               goto Fail;
 
             if ( tag == FT_CURVE_TAG_CUBIC )
-            {
               point--;
-              tags--;
-            }
             continue;
           }
 
@@ -1846,7 +1843,7 @@
       ras.gProfile = NULL;
 
       first = last + 1;
-      last  = ras.outline.contours[i];
+      last  = FT_OUTLINE_CONTOUR( &ras.outline, i );
 
       if ( Decompose_Curve( RAS_VARS first, last, flipped ) )
         return FAILURE;

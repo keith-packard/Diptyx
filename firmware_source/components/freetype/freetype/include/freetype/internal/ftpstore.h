@@ -1,0 +1,168 @@
+/****************************************************************************
+ *
+ * ftpstore.h
+ *
+ *   Diptyx: the point store, a glyph's points kept outside arrays that
+ *   grow with the glyph (specification).
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * Copyright © 2026 Keith Packard
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a
+ * copy of this software and associated documentation files (the
+ * "Software"), to deal in the Software without restriction, including
+ * without limitation the rights to use, copy, modify, merge, publish,
+ * distribute, sublicense, and/or sell copies of the Software, and to
+ * permit persons to whom the Software is furnished to do so, subject to
+ * the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included
+ * in all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+ * OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+ * MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+ * IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+ * CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+ * TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+ * SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ *
+ */
+
+
+#ifndef FTPSTORE_H_
+#define FTPSTORE_H_
+
+
+#include <freetype/freetype.h>
+
+
+FT_BEGIN_HEADER
+
+
+  /*
+   * A loaded glyph's points lie in arrays as large as the glyph: its
+   * outline's points and tags and its contours' ends, and for hinting a
+   * copy of the points as they were scaled (`org') and as the font gives
+   * them (`orus'), 25 bytes a point, in arrays FreeType grows to the
+   * largest glyph loaded.  A font may give a glyph any number of points,
+   * so on a board without the memory for that (FT_STORED_POINTS) the
+   * points are kept in the point store, which the firmware provides: a
+   * fixed number of points in memory, and the rest wherever it can keep
+   * them (the card).  There is one store, holding one glyph (with its
+   * components, as it is being loaded): the last loaded, of whatever
+   * face.  A glyph slot's outline is thus good only until another glyph
+   * is loaded, of any face.
+   *
+   * An outline whose points are in the store has no arrays (`points' is
+   * null) and is the store's points and contours from the first to its
+   * own counts.  Code that reads an outline's points through
+   * FT_OUTLINE_POINT, FT_OUTLINE_TAG, and FT_OUTLINE_CONTOUR works with
+   * either kind.  A point is read through a pointer to a copy of it,
+   * which stays good until FT_PSTORE_COPIES - 1 more points have been
+   * read; the macros may evaluate their arguments more than once.
+   */
+
+#if !defined( FT_STORED_POINTS )
+#define FT_STORED_POINTS  0
+#endif
+
+
+#if FT_STORED_POINTS
+
+  /* which of a point's three positions */
+#define FT_PSTORE_CUR   0   /* as it is now: the outline's point */
+#define FT_PSTORE_ORG   1   /* as it was scaled, before hinting  */
+#define FT_PSTORE_ORUS  2   /* as the font gives it              */
+
+  /* how many points read stay good at once */
+#define FT_PSTORE_COPIES  8
+
+
+  /* A copy of point `index', good until FT_PSTORE_COPIES - 1 more have */
+  /* been read.                                                         */
+  FT_BASE( const FT_Vector* )
+  ft_pstore_point( FT_UInt  which,
+                   FT_UInt  index );
+
+  FT_BASE( void )
+  ft_pstore_set( FT_UInt  which,
+                 FT_UInt  index,
+                 FT_Pos   x,
+                 FT_Pos   y );
+
+  FT_BASE( void )
+  ft_pstore_set_x( FT_UInt  which,
+                   FT_UInt  index,
+                   FT_Pos   x );
+
+  FT_BASE( void )
+  ft_pstore_set_y( FT_UInt  which,
+                   FT_UInt  index,
+                   FT_Pos   y );
+
+  FT_BASE( FT_Byte )
+  ft_pstore_tag( FT_UInt  index );
+
+  FT_BASE( void )
+  ft_pstore_set_tag( FT_UInt  index,
+                     FT_Byte  tag );
+
+  FT_BASE( FT_UShort )
+  ft_pstore_contour( FT_UInt  index );
+
+  FT_BASE( void )
+  ft_pstore_set_contour( FT_UInt    index,
+                         FT_UShort  end );
+
+  /* Every point's current position moved, without touching the points: */
+  /* what FT_Outline_Translate does to an outline in the store.         */
+  FT_BASE( void )
+  ft_pstore_translate( FT_Pos  x,
+                       FT_Pos  y );
+
+  /* The store emptied for a new glyph, its translation undone and its  */
+  /* failure forgotten.                                                 */
+  FT_BASE( void )
+  ft_pstore_reset( void );
+
+  /* Whether a point could not be kept or read back since the store was */
+  /* reset (the card failed): the glyph is then not to be used.         */
+  FT_BASE( FT_Bool )
+  ft_pstore_failed( void );
+
+
+#define FT_OUTLINE_STORED( _outline )  ( !(_outline)->points )
+
+#define FT_OUTLINE_POINT( _outline, _i )                               \
+          ( FT_OUTLINE_STORED( _outline )                              \
+              ? ft_pstore_point( FT_PSTORE_CUR, (FT_UInt)( _i ) )      \
+              : (const FT_Vector*)( (_outline)->points + (_i) ) )
+#define FT_OUTLINE_TAG( _outline, _i )                     \
+          ( FT_OUTLINE_STORED( _outline )                  \
+              ? ft_pstore_tag( (FT_UInt)( _i ) )           \
+              : (_outline)->tags[_i] )
+#define FT_OUTLINE_CONTOUR( _outline, _c )                 \
+          ( FT_OUTLINE_STORED( _outline )                  \
+              ? ft_pstore_contour( (FT_UInt)( _c ) )       \
+              : (_outline)->contours[_c] )
+
+#else /* !FT_STORED_POINTS */
+
+#define FT_OUTLINE_STORED( _outline )  0
+
+#define FT_OUTLINE_POINT( _outline, _i )                     \
+          ( (const FT_Vector*)( (_outline)->points + (_i) ) )
+#define FT_OUTLINE_TAG( _outline, _i )      ( (_outline)->tags[_i] )
+#define FT_OUTLINE_CONTOUR( _outline, _c )  ( (_outline)->contours[_c] )
+
+#endif /* !FT_STORED_POINTS */
+
+
+FT_END_HEADER
+
+#endif /* FTPSTORE_H_ */
+
+
+/* END */

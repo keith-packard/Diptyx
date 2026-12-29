@@ -18,6 +18,7 @@
 
 #include <freetype/ftoutln.h>
 #include <freetype/internal/ftobjs.h>
+#include <freetype/internal/ftpstore.h>   /* Diptyx: FT_OUTLINE_POINT */
 #include <freetype/internal/ftcalc.h>
 #include <freetype/internal/ftdebug.h>
 #include <freetype/fttrigon.h>
@@ -51,9 +52,15 @@
     FT_Vector   v_control;
     FT_Vector   v_start;
 
-    FT_Vector*  point;
-    FT_Vector*  limit;
-    FT_Byte*    tags;
+    /* Diptyx: the points and their tags by index, through             */
+    /* FT_OUTLINE_POINT and FT_OUTLINE_TAG (ftpstore.h), so an outline */
+    /* whose points are in the point store is walked as well: `point'  */
+    /* is the index of the point the walk is at, as the pointer was.   */
+    FT_Int      point;
+    FT_Int      limit;
+
+#define OUT_POINT( i )  FT_OUTLINE_POINT( outline, i )
+#define OUT_TAG( i )    FT_OUTLINE_TAG( outline, i )
 
     FT_Error    error;
 
@@ -82,30 +89,29 @@
       FT_TRACE5(( "FT_Outline_Decompose: Contour %d\n", n ));
 
       first = last + 1;
-      last  = outline->contours[n];
+      last  = FT_OUTLINE_CONTOUR( outline, n );
       if ( last < first )
         goto Invalid_Outline;
 
-      limit = outline->points + last;
+      limit = last;
 
-      v_start   = outline->points[first];
+      v_start   = *OUT_POINT( first );
       v_start.x = SCALED( v_start.x );
       v_start.y = SCALED( v_start.y );
 
-      v_last   = outline->points[last];
+      v_last   = *OUT_POINT( last );
       v_last.x = SCALED( v_last.x );
       v_last.y = SCALED( v_last.y );
 
       v_control = v_start;
 
-      point = outline->points + first;
-      tags  = outline->tags   + first;
-      tag   = FT_CURVE_TAG( tags[0] );
+      point = first;
+      tag   = FT_CURVE_TAG( OUT_TAG( point ) );
 
       /* check first point to determine origin */
       if ( tag != FT_CURVE_TAG_ON )
       {
-        FT_Int  last_tag = FT_CURVE_TAG( outline->tags[last] );
+        FT_Int  last_tag = FT_CURVE_TAG( OUT_TAG( last ) );
 
 
         /* first point is a control point.  Yes, this happens. */
@@ -129,7 +135,6 @@
           /* v_last = v_start; */
         }
         point--;
-        tags--;
       }
 
       FT_TRACE5(( "  move to (%.2f, %.2f)\n",
@@ -141,9 +146,8 @@
       while ( point < limit )
       {
         point++;
-        tags++;
 
-        tag = FT_CURVE_TAG( tags[0] );
+        tag = FT_CURVE_TAG( OUT_TAG( point ) );
         switch ( tag )
         {
         case FT_CURVE_TAG_ON:  /* emit a single line_to */
@@ -151,8 +155,8 @@
             FT_Vector  vec;
 
 
-            vec.x = SCALED( point->x );
-            vec.y = SCALED( point->y );
+            vec.x = SCALED( OUT_POINT( point )->x );
+            vec.y = SCALED( OUT_POINT( point )->y );
 
             FT_TRACE5(( "  line to (%.2f, %.2f)\n",
                         (double)vec.x / 64, (double)vec.y / 64 ));
@@ -163,8 +167,8 @@
           }
 
         case FT_CURVE_TAG_CONIC:  /* consume conic arcs */
-          v_control.x = SCALED( point->x );
-          v_control.y = SCALED( point->y );
+          v_control.x = SCALED( OUT_POINT( point )->x );
+          v_control.y = SCALED( OUT_POINT( point )->y );
 
         Do_Conic:
           if ( point < limit )
@@ -174,11 +178,10 @@
 
 
             point++;
-            tags++;
-            tag = FT_CURVE_TAG( tags[0] );
+            tag = FT_CURVE_TAG( OUT_TAG( point ) );
 
-            vec.x = SCALED( point->x );
-            vec.y = SCALED( point->y );
+            vec.x = SCALED( OUT_POINT( point )->x );
+            vec.y = SCALED( OUT_POINT( point )->y );
 
             if ( tag == FT_CURVE_TAG_ON )
             {
@@ -228,18 +231,17 @@
             FT_Vector  vec1, vec2;
 
 
-            if ( point + 1 > limit                             ||
-                 FT_CURVE_TAG( tags[1] ) != FT_CURVE_TAG_CUBIC )
+            if ( point + 1 > limit                                        ||
+                 FT_CURVE_TAG( OUT_TAG( point + 1 ) ) != FT_CURVE_TAG_CUBIC )
               goto Invalid_Outline;
 
             point += 2;
-            tags  += 2;
 
-            vec1.x = SCALED( point[-2].x );
-            vec1.y = SCALED( point[-2].y );
+            vec1.x = SCALED( OUT_POINT( point - 2 )->x );
+            vec1.y = SCALED( OUT_POINT( point - 2 )->y );
 
-            vec2.x = SCALED( point[-1].x );
-            vec2.y = SCALED( point[-1].y );
+            vec2.x = SCALED( OUT_POINT( point - 1 )->x );
+            vec2.y = SCALED( OUT_POINT( point - 1 )->y );
 
             if ( point <= limit )
             {
@@ -247,10 +249,10 @@
               FT_Vector  v_middle;
 
 
-              tag = FT_CURVE_TAG( tags[0] );
+              tag = FT_CURVE_TAG( OUT_TAG( point ) );
 
-              vec.x = SCALED( point->x );
-              vec.y = SCALED( point->y );
+              vec.x = SCALED( OUT_POINT( point )->x );
+              vec.y = SCALED( OUT_POINT( point )->y );
 
               if ( tag == FT_CURVE_TAG_CUBIC )
               {
@@ -275,10 +277,7 @@
                 goto Exit;
 
               if ( tag == FT_CURVE_TAG_CUBIC )
-              {
                 point--;
-                tags--;
-              }
               continue;
             }
 
@@ -505,18 +504,20 @@
       }
       else
       {
-        FT_Vector*  vec   = outline->points;
-        FT_Vector*  limit = vec + outline->n_points;
+        /* Diptyx: by index, wherever the points are (ftpstore.h) */
+        const FT_Vector*  vec = FT_OUTLINE_POINT( outline, 0 );
+        FT_UInt           n;
 
 
         xMin = xMax = vec->x;
         yMin = yMax = vec->y;
-        vec++;
 
-        for ( ; vec < limit; vec++ )
+        for ( n = 1; n < outline->n_points; n++ )
         {
           FT_Pos  x, y;
 
+
+          vec = FT_OUTLINE_POINT( outline, n );
 
           x = vec->x;
           if ( x < xMin ) xMin = x;
@@ -548,6 +549,17 @@
 
     if ( !outline )
       return;
+
+#if FT_STORED_POINTS
+    /* Diptyx: an outline in the point store is moved without touching */
+    /* its points, any of which may be on the card.                    */
+    if ( FT_OUTLINE_STORED( outline ) )
+    {
+      if ( outline->n_points )
+        ft_pstore_translate( xOffset, yOffset );
+      return;
+    }
+#endif
 
     vec = outline->points;
 
