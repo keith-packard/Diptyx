@@ -26,6 +26,7 @@
  */
 
 #include "outlineFont.h"
+#include "glyphRing.h"
 #include "orthography.h"
 #include <stdio.h>
 #include <string.h>
@@ -175,10 +176,15 @@ OutlineFont *OutlineFont::first = nullptr;
 // Carl, whose pages had used every page there was.
 static const int LIVE_SIZES = BOARD_PSRAM ? 0 : 3;
 static uint32_t sizeClock = 0;
+// Without PSRAM every font's rendered glyphs are in the glyph ring (glyphRing.h), found by a
+// serial number each font takes anew whenever its glyphs change.
+static const bool RINGED = !BOARD_PSRAM;
+static uint32_t glyphSerials = 0;
 static CacheStats::Counter liveSizeStats("sizes' hinting kept");
 
 OutlineFont::OutlineFont()
 {
+    glyphSerial = ++glyphSerials;
     next = first;
     if (first) first->previous = this;
     first = this;
@@ -677,7 +683,8 @@ static size_t glyphsHeld() { return glyphBytes + glyphCount * GLYPH_ENTRY_BYTES;
 static void syncGlyphs();
 static struct GlyphMember : CachePool::Member {
     // Without PSRAM, its floor a part of the caches' pool (POOL_CAPS' kept).
-    GlyphMember() : CachePool::Member(glyphStats, BOARD_PSRAM ? 0 : 4 * 1024) {}
+    // (Without PSRAM the glyphs are in the glyph ring, and hold nothing of the pool.)
+    GlyphMember() : CachePool::Member(glyphStats, 0) {}
     uint64_t oldest() override { return glyphsUsed.size() > 1 ? glyphsUsed.back().used : UINT64_MAX; }
     void evictOldest() override
     {
@@ -740,8 +747,22 @@ void OutlineFont::releaseCodes() { codesSerial = 0; }
 void OutlineFont::forgetAdvances() { codesSerial = ++codesSerials; }
 #endif
 
+// Without PSRAM the glyphs are in the glyph ring: its count and bytes, for the statistics.
+static void ringHolds()
+{
+    size_t glyphs, bytes;
+    GlyphRing::held(glyphs, bytes);
+    glyphStats.holds(bytes, glyphs);
+}
+
 void OutlineFont::clearCache()
 {
+    if (RINGED) {
+        // Its glyphs in the ring are found no more, and are overwritten in their turn.
+        glyphSerial = ++glyphSerials;
+        forgetAdvances();
+        return;
+    }
     if (!cache.empty()) glyphStats.dropped();
     for (auto &entry : cache) {
         if (entry.second.bits) glyphBytes -= (size_t)entry.second.pitch * entry.second.rows;
@@ -877,6 +898,11 @@ int OutlineFont::advance(int codepoint)
 // glyphs held stayed held as it closed, and the next book's package found no page to be read in.
 void OutlineFont::forgetGlyphs()
 {
+    if (RINGED) {
+        GlyphRing::clear();
+        ringHolds();
+        return;
+    }
     while (!glyphsUsed.empty()) {
         OutlineFont *font = glyphsUsed.back().font;
         font->clearCache();
@@ -904,6 +930,7 @@ void OutlineFont::forget(int key)
 // asking for the next, so the least recently used are none that a caller still holds.
 void OutlineFont::trim(const OutlineFont *, int)
 {
+    if (RINGED) return;   // the ring makes its own room
     syncGlyphs();
     CachePool::makeRoom(glyphMember, 0);
 }
@@ -912,6 +939,11 @@ const OutlineFont::Glyph &OutlineFont::glyph(int codepoint, bool gray)
 {
     gray = gray && face && FT_IS_SCALABLE(face);
     int key = gray ? codepoint | (1 << 30) : codepoint;   // code points are below 2^21
+    if (RINGED)
+        if (const Glyph *kept = GlyphRing::find(glyphSerial, key)) {
+            glyphStats.hit();
+            return *kept;
+        }
     auto found = cache.find(key);
     if (found != cache.end()) {
         glyphStats.hit();
@@ -930,6 +962,11 @@ const OutlineFont::Glyph &OutlineFont::glyphById(uint32_t index, bool gray)
 {
     gray = gray && face && FT_IS_SCALABLE(face);
     int key = (int)(index | GLYPH_ID_KEY | (gray ? 1u << 30 : 0));
+    if (RINGED)
+        if (const Glyph *kept = GlyphRing::find(glyphSerial, key)) {
+            glyphStats.hit();
+            return *kept;
+        }
     auto found = cache.find(key);
     if (found != cache.end()) {
         glyphStats.hit();
@@ -1095,24 +1132,52 @@ FT_Error drawGray(FT_Library library, FT_GlyphSlot slot, uint8_t *bits, int pitc
 // asked for by index).
 const OutlineFont::Glyph &OutlineFont::render(int key, uint32_t index, bool gray, int scaled, int codepoint)
 {
-    trim(this, key);
-    // Its place among the glyphs used, then its entry, each undone if the next is refused:
-    // an entry made first, its place refused, was left with none, and the next use of the
-    // glyph spliced the list through a null link, breaking the kept pool's blocks.
-    glyphsUsed.push_front({this, key, CachePool::tick()});
-    Glyph *made;
-    try {
-        made = &cache[key];
-    } catch (...) {
-        glyphsUsed.pop_front();
-        throw;
+    // For the glyph ring, the glyph's metrics are gathered here, and it is set down in the
+    // ring once its bitmap's size is known (keep, below): nothing is allocated for it.
+    Glyph gathered;
+    Glyph *made = &gathered;
+    if (!RINGED) {
+        trim(this, key);
+        // Its place among the glyphs used, then its entry, each undone if the next is refused:
+        // an entry made first, its place refused, was left with none, and the next use of the
+        // glyph spliced the list through a null link, breaking the kept pool's blocks.
+        glyphsUsed.push_front({this, key, CachePool::tick()});
+        try {
+            made = &cache[key];
+        } catch (...) {
+            glyphsUsed.pop_front();
+            throw;
+        }
+        made->used = glyphsUsed.begin();
+        glyphStats.holds(glyphBytes, ++glyphCount);
     }
     Glyph &glyph = *made;
-    glyph.used = glyphsUsed.begin();
-    glyphStats.holds(glyphBytes, ++glyphCount);
     // A glyph left half made, as an allocation fails, is not kept.
     auto unmade = Memory::onUnwind([&] { forget(key); });
-    if (!face) return glyph;
+    // The glyph kept with room for bytes of bitmap, zeroed. With PSRAM, the map's entry, its
+    // bits null if they could not be had; in the ring, the glyph there, as gathered.
+    auto keep = [&](size_t bytes) -> Glyph & {
+        if (!RINGED) {
+            if (bytes) glyph.bits = glyphBits(bytes);
+            if (glyph.bits) {
+                memset(glyph.bits, 0, bytes);
+                glyphBytes += bytes;
+                glyphStats.holds(glyphBytes, glyphCount);
+            }
+            return glyph;
+        }
+        Glyph *kept = GlyphRing::add(glyphSerial, key, glyph, bytes);
+        // Larger than the whole ring: a shortage, until such a glyph is drawn in bands.
+        if (!kept) throw std::bad_alloc();
+        ringHolds();
+        return *kept;
+    };
+    if (!face) {
+        if (!RINGED) return glyph;
+        static Glyph none;
+        none = Glyph();
+        return none;
+    }
     ProfileSpan span(PROFILE_GLYPH);
     // The target mode lets FreeType choose the font's hints, or the auto-hinter for a
     // TrueType font without hinting instructions. Gray glyphs keep the same hints: the
@@ -1174,20 +1239,22 @@ const OutlineFont::Glyph &OutlineFont::render(int key, uint32_t index, bool gray
         glyph.depth = 2;
         glyph.pitch = (glyph.width + 3) / 4;
         size_t bytes = (size_t)glyph.pitch * glyph.rows;
-        if (!bytes) { glyph.width = glyph.rows = 0; return glyph; }
-        glyph.bits = glyphBits(bytes);
-        if (!glyph.bits) throw std::bad_alloc();
-        memset(glyph.bits, 0, bytes);
-        glyphBytes += bytes;
-        glyphStats.holds(glyphBytes, glyphCount);
-        FT_Error error = drawGray(ftLibrary, slot, glyph.bits, glyph.pitch);
+        if (!bytes) glyph.width = glyph.rows = 0;
+        Glyph &kept = keep(bytes);
+        if (!bytes) return kept;
+        if (!kept.bits) throw std::bad_alloc();
+        FT_Error error = drawGray(ftLibrary, slot, kept.bits, kept.pitch);
 #if FT_STORED_POINTS
         // Points the card could not give back are no glyph to draw.
         if (!error && ft_pstore_failed()) error = FT_Err_Out_Of_Memory;
 #endif
-        if (error == FT_Err_Out_Of_Memory) throw std::bad_alloc();
-        if (error) return failure(error);
-        return glyph;
+        if (error) {
+            // Not kept half drawn.
+            if (RINGED) GlyphRing::dropLast(), ringHolds();
+            if (error == FT_Err_Out_Of_Memory) throw std::bad_alloc();
+            return failure(error);
+        }
+        return kept;
     }
     if (gray) if (FT_Error error = FT_Render_Glyph(slot, FT_RENDER_MODE_NORMAL)) {
         if (error == FT_Err_Out_Of_Memory) throw std::bad_alloc();
@@ -1204,19 +1271,21 @@ const OutlineFont::Glyph &OutlineFont::render(int key, uint32_t index, bool gray
         glyph.depth = 2;
         glyph.pitch = (glyph.width + 3) / 4;
         size_t bytes = (size_t)glyph.pitch * glyph.rows;
-        if (bytes) glyph.bits = glyphBits(bytes);
-        if (glyph.bits) memset(glyph.bits, 0, bytes);
-        if (!glyph.bits) { glyph.width = glyph.rows = 0; return glyph; }
-        glyphBytes += bytes;
-        glyphStats.holds(glyphBytes, glyphCount);
+        if (RINGED && !bytes) glyph.width = glyph.rows = 0;
+        Glyph &kept = keep(bytes);
+        if (!kept.bits) {
+            kept.width = kept.rows = 0;
+            ft_glyphslot_free_bitmap(slot);
+            return kept;
+        }
         int stride = slot->bitmap.pitch > 0 ? slot->bitmap.pitch : -slot->bitmap.pitch;
-        for (int r = 0; r < glyph.rows; r++)
-            for (int c = 0; c < glyph.width; c++) {
+        for (int r = 0; r < kept.rows; r++)
+            for (int c = 0; c < kept.width; c++) {
                 int level = (slot->bitmap.buffer[r * stride + c] * 3 + 127) / 255;
-                glyph.bits[r * glyph.pitch + c / 4] |= level << (6 - 2 * (c & 3));
+                kept.bits[r * kept.pitch + c / 4] |= level << (6 - 2 * (c & 3));
             }
         ft_glyphslot_free_bitmap(slot);   // copied: not kept in the slot until the next glyph
-        return glyph;
+        return kept;
     }
     // A bitmap strike's advance is its own; an outline's is outlineAdvance's.
     glyph.advance = FT_IS_SCALABLE(face) ? scaled : (slot->advance.x + 32) >> 6;
@@ -1226,6 +1295,15 @@ const OutlineFont::Glyph &OutlineFont::render(int key, uint32_t index, bool gray
     glyph.rows = slot->bitmap.rows;
     glyph.pitch = slot->bitmap.pitch > 0 ? slot->bitmap.pitch : -slot->bitmap.pitch;
     size_t bytes = (size_t)glyph.pitch * glyph.rows;
+    if (RINGED) {
+        // Set down in the ring with its bitmap, if it has one of the kind kept.
+        bool inked = bytes && slot->bitmap.pixel_mode == FT_PIXEL_MODE_MONO;
+        if (!inked) glyph.width = glyph.rows = 0, bytes = 0;
+        Glyph &kept = keep(bytes);
+        if (inked) memcpy(kept.bits, slot->bitmap.buffer, bytes);
+        ft_glyphslot_free_bitmap(slot);
+        return kept;
+    }
     if (bytes && slot->bitmap.pixel_mode == FT_PIXEL_MODE_MONO)
     {
         glyph.bits = glyphBits(bytes);

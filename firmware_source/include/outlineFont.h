@@ -222,7 +222,12 @@ private:
     hb_font_t *hbFont = nullptr;   // HarfBuzz's font over this face at hbPixels, made when first shaped
     int hbPixels = 0;
     uint32_t hbSerial = 0;         // a number no other HarfBuzz font made has had, for the shaped-word cache
+    // Its rendered glyphs, with PSRAM: a map of them, the least recently used of every font's
+    // giving way within a budget. Without, they are in the glyph ring (glyphRing.h), found
+    // there by glyphSerial, a number no other font has had, taken anew whenever this font's
+    // glyphs change (clearCache), so the old ones are found no more; the map stays empty.
     std::unordered_map<int, Glyph, std::hash<int>, std::equal_to<int>, Memory::Kept<std::pair<const int, Glyph>>> cache;
+    uint32_t glyphSerial = 0;
     // Each code point's glyph index (0 where the font has none) and, for code points not yet
     // rendered, its advance, kept in a fixed table while the face is open. The table is
     // allocated as the face opens, beside its other allocations: made at its first lookup,
