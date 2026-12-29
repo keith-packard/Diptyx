@@ -187,7 +187,7 @@ bool ChapterSheet::readLink(const xml::XMLElement &element)
     // compiler's, made in its arena, held that arena's pages and its heap's slot after it.
     Memory::Region::Use region(Memory::kept);
     // Read as it streams in, never held whole (none on the web).
-    long size = cssPath.empty() ? -1 : epub->parseStyleSheet(cssPath, sheet, cssPath);
+    long size = cssPath.empty() ? -1 : epub->parseStyleSheet(cssPath, sheet, cssPath, region.was);
     if (size >= 0) {
       if (shared) styleSheetStats.missBytes += size;
       else inlineStyleStats.miss(size);

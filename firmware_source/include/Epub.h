@@ -258,7 +258,10 @@ public:
   uint8_t *get_item_contents(const std::string &item_href, size_t *size = nullptr);
   // Parse a style sheet of the book into sheet as it is read (StyleSheet::parseStream); its
   // size, or -1 when it cannot be read.
-  long parseStyleSheet(const std::string &item_href, StyleSheet &sheet, const std::string &base);
+  // Its text inflated, as it is read, in reading's pool, if given, rather than the current one
+  // (the sheet's, Memory::kept): what lasts no longer than the reading.
+  long parseStyleSheet(const std::string &item_href, StyleSheet &sheet, const std::string &base,
+                       Memory::Pool *reading = nullptr);
 
   std::string get_spine_item(int spine_index);
   int get_spine_item_id(std::string spine_key);

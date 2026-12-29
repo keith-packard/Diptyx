@@ -2751,7 +2751,8 @@ uint8_t *EpubParser::get_item_contents(const std::string &item_href, size_t *siz
   return content;
 }
 
-long EpubParser::parseStyleSheet(const std::string &item_href, StyleSheet &sheet, const std::string &base)
+long EpubParser::parseStyleSheet(const std::string &item_href, StyleSheet &sheet, const std::string &base,
+                                 Memory::Pool *reading)
 {
   std::string path = normalise_path(item_href);
   // Named for the card (StyleSheet::parseStream) by its bytes, as the zip gives their CRC-32
@@ -2777,6 +2778,10 @@ long EpubParser::parseStyleSheet(const std::string &item_href, StyleSheet &sheet
   auto open = [&]() {
     if (opened) return stream != nullptr;
     opened = true;
+    // Inflated in reading's pool: in the sheet's, kept, a sheet first compiled for the card
+    // was refused its 3.7 KB there, cutting As You Wish's chapters short 49 times.
+    std::optional<Memory::Region::Use> region;
+    if (reading) region.emplace(*reading);
     stream = zip.open_stream(path.c_str());
     if (!stream) ESP_LOGE(TAG, "Failed to read item %s", item_href.c_str());
     else itemStats.miss(stream->size());
