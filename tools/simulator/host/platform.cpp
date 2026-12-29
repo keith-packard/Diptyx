@@ -131,6 +131,14 @@ void esp_restart(void)
 
 esp_err_t esp_vfs_fat_info(const char *, uint64_t *total, uint64_t *free)
 {
+    // $DUODECIMO_CARD_FREE_MB: a card of 32 GB with that much free, whatever the disk the
+    // card's folder is on has: the firmware sizes its font cache by the card, and keeps
+    // nothing on one nearly full, as a test machine's disk may be.
+    if (const char *freeMb = getenv("DUODECIMO_CARD_FREE_MB")) {
+        *total = 32ull << 30;
+        *free = strtoull(freeMb, nullptr, 10) << 20;
+        return ESP_OK;
+    }
 #ifdef _WIN32
     ULARGE_INTEGER available, size;
     if (!GetDiskFreeSpaceExA(Paths::card.c_str(), &available, &size, nullptr)) return ESP_FAIL;

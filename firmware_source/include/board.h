@@ -61,7 +61,13 @@
 #endif
 // Fonts from the card and from books are for later (decided 2026-12-19): the built-in Vera
 // faces alone, read in place from flash.
+// (A simulator built with DIPTYX_X3_BOOK_FONTS too has them, to see how books set in their
+// own fonts fare within this board's memory.)
+#if defined(DIPTYX_X3_BOOK_FONTS)
+#define BOARD_CARD_FONTS 1
+#else
 #define BOARD_CARD_FONTS 0
+#endif
 // And so are fonts in formats other than TrueType (CFF, Type 1): their drivers and the
 // PostScript hinter are left out of FreeType (diptyx_ftmodule.h). A simulator built with
 // DIPTYX_X3_FORMATS has them, so that drawing such fonts within this board's memory can be
