@@ -62,6 +62,15 @@
 // Fonts from the card and from books are for later (decided 2026-12-19): the built-in Vera
 // faces alone, read in place from flash.
 #define BOARD_CARD_FONTS 0
+// And so are fonts in formats other than TrueType (CFF, Type 1): their drivers and the
+// PostScript hinter are left out of FreeType (diptyx_ftmodule.h). A simulator built with
+// DIPTYX_X3_FORMATS has them, so that drawing such fonts within this board's memory can be
+// checked before the board is given them.
+#if defined(DIPTYX_X3_FORMATS)
+#define BOARD_FONT_FORMATS 1
+#else
+#define BOARD_FONT_FORMATS 0
+#endif
 // No shaping (decided 2026-12-27): HarfBuzz reads a face's GSUB and GPOS only whole, in
 // memory, and they are as large as the font makes them (EB Garamond's GPOS is 86 KB). Text in
 // the scripts that need it is set a character at a time, as Latin is, until HarfBuzz reads
@@ -135,6 +144,8 @@
 #define BOARD_PSRAM  1
 // Fonts from the card's fonts folder, and books' own.
 #define BOARD_CARD_FONTS 1
+// In every format FreeType is built for here: TrueType, CFF, and Type 1.
+#define BOARD_FONT_FORMATS 1
 // The scripts that need it shaped by HarfBuzz (textSetter.cpp).
 #define BOARD_SHAPING 1
 // The caches of content share this (cachePool.h): their caps together (chapters 1 MB, items

@@ -151,7 +151,7 @@ static FT_Library library()
     // fit only vertical positions and leave stem widths to the pixel grid.
     FT_UInt interpreter = TT_INTERPRETER_VERSION_35;
     FT_Property_Set(ftLibrary, "truetype", "interpreter-version", &interpreter);
-    if (BOARD_CARD_FONTS) {
+    if (BOARD_FONT_FORMATS) {
         FT_UInt engine = FT_HINTING_FREETYPE;
         FT_Property_Set(ftLibrary, "cff", "hinting-engine", &engine);
         FT_Property_Set(ftLibrary, "type1", "hinting-engine", &engine);

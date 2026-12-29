@@ -35,13 +35,14 @@
 FT_USE_MODULE( FT_Module_Class, autofit_module_class )
 #endif
 FT_USE_MODULE( FT_Driver_ClassRec, tt_driver_class )
-#if !defined(DIPTYX_BOARD_X3)
+/* (A simulator of the X3 built with DIPTYX_X3_FORMATS has the other formats too: board.h.) */
+#if !defined(DIPTYX_BOARD_X3) || defined(DIPTYX_X3_FORMATS)
 FT_USE_MODULE( FT_Driver_ClassRec, t1_driver_class )
 FT_USE_MODULE( FT_Driver_ClassRec, cff_driver_class )
 FT_USE_MODULE( FT_Module_Class, psaux_module_class )
 #endif
 FT_USE_MODULE( FT_Module_Class, psnames_module_class )
-#if !defined(DIPTYX_BOARD_X3)
+#if !defined(DIPTYX_BOARD_X3) || defined(DIPTYX_X3_FORMATS)
 FT_USE_MODULE( FT_Module_Class, pshinter_module_class )
 #endif
 FT_USE_MODULE( FT_Module_Class, sfnt_module_class )
