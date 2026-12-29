@@ -53,6 +53,9 @@ static std::string titlePath(const std::string &text, int pixels, int smaller, i
         for (size_t i = 0; i < n; i++) hash = (hash ^ static_cast<const uint8_t *>(data)[i]) * 16777619u;
     };
     add(FontHandler::TITLE_FAMILY, strlen(FontHandler::TITLE_FAMILY));
+    // And its bytes, so a new build of the same face makes them anew.
+    uint32_t bytes = (uint32_t)FontHandler::titleFaceBytes();
+    add(&bytes, sizeof bytes);
     add(text.data(), text.size());
     int sizes[] = {pixels, smaller, room};
     add(sizes, sizeof sizes);

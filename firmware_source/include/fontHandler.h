@@ -310,6 +310,10 @@ public:
     // font the logo's name is drawn in, Twin Sans, as TrueType). A family of its own here, as
     // the card's Didymus, if installed, is another.
     static constexpr const char *TITLE_FAMILY = "Didymus Bold";
+    // Its built-in face, and the face's bytes: the titles' pictures on the card are made for
+    // the face as built (menuTitle.cpp), so a new build of it makes them anew.
+    static constexpr const char *TITLE_FILE = "Didymus-Bold.ttf";
+    static size_t titleFaceBytes();
 
     font currentFont;
 

@@ -184,6 +184,13 @@ static const struct { const char *fileName; const uint8_t *start, *end; } builti
     {"Didymus-Bold.ttf", didymus_bold_ttf_start, didymus_bold_ttf_end}, // the menus' titles
 };
 
+size_t FontHandler::titleFaceBytes()
+{
+    for (const auto &font : builtinFonts)
+        if (strcmp(font.fileName, TITLE_FILE) == 0) return (size_t)(font.end - font.start);
+    return 0;
+}
+
 // Open a book font: a font on the card, or one of the book's own fonts in the cache, read
 // as glyphs need it, so a font of any size can be used and none takes PSRAM (laying out a
 // book reads only advances, and drawn glyphs are cached); or a built-in font in place.
@@ -427,7 +434,7 @@ void FontHandler::addBuiltinTitle()
     fontFamily fam;
     fam.name = TITLE_FAMILY;
     fam.fontClass = OutlineFont::SANS_SERIF;
-    fam.stylePaths[0] = std::string(BUILTIN) + "Didymus-Bold.ttf";
+    fam.stylePaths[0] = std::string(BUILTIN) + TITLE_FILE;
     families.push_back(fam);
 }
 
