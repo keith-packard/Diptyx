@@ -81,22 +81,35 @@ public:
 private:
     // The styles in memory: a ring of TOP, used at both ends as a deque was, which freed and
     // made a chunk of styles again each time the stack's depth crossed one (256,000 blocks
-    // over the corpora). A slot keeps its strings' room as styles come and go.
+    // over the corpora). Each slot's style is made as the ring first reaches it and kept as
+    // styles come and go, its strings keeping their room; each its own block, so the parser
+    // holding the stack is small (held in place, the ring took 2.8 KB of the parser, which the
+    // X3's broken-up book pool could not give whole).
     class Ring {
     public:
+        Ring() = default;
+        Ring(const Ring &other) { *this = other; }
+        Ring &operator=(const Ring &other)
+        {
+            if (this == &other) return *this;
+            clear();
+            for (size_t i = 0; i < other.count; i++) push_back(other[i]);
+            return *this;
+        }
         size_t size() const { return count; }
         bool empty() const { return count == 0; }
-        Style &operator[](size_t i) { return slots[(first + i) % TOP]; }
-        const Style &operator[](size_t i) const { return slots[(first + i) % TOP]; }
+        Style &operator[](size_t i) { return *slots[(first + i) % TOP]; }
+        const Style &operator[](size_t i) const { return *slots[(first + i) % TOP]; }
         Style &front() { return (*this)[0]; }
         Style &back() { return (*this)[count - 1]; }
         const Style &back() const { return (*this)[count - 1]; }
-        void push_back(const Style &style) { slots[(first + count++) % TOP] = style; }
+        void push_back(const Style &style) { slot((first + count) % TOP) = style; count++; }
         Style &emplace_back()
         {
-            Style &slot = slots[(first + count++) % TOP];
-            slot = Style();
-            return slot;
+            Style &made = slot((first + count) % TOP);
+            made = Style();
+            count++;
+            return made;
         }
         void pop_back() { count--; }
         void pop_front()
@@ -106,20 +119,28 @@ private:
         }
         void push_front(Style &&style)
         {
-            first = (first + TOP - 1) % TOP;
+            size_t at = (first + TOP - 1) % TOP;
+            slot(at) = std::move(style);
+            first = at;
             count++;
-            slots[first] = std::move(style);
         }
         void clear() { first = count = 0; }
         void swap(Ring &other) noexcept
         {
-            for (size_t i = 0; i < TOP; i++) std::swap(slots[i], other.slots[i]);
+            for (size_t i = 0; i < TOP; i++) slots[i].swap(other.slots[i]);
             std::swap(first, other.first);
             std::swap(count, other.count);
         }
 
     private:
-        Style slots[TOP];
+        // Made before the count counts it, so a style that cannot be made leaves the ring as
+        // it was.
+        Style &slot(size_t i)
+        {
+            if (!slots[i]) slots[i] = std::make_unique<Style>();
+            return *slots[i];
+        }
+        std::unique_ptr<Style> slots[TOP];
         size_t first = 0, count = 0;
     };
     struct Store;
