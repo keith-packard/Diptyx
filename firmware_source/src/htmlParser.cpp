@@ -2188,11 +2188,12 @@ void HtmlParser::parse()
   if (parseInPlace)
   {
     ProfileSpan span(PROFILE_PARSE);
-    // Memory that runs out, once the caches have given way, ends the chapter where it ran
-    // out, as pages are drawn and counted as they go: the rest of it is left out. (A walk that
-    // stopped below a fixed amount of free PSRAM, which this replaces, left out chapters that
-    // would have fit.) Failing in the visit leaves only this parser half done, and it is not
-    // used again.
+    // Memory that runs out, once the caches have given way, ends the walk where it ran out.
+    // Drawing, it goes on to the shortage's recovery (Device::recoverFromShortage), which
+    // lays the page out again once more is free, or closes the book: a page drawn with the
+    // rest of its chapter left out would depend on memory. Counting, it ends the count,
+    // which is not kept (EpubParser's countChapter, ranOutOfMemory). Failing in the visit
+    // leaves only this parser half done, and it is not used again.
     // Without PSRAM, a block kept together that holds more than this while it is read whole
     // is let go and laid out as it streams, as any block too tall for a page is broken: an
     // O'Reilly book's code listings, each a block kept together of hundreds of spans, ran
@@ -2202,7 +2203,11 @@ void HtmlParser::parse()
       if (source) doc.ParseVisiting(readDrawing, this, this, parsedWhole);
       else doc.ParseVisiting(htmlRaw, htmlLength, this, parsedWhole);
     } catch (const std::bad_alloc &) {
-      ESP_LOGE(TAG, "Memory ran out, so the rest of the chapter is left out");
+      if (!indexingMode) {
+        parsing = nullptr;
+        throw;
+      }
+      ESP_LOGE(TAG, "Memory ran out counting the chapter, so its count is not kept");
       doneParsing = true;
       ranOutOfMemory = true;
     }
