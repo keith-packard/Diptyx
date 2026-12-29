@@ -64,6 +64,12 @@
    */
 
 
+#if FT_STORED_POINTS
+  /* Diptyx: see ftgloadr.h */
+  FT_UInt  ft_pstore_hint_base[2];
+#endif
+
+
   /* create a new glyph loader */
   FT_BASE_DEF( FT_Error )
   FT_GlyphLoader_New( FT_Memory        memory,

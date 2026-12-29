@@ -19,6 +19,7 @@
 #include <freetype/internal/ftobjs.h>
 #include <freetype/internal/ftdebug.h>
 #include <freetype/internal/ftcalc.h>
+#include <freetype/internal/ftpstore.h>   /* Diptyx */
 #include "pshalgo.h"
 
 #include "pshnterr.h"
@@ -1863,6 +1864,1024 @@
   /*************************************************************************/
   /*************************************************************************/
 
+#if FT_STORED_POINTS
+
+  /*************************************************************************/
+  /*                                                                       */
+  /* Diptyx: an outline in the point store (ftpstore.h) hinted there.      */
+  /*                                                                       */
+  /* The passes above work on an array of a record for each point of the   */
+  /* glyph, 44 bytes a point, allocated for each glyph: 5 KB for a glyph   */
+  /* of 114 points.  For an outline whose points are in the point store    */
+  /* (it has no arrays) the same passes follow, working there: a point's   */
+  /* place is the store's current position of it, its neighbors are found  */
+  /* from its contour's ends, and what the hinter keeps of it (its flags,  */
+  /* its directions, its hint, and where it is moved to) is packed into    */
+  /* the store's second position of it, which only TrueType's interpreter  */
+  /* otherwise uses.  Nothing is allocated, and the points may be any      */
+  /* number.  Each pass does what the one above it is named for does, in   */
+  /* the same order, so the points come out the same.                      */
+  /*                                                                       */
+  /*************************************************************************/
+
+  /* a point and a contour of the outline being hinted, in the store */
+  /* (ftgloadr.h)                                                    */
+#define PSH_AT( _n )          ( ft_pstore_hint_base[0] + (FT_UInt)( _n ) )
+#define PSH_AT_CONTOUR( _c )  ( ft_pstore_hint_base[1] + (FT_UInt)( _c ) )
+
+
+  typedef struct  PSH_AuxRec_
+  {
+    FT_Pos   cur_u;
+    FT_UInt  flags;     /* PSH_POINT_OFF, _SMOOTH, _INFLEX   */
+    FT_UInt  flags2;    /* PSH_POINT_STRONG and the rest     */
+    FT_UInt  dir_in;
+    FT_UInt  dir_out;
+    FT_UInt  hint;      /* 0, or 1 + its index in the table  */
+
+  } PSH_AuxRec, *PSH_Aux;
+
+
+  /* `flags' and `flags2' share no bit and end at bit 10; a direction */
+  /* is four bits; the hint has the rest.                             */
+  static void
+  psh_aux_get( FT_UInt  n,
+               PSH_Aux  aux )
+  {
+    const FT_Vector*  kept   = ft_pstore_point( FT_PSTORE_ORG, PSH_AT( n ) );
+    FT_ULong          packed = (FT_ULong)kept->y;
+
+
+    aux->cur_u   = kept->x;
+    aux->flags   = (FT_UInt)( packed & 7U );
+    aux->flags2  = (FT_UInt)( packed & 0x7F0U );
+    aux->dir_in  = (FT_UInt)( ( packed >> 11 ) & 15U );
+    aux->dir_out = (FT_UInt)( ( packed >> 15 ) & 15U );
+    aux->hint    = (FT_UInt)( ( packed >> 19 ) & 0xFFFU );
+  }
+
+
+  static void
+  psh_aux_put( FT_UInt  n,
+               PSH_Aux  aux )
+  {
+    FT_ULong  packed = (FT_ULong)aux->flags          |
+                       (FT_ULong)aux->flags2         |
+                       (FT_ULong)aux->dir_in  << 11  |
+                       (FT_ULong)aux->dir_out << 15  |
+                       (FT_ULong)aux->hint    << 19;
+
+
+    ft_pstore_set( FT_PSTORE_ORG, PSH_AT( n ), aux->cur_u, (FT_Pos)packed );
+  }
+
+
+  /* a point's place along the dimension being hinted and across it */
+  static void
+  psh_stored_org( FT_Int   dimension,
+                  FT_UInt  n,
+                  FT_Pos*  org_u,
+                  FT_Pos*  org_v )
+  {
+    const FT_Vector*  vec = ft_pstore_point( FT_PSTORE_CUR, PSH_AT( n ) );
+
+
+    if ( dimension == 0 )
+    {
+      *org_u = vec->x;
+      *org_v = vec->y;
+    }
+    else
+    {
+      *org_u = vec->y;
+      *org_v = vec->x;
+    }
+  }
+
+
+  static FT_Pos
+  psh_stored_org_u( FT_Int   dimension,
+                    FT_UInt  n )
+  {
+    const FT_Vector*  vec = ft_pstore_point( FT_PSTORE_CUR, PSH_AT( n ) );
+
+
+    return dimension == 0 ? vec->x : vec->y;
+  }
+
+
+  /* contour `c': its first point and the one after its last */
+  static void
+  psh_stored_contour( PSH_Glyph  glyph,
+                      FT_UInt    c,
+                      FT_UInt*   first,
+                      FT_UInt*   next )
+  {
+    *first = c ? (FT_UInt)ft_pstore_contour(
+                            PSH_AT_CONTOUR( c - 1 ) ) + 1
+               : 0;
+    *next  = (FT_UInt)ft_pstore_contour( PSH_AT_CONTOUR( c ) ) + 1;
+    if ( *next > glyph->num_points )
+      *next = glyph->num_points;
+    if ( *first > *next )
+      *first = *next;
+  }
+
+
+  static FT_Error
+  psh_glyph_init_stored( PSH_Glyph    glyph,
+                         FT_Outline*  outline,
+                         PS_Hints     ps_hints,
+                         PSH_Globals  globals )
+  {
+    FT_Error   error;
+    FT_Memory  memory;
+    FT_UInt    c, n, covered = 0;
+
+
+    FT_ZERO( glyph );
+
+    memory = glyph->memory = globals->memory;
+
+    glyph->num_points   = (FT_UInt)outline->n_points;
+    glyph->num_contours = (FT_UInt)outline->n_contours;
+
+    for ( c = 0; c < glyph->num_contours; c++ )
+    {
+      FT_UInt  first, next;
+
+
+      psh_stored_contour( glyph, c, &first, &next );
+      for ( n = first; n < next; n++ )
+      {
+        FT_UInt     n_prev = n == first    ? next - 1 : n - 1;
+        FT_UInt     n_next = n == next - 1 ? first    : n + 1;
+        FT_Vector   at     = *ft_pstore_point( FT_PSTORE_CUR,
+                                               PSH_AT( n ) );
+        FT_Vector   before = *ft_pstore_point( FT_PSTORE_CUR,
+                                               PSH_AT( n_prev ) );
+        FT_Vector   after  = *ft_pstore_point( FT_PSTORE_CUR,
+                                               PSH_AT( n_next ) );
+        FT_Pos      dxi, dyi, dxo, dyo;
+        PSH_AuxRec  aux;
+
+
+        aux.cur_u  = 0;
+        aux.flags  = 0;
+        aux.flags2 = 0;
+        aux.hint   = 0;
+        if ( !( ft_pstore_tag( PSH_AT( n ) ) & FT_CURVE_TAG_ON ) )
+          aux.flags |= PSH_POINT_OFF;
+
+        dxi = at.x - before.x;
+        dyi = at.y - before.y;
+
+        aux.dir_in = (FT_UInt)psh_compute_dir( dxi, dyi );
+
+        dxo = after.x - at.x;
+        dyo = after.y - at.y;
+
+        aux.dir_out = (FT_UInt)psh_compute_dir( dxo, dyo );
+
+        /* detect smooth points */
+        if ( aux.flags & PSH_POINT_OFF )
+          aux.flags |= PSH_POINT_SMOOTH;
+
+        else if ( aux.dir_in == aux.dir_out )
+        {
+          if ( aux.dir_out != PSH_DIR_NONE              ||
+               psh_corner_is_flat( dxi, dyi, dxo, dyo ) )
+            aux.flags |= PSH_POINT_SMOOTH;
+        }
+
+        psh_aux_put( n, &aux );
+      }
+      if ( next > covered )
+        covered = next;
+    }
+
+    /* points of no contour, which a sound outline has none of */
+    for ( n = covered; n < glyph->num_points; n++ )
+    {
+      PSH_AuxRec  aux;
+
+
+      FT_ZERO( &aux );
+      if ( !( ft_pstore_tag( PSH_AT( n ) ) & FT_CURVE_TAG_ON ) )
+        aux.flags = PSH_POINT_OFF | PSH_POINT_SMOOTH;
+      psh_aux_put( n, &aux );
+    }
+
+    glyph->outline = outline;
+    glyph->globals = globals;
+
+    /* now deal with hints tables */
+    error = psh_hint_table_init( &glyph->hint_tables [0],
+                                 &ps_hints->dimension[0].hints,
+                                 &ps_hints->dimension[0].masks,
+                                 &ps_hints->dimension[0].counters,
+                                 memory );
+    if ( error )
+      goto Exit;
+
+    error = psh_hint_table_init( &glyph->hint_tables [1],
+                                 &ps_hints->dimension[1].hints,
+                                 &ps_hints->dimension[1].masks,
+                                 &ps_hints->dimension[1].counters,
+                                 memory );
+    if ( error )
+      goto Exit;
+
+  Exit:
+    return error;
+  }
+
+
+  static void
+  psh_glyph_load_points_stored( PSH_Glyph  glyph )
+  {
+    FT_UInt  n;
+
+
+    for ( n = 0; n < glyph->num_points; n++ )
+    {
+      PSH_AuxRec  aux;
+
+
+      psh_aux_get( n, &aux );
+      aux.flags2 = 0;
+      aux.hint   = 0;
+      psh_aux_put( n, &aux );
+    }
+  }
+
+
+  static void
+  psh_glyph_save_points_stored( PSH_Glyph  glyph,
+                                FT_Int     dimension )
+  {
+    FT_UInt  n;
+
+
+    for ( n = 0; n < glyph->num_points; n++ )
+    {
+      PSH_AuxRec  aux;
+
+
+      psh_aux_get( n, &aux );
+      if ( dimension == 0 )
+        ft_pstore_set_x( FT_PSTORE_CUR, PSH_AT( n ), aux.cur_u );
+      else
+        ft_pstore_set_y( FT_PSTORE_CUR, PSH_AT( n ), aux.cur_u );
+
+      if ( aux.flags2 & PSH_POINT_STRONG )
+        ft_pstore_set_tag( PSH_AT( n ),
+                           (FT_Byte)( ft_pstore_tag( PSH_AT( n ) ) |
+                                      ( dimension == 0 ? 32 : 64 ) ) );
+    }
+  }
+
+
+  static void
+  psh_glyph_compute_extrema_stored( PSH_Glyph  glyph,
+                                    FT_Int     dimension )
+  {
+    FT_UInt  c;
+
+
+    for ( c = 0; c < glyph->num_contours; c++ )
+    {
+      FT_UInt  first, next, n;
+
+
+      psh_stored_contour( glyph, c, &first, &next );
+
+      /* we need at least 3 points to create an extremum */
+      if ( next - first < 3 )
+        continue;
+
+      for ( n = first; n < next; n++ )
+      {
+        FT_UInt     n_prev = n == first    ? next - 1 : n - 1;
+        FT_UInt     n_next = n == next - 1 ? first    : n + 1;
+        FT_Pos      before_u, before_v, at_u, at_v, after_u, after_v;
+        PSH_AuxRec  aux;
+
+
+        psh_stored_org( dimension, n_prev, &before_u, &before_v );
+        psh_stored_org( dimension, n,      &at_u,     &at_v     );
+        psh_stored_org( dimension, n_next, &after_u,  &after_v  );
+
+        if ( ( before_u < at_u && at_u < after_u ) ||
+             ( before_u > at_u && at_u > after_u ) )
+          continue;
+
+        /* otherwise this is either extremum or inflection point */
+        psh_aux_get( n, &aux );
+        aux.flags2 |= PSH_POINT_EXTREMUM;
+
+        /* also note its direction */
+        if ( before_v < after_v )
+          aux.flags2 |= PSH_POINT_POSITIVE;
+        else if ( before_v > after_v )
+          aux.flags2 |= PSH_POINT_NEGATIVE;
+        psh_aux_put( n, &aux );
+      }
+    }
+  }
+
+
+  static void
+  psh_hint_table_find_strong_points_stored( PSH_Hint_Table  table,
+                                            FT_Int          dimension,
+                                            FT_UInt         first,
+                                            FT_UInt         count,
+                                            FT_Int          threshold,
+                                            PSH_Dir         major_dir )
+  {
+    PSH_Hint*  sort      = table->sort;
+    FT_UInt    num_hints = table->num_hints;
+    FT_UInt    n;
+
+
+    for ( n = first; count > 0; count--, n++ )
+    {
+      PSH_Dir     point_dir;
+      FT_Pos      org_u;
+      PSH_AuxRec  aux;
+      PSH_Hint    found = NULL;
+
+
+      psh_aux_get( n, &aux );
+      if ( aux.flags2 & PSH_POINT_STRONG )
+        continue;
+
+      org_u = psh_stored_org_u( dimension, n );
+
+      point_dir =
+        (PSH_Dir)( ( aux.dir_in | aux.dir_out ) & (FT_UInt)major_dir );
+
+      if ( point_dir & ( PSH_DIR_DOWN | PSH_DIR_RIGHT ) )
+      {
+        FT_UInt  nn;
+
+
+        for ( nn = 0; nn < num_hints; nn++ )
+        {
+          PSH_Hint  hint = sort[nn];
+          FT_Pos    d    = org_u - hint->org_pos;
+
+
+          if ( d < threshold && -d < threshold )
+          {
+            aux.flags2 |= PSH_POINT_STRONG | PSH_POINT_EDGE_MIN;
+            found       = hint;
+            break;
+          }
+        }
+      }
+      else if ( point_dir & ( PSH_DIR_UP | PSH_DIR_LEFT ) )
+      {
+        FT_UInt  nn;
+
+
+        for ( nn = 0; nn < num_hints; nn++ )
+        {
+          PSH_Hint  hint = sort[nn];
+          FT_Pos    d    = org_u - hint->org_pos - hint->org_len;
+
+
+          if ( d < threshold && -d < threshold )
+          {
+            aux.flags2 |= PSH_POINT_STRONG | PSH_POINT_EDGE_MAX;
+            found       = hint;
+            break;
+          }
+        }
+      }
+
+      else if ( aux.flags2 & PSH_POINT_EXTREMUM )
+      {
+        /* treat extrema as special cases for stem edge alignment */
+        FT_UInt  nn, min_flag, max_flag;
+
+
+        if ( major_dir == PSH_DIR_HORIZONTAL )
+        {
+          min_flag = PSH_POINT_POSITIVE;
+          max_flag = PSH_POINT_NEGATIVE;
+        }
+        else
+        {
+          min_flag = PSH_POINT_NEGATIVE;
+          max_flag = PSH_POINT_POSITIVE;
+        }
+
+        if ( aux.flags2 & min_flag )
+        {
+          for ( nn = 0; nn < num_hints; nn++ )
+          {
+            PSH_Hint  hint = sort[nn];
+            FT_Pos    d    = org_u - hint->org_pos;
+
+
+            if ( d < threshold && -d < threshold )
+            {
+              aux.flags2 |= PSH_POINT_STRONG | PSH_POINT_EDGE_MIN;
+              found       = hint;
+              break;
+            }
+          }
+        }
+        else if ( aux.flags2 & max_flag )
+        {
+          for ( nn = 0; nn < num_hints; nn++ )
+          {
+            PSH_Hint  hint = sort[nn];
+            FT_Pos    d    = org_u - hint->org_pos - hint->org_len;
+
+
+            if ( d < threshold && -d < threshold )
+            {
+              aux.flags2 |= PSH_POINT_STRONG | PSH_POINT_EDGE_MAX;
+              found       = hint;
+              break;
+            }
+          }
+        }
+
+        /* (a point not strong arrives here with no hint: each */
+        /* is given its hint and made strong together)         */
+        if ( !found && !aux.hint )
+        {
+          for ( nn = 0; nn < num_hints; nn++ )
+          {
+            PSH_Hint  hint = sort[nn];
+
+
+            if ( org_u >=          hint->org_pos                  &&
+                 org_u <= ADD_INT( hint->org_pos, hint->org_len ) )
+            {
+              found = hint;
+              break;
+            }
+          }
+        }
+      }
+
+      if ( found )
+        aux.hint = (FT_UInt)( found - table->hints ) + 1;
+      psh_aux_put( n, &aux );
+    }
+  }
+
+
+  static void
+  psh_glyph_find_strong_points_stored( PSH_Glyph  glyph,
+                                       FT_Int     dimension )
+  {
+    PSH_Hint_Table  table     = &glyph->hint_tables[dimension];
+    PS_Mask         mask      = table->hint_masks->masks;
+    FT_UInt         num_masks = table->hint_masks->num_masks;
+    FT_UInt         first     = 0;
+    PSH_Dir         major_dir = ( dimension == 0 ) ? PSH_DIR_VERTICAL
+                                                   : PSH_DIR_HORIZONTAL;
+    PSH_Dimension   dim       = &glyph->globals->dimension[dimension];
+    FT_Fixed        scale     = dim->scale_mult;
+    FT_Int          threshold;
+    FT_UInt         n;
+
+
+    threshold = (FT_Int)FT_DivFix( PSH_STRONG_THRESHOLD, scale );
+    if ( threshold > PSH_STRONG_THRESHOLD_MAXIMUM )
+      threshold = PSH_STRONG_THRESHOLD_MAXIMUM;
+
+    /* process secondary hints to `selected' points */
+    if ( num_masks > 1 && glyph->num_points > 0 )
+    {
+      /* the `endchar' op can reduce the number of points */
+      first = mask->end_point > glyph->num_points
+                ? glyph->num_points
+                : mask->end_point;
+      mask++;
+      for ( ; num_masks > 1; num_masks--, mask++ )
+      {
+        FT_UInt  next = FT_MIN( mask->end_point, glyph->num_points );
+
+
+        if ( next > first )
+        {
+          psh_hint_table_activate_mask( table, mask );
+
+          psh_hint_table_find_strong_points_stored( table, dimension,
+                                                    first, next - first,
+                                                    threshold, major_dir );
+        }
+        first = next;
+      }
+    }
+
+    /* process primary hints for all points */
+    if ( num_masks == 1 )
+    {
+      psh_hint_table_activate_mask( table, table->hint_masks->masks );
+
+      psh_hint_table_find_strong_points_stored( table, dimension,
+                                                0, glyph->num_points,
+                                                threshold, major_dir );
+    }
+
+    /* now, certain points may have been attached to a hint and */
+    /* not marked as strong; update their flags then            */
+    for ( n = 0; n < glyph->num_points; n++ )
+    {
+      PSH_AuxRec  aux;
+
+
+      psh_aux_get( n, &aux );
+      if ( aux.hint && !( aux.flags2 & PSH_POINT_STRONG ) )
+      {
+        aux.flags2 |= PSH_POINT_STRONG;
+        psh_aux_put( n, &aux );
+      }
+    }
+  }
+
+
+  static void
+  psh_glyph_find_blue_points_stored( PSH_Blues  blues,
+                                     PSH_Glyph  glyph )
+  {
+    PSH_Blue_Table  table;
+    PSH_Blue_Zone   zone;
+    FT_UInt         blue_count;
+    FT_UInt         n;
+
+
+    for ( n = 0; n < glyph->num_points; n++ )
+    {
+      FT_Pos      y;
+      PSH_AuxRec  aux;
+      FT_Bool     changed = 0;
+
+
+      psh_aux_get( n, &aux );
+
+      /* check tangents */
+      if ( !( aux.dir_in  & PSH_DIR_HORIZONTAL ) &&
+           !( aux.dir_out & PSH_DIR_HORIZONTAL ) )
+        continue;
+
+      /* skip strong points */
+      if ( aux.flags2 & PSH_POINT_STRONG )
+        continue;
+
+      y = psh_stored_org_u( 1, n );
+
+      /* look up top zones */
+      table      = &blues->normal_top;
+      blue_count = table->count;
+      zone       = table->zones;
+
+      for ( ; blue_count > 0; blue_count--, zone++ )
+      {
+        FT_Pos  delta = y - zone->org_bottom;
+
+
+        if ( delta < -blues->blue_fuzz )
+          break;
+
+        if ( y <= zone->org_top + blues->blue_fuzz )
+          if ( blues->no_overshoots || delta <= blues->blue_threshold )
+          {
+            aux.cur_u   = zone->cur_bottom;
+            aux.flags2 |= PSH_POINT_STRONG | PSH_POINT_FITTED;
+            changed     = 1;
+          }
+      }
+
+      /* look up bottom zones */
+      table      = &blues->normal_bottom;
+      blue_count = table->count;
+      zone       = table->zones + blue_count - 1;
+
+      for ( ; blue_count > 0; blue_count--, zone-- )
+      {
+        FT_Pos  delta = zone->org_top - y;
+
+
+        if ( delta < -blues->blue_fuzz )
+          break;
+
+        if ( y >= zone->org_bottom - blues->blue_fuzz )
+          if ( blues->no_overshoots || delta < blues->blue_threshold )
+          {
+            aux.cur_u   = zone->cur_top;
+            aux.flags2 |= PSH_POINT_STRONG | PSH_POINT_FITTED;
+            changed     = 1;
+          }
+      }
+
+      if ( changed )
+        psh_aux_put( n, &aux );
+    }
+  }
+
+
+  static void
+  psh_glyph_interpolate_strong_points_stored( PSH_Glyph  glyph,
+                                              FT_Int     dimension )
+  {
+    PSH_Dimension   dim   = &glyph->globals->dimension[dimension];
+    PSH_Hint_Table  table = &glyph->hint_tables[dimension];
+    FT_Fixed        scale = dim->scale_mult;
+    FT_UInt         n;
+
+
+    for ( n = 0; n < glyph->num_points; n++ )
+    {
+      PSH_AuxRec  aux;
+      PSH_Hint    hint;
+      FT_Pos      delta;
+
+
+      psh_aux_get( n, &aux );
+      if ( !aux.hint )
+        continue;
+      hint = table->hints + ( aux.hint - 1 );
+
+      if ( aux.flags2 & PSH_POINT_EDGE_MIN )
+        aux.cur_u = hint->cur_pos;
+
+      else if ( aux.flags2 & PSH_POINT_EDGE_MAX )
+        aux.cur_u = hint->cur_pos + hint->cur_len;
+
+      else
+      {
+        delta = psh_stored_org_u( dimension, n ) - hint->org_pos;
+
+        if ( delta <= 0 )
+          aux.cur_u = hint->cur_pos + FT_MulFix( delta, scale );
+
+        else if ( delta >= hint->org_len )
+          aux.cur_u = hint->cur_pos + hint->cur_len +
+                        FT_MulFix( delta - hint->org_len, scale );
+
+        else /* hint->org_len > 0 */
+          aux.cur_u = hint->cur_pos +
+                        FT_MulDiv( delta, hint->cur_len,
+                                   hint->org_len );
+      }
+      aux.flags2 |= PSH_POINT_FITTED;
+      psh_aux_put( n, &aux );
+    }
+  }
+
+
+  /* The strong points on each side of a point, by where they were:    */
+  /* kept in order, as above, while they are few; found among all the  */
+  /* points for each point otherwise.  Of several at one place the     */
+  /* one before a point is the last of them and the one after it the   */
+  /* first, as the sorted list above gives them.                       */
+#define PSH_STORED_STRONGS  32
+
+  typedef struct  PSH_StrongRec_
+  {
+    FT_Pos  org_u;
+    FT_Pos  cur_u;
+
+  } PSH_StrongRec;
+
+
+  static void
+  psh_glyph_interpolate_normal_points_stored( PSH_Glyph  glyph,
+                                              FT_Int     dimension )
+  {
+    PSH_Dimension  dim    = &glyph->globals->dimension[dimension];
+    FT_Fixed       scale  = dim->scale_mult;
+    PSH_StrongRec  strongs[PSH_STORED_STRONGS];
+    FT_UInt        num_strongs = 0;
+    FT_UInt        n;
+
+
+    /* first count the number of strong points */
+    for ( n = 0; n < glyph->num_points; n++ )
+    {
+      PSH_AuxRec  aux;
+
+
+      psh_aux_get( n, &aux );
+      if ( aux.flags2 & PSH_POINT_STRONG )
+        num_strongs++;
+    }
+
+    if ( num_strongs == 0 )  /* nothing to do here */
+      return;
+
+    if ( num_strongs <= PSH_STORED_STRONGS )
+    {
+      num_strongs = 0;
+      for ( n = 0; n < glyph->num_points; n++ )
+      {
+        PSH_AuxRec      aux;
+        PSH_StrongRec*  insert;
+        FT_Pos          org_u;
+
+
+        psh_aux_get( n, &aux );
+        if ( !( aux.flags2 & PSH_POINT_STRONG ) )
+          continue;
+
+        org_u = psh_stored_org_u( dimension, n );
+        for ( insert = strongs + num_strongs; insert > strongs; insert-- )
+        {
+          if ( insert[-1].org_u <= org_u )
+            break;
+
+          insert[0] = insert[-1];
+        }
+        insert[0].org_u = org_u;
+        insert[0].cur_u = aux.cur_u;
+        num_strongs++;
+      }
+    }
+
+    /* now try to interpolate all normal points */
+    for ( n = 0; n < glyph->num_points; n++ )
+    {
+      PSH_AuxRec     aux;
+      PSH_StrongRec  before, after;
+      FT_Bool        have_before = 0, have_after = 0;
+      FT_Pos         u;
+
+
+      psh_aux_get( n, &aux );
+      if ( aux.flags2 & PSH_POINT_STRONG )
+        continue;
+
+      /* sometimes, some local extrema are smooth points */
+      if ( aux.flags & PSH_POINT_SMOOTH )
+      {
+        if ( aux.dir_in == PSH_DIR_NONE  ||
+             aux.dir_in != aux.dir_out   )
+          continue;
+
+        if ( !( aux.flags2 & PSH_POINT_EXTREMUM ) )
+          continue;
+
+        aux.flags &= ~PSH_POINT_SMOOTH;
+      }
+
+      u = psh_stored_org_u( dimension, n );
+
+      /* find best enclosing point coordinates then interpolate */
+      if ( num_strongs <= PSH_STORED_STRONGS )
+      {
+        FT_UInt  nn;
+
+
+        for ( nn = 0; nn < num_strongs; nn++ )
+          if ( strongs[nn].org_u > u )
+            break;
+        if ( nn > 0 )
+        {
+          before      = strongs[nn - 1];
+          have_before = 1;
+        }
+        for ( nn = num_strongs; nn > 0; nn-- )
+          if ( strongs[nn - 1].org_u < u )
+            break;
+        if ( nn < num_strongs )
+        {
+          after      = strongs[nn];
+          have_after = 1;
+        }
+      }
+      else
+      {
+        FT_UInt  m;
+
+
+        for ( m = 0; m < glyph->num_points; m++ )
+        {
+          PSH_AuxRec  other;
+          FT_Pos      org_u;
+
+
+          psh_aux_get( m, &other );
+          if ( !( other.flags2 & PSH_POINT_STRONG ) )
+            continue;
+          org_u = psh_stored_org_u( dimension, m );
+          if ( org_u <= u && ( !have_before || org_u >= before.org_u ) )
+          {
+            before.org_u = org_u;
+            before.cur_u = other.cur_u;
+            have_before  = 1;
+          }
+          if ( org_u >= u && ( !have_after || org_u < after.org_u ) )
+          {
+            after.org_u = org_u;
+            after.cur_u = other.cur_u;
+            have_after  = 1;
+          }
+        }
+      }
+
+      if ( !have_before )  /* point before the first strong point */
+        aux.cur_u = after.cur_u + FT_MulFix( u - after.org_u, scale );
+
+      else if ( !have_after )  /* point is after last strong point */
+        aux.cur_u = before.cur_u + FT_MulFix( u - before.org_u, scale );
+
+      else
+      {
+        /* now interpolate point between before and after */
+        if ( u == before.org_u )
+          aux.cur_u = before.cur_u;
+
+        else if ( u == after.org_u )
+          aux.cur_u = after.cur_u;
+
+        else
+          aux.cur_u = before.cur_u +
+                        FT_MulDiv( u - before.org_u,
+                                   after.cur_u - before.cur_u,
+                                   after.org_u - before.org_u );
+      }
+      aux.flags2 |= PSH_POINT_FITTED;
+      psh_aux_put( n, &aux );
+    }
+  }
+
+
+  static void
+  psh_glyph_interpolate_other_points_stored( PSH_Glyph  glyph,
+                                             FT_Int     dimension )
+  {
+    PSH_Dimension  dim   = &glyph->globals->dimension[dimension];
+    FT_Fixed       scale = dim->scale_mult;
+    FT_Fixed       delta = dim->scale_delta;
+    FT_UInt        c;
+
+
+#define PSH_STORED_NEXT( _n )  ( (_n) + 1 == end ? begin : (_n) + 1 )
+
+    for ( c = 0; c < glyph->num_contours; c++ )
+    {
+      FT_UInt     begin, end, n;
+      FT_UInt     start, first, next;
+      FT_Bool     have_first = 0;
+      FT_UInt     fit_count  = 0;
+      PSH_AuxRec  aux, first_aux, next_aux;
+
+
+      psh_stored_contour( glyph, c, &begin, &end );
+
+      /* count the number of strong points in this contour */
+      first = begin;
+      for ( n = begin; n < end; n++ )
+      {
+        psh_aux_get( n, &aux );
+        if ( aux.flags2 & PSH_POINT_FITTED )
+        {
+          if ( !have_first )
+          {
+            first      = n;
+            first_aux  = aux;
+            have_first = 1;
+          }
+          fit_count++;
+        }
+      }
+
+      /* if there are less than 2 fitted points in the contour, we */
+      /* simply scale and eventually translate the contour points  */
+      if ( fit_count < 2 )
+      {
+        if ( fit_count == 1 )
+          delta = first_aux.cur_u -
+                    FT_MulFix( psh_stored_org_u( dimension, first ), scale );
+
+        for ( n = begin; n < end; n++ )
+          if ( !have_first || n != first )
+          {
+            psh_aux_get( n, &aux );
+            aux.cur_u = FT_MulFix( psh_stored_org_u( dimension, n ),
+                                   scale ) + delta;
+            psh_aux_put( n, &aux );
+          }
+        continue;
+      }
+
+      /* there are more than 2 strong points in this contour; we */
+      /* need to interpolate weak points between them            */
+      start = first;
+      do
+      {
+        FT_Bool  done = 0;
+
+
+        /* skip consecutive fitted points */
+        for (;;)
+        {
+          next = PSH_STORED_NEXT( first );
+          if ( next == start )
+          {
+            done = 1;
+            break;
+          }
+
+          psh_aux_get( next, &next_aux );
+          if ( !( next_aux.flags2 & PSH_POINT_FITTED ) )
+            break;
+
+          first     = next;
+          first_aux = next_aux;
+        }
+        if ( done )
+          break;
+
+        /* find next fitted point after unfitted one */
+        for (;;)
+        {
+          next = PSH_STORED_NEXT( next );
+          psh_aux_get( next, &next_aux );
+          if ( next_aux.flags2 & PSH_POINT_FITTED )
+            break;
+        }
+
+        /* now interpolate between them */
+        {
+          FT_Pos    org_a, org_ab, cur_a, cur_ab;
+          FT_Pos    org_c, org_ac, cur_c;
+          FT_Fixed  scale_ab;
+          FT_Pos    first_u = psh_stored_org_u( dimension, first );
+          FT_Pos    next_u  = psh_stored_org_u( dimension, next );
+
+
+          if ( first_u <= next_u )
+          {
+            org_a  = first_u;
+            cur_a  = first_aux.cur_u;
+            org_ab = next_u - org_a;
+            cur_ab = next_aux.cur_u - cur_a;
+          }
+          else
+          {
+            org_a  = next_u;
+            cur_a  = next_aux.cur_u;
+            org_ab = first_u - org_a;
+            cur_ab = first_aux.cur_u - cur_a;
+          }
+
+          scale_ab = 0x10000L;
+          if ( org_ab > 0 )
+            scale_ab = FT_DivFix( cur_ab, org_ab );
+
+          n = PSH_STORED_NEXT( first );
+          do
+          {
+            org_c  = psh_stored_org_u( dimension, n );
+            org_ac = org_c - org_a;
+
+            if ( org_ac <= 0 )
+            {
+              /* on the left of the interpolation zone */
+              cur_c = cur_a + FT_MulFix( org_ac, scale );
+            }
+            else if ( org_ac >= org_ab )
+            {
+              /* on the right on the interpolation zone */
+              cur_c = cur_a + cur_ab + FT_MulFix( org_ac - org_ab, scale );
+            }
+            else
+            {
+              /* within the interpolation zone */
+              cur_c = cur_a + FT_MulFix( org_ac, scale_ab );
+            }
+
+            psh_aux_get( n, &aux );
+            aux.cur_u = cur_c;
+            psh_aux_put( n, &aux );
+
+            n = PSH_STORED_NEXT( n );
+
+          } while ( n != next );
+        }
+
+        /* keep going until all points in the contours have been processed */
+        first     = next;
+        first_aux = next_aux;
+
+      } while ( first != start );
+    }
+
+#undef PSH_STORED_NEXT
+  }
+
+#endif /* FT_STORED_POINTS */
+
+
   FT_Error
   ps_hints_apply( PS_Hints        ps_hints,
                   FT_Outline*     outline,
@@ -1899,9 +2918,21 @@
 
 #endif /* DEBUG_HINTER */
 
-    error = psh_glyph_init( glyph, outline, ps_hints, globals );
-    if ( error )
-      goto Exit;
+#if FT_STORED_POINTS
+    /* Diptyx: an outline with no arrays is in the point store */
+    if ( !outline->points )
+    {
+      error = psh_glyph_init_stored( glyph, outline, ps_hints, globals );
+      if ( error )
+        goto Exit;
+    }
+    else
+#endif
+    {
+      error = psh_glyph_init( glyph, outline, ps_hints, globals );
+      if ( error )
+        goto Exit;
+    }
 
     /* try to optimize the y_scale so that the top of non-capital letters
      * is aligned on a pixel boundary whenever possible
@@ -1953,6 +2984,30 @@
 
       for ( dimension = 0; dimension < 2; dimension++ )
       {
+#if FT_STORED_POINTS
+        if ( !outline->points )
+        {
+          psh_glyph_load_points_stored( glyph );
+          psh_glyph_compute_extrema_stored( glyph, dimension );
+          psh_hint_table_align_hints( &glyph->hint_tables[dimension],
+                                      glyph->globals,
+                                      dimension,
+                                      glyph );
+          psh_glyph_find_strong_points_stored( glyph, dimension );
+          if ( dimension == 1 )
+            psh_glyph_find_blue_points_stored( &globals->blues, glyph );
+          psh_glyph_interpolate_strong_points_stored( glyph, dimension );
+          psh_glyph_interpolate_normal_points_stored( glyph, dimension );
+          psh_glyph_interpolate_other_points_stored( glyph, dimension );
+          psh_glyph_save_points_stored( glyph, dimension );
+
+          if ( rescale )
+            psh_globals_set_scale( glyph->globals,
+                                   old_x_scale, old_y_scale, 0, 0 );
+          continue;
+        }
+#endif
+
         /* load outline coordinates into glyph */
         psh_glyph_load_points( glyph, dimension );
 

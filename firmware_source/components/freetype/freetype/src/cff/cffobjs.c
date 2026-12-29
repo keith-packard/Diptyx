@@ -377,6 +377,12 @@
     PSHinter_Service  pshinter = font->pshinter;
 
 
+#if FT_STORED_POINTS
+    /* Diptyx: a CFF glyph's points are kept in the point store */
+    /* (ftgloadr.h, ftpstore.h), as a TrueType glyph's are.     */
+    slot->internal->loader->stored = 1;
+#endif
+
     if ( pshinter )
     {
       FT_Module  module;

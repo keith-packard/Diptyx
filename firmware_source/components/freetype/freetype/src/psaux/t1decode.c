@@ -1193,6 +1193,11 @@
               goto Syntax_Error;
 
             /* apply hints to the loaded glyph outline now */
+#if FT_STORED_POINTS
+            /* Diptyx: where it begins, if in the point store */
+            ft_pstore_hint_base[0] = (FT_UInt)builder->base->n_points;
+            ft_pstore_hint_base[1] = (FT_UInt)builder->base->n_contours;
+#endif
             error = hinter->apply( hinter->hints,
                                    builder->current,
                                    (PSH_Globals)builder->hints_globals,

@@ -810,11 +810,28 @@
 
           /* First of all, scale the points */
           if ( !hinting || !decoder.builder.hints_funcs )
+          {
+#if FT_STORED_POINTS
+            /* Diptyx: in the point store, an outline with no arrays */
+            if ( FT_OUTLINE_STORED( cur ) )
+              for ( n = 0; n < cur->n_points; n++ )
+              {
+                FT_Vector  at = *ft_pstore_point( FT_PSTORE_CUR,
+                                                  (FT_UInt)n );
+
+
+                ft_pstore_set( FT_PSTORE_CUR, (FT_UInt)n,
+                               FT_MulFix( at.x, x_scale ),
+                               FT_MulFix( at.y, y_scale ) );
+              }
+            else
+#endif
             for ( n = cur->n_points; n > 0; n--, vec++ )
             {
               vec->x = FT_MulFix( vec->x, x_scale );
               vec->y = FT_MulFix( vec->y, y_scale );
             }
+          }
 
           /* Then scale the metrics */
           metrics->horiAdvance = FT_MulFix( metrics->horiAdvance, x_scale );

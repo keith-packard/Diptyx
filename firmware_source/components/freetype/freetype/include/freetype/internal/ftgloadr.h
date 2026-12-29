@@ -207,6 +207,14 @@ FT_BEGIN_HEADER
                 (FT_UShort)( _end );                                     \
           } while ( 0 )
 
+  /* Where the outline handed to the PostScript hinter begins in the   */
+  /* point store, its first point and its first contour: a builder's   */
+  /* `current' outline, which follows the loader's `base' (an accent   */
+  /* after the letter it is set on).  The decoders set it before they  */
+  /* call the hinter (pshalgo.c), as an outline in the store has no    */
+  /* pointers to say it.                                               */
+  extern FT_UInt  ft_pstore_hint_base[2];
+
 #else /* !FT_STORED_POINTS */
 
 #define FT_GLYPHLOADER_POINT( _loader, _i )                           \
