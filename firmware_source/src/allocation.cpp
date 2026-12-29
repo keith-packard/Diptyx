@@ -516,10 +516,12 @@ struct Memory::PoolAccess {
 #ifdef DIPTYX_SIMULATOR
         Survey &survey = surveyOf(pool.name);
         survey.spills++;
-        // Which pool refused, the first few times; and with $POOL_REFUSED_DUMP=DIR:NAME, the
-        // pools dumped (DIR/POOL.tsv) at NAME's first refusal.
+        // Which pool refused, the first few times (DUODECIMO_REFUSAL_TRACE=N: the first N, with
+        // their calls, whatever their size); and with $POOL_REFUSED_DUMP=DIR:NAME, the pools
+        // dumped (DIR/POOL.tsv) at NAME's first refusal.
+        static const int tracing = getenv("DUODECIMO_REFUSAL_TRACE") ? atoi(getenv("DUODECIMO_REFUSAL_TRACE")) : 0;
         const Slot *s = slotOf(pool);
-        if (survey.spills <= 4)
+        if (survey.spills <= std::max(4, tracing))
             ESP_LOGW(TAG, "pool %s refused %u bytes: %d of its %d pages, %u bytes in use; caches %s", pool.name,
                      (unsigned)bytes, s ? s->pages : 0, pool.pageLimit, s ? (unsigned)s->use : 0u,
                      releaseSeen == 2   ? "asked, freed nothing"
@@ -530,7 +532,7 @@ struct Memory::PoolAccess {
 #ifdef __linux__
         // A large refusal's calls, the first few, as offsets for addr2line: a refusal is no
         // failure (its caller may manage without), so failDump's trace does not show it.
-        if (bytes > 4096 && survey.spills <= 4) {
+        if ((bytes > 4096 && survey.spills <= 4) || survey.spills <= tracing) {
             void *frames[16];
             int depth = backtrace(frames, 16);
             char line[16 * 12 + 1], *at = line;
