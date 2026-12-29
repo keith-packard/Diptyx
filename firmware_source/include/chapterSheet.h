@@ -23,8 +23,7 @@
 // A chapter's style sheet as its <style> and <link> elements build it, in the order they
 // come: the reader's defaults, then each sheet the chapter links (kept by the book for its
 // later chapters linking the same ones, EpubParser::styleSheetAfter), and its own <style>
-// blocks. Both the layout (HtmlParser) and the compiler (compiledChapter.h) build it alike,
-// so a compiled chapter's styles are those the layout would have found.
+// blocks, as the layout (HtmlParser) reads them.
 #pragma once
 #include "miniCSS.h"
 #include <functional>

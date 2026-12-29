@@ -229,8 +229,8 @@ Style HtmlParser::elementStyle(const xml::XMLElement &element, bool &block, bool
   startStyleStats.miss();
   Style style(styleHierarchy.empty() ? nullptr : &styleHierarchy.back());
   const StyleMap &declarations = declarationsOf(element);
-  // The declarations are the cascade's memo's or the compiled table's kept sets', which no
-  // cache's giving way frees: they last until the next lookup.
+  // The declarations are the cascade's memo's or its work's, which no cache's giving way
+  // frees: they last until the next lookup.
   std::string tag = element.Name();
   for (char &c : tag) c = tolower((unsigned char)c);
   block = matches(tag, BLOCK_TAGS);
@@ -379,18 +379,18 @@ TableColumns HtmlParser::columnsFrom(std::vector<int> widths, const Style &style
 
 const StyleMap &HtmlParser::declarationsOf(const xml::XMLElement &element)
 {
-  return compiled ? compiledStyles.declarations(element) : styleSheet.computed(element);
+  return styleSheet.computed(element);
 }
 
 const StyleMap &HtmlParser::firstLetterOf(const xml::XMLElement &element)
 {
-  return compiled ? compiledStyles.firstLetter(element) : styleSheet.firstLetter(element);
+  return styleSheet.firstLetter(element);
 }
 
 void HtmlParser::registerFontFaces()
 {
   if (!epub) return; // the sample page in Book settings has no book
-  const StyleSheet::FontFaces &faces = compiled ? compiledStyles.fontFaces() : styleSheet.fontFaces();
+  const StyleSheet::FontFaces &faces = styleSheet.fontFaces();
   for (; fontFacesRegistered < faces.size(); fontFacesRegistered++)
   {
     const StyleSheet::FontFace &face = faces[fontFacesRegistered];
@@ -2137,12 +2137,8 @@ void HtmlParser::parse()
 #endif
   xml::XMLDocument doc(false, xml::PEDANTIC_WHITESPACE);
   doc.resuming = resuming;
-  // Expat gives every chapter's text as UTF-8, converted from the encoding it declares.
+  // The XML reader gives every chapter's text as UTF-8, converted from the encoding it declares.
   encoding = UTF8;
-  // A compiled chapter (as EpubParser reads it, when compiling is on) has its styles in its
-  // table, its book's faces among them, rather than in sheets it links.
-  compiled = epub && Compiled::enabled() && compiledStyles.open(epub->get_path(), normalise_path(base_path));
-  if (compiled) registerFontFaces();
   // A chapter is laid out as it is parsed, holding only the open elements and their
   // earlier siblings, so even a chapter of tens of thousands of elements fits in memory.
   parsing = this;

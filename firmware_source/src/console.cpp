@@ -35,7 +35,6 @@
 #include "board.h"
 #include "esp_timer.h"
 #include "libraryCatalog.h"
-#include "compiledChapter.h"
 #include <sys/stat.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"

@@ -22,7 +22,6 @@
 #include "device.h"
 #include "frame.h"
 #include "hyphenator.h"
-#include "compiledChapter.h"
 #include "imageHandler.h"
 #include "pictureSizes.h"
 #include "startsFile.h"
@@ -2533,35 +2532,12 @@ std::unique_ptr<ByteSource> EpubParser::openChapterAt(const std::string &path, s
   return source;
 }
 
-bool EpubParser::compileAhead(int chapter)
-{
-  int count = m_index.spineCount();
-  if (!Compiled::enabled() || count <= 0 || m_compiledAll) return false;
-  chapter = std::max(0, std::min(chapter, count - 1));
-  for (int k = 0; k < count; k++)
-  {
-    std::string path = normalise_path(m_index.href((chapter + k) % count));
-    if (Compiled::isCompiled(*this, path)) continue;
-    // One chapter at each call; given way to a press, it goes on at a later one. One the card
-    // refuses is compiled as it is opened instead, and the rest left until then.
-    if (Compiled::compileChapter(*this, path, true) != Compiled::FAILED) return true;
-    break;
-  }
-  m_compiledAll = true;
-  return false;
-}
-
 void EpubParser::closeView()
 {
   releaseCaches();
   std::unordered_map<std::string, StyleSheet>().swap(m_styleSheets);
   std::vector<std::string>().swap(m_tocTitles);
   m_tocTitlesFirst = -1;
-}
-
-bool EpubParser::compileNeeded(const std::string &path)
-{
-  return Compiled::compileChapter(*this, path, false) == Compiled::COMPILED;
 }
 
 std::unique_ptr<ByteSource> EpubParser::openItem(const std::string &path)
@@ -2571,7 +2547,6 @@ std::unique_ptr<ByteSource> EpubParser::openItem(const std::string &path)
 
 std::unique_ptr<ByteSource> EpubParser::openChapterSource(const std::string &path)
 {
-  if (std::unique_ptr<ByteSource> compiled = Compiled::chapter(*this, path)) return compiled;
   return zip.open_stream(path.c_str());
 }
 

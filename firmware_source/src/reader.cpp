@@ -1,6 +1,5 @@
 #include "cacheStats.h"
 #include "allocation.h"
-#include "compiledChapter.h"
 #include "profile.h"
 #include <algorithm>
 #include "frame.h"
@@ -168,7 +167,6 @@ bool Reader::init(Book *book,Renderer* renderer)
     this->currentBookPath = book->path;
     this->currentChapter = 0;
     closed = false;
-    compiledAll = false;
     Device::getInstance().bookHandler->complete(book); // its page counts and bookmarks
     recordHash = hashRecord(*book);
 
@@ -188,7 +186,7 @@ bool Reader::init(Book *book,Renderer* renderer)
         // estimates them again first).
         if(renderer && book->pagesEstimated())
         {
-            withCompiled([&] { countChaptersBefore(fileParser->getCurrentChapter(book->currentPage), false); });
+            countChaptersBefore(fileParser->getCurrentChapter(book->currentPage), false);
             fileParser->progressFrom = 0;
             fileParser->progressSpan = 100;
         }
@@ -263,35 +261,9 @@ void Reader::openView()
     recordHash = hashRecord(*book);
 }
 
-void Reader::compileNeeded(const std::string &path)
-{
-    int64_t from = esp_timer_get_time();
-    ESP_LOGI(TAG, "%s: compiled before it is laid out, the view closed", path.c_str());
-    bool wasClosed = closed;
-    closeView();
-    bool compiled = fileParser->compileNeeded(path);
-    // Never asked for again: a chapter the compiler could not compile is read from the book.
-    if (!compiled) Compiled::refuse(path);
-    if (!wasClosed) openView();
-    ESP_LOGI(TAG, "%s: %s in %lld ms", path.c_str(), compiled ? "compiled" : "refused, read from the book",
-             (long long)((esp_timer_get_time() - from) / 1000));
-}
-
-template <typename F> auto Reader::withCompiled(F &&work) -> decltype(work())
-{
-    for (;;) {
-        try {
-            return work();
-        } catch (const Compiled::Needed &needed) {
-            compileNeeded(needed.path);
-        }
-    }
-}
-
 void Reader::close()
 {
     closed = false;   // the book's page data is let go anyway
-    compiledAll = false;
     fileParser.reset();
     if (book) Device::getInstance().bookHandler->release(book);
     book = nullptr;
@@ -339,7 +311,7 @@ bool Reader::renderPages(unsigned char* leftPageFrameBuffer,unsigned char* right
     // which left the X3 4 KB at Programming Rust's cover; converted after, it has the room
     // they held.
     Image::Deferring deferring;
-    bool ready = withCompiled([&] { return renderPagesOnce(leftPageFrameBuffer, rightPageFrameBuffer, pageCacheIndex, offset); });
+    bool ready = renderPagesOnce(leftPageFrameBuffer, rightPageFrameBuffer, pageCacheIndex, offset);
     if (!Image::owing()) return ready;
     {
         // The frame lent while they are converted, as the spread is drawn again after from its
@@ -349,7 +321,7 @@ bool Reader::renderPages(unsigned char* leftPageFrameBuffer,unsigned char* right
         FrameLoan loan;
         Image::convertOwed();
     }
-    return withCompiled([&] { return renderPagesOnce(leftPageFrameBuffer, rightPageFrameBuffer, pageCacheIndex, offset); });
+    return renderPagesOnce(leftPageFrameBuffer, rightPageFrameBuffer, pageCacheIndex, offset);
 }
 
 bool Reader::renderPagesOnce(unsigned char* leftPageFrameBuffer,unsigned char* rightPageFrameBuffer,int pageCacheIndex,int offset)
@@ -599,7 +571,7 @@ std::vector<int> Reader::chapterStops()
     for(int i = 0; i < fileParser->getTOCLength(); i++)
     {
         int chapter = fileParser->getChapterIndexFromTOCindex(i);
-        int page = withCompiled([&] { return fileParser->tocEntryPage(i, chapter == here || chapter == before); });
+        int page = fileParser->tocEntryPage(i, chapter == here || chapter == before);
         if(page >= 0) stops.push_back(spreadOf(page));
     }
     std::sort(stops.begin(), stops.end());
@@ -789,8 +761,8 @@ void Reader::indexPages(void)
     fileParser->beginIndexing();
     if(!book->pagesEstimated()) return;
     int chapter = std::clamp(book->currentPageChapterIndex, 0, (int)book->chapterPageCounts.size() - 1);
-    withCompiled([&] { countChaptersBefore(chapter, true); });
-    withCompiled([&] { fileParser->locatePosition(chapter); });
+    countChaptersBefore(chapter, true);
+    fileParser->locatePosition(chapter);
     fileParser->progressFrom = 0;
     fileParser->progressSpan = 100;
 }
@@ -836,7 +808,7 @@ bool Reader::paginateInBackground()
     int position = book ? book->currentPage : 0;
     try {
         openView();
-        more = withCompiled([&] { return paginateStep(); });
+        more = paginateStep();
         // A count that moved the reading position leaves the spreads laid out beside it
         // numbered, and perhaps split, as before: they are laid out again when turned to.
         if(book && book->currentPage != position) nextReady = previousReady = false;
@@ -858,25 +830,6 @@ bool Reader::paginateInBackground()
         ESP_LOGI(TAG, "done: paginating %s", book->title.c_str());
     }
     return more;
-}
-
-bool Reader::compileAhead()
-{
-    // Compiling that runs out of memory stops for the book; its chapters are compiled as they
-    // are opened instead.
-    static const Book *givenUp = nullptr;
-    if(!book || !fileParser || book == givenUp || compiledAll || state != State::Reading) return false;
-    if(!closed) compileFrom = fileParser->getCurrentChapter(book->currentPage);
-    closeView();
-    try {
-        bool more = fileParser->compileAhead(compileFrom);
-        compiledAll = !more;
-        return more;
-    } catch (const std::bad_alloc &) {
-        Memory::report("compiling ahead", "out of memory; the book's chapters are compiled as they are opened");
-        givenUp = book;
-        return false;
-    }
 }
 
 bool Reader::paginateStep()
@@ -1247,7 +1200,7 @@ void Reader::middleButtonAction()
             {
                 //Device::buzz();
                 int entry = bookMarkMenuHandler->currentVerticalElementIndex - 1;
-                int page = withCompiled([&] { return fileParser->tocEntryPage(entry, true); });
+                int page = fileParser->tocEntryPage(entry, true);
                 if(page >= 0) book->currentPage = spreadOf(page);
                 state = State::Reading;
                 delete bookMarkMenuHandler; bookMarkMenuHandler = nullptr;

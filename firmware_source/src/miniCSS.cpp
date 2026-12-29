@@ -493,55 +493,8 @@ static CacheStats::Counter cardStats("css rules read"), cardBlockStats("css bloc
 namespace {
 const uint32_t BLOCK = Stash::BLOCK;
 
-// Blocks lent while a chapter is compiled (StyleSheet::LentBlocks): the blocks of the first
-// sheet read meanwhile whose file they hold, each at its number, so walking its rules'
-// chains, which run through the whole file, reads each block from the card once. Compiling
-// Programming Rust's chapters read 1.2 million blocks through the eight above; its sheet is
-// 47 KB. In chunks of a page each, as many as the heap gives.
-struct LentBlock {
-    uint32_t length;   // EMPTY until read
-    uint8_t bytes[BLOCK];
-};
-const uint32_t EMPTY = UINT32_MAX, PER_CHUNK = 15, CHUNKS = 16;   // 15 blocks fit a page of 8 KB
-LentBlock *lentChunks[CHUNKS];
-uint32_t lentCount = 0;   // blocks
-const void *lentOwner = nullptr;
-LentBlock *lentBlock(uint32_t number) { return &lentChunks[number / PER_CHUNK][number % PER_CHUNK]; }
-void emptyLent()
-{
-    lentOwner = nullptr;
-    for (uint32_t i = 0; i < lentCount; i++) lentBlock(i)->length = EMPTY;
-}
 }
 
-// The pages a lent chunk leaves free for the chapter's own parse: lent blocks only save
-// reads, so they are taken from free pages alone, never by making the caches give way. On the
-// X3, chunks taken as long as the heap gave them left the compile's XML no page.
-static const int LEAVE_PAGES = 3, LEAVE_POOL_PAGES = 2;
-
-StyleSheet::LentBlocks::LentBlocks(size_t most)
-{
-    uint32_t chunks = 0;
-    while (chunks < CHUNKS && chunks * PER_CHUNK * BLOCK < most) {
-        int free = Memory::Pool::freePages();
-        if (free >= 0 && free <= LEAVE_PAGES) break;
-        // Nor past its pool's cap less what the compiling needs (two pages).
-        int room = Memory::Pool::currentRoom();
-        if (room >= 0 && room <= LEAVE_POOL_PAGES) break;
-        LentBlock *chunk = new (std::nothrow) LentBlock[PER_CHUNK];
-        if (!chunk) break;
-        lentChunks[chunks++] = chunk;
-    }
-    lentCount = chunks * PER_CHUNK;
-    emptyLent();
-}
-
-StyleSheet::LentBlocks::~LentBlocks()
-{
-    for (uint32_t i = 0; i * PER_CHUNK < lentCount; i++) delete[] lentChunks[i];
-    lentCount = 0;
-    lentOwner = nullptr;
-}
 
 struct StyleSheet::CardSheet {
     std::string path;
@@ -558,10 +511,6 @@ struct StyleSheet::CardSheet {
     size_t loadedBytes = 0;
     bool failed = false;   // a read failed: no more rules are read
 
-    ~CardSheet()
-    {
-        if (lentOwner == this) emptyLent();
-    }
 
     bool read(uint32_t at, void *buffer, uint32_t length)
     {
@@ -574,30 +523,7 @@ struct StyleSheet::CardSheet {
         while (length) {
             uint32_t number = at / BLOCK;
             uint32_t offset = at - number * BLOCK;
-            const uint8_t *from;
-            uint32_t have;
-            // From the lent blocks, for the sheet that has them, when its file fits.
-            if (lentCount && (lentOwner == this || !lentOwner) && number < lentCount) {
-                lentOwner = this;
-                LentBlock &lent = *lentBlock(number);
-                if (lent.length == EMPTY) {
-                    cardBlockStats.miss(BLOCK);
-                    uint32_t start = number * BLOCK;
-                    uint32_t n = start < file.size() ? std::min(BLOCK, file.size() - start) : 0;
-                    if (n && !file.read(start, lent.bytes, n)) return false;
-                    lent.length = n;
-                } else cardBlockStats.hit();
-                from = lent.bytes;
-                have = lent.length;
-                if (offset >= have) return false;
-                uint32_t n = std::min(length, have - offset);
-                memcpy(out, from + offset, n);
-                out += n;
-                at += n;
-                length -= n;
-                continue;
-            }
-            // Else through the stash's blocks.
+            // Through the stash's blocks.
             uint32_t n = std::min(length, BLOCK - offset);
             if (!file.read(at, out, n)) return false;
             out += n;

@@ -122,8 +122,8 @@ public:
     // converted is left out of later layouts of this book.
     static void convertOwed();
 
-    // A picture of a compiled book is decoded once, by the compiler, into a master on the card
-    // (Compiled::pictureFile), from which it is drawn at any size: the decoder's rows, sRGB
+    // A picture may be decoded once into a master on the card, in its book's folder
+    // (BookFolder::pictureFile), from which it is drawn at any size: the decoder's rows, sRGB
     // gray over white, which the drawing resizes as it reads them, as it resized them as they
     // were decoded, so pictures draw as they did. A JPEG is kept at each reduction its
     // decoder offers that a size up to the panel's could be decoded at (today's choice of
@@ -142,7 +142,7 @@ private:
     // targetH, as decodeAndScaleUnguarded would from the picture; false if there is no master
     // for this picture, or none at a reduction this size needs.
     bool fromMaster(int targetW, int targetH);
-    // The master's file, if the book is compiled; empty otherwise.
+    // The master's file, in the book's folder; empty when the folder cannot be had.
     std::string masterPath() const;
     // Set while a master is made: the decoder's reduction (a JPEG's shift) to decode at.
     int forcedShift = -1;

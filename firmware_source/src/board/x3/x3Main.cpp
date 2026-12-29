@@ -182,7 +182,8 @@ static void stallMonitor(void *task) noexcept
         }
         // Two minutes: a book's first opening inflates its chapters onto the card, which took
         // Programming Rust past 15 s.
-        // Ten, while a chapter compiled ahead in one pass may take minutes (compiledChapter.h).
+        // Ten, the bound kept from when a chapter compiled ahead in one pass could take minutes:
+        // to be narrowed once a single pass's longest is measured.
         if (++still < 600) continue;
         uint32_t *sp = *(uint32_t **)task;   // the TCB's first word: its saved stack pointer
         stallCount = 0;
@@ -682,11 +683,6 @@ static void pass()
     if (esp_timer_get_time() - epd.DisplayPowerTimer > epd.holdUs() && epd.displaysPoweredOn && !device.inputPending() &&
         !device.pressWaiting())
         epd.SleepBoth();
-    // The open book's chapters compiled ahead (compiledChapter.h), the reading position's
-    // first, one at each pass, a press stopping it: each in pages of its own, given back.
-    if (device.state == Device::State::Reading && device.reader->book && !device.inputPending() && !device.drawOwed &&
-        !device.pressWaiting())
-        device.reader->compileAhead();
     // Not yet: counting a book's pages in idle time breaks up the heap chapter by chapter
     // (2026-12-20, Mona Lisa Overdrive: after 13 chapters, 31 KB free in blocks of at most
     // 3.4 KB, and chapter 14's 6 KB text node did not fit; 18 KB the largest once counting

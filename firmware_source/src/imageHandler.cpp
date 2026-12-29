@@ -3,7 +3,7 @@
 #include "cachePool.h"
 #include "allocation.h"
 #include "byteSource.h"
-#include "compiledChapter.h"
+#include "bookFolder.h"
 #include "profile.h"
 #include "imageHandler.h"
 #include <list>
@@ -2109,10 +2109,9 @@ struct MasterWriter : RowOutput {
 
 std::string Image::masterPath() const
 {
-    // The book's folder, kept for this version of it (Compiled::prepare), whether its chapters
-    // are compiled or not.
-    if (basePath.empty() || !Compiled::prepare(basePath)) return std::string();
-    return Compiled::pictureFile(basePath, imagePath, alphaOnly);
+    // The book's folder, kept for this version of it (BookFolder::prepare).
+    if (basePath.empty() || !BookFolder::prepare(basePath)) return std::string();
+    return BookFolder::pictureFile(basePath, imagePath, alphaOnly);
 }
 
 bool Image::fromMaster(int targetW, int targetH)

@@ -1,7 +1,7 @@
 #include "cacheStats.h"
 #include "allocation.h"
 #include "bookFontCache.h"
-#include "compiledChapter.h"
+#include "bookFolder.h"
 #include "hyphenator.h"
 #include "outlineFont.h"
 #include "pictureSizes.h"
@@ -1264,7 +1264,7 @@ static void endMode(MenuHandler &menus)
     device.renderer->endMode();
     Hyphenator::forgetAll();
     PictureSizes::shared().endMode();
-    Compiled::endMode();
+    BookFolder::endMode();
     StyleSheet::endMode();
     BookFontCache::endMode();
     ContentParser::forgetPictureShapes();

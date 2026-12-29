@@ -103,14 +103,11 @@ public:
   std::unique_ptr<ByteSource> openChapterAt(const std::string &path, size_t offset);
   // A file of the book (path normalised), inflated as it is read.
   std::unique_ptr<ByteSource> openItem(const std::string &path);
-  // A chapter (path normalised) as the layout reads it: its compiled copy when compiling is on
-  // (compiledChapter.h), else the book's own.
+  // A chapter (path normalised) as the layout reads it, from the book.
   std::unique_ptr<ByteSource> openChapterSource(const std::string &path);
   EpubParser(const std::string& m_path);
   ~EpubParser();
   std::string &get_base_path() { return m_base_path; }
-  // The book's archive, which its pictures are read from (the compiler's, compiledChapter.cpp).
-  ZipFile *zipFile() { return &zip; }
   int getCurrentPageInChapter(int currentPage) override;
   int getCurrentChapter(int currentPage) override;
   // The side a chapter's first page is on: 0 left, 1 right. Chapters begin on the next page,
@@ -133,10 +130,7 @@ public:
   bool indexChapters() override;
   void beginIndexing() override;
   bool countChapter(int chapter, bool abandonOnInput) override;
-  bool compileAhead(int chapter) override;
-  bool m_compiledAll = false;   // compileAhead has nothing more to do for the book
   void closeView() override;
-  bool compileNeeded(const std::string &path) override;
   bool recordsPageStarts() const override { return true; }
   // Whether spreads are drawn from their pages' starts (Book::pageStarts); off, for testing.
   static bool drawFromPageStarts;

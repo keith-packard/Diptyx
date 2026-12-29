@@ -622,8 +622,8 @@ int Memory::enterMode(Pool &mode)
 // Without PSRAM, each pool's most pages: the budget table. Every component's blocks come from a
 // pool of its own (Memory::heapAllowed), and the pools present at once in each phase fit the
 // pages: always lasting (with an open book's view), faces, kept, and the mode's (11); then,
-// laying a chapter out, xml and the layout's arena (6); compiling a chapter, xml and compile (6); or making a
-// picture's master, picture (6). A pool at its cap makes room within its own pages, its caches
+// laying a chapter out, xml and the layout's arena (6); or making a picture's master, picture
+// (6). (Compiling a chapter, xml and compile, went with the compiler, 2026-12-28.) A pool at its cap makes room within its own pages, its caches
 // giving way, else refuses: what it holds is what a component must fit, by construction.
 // Measured unbounded (2026-12-27, the real and TrueType books): lasting 3 to 5, faces 4 to 6,
 // kept 2 to 4, book 3 to 4, xml 2 to 4, arena 2 to 3, compile 6 to 7, picture 10 to 11.
@@ -632,7 +632,7 @@ static const struct {
     int pages;
 } POOL_CAPS[] = {
     {"lasting", 2}, {"faces", 4}, {"kept", 2}, {"menus", 3}, {"book", 3}, {"json", 1},
-    {"xml", 3},     {"arena", 3}, {"compile", 3}, {"picture", 6},
+    {"xml", 3},     {"arena", 3}, {"picture", 6},
 };
 
 bool Memory::Pool::bind()

@@ -29,9 +29,6 @@ public:
     // estimate; it returns whether the chapter was counted.
     virtual void beginIndexing() { indexChapters(); }
     virtual bool countChapter(int chapter, bool abandonOnInput) { return true; }
-    // Compile the next chapter not yet compiled (compiledChapter.h), from chapter on and then
-    // from the book's start, giving way to a press; whether any remain.
-    virtual bool compileAhead(int chapter) { return false; }
     // Whether countChapter records the chapter's pages' starts (Book::pageStarts), which the
     // reader lays chapters out for once all are counted. Formats that count all at once do
     // not, and nothing is left to do for them in the background.
@@ -64,9 +61,6 @@ public:
     // the book's view is closed (Reader::closeView): what stays is only the book's archive
     // and package.
     virtual void closeView() { releaseCaches(); }
-    // Compile the chapter at path (a normalised path, Compiled::Needed's) with the view
-    // closed; false if it could not be, and it is read from the book.
-    virtual bool compileNeeded(const std::string &path) { return false; }
     virtual int getTOCLength() = 0;
     virtual int getChapterIndexFromTOCindex(int TOCitemIndex) = 0;
     virtual int getTocIndexFromChapterindex(int chapterIndex) = 0;

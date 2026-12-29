@@ -778,10 +778,6 @@ static void passOnce()
         device.menuHandler->release();
     }
     paginating = false;
-    // As the X3's main loop does: the open book's chapters compiled ahead, one each pass.
-    if (!BOARD_PSRAM && device.state == Device::State::Reading && device.reader->book && !device.inputPending() &&
-        !device.drawOwed && !device.pressWaiting())
-        paginating = device.reader->compileAhead();
     // Counting a book's pages in idle time is not yet on without PSRAM, as on the X3, whose
     // loop leaves it out (x3Main.cpp); a chapter is counted as it is opened.
     if (BOARD_PSRAM && device.state == Device::State::Reading && device.reader->book && !device.inputPending() &&
