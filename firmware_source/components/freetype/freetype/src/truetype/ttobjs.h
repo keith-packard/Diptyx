@@ -298,6 +298,10 @@ FT_BEGIN_HEADER
     FT_Memory            heap;     /* the memory beyond it         */
     FT_Byte*             base;
     FT_ULong             used;
+    FT_ULong             newest;   /* where its newest block begins: freed, */
+                                   /* that one's room is had again (a       */
+                                   /* glyph's instructions, copied from a   */
+                                   /* file for each glyph)                  */
     struct TT_SizeRec_*  owner;    /* the size whose state it holds */
 
   } TT_HintSlotRec, *TT_HintSlot;

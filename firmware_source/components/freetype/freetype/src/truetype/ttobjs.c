@@ -1132,7 +1132,8 @@
       void*  block = slot->base + slot->used;
 
 
-      slot->used += need;
+      slot->newest = slot->used;
+      slot->used  += need;
       return block;
     }
 
@@ -1147,9 +1148,13 @@
     TT_HintSlot  slot = (TT_HintSlot)memory->user;
 
 
-    /* a slot's blocks are given back together (tt_hint_slot_release) */
+    /* a slot's blocks are given back together (tt_hint_slot_release), */
+    /* but its newest, whose room is had again at once                 */
     if ( !tt_hint_slot_holds( slot, block ) )
       slot->heap->free( slot->heap, block );
+    else if ( slot->newest < slot->used                     &&
+              (FT_Byte*)block == slot->base + slot->newest )
+      slot->used = slot->newest;
   }
 
 
