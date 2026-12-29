@@ -38,7 +38,7 @@
     CFF_CMapStd   cffcmap  = (CFF_CMapStd)cmap;
     TT_Face       face     = (TT_Face)FT_CMAP_FACE( cmap );
     CFF_Font      cff      = (CFF_Font)face->extra.data;
-    CFF_Encoding  encoding = &cff->encoding;
+    CFF_Encoding  encoding = cff->encoding;   /* Diptyx: one loaded */
 
     FT_UNUSED( pointer );
 

@@ -373,7 +373,9 @@ FT_BEGIN_HEADER
     CFF_IndexRec     top_dict_index;
     CFF_IndexRec     global_subrs_index;
 
-    CFF_EncodingRec  encoding;
+    /* Diptyx: allocated if the font loads one (cff_font_load): the */
+    /* record is 1 KB, and a font within an sfnt wrapper has none   */
+    CFF_Encoding     encoding;
     CFF_CharsetRec   charset;
 
     CFF_IndexRec     charstrings_index;
@@ -394,7 +396,6 @@ FT_BEGIN_HEADER
 
     CFF_SubFontRec   top_font;
     FT_UInt          num_subfonts;
-    CFF_SubFont      subfonts[CFF_MAX_CID_FONTS];
 
     CFF_FDSelectRec  fd_select;
 
@@ -423,7 +424,17 @@ FT_BEGIN_HEADER
     /* since version 2.9 */
     PS_FontExtraRec*  font_extra;
 
+    /* Diptyx: last, so that the record can be kept only as long as */
+    /* the font's own count of them needs (CFF_FONT_SIZE): the 256  */
+    /* places are 1 KB, and a font that is not CID-keyed uses none  */
+    CFF_SubFont      subfonts[CFF_MAX_CID_FONTS];
+
   } CFF_FontRec;
+
+  /* what of a CFF_FontRec a font of `_count' subfonts uses */
+#define CFF_FONT_SIZE( _count )                                         \
+          ( sizeof ( CFF_FontRec ) -                                    \
+            ( CFF_MAX_CID_FONTS - ( _count ) ) * sizeof ( CFF_SubFont ) )
 
 
 FT_END_HEADER

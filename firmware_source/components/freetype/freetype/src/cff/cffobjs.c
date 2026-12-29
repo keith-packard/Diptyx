@@ -181,7 +181,12 @@
     if ( !funcs )
       goto Exit;
 
-    if ( FT_NEW( internal ) )
+    /* Diptyx: with a place for each of the font's subfonts, not for */
+    /* the 256 a font may have, 1 KB                                 */
+    if ( FT_ALLOC( internal,
+                   sizeof ( *internal ) -
+                     ( CFF_MAX_CID_FONTS - font->num_subfonts ) *
+                       sizeof ( PSH_Globals ) ) )
       goto Exit;
 
     cff_make_private_dict( &font->top_font, &priv );
@@ -620,6 +625,24 @@
         return FT_Err_Ok;
       }
 
+#if TT_STREAMED_TABLES
+      /* Diptyx: where memory is short the record is cut to the     */
+      /* subfonts the font has (cfftypes.h), and what points back   */
+      /* at it pointed again, should cutting it have moved it       */
+      {
+        FT_UInt  n;
+
+
+        if ( FT_REALLOC( cff, sizeof ( *cff ),
+                         CFF_FONT_SIZE( cff->num_subfonts ) ) )
+          goto Exit;
+        face->extra.data         = cff;
+        cff->top_font.blend.font = cff;
+        for ( n = 0; n < cff->num_subfonts; n++ )
+          cff->subfonts[n]->blend.font = cff;
+      }
+#endif
+
       cff->pshinter = pshinter;
       cff->psnames  = psnames;
       cff->cffload  = cffload;
@@ -1024,7 +1047,7 @@
         FT_CharMapRec  cmaprec;
         FT_CharMap     cmap;
         FT_Int         nn;
-        CFF_Encoding   encoding = &cff->encoding;
+        CFF_Encoding   encoding = cff->encoding;   /* Diptyx: if loaded */
 
 
         for ( nn = 0; nn < cffface->num_charmaps; nn++ )
@@ -1067,7 +1090,7 @@
           cffface->charmap = cffface->charmaps[nn];
 
       Skip_Unicode:
-        if ( encoding->count > 0 )
+        if ( encoding && encoding->count > 0 )
         {
           FT_CMap_Class  clazz;
 

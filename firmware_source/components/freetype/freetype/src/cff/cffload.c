@@ -2986,7 +2986,10 @@
       /* CID-keyed CFFs don't have an encoding */
       if ( dict->cid_registry == 0xFFFFU )
       {
-        error = cff_encoding_load( &font->encoding,
+        if ( FT_NEW( font->encoding ) )   /* Diptyx (cfftypes.h) */
+          goto Exit;
+
+        error = cff_encoding_load( font->encoding,
                                    &font->charset,
                                    font->num_glyphs,
                                    stream,
@@ -3032,7 +3035,11 @@
       FT_FREE( font->subfonts[0] );
     }
 
-    cff_encoding_done( &font->encoding );
+    if ( font->encoding )
+    {
+      cff_encoding_done( font->encoding );
+      FT_FREE( font->encoding );
+    }
     cff_charset_done( &font->charset, font->stream );
     cff_vstore_done( &font->vstore, memory );
 
