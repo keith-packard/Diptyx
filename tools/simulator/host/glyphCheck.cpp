@@ -141,6 +141,19 @@ void glyphCheck(const std::string &arguments)
             state = "short";
         }
         all.add(&one.value, sizeof one.value);
+        // $DUODECIMO_GLYPH_METRICS: the glyph's metrics and its rows, to see how two builds differ.
+        if (getenv("DUODECIMO_GLYPH_METRICS")) {
+            try {
+                const OutlineFont::Glyph &glyph = font->glyphById((uint32_t)index, gray);
+                printf("metrics: %ld advance %d left %d top %d width %d rows %d\n", index, glyph.advance, glyph.left, glyph.top,
+                       glyph.width, glyph.rows);
+                for (int row = 0; glyph.bits && row < glyph.rows; row++) {
+                    for (int column = 0; column < glyph.width; column++) putchar(" .+#"[glyph.level(row, column) & 3]);
+                    putchar('\n');
+                }
+            } catch (const std::bad_alloc &) {
+            }
+        }
         if (trace) printf("glyph: %s %d %s %ld %016llx %s\n", path.c_str(), pixels, gray ? "gray" : "mono", index,
                           (unsigned long long)one.value, state);
     }
