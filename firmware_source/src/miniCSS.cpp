@@ -1418,9 +1418,17 @@ const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
             memoStats.evicted(memo.entries.size());
             memo.clear();
         }
-        memoized = memo.entries.emplace(memoKey, Data::Computed{}).first;
-        memo.filling = &memoized->second;
-        memo.bytes += MEMO_ENTRY + memoKey.size();
+        // A memo that cannot take the entry is not a shortage: the style is computed and
+        // returned all the same, unkept (Pargin's chapter 28 was cut short, measured, then
+        // drawn whole, as the kept pool refused the memo's copy).
+        try {
+            memoized = memo.entries.emplace(memoKey, Data::Computed{}).first;
+            memo.filling = &memoized->second;
+            memo.bytes += MEMO_ENTRY + memoKey.size();
+        } catch (const std::bad_alloc &) {
+            memoize = false;
+            memoized = memo.entries.end();
+        }
     }
     StyleMap &folding = work.styles;
     std::vector<uint64_t> &ranks = work.ranks;
@@ -1507,8 +1515,15 @@ const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
     memoized->second.contextFree = contextFree;
     if (!contextFree) return folding;
     StyleMap &styles = memoized->second.styles;
-    styles = folding;
-    styles.shrink();
+    try {
+        styles = folding;
+        styles.shrink();
+    } catch (const std::bad_alloc &) {
+        memo.filling = nullptr;
+        memo.bytes -= MEMO_ENTRY + memoKey.size();
+        memo.entries.erase(memoized);
+        return folding;
+    }
     memo.bytes += styles.bytes();
     memoStats.holds(memo.bytes, memo.entries.size());
     memo.answer = &memoized->second;
