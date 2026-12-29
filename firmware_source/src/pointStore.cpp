@@ -216,6 +216,10 @@ void ft_pstore_scale(FT_Int scale)
 
 void ft_pstore_reset(void)
 {
+    // The last glyph's points on the card are done with: its blocks are given up unwritten,
+    // so a glyph whose points past memory stayed in the stash's blocks never wrote the card.
+    morePoints.discard();
+    moreContours.discard();
     moveX = moveY = 0;
     drawScale = 1;
     storeFailed = false;

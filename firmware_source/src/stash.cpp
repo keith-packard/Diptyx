@@ -163,6 +163,18 @@ bool File::flush()
     return !broken;
 }
 
+void File::discard()
+{
+    if (!file) return;
+    Slot *t = table();
+    for (uint32_t i = 0; i < COUNT; i++)
+        if (t[i].owner == this && !t[i].pins) {
+            t[i].owner = nullptr;
+            t[i].changed = false;
+        }
+    length = 0;
+}
+
 void File::close()
 {
     if (!file) return;

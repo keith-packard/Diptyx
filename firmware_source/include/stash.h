@@ -59,6 +59,11 @@ public:
     bool isOpen() const { return file != nullptr; }
     // Its changed blocks written back.
     bool flush();
+    // Its contents forgotten: its blocks given up unwritten and its length none, so what is
+    // read before it is written again is zeros. For scratch whose contents are done with
+    // (the point store's, a glyph's points past those in memory): what never left the
+    // blocks never reaches the card.
+    void discard();
     // Bytes at an offset, read through its blocks: whether all of them were there.
     bool read(uint32_t at, void *out, uint32_t length);
     // Bytes written at an offset through its blocks, the file growing as it must.
