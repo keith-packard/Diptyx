@@ -389,6 +389,18 @@
 
     face->cvt_size = table_len / 2;
 
+#if TT_STREAMED_TABLES
+    /* Diptyx: the table is not loaded: its values, four bytes each     */
+    /* here (1 KB a Vera face, for as long as the face is open), are    */
+    /* wanted only as a size's CVT is scaled from them, and are read    */
+    /* from the font then (tt_size_run_prep).  A face with variations   */
+    /* applied would need them kept, to add its deltas to; none is.     */
+    face->cvt_offset = FT_STREAM_POS();
+    face->cvt        = NULL;
+    if ( face->cvt_size )
+      goto Exit;
+#endif
+
     if ( FT_QNEW_ARRAY( face->cvt, face->cvt_size ) )
       goto Exit;
 

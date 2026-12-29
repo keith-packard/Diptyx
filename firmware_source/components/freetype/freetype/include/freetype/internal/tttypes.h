@@ -1639,6 +1639,10 @@ FT_BEGIN_HEADER
     /* the original, unscaled, control value table */
     FT_ULong              cvt_size;
     FT_Int32*             cvt;
+    FT_ULong              cvt_offset;   /* Diptyx: where `cvt' is in the  */
+                                        /* font, read from there as a     */
+                                        /* size's is scaled when `cvt' is */
+                                        /* not loaded (TT_STREAMED_TABLES) */
 
 
     /************************************************************************

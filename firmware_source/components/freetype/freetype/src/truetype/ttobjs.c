@@ -1027,6 +1027,39 @@
     /* Scale the cvt values to the new ppem.            */
     /* By default, we use the y ppem value for scaling. */
     FT_TRACE6(( "CVT values:\n" ));
+#if TT_STREAMED_TABLES
+    /* Diptyx: from the font's table where it is, a few values at a */
+    /* time, when the face did not load it (tt_face_load_cvt).      */
+    if ( !face->cvt && exec->cvtSize )
+    {
+      FT_Stream  stream = face->root.stream;
+      FT_ULong   at     = face->cvt_offset;
+      FT_Byte    values[64];
+
+
+      for ( i = 0; i < exec->cvtSize; )
+      {
+        FT_UInt  count = (FT_UInt)FT_MIN( exec->cvtSize - i,
+                                          sizeof ( values ) / 2 );
+        FT_UInt  k;
+
+
+        if ( FT_STREAM_READ_AT( at, values, count * 2 ) )
+        {
+          size->cvt_ready = error;
+          return error;
+        }
+        at += count * 2;
+
+        for ( k = 0; k < count; k++, i++ )
+          exec->cvt[i] = FT_MulFix(
+                           (FT_Short)( ( values[2 * k] << 8 ) |
+                                         values[2 * k + 1]    ),
+                           size->ttmetrics.scale );
+      }
+    }
+    else
+#endif
     for ( i = 0; i < exec->cvtSize; i++ )
     {
       /* Unscaled CVT values are already stored in 26.6 format.            */
