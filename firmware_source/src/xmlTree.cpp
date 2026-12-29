@@ -360,6 +360,7 @@ private:
     XMLNode *current;
     std::vector<Level, Memory::In<Level, Memory::xml>> levels;   // as long as the document (xmlTree.h)
     Memory::XmlString text;
+    Memory::XmlString pieceRest;   // what follows a piece's cut, as it is passed on (flushPiece)
     bool textCdata = false;
     bool textFull = false;   // building the whole tree, the text has its fill (TREE_TEXT_MOST)
     bool done = false;
@@ -558,10 +559,10 @@ void Reader::flushPiece()
         if (amp != std::string::npos && amp > start && text.find(';', amp) >= cut) cut = amp;     // an entity reference
         if (cut <= start) cut = text.size();
     }
-    Memory::XmlString rest(text, cut);
+    pieceRest.assign(text, cut, Memory::XmlString::npos);
     text.resize(cut);
     flushText(textCdata);
-    text.swap(rest);
+    text.swap(pieceRest);   // each keeping its room
 }
 
 // Text ends at markup. White space alone before markup is not text, as TinyXML-2 has it, but
@@ -578,8 +579,11 @@ void Reader::flushText(bool cdata, bool closing)
         precedingWhitespace = true;
         return;
     }
+    // Copied, not swapped, so the reader's buffer keeps its room: a node kept in an element
+    // read whole handed back an empty one, and every text after grew it again by doubling
+    // (1.1 million blocks over the corpora). A recycled node keeps its own.
     XMLText *node = doc.newText();
-    node->text.swap(text);
+    node->text.assign(text);
     node->cdata = cdata;
     text.clear();
     child(node);
