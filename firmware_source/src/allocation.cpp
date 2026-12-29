@@ -852,11 +852,13 @@ bool Memory::Pool::resize(void *block, size_t bytes, void *&moved)
         moved = block;
         return true;
     }
-    // From the pool that holds it, if it has not ended, else the current one, else the heap;
-    // the old block kept, with moved null, if there is no room anywhere.
+    // From the pool that holds it, if it has not ended, else the current one, else the heap
+    // where it may be used (heapAllowed); the old block kept, with moved null, if there is no
+    // room anywhere. Moved to the heap where it may not be, FreeType's block could never grow
+    // again while drawing, and every glyph after was short with no refusal logged.
     Slot &s = slots[pageInfo[page].slot];
     void *grown = s.pool ? s.pool->allocate(bytes) : take(bytes);
-    if (!grown) grown = Memory::allocate(bytes);
+    if (!grown) grown = heapOtherwise(bytes);
     if (grown) {
         memcpy(grown, block, had);
         give(block);
