@@ -3353,10 +3353,17 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
         mz_zip_array m_sorted_central_dir_offsets;
 
         /* Diptyx: under MZ_ZIP_FLAG_DIRECTORY_ON_DEMAND, m_central_dir holds one entry, the
-           one m_cdh_index names, and m_name_hashes each entry's name's hash (mz_zip_name_hash). */
+           one m_cdh_index names, read from m_cdh_ofs within the directory. Nothing is held for
+           each entry: the places of a few recently read (m_known, replaced in turn) are kept,
+           and any other is found by walking the directory on the card from the nearest one
+           before it; a name not among them, by reading each entry in turn. A place and a
+           name's hash for every entry grew with the book (4.4 KB of What If?'s book pool on
+           the X3, where it ran short). */
         mz_bool m_on_demand;
         mz_uint32 m_cdh_index;
-        mz_zip_array m_name_hashes;
+        mz_uint32 m_cdh_ofs;
+        struct { mz_uint32 index, ofs, hash; } m_known[16];
+        mz_uint m_known_next;
         mz_uint32 m_cdir_size;
 
         /* The flags passed in when the archive is initially opened. */
@@ -3556,9 +3563,14 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
         MZ_ZIP_ARRAY_SET_ELEMENT_SIZE(&pZip->m_pState->m_central_dir, sizeof(mz_uint8));
         MZ_ZIP_ARRAY_SET_ELEMENT_SIZE(&pZip->m_pState->m_central_dir_offsets, sizeof(mz_uint32));
         MZ_ZIP_ARRAY_SET_ELEMENT_SIZE(&pZip->m_pState->m_sorted_central_dir_offsets, sizeof(mz_uint32));
-        MZ_ZIP_ARRAY_SET_ELEMENT_SIZE(&pZip->m_pState->m_name_hashes, sizeof(mz_uint32)); /* Diptyx */
         pZip->m_pState->m_on_demand = (flags & MZ_ZIP_FLAG_DIRECTORY_ON_DEMAND) != 0;    /* Diptyx */
         pZip->m_pState->m_cdh_index = MZ_UINT32_MAX;                                       /* Diptyx */
+        {   /* Diptyx: no entry's place known yet */
+            mz_uint k;
+            for (k = 0; k < sizeof(pZip->m_pState->m_known) / sizeof(pZip->m_pState->m_known[0]); k++)
+                pZip->m_pState->m_known[k].index = MZ_UINT32_MAX;
+            pZip->m_pState->m_known_next = 0;
+        }
         pZip->m_pState->m_init_flags = flags;
         pZip->m_pState->m_zip64 = MZ_FALSE;
         pZip->m_pState->m_zip64_has_extended_info_fields = MZ_FALSE;
@@ -3914,8 +3926,7 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
             /* Read the entire central directory into a heap block, and allocate another heap block to hold the unsorted central dir file record offsets, and possibly another to hold the sorted indices. */
             /* Diptyx: on demand, a block for one entry at a time, and one for the names' hashes. */
             if ((!on_demand && !mz_zip_array_resize(pZip, &pZip->m_pState->m_central_dir, cdir_size, MZ_FALSE)) ||
-                (on_demand && !mz_zip_array_resize(pZip, &pZip->m_pState->m_name_hashes, pZip->m_total_files, MZ_FALSE)) ||
-                (!mz_zip_array_resize(pZip, &pZip->m_pState->m_central_dir_offsets, pZip->m_total_files, MZ_FALSE)))
+                (!on_demand && !mz_zip_array_resize(pZip, &pZip->m_pState->m_central_dir_offsets, pZip->m_total_files, MZ_FALSE)))
                 return mz_zip_set_error(pZip, MZ_ZIP_ALLOC_FAILED);
 
             if (sort_central_dir)
@@ -3941,10 +3952,8 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
                     if (!mz_zip_read_cdh(pZip, cdir_size - n, n))
                         return MZ_FALSE;
                     p = (const mz_uint8 *)pZip->m_pState->m_central_dir.m_p;
-                    MZ_ZIP_ARRAY_ELEMENT(&pZip->m_pState->m_central_dir_offsets, mz_uint32, i) = cdir_size - n;
-                    MZ_ZIP_ARRAY_ELEMENT(&pZip->m_pState->m_name_hashes, mz_uint32, i) =
-                        mz_zip_name_hash((const char *)p + MZ_ZIP_CENTRAL_DIR_HEADER_SIZE, MZ_READ_LE16(p + MZ_ZIP_CDH_FILENAME_LEN_OFS));
                     pZip->m_pState->m_cdh_index = i;
+                    pZip->m_pState->m_cdh_ofs = cdir_size - n;
                 }
 
                 if ((n < MZ_ZIP_CENTRAL_DIR_HEADER_SIZE) || (MZ_READ_LE32(p) != MZ_ZIP_CENTRAL_DIR_HEADER_SIG))
@@ -4093,7 +4102,6 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
             mz_zip_array_clear(pZip, &pState->m_central_dir);
             mz_zip_array_clear(pZip, &pState->m_central_dir_offsets);
             mz_zip_array_clear(pZip, &pState->m_sorted_central_dir_offsets);
-            mz_zip_array_clear(pZip, &pState->m_name_hashes); /* Diptyx */
 
 #ifndef MINIZ_NO_STDIO
             if (pState->m_pFile)
@@ -4303,6 +4311,65 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
 
 #endif /* #ifndef MINIZ_NO_STDIO */
 
+    /* Diptyx: on demand, an entry a name was found at is remembered among the few kept,
+       replacing the one kept longest unless it is already there (each entry read is not:
+       walking the directory for one name would leave only the walk's last entries). */
+    static void mz_zip_remember(mz_zip_internal_state *pState, mz_uint32 index, mz_uint32 ofs, mz_uint32 hash)
+    {
+        const mz_uint n = sizeof(pState->m_known) / sizeof(pState->m_known[0]);
+        mz_uint k;
+        for (k = 0; k < n; k++)
+            if (pState->m_known[k].index == index)
+                return;
+        pState->m_known[pState->m_known_next].index = index;
+        pState->m_known[pState->m_known_next].ofs = ofs;
+        pState->m_known[pState->m_known_next].hash = hash;
+        pState->m_known_next = (pState->m_known_next + 1) % n;
+    }
+
+    /* Diptyx: on demand, where entry file_index begins in the directory: the entry after the
+       one read, one remembered, or found by walking from the nearest known entry before it
+       (the directory's start at worst), each step reading only an entry's fixed header for
+       the lengths that follow it. */
+    static mz_bool mz_zip_entry_place(mz_zip_archive *pZip, mz_uint32 file_index, mz_uint32 *pOfs)
+    {
+        mz_zip_internal_state *pState = pZip->m_pState;
+        const mz_uint n = sizeof(pState->m_known) / sizeof(pState->m_known[0]);
+        mz_uint32 index = 0, ofs = 0;
+        mz_uint k;
+        if (pState->m_cdh_index != MZ_UINT32_MAX && pState->m_cdh_index + 1 == file_index)
+        {
+            *pOfs = pState->m_cdh_ofs + (mz_uint32)pState->m_central_dir.m_size;
+            return MZ_TRUE;
+        }
+        if (pState->m_cdh_index != MZ_UINT32_MAX && pState->m_cdh_index < file_index)
+            index = pState->m_cdh_index, ofs = pState->m_cdh_ofs;
+        for (k = 0; k < n; k++)
+        {
+            if (pState->m_known[k].index == file_index)
+            {
+                *pOfs = pState->m_known[k].ofs;
+                return MZ_TRUE;
+            }
+            if (pState->m_known[k].index < file_index && pState->m_known[k].index >= index)
+                index = pState->m_known[k].index, ofs = pState->m_known[k].ofs;
+        }
+        while (index < file_index)
+        {
+            mz_uint8 header[MZ_ZIP_CENTRAL_DIR_HEADER_SIZE];
+            if ((mz_uint64)ofs + MZ_ZIP_CENTRAL_DIR_HEADER_SIZE > pState->m_cdir_size ||
+                pZip->m_pRead(pZip->m_pIO_opaque, pZip->m_central_directory_file_ofs + ofs, header, sizeof header) != sizeof header)
+                return mz_zip_set_error(pZip, MZ_ZIP_FILE_READ_FAILED);
+            if (MZ_READ_LE32(header) != MZ_ZIP_CENTRAL_DIR_HEADER_SIG)
+                return mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
+            ofs += MZ_ZIP_CENTRAL_DIR_HEADER_SIZE + MZ_READ_LE16(header + MZ_ZIP_CDH_FILENAME_LEN_OFS) +
+                   MZ_READ_LE16(header + MZ_ZIP_CDH_EXTRA_LEN_OFS) + MZ_READ_LE16(header + MZ_ZIP_CDH_COMMENT_LEN_OFS);
+            index++;
+        }
+        *pOfs = ofs;
+        return MZ_TRUE;
+    }
+
     static MZ_FORCEINLINE const mz_uint8 *mz_zip_get_cdh(mz_zip_archive *pZip, mz_uint file_index)
     {
         if ((!pZip) || (!pZip->m_pState) || (file_index >= pZip->m_total_files))
@@ -4313,10 +4380,11 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
             mz_zip_internal_state *pState = pZip->m_pState;
             if (pState->m_cdh_index != file_index)
             {
-                mz_uint32 ofs = MZ_ZIP_ARRAY_ELEMENT(&pState->m_central_dir_offsets, mz_uint32, file_index);
-                if (!mz_zip_read_cdh(pZip, ofs, (mz_uint64)pState->m_cdir_size - ofs))
+                mz_uint32 ofs;
+                if (!mz_zip_entry_place(pZip, file_index, &ofs) || !mz_zip_read_cdh(pZip, ofs, (mz_uint64)pState->m_cdir_size - ofs))
                     return NULL;
                 pState->m_cdh_index = file_index;
+                pState->m_cdh_ofs = ofs;
             }
             return (const mz_uint8 *)pState->m_central_dir.m_p;
         }
@@ -4418,7 +4486,9 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
 
         /* Extract fields from the central directory record. */
         pStat->m_file_index = file_index;
-        pStat->m_central_dir_ofs = MZ_ZIP_ARRAY_ELEMENT(&pZip->m_pState->m_central_dir_offsets, mz_uint32, file_index);
+        /* Diptyx: on demand, the entry read is this one (p is it). */
+        pStat->m_central_dir_ofs = pZip->m_pState->m_on_demand ? pZip->m_pState->m_cdh_ofs
+                                                                 : MZ_ZIP_ARRAY_ELEMENT(&pZip->m_pState->m_central_dir_offsets, mz_uint32, file_index);
         pStat->m_version_made_by = MZ_READ_LE16(p + MZ_ZIP_CDH_VERSION_MADE_BY_OFS);
         pStat->m_version_needed = MZ_READ_LE16(p + MZ_ZIP_CDH_VERSION_NEEDED_OFS);
         pStat->m_bit_flag = MZ_READ_LE16(p + MZ_ZIP_CDH_BIT_FLAG_OFS);
@@ -4630,14 +4700,30 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
         if (comment_len > MZ_UINT16_MAX)
             return mz_zip_set_error(pZip, MZ_ZIP_INVALID_PARAMETER);
 
-        /* Diptyx: on demand, only the entries whose names hash as this one's are read, unless
-           part of the name is ignored or the comment must match. */
+        /* Diptyx: on demand, the entries remembered whose names hash as this one's are tried
+           first (pass 0), then every entry in turn (pass 1), unless part of the name is ignored
+           or the comment must match. The walk begins after the entry last read and wraps
+           around, so names asked for in the directory's order (a book's loading passes, which
+           follow its manifest) each cost an entry or two: walked from the start, each cost the
+           directory up to it, and opening a book of 500 files read 125,000 entries. */
         mz_bool by_hash = pZip->m_pState->m_on_demand && !(flags & MZ_ZIP_FLAG_IGNORE_PATH) && !pComment;
         mz_uint32 name_hash = by_hash ? mz_zip_name_hash(pName, name_len) : 0;
-        for (file_index = 0; file_index < pZip->m_total_files; file_index++)
+        const mz_uint known_count = sizeof(pZip->m_pState->m_known) / sizeof(pZip->m_pState->m_known[0]);
+        const mz_uint32 total = pZip->m_total_files;
+        mz_uint32 start = 0, step = 0;
+        if (pZip->m_pState->m_on_demand && pZip->m_pState->m_cdh_index != MZ_UINT32_MAX && total)
+            start = (pZip->m_pState->m_cdh_index + 1) % total;
+        mz_uint pass, k = 0;
+        for (pass = by_hash ? 0 : 1; pass < 2; pass++)
+        for (file_index = pass == 0 ? 0 : start; pass == 0 ? k < known_count : step < total;
+             pass == 0 ? (void)k++ : (void)(step++, file_index = (file_index + 1) % total))
         {
-            if (by_hash && MZ_ZIP_ARRAY_ELEMENT(&pZip->m_pState->m_name_hashes, mz_uint32, file_index) != name_hash)
-                continue;
+            if (pass == 0)
+            {
+                if (pZip->m_pState->m_known[k].index == MZ_UINT32_MAX || pZip->m_pState->m_known[k].hash != name_hash)
+                    continue;
+                file_index = pZip->m_pState->m_known[k].index;
+            }
             const mz_uint8 *pHeader = mz_zip_get_cdh(pZip, file_index); /* Diptyx: read on demand */
             if (!pHeader)
                 return MZ_FALSE;
@@ -4666,6 +4752,8 @@ static int mz_stat64(const char *path, struct __stat64 *buffer)
             }
             if ((filename_len == name_len) && (mz_zip_string_equal(pName, pFilename, filename_len, flags)))
             {
+                if (by_hash) /* Diptyx */
+                    mz_zip_remember(pZip->m_pState, file_index, pZip->m_pState->m_cdh_ofs, name_hash);
                 if (pIndex)
                     *pIndex = file_index;
                 return MZ_TRUE;
