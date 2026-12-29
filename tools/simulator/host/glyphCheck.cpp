@@ -21,7 +21,7 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
  * THE SOFTWARE.
  */
-// "glyphs FONT PIXELS [gray] [from FIRST] [to LAST]": every glyph of a font (a built-in face,
+// "glyphs FONT PIXELS [gray] [held] [from FIRST] [to LAST]": every glyph of a font (a built-in face,
 // "builtin:Vera.ttf", read in place, or a file, FONT#N for a face of a collection, read as
 // glyphs need it), by its index, loaded and drawn as the firmware draws it (OutlineFont, at
 // PIXELS to the em; with gray, the hinted outline as four levels
@@ -84,20 +84,34 @@ void glyphCheck(const std::string &arguments)
     std::string path, word;
     int pixels = 0;
     long from = 0, to = -1;
-    bool gray = false;
+    bool gray = false, hold = false;
     in >> path >> pixels;
     while (in >> word) {
         if (word == "gray") gray = true;
+        else if (word == "held") hold = true;
         else if (word == "from") in >> from;
         else if (word == "to") in >> to;
     }
     static const bool trace = getenv("DUODECIMO_GLYPH_TRACE") != nullptr;
     std::unique_ptr<OutlineFont> font(new OutlineFont());
-    if (pixels <= 0 || !Device::getInstance().renderer->fontHandler.openFontPath(*font, path) || !font->setPixelSize(pixels)) {
-        printf("glyphs: %s %d: not opened\n", path.c_str(), pixels);
+    bool opened = false, shortage = false;
+    try {
+        opened = pixels > 0 && Device::getInstance().renderer->fontHandler.openFontPath(*font, path) && font->setPixelSize(pixels);
+    } catch (const std::bad_alloc &) {
+        shortage = true;   // a face that cannot open for want of memory
+    }
+    if (!opened) {
+        printf("glyphs: %s %d: not opened%s\n", path.c_str(), pixels, shortage ? ", short of memory" : "");
         fflush(stdout);
         return;
     }
+    // "held": the font left open as the command ends, so "pools dump" after it shows what an
+    // open face holds.
+    struct Held {
+        std::unique_ptr<OutlineFont> &font;
+        bool keep;
+        ~Held() { if (keep) (void)font.release(); }
+    } held{font, hold};
     long count = font->faceGlyphs();
     if (to < 0 || to >= count) to = count - 1;
     Hash all;
