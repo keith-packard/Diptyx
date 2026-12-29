@@ -487,9 +487,9 @@ size_t StyleSheet::parseText(std::string_view css, int origin, const std::string
     return pos;
 }
 
-uint32_t StyleSheet::NamePool::add(const std::string &text)
+uint32_t StyleSheet::NamePool::add(std::string_view text)
 {
-    std::string name = text.size() < 1000 ? text : text.substr(0, 1000);
+    std::string_view name = text.substr(0, 1000);
     uint32_t need = (uint32_t)name.size() + 1;
     if (blocks.empty() || used == UINT32_MAX || used + need > sizes.back()) {
         // From 128 bytes, each block twice the last, to a kilobyte: a sheet's names began with a
@@ -501,7 +501,8 @@ uint32_t StyleSheet::NamePool::add(const std::string &text)
         used = 0;
     }
     uint32_t place = (uint32_t)((blocks.size() - 1) << 16) | used;
-    memcpy(blocks.back().get() + used, name.c_str(), need);
+    memcpy(blocks.back().get() + used, name.data(), name.size());
+    blocks.back()[used + name.size()] = 0;
     used += need;
     return place;
 }
@@ -690,29 +691,34 @@ struct StyleSheet::CardSheet {
             uint8_t position = byte(p);
             compound.firstChild = position & 1;
             compound.lastChild = position & 2;
-            std::string tag = string(p), id = string(p);
-            if (!tag.empty()) compound.tag = into.names.add(tag);
-            if (!id.empty()) compound.id = into.names.add(id);
+            // Each name read into the scratch string, which keeps its room, and copied once,
+            // into the names' block.
+            string(p, property);
+            if (!property.empty()) compound.tag = into.names.add(property);
+            bytes += property.size();
+            string(p, property);
+            if (!property.empty()) compound.id = into.names.add(property);
+            bytes += property.size();
             compound.classCount = (uint16_t)half(p);
             compound.classFirst = (uint32_t)into.classNames.size();
             for (int k = 0; k < compound.classCount && !failed; k++) {
-                std::string name = string(p);
-                into.classNames.push_back(into.names.add(name));
-                bytes += name.size() + 8;
+                string(p, property);
+                into.classNames.push_back(into.names.add(property));
+                bytes += property.size() + 8;
             }
             into.compounds.push_back(compound);
-            bytes += sizeof compound + tag.size() + id.size() + 2;
+            bytes += sizeof compound + 2;
         }
     }
 
     // Whether the rule at at matches element, its selector read alone into the probe layer,
     // which holds one rule's at a time; and whether it depends on where the element is. No
     // rule is kept: a match's declarations are folded from the card (declarations). One
-    // probe serves every sheet,
-    // as lookups come one at a time, and gives way as memory runs short (releaseCardSheets):
-    // one a sheet held a kilobyte of names each.
+    // probe serves every sheet, as lookups come one at a time (one a sheet held a kilobyte of
+    // names each), its chunks and names' block kept from rule to rule; it gives way as memory
+    // runs short between lookups (releaseProbe), and goes as the mode ends (endMode).
     // A pointer rather than a static: making a Data allocates, which can make memory short,
-    // whose handler (releaseCardSheets) would wait on a static's own initialization.
+    // whose handler (releaseProbe) would wait on a static's own initialization.
     static Data *&probeLayer()
     {
         static Data *layer = nullptr;
@@ -726,8 +732,9 @@ struct StyleSheet::CardSheet {
         Data *&layer = CardSheet::probeLayer();
         if (!layer) layer = new Data;
         Data &probeLayer = *layer;
-        probeLayer.compounds.clear();
-        probeLayer.classNames.clear();
+        // Its chunks and names' block kept: cleared, they were made again for every rule read.
+        probeLayer.compounds.reuse();
+        probeLayer.classNames.reuse();
         probeLayer.names.reuse();
         Rule rule;
         uint32_t declarations;
@@ -785,16 +792,14 @@ void StyleSheet::endMode()
 // give way to the cascade's own blocks in the caches' pool.)
 static Memory::Hold cascading;
 
-bool StyleSheet::releaseCardSheets()
+bool StyleSheet::releaseProbe()
 {
     if (cascading.held()) return false;
-    bool any = false;
-    if (Data *&probe = CardSheet::probeLayer()) {
-        delete probe;
-        probe = nullptr;
-        any = true;
-    }
-    return any;
+    Data *&probe = CardSheet::probeLayer();
+    if (!probe) return false;
+    delete probe;
+    probe = nullptr;
+    return true;
 }
 
 // A sheet as it is compiled for the card: its records written as its rules are parsed, the
@@ -1023,7 +1028,7 @@ bool StyleSheet::attachCard(const std::string &path)
         if (auto open = w.lock(); open && open->path == path) card = open;
     if (!card) {
         static bool registered = false;
-        if (!registered) Memory::onShortage(releaseCardSheets);
+        if (!registered) Memory::onShortage(releaseProbe);
         registered = true;
         card = std::make_shared<CardSheet>();
         if (!card->open(path, card->faces)) return false;

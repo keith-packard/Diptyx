@@ -63,6 +63,8 @@ public:
         chunks.clear();
         count = 0;
     }
+    // Emptied to be filled again, its chunks kept (the probe's, read anew for every rule).
+    void reuse() { count = 0; }
     template <typename Self, typename V>
     struct Iterator {
         Self *of;
@@ -208,7 +210,7 @@ private:
     struct Compiler;
     Compiler *compiling = nullptr;   // while a sheet is compiled for the card
     static std::vector<std::weak_ptr<CardSheet>> &cardSheets();
-    static bool releaseCardSheets();
+    static bool releaseProbe();
     bool attachCard(const std::string &path);
     // The sheet named card attached if it was compiled before (true), else its compiling
     // begun, if the card can take it; ended, the compiled sheet attached (finish) or dropped.
@@ -280,14 +282,16 @@ private:
             used = UINT32_MAX;
             return *this;
         }
-        uint32_t add(const std::string &name);
+        uint32_t add(std::string_view name);
         const char *at(uint32_t place) const { return blocks[place >> 16].get() + (place & 0xFFFF); }
         // Emptied for names anew, its first block kept (a pool no copy shares).
+        // Emptied to be written again, keeping its last block, the largest: kept to the first, a
+        // probe whose names passed it made new blocks for every rule it read.
         void reuse()
         {
             if (blocks.size() > 1) {
-                blocks.resize(1);
-                sizes.resize(1);
+                blocks.erase(blocks.begin(), blocks.end() - 1);
+                sizes.erase(sizes.begin(), sizes.end() - 1);
             }
             used = 0;
         }
