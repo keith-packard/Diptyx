@@ -1793,9 +1793,23 @@ bool HtmlParser::layoutBoxFloat(const xml::XMLElement &element, const Style &sty
 
 // Lay out the floated block into its box at (x, y), drawing it, then go back to where the
 // text was.
+//
+// The page's floats waiting are set aside while a box is laid out, and put back however it
+// ends: the layout's saves around the box copied them, those stored on the card made again,
+// and the copies ran short, leaving the box out (floats-x10). Floats the box adds were dropped
+// by the restores anyway, so the box sees no waiting floats and the page keeps its own.
+namespace {
+struct FloatsAside {
+  ContentParser *parser;
+  ContentParser::FloatQueue waiting;
+  explicit FloatsAside(ContentParser *parser) : parser(parser) { waiting.swap(parser->pageFloats); }
+  ~FloatsAside() { parser->pageFloats.swap(waiting); }
+};
+}
 bool HtmlParser::drawBox(const xml::XMLElement &element, int x, int y, int width)
 {
   int margin = contentParser->pageMargin();
+  FloatsAside aside{contentParser};
   State before = save();
   imagePresentOnPage = false;
   boxFloatElement = &element;
@@ -1973,6 +1987,8 @@ void HtmlParser::drawBoxAgain(const xml::XMLElement &element, const BoxSource &b
   // whatever page the layout has reached, or whether it has finished its pages.
   // A picture it draws is the page's (pageImagePresent), so the page is drawn again once the
   // picture is converted: kept past the restore.
+  // Set aside before the layout is saved, and put back after it is restored (FloatsAside).
+  FloatsAside aside{contentParser};
   struct Kept {
     HtmlParser &p;
     State before;
