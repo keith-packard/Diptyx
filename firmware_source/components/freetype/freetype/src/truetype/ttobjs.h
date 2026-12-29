@@ -231,6 +231,10 @@ FT_BEGIN_HEADER
     FT_Error           bytecode_ready;
     FT_Error           cvt_ready;
 
+    /* Diptyx: where its bytecode state was allocated, when that is not */
+    /* the face's memory: a hint slot's (TT_HintSlotRec, below).        */
+    FT_Memory          hint_memory;
+
 #endif /* TT_USE_BYTECODE_INTERPRETER */
 
   } TT_SizeRec;
@@ -264,6 +268,41 @@ FT_BEGIN_HEADER
   /* (allocation.cpp's POOL_CAPS); the glyph cache spares most runs.   */
 #define TT_HINTED_KEPT  2
 
+  /* Diptyx: without PSRAM, each of the sizes that keep their bytecode   */
+  /* state keeps it in a hint slot: memory set aside once, of            */
+  /* TT_HINT_SLOT_SIZE bytes, the state's blocks (the execution context  */
+  /* and its call stack, the function definitions, the storage area and  */
+  /* scaled CVT and a glyph program's copies of them, the twilight zone) */
+  /* taken from it one after another and given back all at once as the   */
+  /* size lets go of its state.  Making a size's state again, as text    */
+  /* changes faces within a page, then allocates nothing, and cannot be  */
+  /* refused.  A block the slot has no room for is taken from the face's */
+  /* memory as before (and freed there), so a font of any size works: a  */
+  /* slot is sized for the built-in faces, the largest of them DejaVu    */
+  /* Serif's italics, 5.7 KB with their 141 function definitions.        */
+  /*                                                                     */
+  /* And the interpreter's stack is on the C stack while a program runs  */
+  /* (TT_Run_Context), up to TT_STACK_ON_STACK elements, where the       */
+  /* driver kept one as deep as the deepest font declared (6 KB for the  */
+  /* Vera faces) for as long as any face was open: it holds nothing      */
+  /* between runs, and the task's stack has the room, as it has for the  */
+  /* rasterizer's pool, which is not in use at the same time.  A font    */
+  /* that declares a deeper stack has the driver's, as before.           */
+#if TT_SHARED_STACK
+#define TT_HINT_SLOT_SIZE  6144
+#define TT_STACK_ON_STACK  1600
+
+  typedef struct  TT_HintSlotRec_
+  {
+    struct FT_MemoryRec_ memory;   /* what allocates from the slot */
+    FT_Memory            heap;     /* the memory beyond it         */
+    FT_Byte*             base;
+    FT_ULong             used;
+    struct TT_SizeRec_*  owner;    /* the size whose state it holds */
+
+  } TT_HintSlotRec, *TT_HintSlot;
+#endif
+
   typedef struct  TT_DriverRec_
   {
     FT_DriverRec  root;
@@ -282,6 +321,9 @@ FT_BEGIN_HEADER
     /* last first; hinting another releases the last's               */
     /* (tt_size_release_bytecode).                                     */
     struct TT_SizeRec_*  hinted[TT_HINTED_KEPT];
+
+    /* Diptyx: and where each keeps it (above). */
+    TT_HintSlotRec  hint_slots[TT_HINTED_KEPT];
 #endif
 
   } TT_DriverRec;

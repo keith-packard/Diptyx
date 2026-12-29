@@ -1025,8 +1025,9 @@ int main(int argc, char **argv)
 #if BOARD_PSRAM
             static const size_t FONT_MEMORY = 0;   // not the X3: it has none of these
 #else
+            // And FreeType's two hint slots, 6 KB each (its ttobjs.h, TT_HINT_SLOT_SIZE).
             static const size_t FONT_MEMORY = BOARD_GLYPH_POINTS * 25 + BOARD_GLYPH_CONTOURS * 2 + 8 * 16 + BOARD_GLYPH_RING +
-                                              256 * 2 + 4 * 40;
+                                              256 * 2 + 4 * 40 + 2 * 6144;
 #endif
             static const size_t X3_REGIONS[] = {163876 - FONT_MEMORY, 115616, 10152, 6804};
             i++;

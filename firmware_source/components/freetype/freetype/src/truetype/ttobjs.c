@@ -1068,10 +1068,141 @@
   }
 
 
+#if TT_SHARED_STACK
+
+  /* Diptyx: the hint slots (ttobjs.h): their memory, and the FT_Memory */
+  /* that allocates from one, a block after the last, and from the      */
+  /* face's memory once the slot is full.                               */
+  static FT_Long  tt_hint_words[TT_HINTED_KEPT]
+                               [TT_HINT_SLOT_SIZE / sizeof ( FT_Long )];
+
+
+  static FT_Bool
+  tt_hint_slot_holds( TT_HintSlot  slot,
+                      void*        block )
+  {
+    return FT_BOOL( (FT_Byte*)block >= slot->base                     &&
+                    (FT_Byte*)block <  slot->base + TT_HINT_SLOT_SIZE );
+  }
+
+
+  static void*
+  tt_hint_alloc( FT_Memory  memory,
+                 long       size )
+  {
+    TT_HintSlot  slot = (TT_HintSlot)memory->user;
+    FT_ULong     need = ( (FT_ULong)size + 7 ) & ~7UL;
+
+
+    if ( slot->used + need <= TT_HINT_SLOT_SIZE )
+    {
+      void*  block = slot->base + slot->used;
+
+
+      slot->used += need;
+      return block;
+    }
+
+    return slot->heap->alloc( slot->heap, size );
+  }
+
+
+  static void
+  tt_hint_free( FT_Memory  memory,
+                void*      block )
+  {
+    TT_HintSlot  slot = (TT_HintSlot)memory->user;
+
+
+    /* a slot's blocks are given back together (tt_hint_slot_release) */
+    if ( !tt_hint_slot_holds( slot, block ) )
+      slot->heap->free( slot->heap, block );
+  }
+
+
+  static void*
+  tt_hint_realloc( FT_Memory  memory,
+                   long       cur_size,
+                   long       new_size,
+                   void*      block )
+  {
+    TT_HintSlot  slot = (TT_HintSlot)memory->user;
+    void*        moved;
+
+
+    if ( !tt_hint_slot_holds( slot, block ) )
+      return slot->heap->realloc( slot->heap, cur_size, new_size, block );
+
+    if ( new_size <= cur_size )
+      return block;
+
+    moved = tt_hint_alloc( memory, new_size );
+    if ( moved )
+      FT_MEM_COPY( moved, block, cur_size );
+
+    return moved;
+  }
+
+
+  /* A slot no size holds, for `size': its memory, or NULL. */
+  static FT_Memory
+  tt_hint_slot_take( TT_Driver  driver,
+                     TT_Size    size )
+  {
+    int  i;
+
+
+    for ( i = 0; i < TT_HINTED_KEPT; i++ )
+    {
+      TT_HintSlot  slot = &driver->hint_slots[i];
+
+
+      if ( slot->owner )
+        continue;
+
+      slot->memory.user    = slot;
+      slot->memory.alloc   = tt_hint_alloc;
+      slot->memory.free    = tt_hint_free;
+      slot->memory.realloc = tt_hint_realloc;
+      slot->heap           = size->root.face->memory;
+      slot->base           = (FT_Byte*)tt_hint_words[i];
+      slot->used           = 0;
+      slot->owner          = size;
+
+      return &slot->memory;
+    }
+
+    return NULL;
+  }
+
+
+  static void
+  tt_hint_slot_release( TT_Driver  driver,
+                        TT_Size    size )
+  {
+    int  i;
+
+
+    for ( i = 0; i < TT_HINTED_KEPT; i++ )
+      if ( driver->hint_slots[i].owner == size )
+      {
+        driver->hint_slots[i].owner = NULL;
+        driver->hint_slots[i].used  = 0;
+      }
+
+    size->hint_memory = NULL;
+  }
+
+#endif /* TT_SHARED_STACK */
+
+
   static void
   tt_size_done_bytecode( TT_Size  size )
   {
-    FT_Memory       memory = size->root.face->memory;
+    /* Diptyx: its state is freed where it was allocated: in a hint */
+    /* slot (ttobjs.h), or the face's memory.                       */
+    FT_Memory       memory = size->hint_memory ? size->hint_memory
+                                               : size->root.face->memory;
     TT_ExecContext  exec   = size->context;
 
 
@@ -1088,7 +1219,8 @@
       if ( --driver->stackUsers <= 0 )
       {
         driver->stackUsers = 0;
-        FT_FREE( driver->stack );
+        ft_mem_free( size->root.face->memory, driver->stack );
+        driver->stack     = NULL;
         driver->stackSize = 0;
       }
 #else
@@ -1102,6 +1234,11 @@
 
     /* twilight zone */
     tt_glyphzone_done( memory, &size->twilight );
+
+#if TT_SHARED_STACK
+    /* Diptyx: and its slot is another size's to take. */
+    tt_hint_slot_release( (TT_Driver)size->root.face->driver, size );
+#endif
   }
 
 
@@ -1131,9 +1268,23 @@
     TT_ExecContext  exec;
 
 
-    exec = TT_New_Context( (TT_Driver)face->root.driver );
+#if TT_SHARED_STACK
+    /* Diptyx: in a hint slot, if one is free (ttobjs.h): the sizes */
+    /* that keep their state are no more than the slots.            */
+    size->hint_memory = tt_hint_slot_take( (TT_Driver)face->root.driver,
+                                           size );
+    if ( size->hint_memory )
+      memory = size->hint_memory;
+#endif
+
+    exec = tt_new_context_in( (TT_Driver)face->root.driver, memory );
     if ( !exec )
+    {
+#if TT_SHARED_STACK
+      tt_hint_slot_release( (TT_Driver)face->root.driver, size );
+#endif
       return FT_THROW( Could_Not_Find_Context );
+    }
 
     size->context = exec;
 #if TT_SHARED_STACK
@@ -1192,11 +1343,18 @@
       TT_Driver  driver = (TT_Driver)face->root.driver;
 
 
-      if ( driver->stackSize < exec->stackSize )
+      /* Diptyx: only a stack too deep for the C stack (TT_Run_Context), */
+      /* from the face's memory, as it outlasts the size.                */
+      if ( exec->stackSize > TT_STACK_ON_STACK   &&
+           driver->stackSize < exec->stackSize   )
       {
-        if ( FT_QREALLOC( driver->stack,
-                          driver->stackSize * (FT_Long)sizeof ( FT_Long ),
-                          exec->stackSize * (FT_Long)sizeof ( FT_Long ) ) )
+        driver->stack = (FT_Long*)ft_mem_qrealloc( face->root.memory,
+                                                   sizeof ( FT_Long ),
+                                                   driver->stackSize,
+                                                   exec->stackSize,
+                                                   driver->stack,
+                                                   &error );
+        if ( error )
           goto Fail;
         driver->stackSize = exec->stackSize;
       }

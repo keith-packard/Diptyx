@@ -463,6 +463,12 @@ FT_BEGIN_HEADER
   FT_EXPORT( TT_ExecContext )
   TT_New_Context( TT_Driver  driver );
 
+  /* Diptyx: the same, allocated (and later freed) with `memory', a */
+  /* size's hint slot (ttobjs.h).                                   */
+  FT_LOCAL( TT_ExecContext )
+  tt_new_context_in( TT_Driver  driver,
+                     FT_Memory  memory );
+
 
   FT_LOCAL( void )
   TT_Done_Context( TT_ExecContext  exec );

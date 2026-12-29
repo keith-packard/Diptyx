@@ -348,7 +348,15 @@
   FT_EXPORT_DEF( TT_ExecContext )
   TT_New_Context( TT_Driver  driver )
   {
-    FT_Memory  memory;
+    return driver ? tt_new_context_in( driver, driver->root.root.memory )
+                  : NULL;
+  }
+
+
+  FT_LOCAL_DEF( TT_ExecContext )
+  tt_new_context_in( TT_Driver  driver,
+                     FT_Memory  memory )
+  {
     FT_Error   error;
 
     TT_ExecContext     exec = NULL;
@@ -357,8 +365,6 @@
 
     if ( !driver )
       goto Fail;
-
-    memory = driver->root.root.memory;
 
     /* allocate object and zero everything inside */
     if ( FT_NEW( exec ) )
@@ -7703,6 +7709,23 @@
     exec->callTop = 0;
 
     exec->instruction_trap = FALSE;
+
+#if TT_SHARED_STACK
+    /* Diptyx: the interpreter's stack on the C stack for the run, as */
+    /* deep as the font declares (ttobjs.h); it holds nothing after.  */
+    if ( exec->stackSize <= TT_STACK_ON_STACK )
+    {
+      FT_Long   on_stack[exec->stackSize];
+      FT_Error  error;
+
+
+      exec->stack = on_stack;
+      error       = exec->interpreter( exec );
+      exec->stack = NULL;
+
+      return error;
+    }
+#endif
 
     return exec->interpreter( exec );
   }
