@@ -320,9 +320,11 @@ public:
     std::vector<fontFamily> families;
     bool uniFontEnabled = false; // the book font is the built-in Unifont, as in safe boot
     OutlineFont outline; // the current font's regular face, which also sets the line metrics
+    // Open a font by its path: a built-in face ("builtin:Vera.ttf") in place, a book's own
+    // ("book:PATH") from the card's cache, or a file, read as glyphs need it.
+    bool openFontPath(OutlineFont &font, const std::string &path);
 
 private:
-    bool openFontPath(OutlineFont &font, const std::string &path);
     std::vector<std::pair<const void *, BookFonts>> bookFontSources;
     // The face textFace chose for the last style, as text comes in long runs of one style.
     struct LastFace {

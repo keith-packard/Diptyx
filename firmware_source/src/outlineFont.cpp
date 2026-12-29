@@ -807,6 +807,11 @@ uint32_t OutlineFont::glyphIndex(int codepoint)
     return index;
 }
 
+long OutlineFont::faceGlyphs() const
+{
+    return face ? face->num_glyphs : 0;
+}
+
 int OutlineFont::unitsPerEm() const
 {
     return face ? face->units_per_EM : 0;

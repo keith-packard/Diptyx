@@ -315,6 +315,8 @@ static void putBack(const std::string &command)
     yielded = true;
 }
 
+void glyphCheck(const std::string &arguments);   // host/glyphCheck.cpp
+
 static void run(const std::string &command)
 {
     Device &device = Device::getInstance();
@@ -363,6 +365,10 @@ static void run(const std::string &command)
         printf("\n");
         fflush(stdout);
         Memory::Region::report();
+    } else if (command.rfind("glyphs ", 0) == 0) {
+        // "glyphs FONT PIXELS [gray] [from FIRST] [to LAST]": every glyph of a font drawn and
+        // hashed (host/glyphCheck.cpp).
+        glyphCheck(command.substr(7));
     } else if (command == "faces") {   // TEMPORARY
         OutlineFont::report();
         fflush(stdout);
