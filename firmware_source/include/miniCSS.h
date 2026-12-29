@@ -405,8 +405,10 @@ private:
     };
     std::shared_ptr<const Data> data;
     Data &writable();
-    // computed's working buffers, kept so it rarely allocates. Copies of a sheet start without
-    // them, since they hold nothing between calls.
+    // The cascade's working buffers, one set for every sheet, as lookups come one at a time:
+    // made, and their arrays reserved, once, in the lasting pool (sharedWork). One a sheet,
+    // reserved at its first lookup in kept, was refused as kept filled, and tried again at every
+    // lookup after (Children of Anguish and Anarchy: 2,866 chapters cut short).
     struct Work {
         StyleMap styles; // the result for an element not memoized
         StyleMap firstLetter;
@@ -414,13 +416,9 @@ private:
         // Each entry's rank in the style being folded (StyleSheet::fold): the declaration of
         // the highest kept, so the matching rules are never gathered, however many there are.
         std::vector<uint64_t> ranks;
-        // Without PSRAM, styles' and ranks' arrays are made for ENTRIES at the first cascade,
-        // rather than grown in kept, where each larger copy left a hole too small for the next.
+        // styles' and ranks' arrays are made for ENTRIES at once, rather than grown, where each
+        // larger copy left a hole too small for the next.
         static constexpr size_t ENTRIES = 24;
-        bool reserved = false;
-        Work() = default;
-        Work(const Work &) {}
-        Work &operator=(const Work &) { return *this; }
     };
-    mutable Work work;
+    static Work &sharedWork();
 };

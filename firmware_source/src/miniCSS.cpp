@@ -1358,8 +1358,27 @@ bool StyleSheet::Data::Memo::release()
     return true;
 }
 
+// A pointer rather than a static, as the probe's (CardSheet::probeLayer): made as a lookup
+// first needs it, which could run short, whose handler must not wait on a static's guard.
+StyleSheet::Work &StyleSheet::sharedWork()
+{
+    static Work *work = nullptr;
+    if (!work) {
+        Memory::Region::Use region(Memory::lasting);
+        std::unique_ptr<Work> made(new Work);
+        made->styles.reserve(Work::ENTRIES);
+        made->firstLetter.reserve(Work::ENTRIES);
+        made->ranks.reserve(Work::ENTRIES);
+        made->memoKey.reserve(64);
+        made->key.reserve(64);
+        work = made.release();
+    }
+    return *work;
+}
+
 const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
 {
+    Work &work = sharedWork();
     ProfileSpan span(PROFILE_STYLE);
     Memory::Hold::Guard busy(cascading);   // the card's rules read here stay while they are matched
     // The memo's entries, the rules read from the card, and the work buffers they are made
@@ -1423,11 +1442,6 @@ const StyleMap &StyleSheet::computed(const xml::XMLElement &element) const
     std::vector<uint64_t> &ranks = work.ranks;
     folding.clear();
     ranks.clear();
-    if (!BOARD_PSRAM && !work.reserved) {
-        folding.reserve(Work::ENTRIES);
-        ranks.reserve(Work::ENTRIES);
-        work.reserved = true;
-    }
     // A figure by its ARIA role (Project Gutenberg's <div role="figure">, a picture and its
     // caption) is kept together as <figure> is, at the reader's origin, which the book's
     // rules override.
@@ -1540,6 +1554,7 @@ void StyleSheet::fold(StyleMap &styles, std::vector<uint64_t> &ranks, const Styl
 const StyleMap &StyleSheet::firstLetter(const xml::XMLElement &element) const
 {
     Memory::Hold::Guard busy(cascading);   // as computed's
+    Work &work = sharedWork();
     Memory::Region::Use region(Memory::kept);
     StyleMap &styles = work.firstLetter;
     std::vector<uint64_t> &ranks = work.ranks;
