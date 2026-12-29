@@ -102,7 +102,7 @@ static void psramFree(FT_Memory, void *block)
     counted(block, -1);
     if (!Memory::Region::give(block)) free(block);
 }
-static void *psramRealloc(FT_Memory memory, long, long newSize, void *block)
+static void *psramRealloc(FT_Memory memory, long currentSize, long newSize, void *block)
 {
     // A new block (FreeType reallocates null to allocate): from its pool, as psramAlloc.
     if (!block) return psramAlloc(memory, newSize);
@@ -115,6 +115,17 @@ static void *psramRealloc(FT_Memory memory, long, long newSize, void *block)
         if (Memory::heapAllowed()) {
             moved = heap_caps_realloc(block, newSize, MALLOC_CAP_CONTENT);
             if (!moved) moved = Memory::reallocate(block, newSize);
+        } else {
+            // And where it may not, a block that is in the heap (it was grown once when its
+            // pool had no room, and moved there) is brought back to the pool to grow: left
+            // in the heap it could never grow again while drawing, and every glyph that
+            // needed it to was short of memory whatever the pool then had free.
+            counted(block, 1);
+            moved = psramAlloc(memory, newSize);
+            if (!moved) return nullptr;
+            memcpy(moved, block, (size_t)std::min(currentSize, newSize));
+            psramFree(memory, block);
+            return moved;
         }
     }
     counted(moved ? moved : block, 1);
