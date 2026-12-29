@@ -1033,7 +1033,12 @@ static bool jpegHeader(ByteSource &source, stbi_diptyx_jpeg_info &info)
 bool Image::decodeWithStb(ByteSource &source, int shift, int targetW, int targetH)
 {
     StbRows rows{&source, this, targetW, targetH, nullptr};
+    // Short of memory whether stb_image was refused ("outofmem") or the rows' resampler was,
+    // which stops it as its caller ("stopped"): an allocation failed meanwhile, as
+    // writeMaster tells them.
+    const uint32_t failuresBefore = Memory::failures();
     if (!stbi_diptyx_jpeg_rows(&stbIo, &rows, shift, STB_BUDGET)) {
+        if (!strcmp(stbi_failure_reason(), "outofmem") || Memory::failures() != failuresBefore) decoderShort = true;
         ESP_LOGE(TAG, "JPEG decode failed, leaving the picture out: %s", stbi_failure_reason());
         std::vector<uint8_t>().swap(imageData);
         imageWidth = imageHeight = 0;
@@ -2411,10 +2416,13 @@ void Image::convertOwed()
         } catch (const std::bad_alloc &) {
             shortOfMemory = true;
         }
+        if (image.decoderShort) shortOfMemory = true;
         // Its decoder and the resampler together did not fit (a large PNG's window beside a
-        // page's rows of sums): decoded alone into its master on the card, then resized from
-        // the master alone, as a compiled book's pictures were.
+        // page's rows of sums, a progressive JPEG's map of its nonzero coefficients beside
+        // them): decoded alone into its master on the card, then resized from the master
+        // alone, as a compiled book's pictures were.
         if (shortOfMemory) {
+            image.decoderShort = false;
             try {
                 std::string master = image.masterPath();
                 if (!master.empty() && image.writeMaster(master) == Mastered::WRITTEN) {

@@ -146,6 +146,9 @@ private:
     std::string masterPath() const;
     // Set while a master is made: the decoder's reduction (a JPEG's shift) to decode at.
     int forcedShift = -1;
+    // Whether a decoder that reports its own failures (stb_image's) was refused memory, so
+    // the conversion was short of memory rather than given a picture it cannot decode.
+    bool decoderShort = false;
     void drawInBands(Renderer &renderer, int x, int y, int width, int height, bool page);
     // The picture cache's file for this picture at w by h, or empty if the picture cannot be
     // named (it is not in the book, or not on the card).
