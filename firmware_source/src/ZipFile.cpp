@@ -1,3 +1,4 @@
+#include <new>
 #include "byteSource.h"
 #include "board.h"
 #include "frame.h"
@@ -68,6 +69,15 @@ static void *zipAlloc(void *, size_t items, size_t size)
   if (bytes >= INFLATER_PIECE)
     if (void *lent = FrameLoan::take(bytes)) return lent;
   return memoryAllocate(bytes);
+}
+
+// A file that cannot be read for want of memory is not a file that is not there: the
+// shortage is thrown, to its recovery, so nothing is laid out without it (Dead Trees Give No
+// Shelter's first page, measured with its style sheet and drawn without it, as inflating
+// the sheet ran short in between).
+static void shortage(const mz_zip_archive &archive)
+{
+  if (archive.m_last_error == MZ_ZIP_ALLOC_FAILED) throw std::bad_alloc();
 }
 
 static void zipFree(void *, void *address)
@@ -466,16 +476,20 @@ std::unique_ptr<ByteSource> ZipFile::open_stream(const char *filename)
   }
   if (size <= INFLATE_WHOLE) {
     if (!data) data = static_cast<uint8_t *>(memoryAllocate(size + 1));
-    if (!data) return nullptr;
+    if (!data) throw std::bad_alloc();
     std::unique_ptr<ByteSource> source(new InflatedSource(data, size));
     if (!mz_zip_reader_extract_to_mem(&m_zip_archive, index, data, size, 0)) {
       ESP_LOGE(TAG, "cannot inflate %s: %s", filename, mz_zip_get_error_string(m_zip_archive.m_last_error));
+      shortage(m_zip_archive);
       return nullptr;
     }
     data[size] = 0;
     return source;
   }
   std::unique_ptr<ZipSource> source(new ZipSource(&m_zip_archive, index, (size_t)stat.m_uncomp_size));
-  if (!source->start()) return nullptr;
+  if (!source->start()) {
+    shortage(m_zip_archive);
+    return nullptr;
+  }
   return source;
 }
