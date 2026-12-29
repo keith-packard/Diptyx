@@ -89,6 +89,10 @@ inline bool breakBetween(int a, int b)
 {
     if (a == ' ' || b == ' ' || a == '\n' || b == '\n' || a == 0x00A0 || b == 0x00A0) return false;
     if (a == 0x200B) return true;
+    // After the typographic spaces, en quad to hair space but the figure space (UAX #14's BA),
+    // unless what follows may not begin a line (a French thin space before its "!" or ";"):
+    // table cells set an em space apart broke only where a line ran out, inside a number.
+    if (a >= 0x2000 && a <= 0x200A && a != 0x2007) return !noLineStart(b);
     return (eastAsianWide(a) || eastAsianWide(b) || a == 0xFFFC || b == 0xFFFC) && !noLineStart(b) && !noLineEnd(a);
 }
 // Scripts written without spaces between words, whose words only a dictionary finds (UAX
