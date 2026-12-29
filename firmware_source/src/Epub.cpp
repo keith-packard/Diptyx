@@ -2746,20 +2746,14 @@ uint8_t *EpubParser::get_item_contents(const std::string &item_href, size_t *siz
 
 long EpubParser::parseStyleSheet(const std::string &item_href, StyleSheet &sheet, const std::string &base)
 {
-  std::unique_ptr<ByteSource> stream = zip.open_stream(normalise_path(item_href).c_str());
-  if (!stream)
-  {
-    ESP_LOGE(TAG, "Failed to read item %s", item_href.c_str());
-    return -1;
-  }
-  itemStats.miss(stream->size());
-  ByteSource *source = stream.get();
+  std::string path = normalise_path(item_href);
   // Named for the card (StyleSheet::parseStream) by its bytes, as the zip gives their CRC-32
   // and size, and by the path its URLs are resolved against, which its compiled rules hold.
   std::string card;
   uint32_t crc;
-  size_t size;
-  if (zip.file_info(normalise_path(item_href).c_str(), crc, size))
+  size_t size = 0;
+  bool known = zip.file_info(path.c_str(), crc, size);
+  if (known)
   {
     uint32_t hash = 2166136261u;   // FNV-1a of the base
     for (unsigned char c : base) hash = (hash ^ c) * 16777619u;
@@ -2767,9 +2761,27 @@ long EpubParser::parseStyleSheet(const std::string &item_href, StyleSheet &sheet
     snprintf(name, sizeof name, "%08lx-%lu-%08lx", (unsigned long)crc, (unsigned long)size, (unsigned long)hash);
     card = name;
   }
-  sheet.parseStream([source](char *buffer, size_t size) { return source->read(reinterpret_cast<uint8_t *>(buffer), size); },
-                    base, card);
-  return (long)stream->size();
+  // Opened, and inflated, only as its text is first read: a sheet compiled for the card
+  // already is not read at all. Opened first, The Anatomy of Story's page_styles.css was
+  // inflated for each chapter it was linked from, and as memory ran short that cut each
+  // chapter short, 5,733 times.
+  std::unique_ptr<ByteSource> stream;
+  bool opened = false;
+  auto open = [&]() {
+    if (opened) return stream != nullptr;
+    opened = true;
+    stream = zip.open_stream(path.c_str());
+    if (!stream) ESP_LOGE(TAG, "Failed to read item %s", item_href.c_str());
+    else itemStats.miss(stream->size());
+    return stream != nullptr;
+  };
+  if (!known && !open()) return -1;
+  sheet.parseStream([&](char *buffer, size_t n) -> size_t {
+    if (!open()) return 0;
+    return stream->read(reinterpret_cast<uint8_t *>(buffer), n);
+  }, base, card);
+  if (opened && !stream) return -1;
+  return (long)(stream ? stream->size() : size);
 }
 
 int EpubParser::get_spine_items_count()
