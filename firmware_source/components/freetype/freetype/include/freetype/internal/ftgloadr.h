@@ -124,6 +124,41 @@ FT_BEGIN_HEADER
                                   (FT_UInt)(_contours) ) )
 
 
+  /* Diptyx: a loader's points, their tags, and its contours' ends,     */
+  /* each by its index among all the loader holds (the base glyph's     */
+  /* first, then the current one's, so a point of the current glyph is  */
+  /* `base.outline.n_points' past its own index).  A driver that reads  */
+  /* and writes them through these alone works as well where they are   */
+  /* kept in the point store (ftpstore.h) rather than in arrays that    */
+  /* grow with the glyph.  A point is read through a pointer to a copy, */
+  /* good for a few more reads (as a zone's, tttypes.h); the macros may */
+  /* evaluate their arguments more than once.                           */
+#define FT_GLYPHLOADER_POINT( _loader, _i )                           \
+          ( (const FT_Vector*)( (_loader)->base.outline.points + (_i) ) )
+#define FT_GLYPHLOADER_SET_POINT( _loader, _i, _x, _y )   \
+          do                                              \
+          {                                               \
+            FT_Pos  x_ = _x;                              \
+            FT_Pos  y_ = _y;                              \
+                                                          \
+                                                          \
+            (_loader)->base.outline.points[_i].x = x_;    \
+            (_loader)->base.outline.points[_i].y = y_;    \
+          } while ( 0 )
+#define FT_GLYPHLOADER_SET_POINT_X( _loader, _i, _x )   \
+          ( (_loader)->base.outline.points[_i].x = _x )
+#define FT_GLYPHLOADER_SET_POINT_Y( _loader, _i, _y )   \
+          ( (_loader)->base.outline.points[_i].y = _y )
+#define FT_GLYPHLOADER_TAG( _loader, _i )         \
+          ( (_loader)->base.outline.tags[_i] )
+#define FT_GLYPHLOADER_SET_TAG( _loader, _i, _t )                 \
+          ( (_loader)->base.outline.tags[_i] = (FT_Byte)( _t ) )
+#define FT_GLYPHLOADER_CONTOUR( _loader, _c )         \
+          ( (_loader)->base.outline.contours[_c] )
+#define FT_GLYPHLOADER_SET_CONTOUR( _loader, _c, _end )                  \
+          ( (_loader)->base.outline.contours[_c] = (FT_UShort)( _end ) )
+
+
   /* check that there is enough space to add `n_subs' sub-glyphs to */
   /* a glyph loader                                                 */
   FT_BASE( FT_Error )

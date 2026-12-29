@@ -355,11 +355,13 @@
     FT_UInt         n_points;
     FT_UShort       n_ins;
 
-    FT_Byte         *flag, *flag_limit;
+    /* Diptyx: the glyph's points, tags, and contours by their indexes */
+    /* in the loader (ftgloadr.h), after the base glyph's.             */
+    FT_UInt         first         = gloader->base.outline.n_points;
+    FT_UInt         first_contour = gloader->base.outline.n_contours;
+    FT_UInt         i;
     FT_Byte         c, count;
-    FT_Vector       *vec, *vec_limit;
     FT_Pos          x, y;
-    FT_UShort       *cont, *cont_limit;
 
 
     /* check that we can add the contours to the glyph */
@@ -372,18 +374,18 @@
       goto Invalid_Outline;
 
     /* reading the contours' endpoints & number of points */
-    cont       = outline->contours;
-    cont_limit = cont + n_contours;
-
     n_points = 0;
-    for ( ; cont < cont_limit; cont++ )
+    for ( i = 0; i < n_contours; i++ )
     {
-      *cont = FT_NEXT_USHORT( p );
+      FT_UInt  end = FT_NEXT_USHORT( p );
 
-      if ( *cont < n_points )
+
+      FT_GLYPHLOADER_SET_CONTOUR( gloader, first_contour + i, end );
+
+      if ( end < n_points )
         goto Invalid_Outline;
 
-      n_points = *cont + 1U;
+      n_points = end + 1U;
     }
 
     FT_TRACE5(( "  # of points: %u\n", n_points ));
@@ -434,46 +436,44 @@
     p += n_ins;
 
     /* reading the point tags */
-    flag       = outline->tags;
-    flag_limit = flag + n_points;
-
-    FT_ASSERT( flag );
-
-    while ( flag < flag_limit )
+    i = 0;
+    while ( i < n_points )
     {
       if ( p + 1 > limit )
         goto Invalid_Outline;
 
-      *flag++ = c = FT_NEXT_BYTE( p );
+      c = FT_NEXT_BYTE( p );
+      FT_GLYPHLOADER_SET_TAG( gloader, first + i, c );
+      i++;
       if ( c & REPEAT_FLAG )
       {
         if ( p + 1 > limit )
           goto Invalid_Outline;
 
         count = FT_NEXT_BYTE( p );
-        if ( flag + (FT_Int)count > flag_limit )
+        if ( i + count > n_points )
           goto Invalid_Outline;
 
         for ( ; count > 0; count-- )
-          *flag++ = c;
+        {
+          FT_GLYPHLOADER_SET_TAG( gloader, first + i, c );
+          i++;
+        }
       }
     }
 
     /* retain the overlap flag */
-    if ( n_points && outline->tags[0] & OVERLAP_SIMPLE )
+    if ( n_points && FT_GLYPHLOADER_TAG( gloader, first ) & OVERLAP_SIMPLE )
       gloader->base.outline.flags |= FT_OUTLINE_OVERLAP;
 
     /* reading the X coordinates */
 
-    vec       = outline->points;
-    vec_limit = vec + n_points;
-    flag      = outline->tags;
-    x         = 0;
+    x = 0;
 
-    for ( ; vec < vec_limit; vec++, flag++ )
+    for ( i = 0; i < n_points; i++ )
     {
       FT_Pos   delta = 0;
-      FT_Byte  f     = *flag;
+      FT_Byte  f     = FT_GLYPHLOADER_TAG( gloader, first + i );
 
 
       if ( f & X_SHORT_VECTOR )
@@ -493,21 +493,18 @@
         delta = (FT_Pos)FT_NEXT_SHORT( p );
       }
 
-      x     += delta;
-      vec->x = x;
+      x += delta;
+      FT_GLYPHLOADER_SET_POINT_X( gloader, first + i, x );
     }
 
     /* reading the Y coordinates */
 
-    vec       = outline->points;
-    vec_limit = vec + n_points;
-    flag      = outline->tags;
-    y         = 0;
+    y = 0;
 
-    for ( ; vec < vec_limit; vec++, flag++ )
+    for ( i = 0; i < n_points; i++ )
     {
       FT_Pos   delta = 0;
-      FT_Byte  f     = *flag;
+      FT_Byte  f     = FT_GLYPHLOADER_TAG( gloader, first + i );
 
 
       if ( f & Y_SHORT_VECTOR )
@@ -527,12 +524,13 @@
         delta = (FT_Pos)FT_NEXT_SHORT( p );
       }
 
-      y     += delta;
-      vec->y = y;
+      y += delta;
+      FT_GLYPHLOADER_SET_POINT_Y( gloader, first + i, y );
 
-      *flag = (FT_Byte)( f & ON_CURVE_POINT );
+      c = (FT_Byte)( f & ON_CURVE_POINT );
       if ( load->face->is_extended_glyf && ( f & CUBIC_FLAG ) )
-        *flag |= FT_CURVE_TAG_CUBIC;
+        c |= FT_CURVE_TAG_CUBIC;
+      FT_GLYPHLOADER_SET_TAG( gloader, first + i, c );
     }
 
     outline->n_points   = (FT_UShort)n_points;
@@ -777,6 +775,29 @@
   }
 
 
+  /* Diptyx: a zone's points as they are, copied as its original ones */
+  /* (`org') or as its unscaled ones (`orus'), a point at a time, as  */
+  /* a zone's points are reached (tttypes.h).                         */
+  static void
+  tt_zone_keep_cur( TT_GlyphZone  zone,
+                    FT_Bool       as_orus )
+  {
+    FT_UInt  i;
+
+
+    for ( i = 0; i < zone->n_points; i++ )
+    {
+      const FT_Vector*  cur = TT_ZONE_CUR( zone, i );
+
+
+      if ( as_orus )
+        TT_ZONE_SET_ORUS( zone, i, cur->x, cur->y );
+      else
+        TT_ZONE_SET_ORG( zone, i, cur->x, cur->y );
+    }
+  }
+
+
   /**************************************************************************
    *
    * @Function:
@@ -804,7 +825,7 @@
 #ifdef TT_USE_BYTECODE_INTERPRETER
     /* save original point positions in `org' array */
     if ( n_ins > 0 )
-      FT_ARRAY_COPY( zone->org, zone->cur, zone->n_points );
+      tt_zone_keep_cur( zone, 0 );
 
     /* XXX: UNDOCUMENTED! Hinting instructions of a composite glyph */
     /*      completely refer to the (already) hinted subglyphs.     */
@@ -813,7 +834,7 @@
       exec->metrics.x_scale = 1 << 16;
       exec->metrics.y_scale = 1 << 16;
 
-      FT_ARRAY_COPY( zone->orus, zone->cur, zone->n_points );
+      tt_zone_keep_cur( zone, 1 );
     }
     else
     {
@@ -823,14 +844,18 @@
 #endif
 
     /* round phantom points */
-    zone->cur[zone->n_points - 4].x =
-      FT_PIX_ROUND( zone->cur[zone->n_points - 4].x );
-    zone->cur[zone->n_points - 3].x =
-      FT_PIX_ROUND( zone->cur[zone->n_points - 3].x );
-    zone->cur[zone->n_points - 2].y =
-      FT_PIX_ROUND( zone->cur[zone->n_points - 2].y );
-    zone->cur[zone->n_points - 1].y =
-      FT_PIX_ROUND( zone->cur[zone->n_points - 1].y );
+    TT_ZONE_SET_CUR_X(
+      zone, zone->n_points - 4,
+      FT_PIX_ROUND( TT_ZONE_CUR( zone, zone->n_points - 4 )->x ) );
+    TT_ZONE_SET_CUR_X(
+      zone, zone->n_points - 3,
+      FT_PIX_ROUND( TT_ZONE_CUR( zone, zone->n_points - 3 )->x ) );
+    TT_ZONE_SET_CUR_Y(
+      zone, zone->n_points - 2,
+      FT_PIX_ROUND( TT_ZONE_CUR( zone, zone->n_points - 2 )->y ) );
+    TT_ZONE_SET_CUR_Y(
+      zone, zone->n_points - 1,
+      FT_PIX_ROUND( TT_ZONE_CUR( zone, zone->n_points - 1 )->y ) );
 
 #ifdef TT_USE_BYTECODE_INTERPRETER
 
@@ -849,8 +874,16 @@
         return error;
 
       /* store drop-out mode in bits 5-7; set bit 2 also as a marker */
-      loader->gloader->current.outline.tags[0] |=
-        ( exec->GS.scan_type << 5 ) | FT_CURVE_TAG_HAS_SCANMODE;
+      {
+        FT_GlyphLoader  gloader = loader->gloader;
+        FT_UInt         first   = gloader->base.outline.n_points;
+
+
+        FT_GLYPHLOADER_SET_TAG(
+          gloader, first,
+          FT_GLYPHLOADER_TAG( gloader, first )        |
+            ( exec->GS.scan_type << 5 ) | FT_CURVE_TAG_HAS_SCANMODE );
+      }
     }
 
 #endif
@@ -864,10 +897,10 @@
       return FT_Err_Ok;
 #endif
 
-    loader->pp1 = zone->cur[zone->n_points - 4];
-    loader->pp2 = zone->cur[zone->n_points - 3];
-    loader->pp3 = zone->cur[zone->n_points - 2];
-    loader->pp4 = zone->cur[zone->n_points - 1];
+    loader->pp1 = *TT_ZONE_CUR( zone, zone->n_points - 4 );
+    loader->pp2 = *TT_ZONE_CUR( zone, zone->n_points - 3 );
+    loader->pp3 = *TT_ZONE_CUR( zone, zone->n_points - 2 );
+    loader->pp4 = *TT_ZONE_CUR( zone, zone->n_points - 1 );
 
     return FT_Err_Ok;
   }
@@ -890,6 +923,9 @@
     FT_GlyphLoader  gloader  = loader->gloader;
     FT_Outline*     outline  = &gloader->current.outline;
     FT_Int          n_points = outline->n_points;
+    /* Diptyx: the glyph's points by their indexes in the loader */
+    /* (ftgloadr.h).                                             */
+    FT_UInt         first    = gloader->base.outline.n_points;
 
 #ifdef TT_CONFIG_OPTION_GX_VAR_SUPPORT
     FT_Memory   memory    = loader->face->root.memory;
@@ -898,10 +934,14 @@
 
 
     /* set phantom points */
-    outline->points[n_points    ] = loader->pp1;
-    outline->points[n_points + 1] = loader->pp2;
-    outline->points[n_points + 2] = loader->pp3;
-    outline->points[n_points + 3] = loader->pp4;
+    FT_GLYPHLOADER_SET_POINT( gloader, first + n_points,
+                              loader->pp1.x, loader->pp1.y );
+    FT_GLYPHLOADER_SET_POINT( gloader, first + n_points + 1,
+                              loader->pp2.x, loader->pp2.y );
+    FT_GLYPHLOADER_SET_POINT( gloader, first + n_points + 2,
+                              loader->pp3.x, loader->pp3.y );
+    FT_GLYPHLOADER_SET_POINT( gloader, first + n_points + 3,
+                              loader->pp4.x, loader->pp4.y );
 
     n_points += 4;
 
@@ -926,13 +966,11 @@
     {
       tt_prepare_zone( &loader->zone, &gloader->current, 0, 0 );
 
-      FT_ARRAY_COPY( loader->zone.orus, loader->zone.cur,
-                     loader->zone.n_points );
+      tt_zone_keep_cur( &loader->zone, 1 );
     }
 
     {
-      FT_Vector*  vec   = outline->points;
-      FT_Vector*  limit = outline->points + n_points;
+      FT_Int  i;
 
       FT_Fixed  x_scale = 0; /* pacify compiler */
       FT_Fixed  y_scale = 0;
@@ -959,19 +997,24 @@
           FT_Vector*  u = unrounded;
 
 
-          for ( ; vec < limit; vec++, u++ )
-          {
-            vec->x = ADD_LONG( FT_MulFix( u->x, x_scale ), 32 ) >> 6;
-            vec->y = ADD_LONG( FT_MulFix( u->y, y_scale ), 32 ) >> 6;
-          }
+          for ( i = 0; i < n_points; i++, u++ )
+            FT_GLYPHLOADER_SET_POINT(
+              gloader, first + i,
+              ADD_LONG( FT_MulFix( u->x, x_scale ), 32 ) >> 6,
+              ADD_LONG( FT_MulFix( u->y, y_scale ), 32 ) >> 6 );
         }
         else
 #endif /* TT_CONFIG_OPTION_GX_VAR_SUPPORT */
         {
-          for ( ; vec < limit; vec++ )
+          for ( i = 0; i < n_points; i++ )
           {
-            vec->x = FT_MulFix( vec->x, x_scale );
-            vec->y = FT_MulFix( vec->y, y_scale );
+            const FT_Vector*  vec = FT_GLYPHLOADER_POINT( gloader,
+                                                          first + i );
+
+
+            FT_GLYPHLOADER_SET_POINT( gloader, first + i,
+                                      FT_MulFix( vec->x, x_scale ),
+                                      FT_MulFix( vec->y, y_scale ) );
           }
         }
       }
@@ -989,8 +1032,10 @@
       else
 #endif
       {
-        loader->pp1 = outline->points[n_points - 4];
-        loader->pp2 = outline->points[n_points - 3];
+        loader->pp1 = *FT_GLYPHLOADER_POINT( gloader,
+                                             first + n_points - 4 );
+        loader->pp2 = *FT_GLYPHLOADER_POINT( gloader,
+                                             first + n_points - 3 );
       }
 
 #ifdef TT_CONFIG_OPTION_GX_VAR_SUPPORT
@@ -1007,8 +1052,10 @@
       else
 #endif
       {
-        loader->pp3 = outline->points[n_points - 2];
-        loader->pp4 = outline->points[n_points - 1];
+        loader->pp3 = *FT_GLYPHLOADER_POINT( gloader,
+                                             first + n_points - 2 );
+        loader->pp4 = *FT_GLYPHLOADER_POINT( gloader,
+                                             first + n_points - 1 );
       }
     }
 
@@ -1040,15 +1087,15 @@
                                   FT_UInt      num_base_points )
   {
     FT_GlyphLoader  gloader = loader->gloader;
-    FT_Outline      current;
+    /* Diptyx: the component's points, from `num_base_points' to the */
+    /* loader's last, a point at a time by their indexes in the      */
+    /* loader (ftgloadr.h), as FT_Outline_Transform and              */
+    /* FT_Outline_Translate did to an outline over them.             */
+    FT_UInt         i;
+    FT_UInt         n_points = gloader->base.outline.n_points;
     FT_Bool         have_scale;
     FT_Pos          x, y;
 
-
-    current.points   = gloader->base.outline.points +
-                         num_base_points;
-    current.n_points = gloader->base.outline.n_points -
-                         (FT_UShort)num_base_points;
 
     have_scale = FT_BOOL( subglyph->flags & ( WE_HAVE_A_SCALE     |
                                               WE_HAVE_AN_XY_SCALE |
@@ -1056,7 +1103,14 @@
 
     /* perform the transform required for this subglyph */
     if ( have_scale )
-      FT_Outline_Transform( &current, &subglyph->transform );
+      for ( i = num_base_points; i < n_points; i++ )
+      {
+        FT_Vector  vec = *FT_GLYPHLOADER_POINT( gloader, i );
+
+
+        FT_Vector_Transform( &vec, &subglyph->transform );
+        FT_GLYPHLOADER_SET_POINT( gloader, i, vec.x, vec.y );
+      }
 
     /* get offset */
     if ( !( subglyph->flags & ARGS_ARE_XY_VALUES ) )
@@ -1064,8 +1118,8 @@
       FT_UInt     num_points = gloader->base.outline.n_points;
       FT_UInt     k = (FT_UInt)subglyph->arg1;
       FT_UInt     l = (FT_UInt)subglyph->arg2;
-      FT_Vector*  p1;
-      FT_Vector*  p2;
+      const FT_Vector*  p1;
+      const FT_Vector*  p2;
 
 
       /* match l-th point of the newly loaded component to the k-th point */
@@ -1078,8 +1132,8 @@
            l >= num_points      )
         return FT_THROW( Invalid_Composite );
 
-      p1 = gloader->base.outline.points + k;
-      p2 = gloader->base.outline.points + l;
+      p1 = FT_GLYPHLOADER_POINT( gloader, k );
+      p2 = FT_GLYPHLOADER_POINT( gloader, l );
 
       x = SUB_LONG( p1->x, p2->x );
       y = SUB_LONG( p1->y, p2->y );
@@ -1179,7 +1233,15 @@
     }
 
     if ( x || y )
-      FT_Outline_Translate( &current, x, y );
+      for ( i = num_base_points; i < n_points; i++ )
+      {
+        const FT_Vector*  vec = FT_GLYPHLOADER_POINT( gloader, i );
+
+
+        FT_GLYPHLOADER_SET_POINT( gloader, i,
+                                  ADD_LONG( vec->x, x ),
+                                  ADD_LONG( vec->y, y ) );
+      }
 
     return FT_Err_Ok;
   }
@@ -1210,10 +1272,14 @@
     if ( error )
       return error;
 
-    outline->points[outline->n_points    ] = loader->pp1;
-    outline->points[outline->n_points + 1] = loader->pp2;
-    outline->points[outline->n_points + 2] = loader->pp3;
-    outline->points[outline->n_points + 3] = loader->pp4;
+    FT_GLYPHLOADER_SET_POINT( loader->gloader, outline->n_points,
+                              loader->pp1.x, loader->pp1.y );
+    FT_GLYPHLOADER_SET_POINT( loader->gloader, outline->n_points + 1,
+                              loader->pp2.x, loader->pp2.y );
+    FT_GLYPHLOADER_SET_POINT( loader->gloader, outline->n_points + 2,
+                              loader->pp3.x, loader->pp3.y );
+    FT_GLYPHLOADER_SET_POINT( loader->gloader, outline->n_points + 3,
+                              loader->pp4.x, loader->pp4.y );
 
 #ifdef TT_USE_BYTECODE_INTERPRETER
 
@@ -1264,7 +1330,9 @@
     /* Some points are likely touched during execution of  */
     /* instructions on components.  So let's untouch them. */
     for ( i = 0; i < loader->zone.n_points - 4U; i++ )
-      loader->zone.tags[i] &= ~FT_CURVE_TAG_TOUCH_BOTH;
+      TT_ZONE_SET_TAG( &loader->zone, i,
+                       TT_ZONE_TAG( &loader->zone, i ) &
+                         ~FT_CURVE_TAG_TOUCH_BOTH );
 
     return TT_Hint_Glyph( loader, 1 );
   }
